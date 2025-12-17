@@ -38,7 +38,9 @@ pub fn max_seq_num(obj_versions: &Seq<(ObjectID, SequenceNumber)>) -> SequenceNu
         // In real Verus: obj_versions.drop_last()
         let rest = &obj_versions[..obj_versions.len() - 1];
         let rest_max = max_seq_num(&rest.to_vec());
-        let last = obj_versions.last().unwrap().1;
+        let last = obj_versions.last()
+            .expect("obj_versions has at least 2 elements in else branch")
+            .1;
         if rest_max > last {
             rest_max
         } else {

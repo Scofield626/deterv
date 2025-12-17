@@ -109,7 +109,11 @@ impl VersionedDependencyController {
         task_id: TaskID,
     ) -> TaskNotify {
         match self.obj_task_map.entry((obj_id, seq_num)) {
-            Entry::Occupied(entry) => entry.get().as_ref().unwrap().1.clone(),
+            Entry::Occupied(entry) => {
+                entry.get().as_ref()
+                    .expect("Invariant violation: map entry should always contain Some(TaskHandle)")
+                    .1.clone()
+            }
             Entry::Vacant(entry) => {
                 let notify = TaskNotify::new();
                 entry.insert(Some((task_id, notify.clone())));
@@ -128,14 +132,20 @@ impl VersionedDependencyController {
     /// # Proof obligations:
     /// - Lemma: calculate_next_version always returns a value > all input versions
     /// - Proof: result = max + 1, and max >= all elements by definition of max
+    ///
+    /// # Panics:
+    /// - If obj_versions is empty
+    /// - If max sequence number is u64::MAX (overflow)
     #[inline]
     fn calculate_next_version(obj_versions: &[(ObjectID, SequenceNumber)]) -> SequenceNumber {
-        obj_versions
+        let max_seq = obj_versions
             .iter()
             .map(|(_, seq_num)| *seq_num)
             .max()
-            .expect("No max key found, obj_versions is empty")
-            .next()
+            .expect("obj_versions must not be empty");
+        
+        max_seq.checked_add(1)
+            .expect("Sequence number overflow: max sequence number is u64::MAX")
     }
 
     /// Get handles for both current version and the next version
@@ -210,17 +220,6 @@ impl VersionedDependencyController {
     #[cfg(test)]
     pub fn get_initial_version(&self) -> SequenceNumber {
         self.initial_version
-    }
-}
-
-// Extension trait for SequenceNumber to provide next() method
-trait SequenceNumberExt {
-    fn next(self) -> Self;
-}
-
-impl SequenceNumberExt for SequenceNumber {
-    fn next(self) -> Self {
-        self + 1
     }
 }
 
