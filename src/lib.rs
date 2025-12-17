@@ -7,8 +7,8 @@
 // This implementation provides formal specifications (as comments) that could be verified using Verus.
 // The actual implementation uses standard Rust with concurrent data structures.
 
-use std::sync::Arc;
 use dashmap::{mapref::entry::Entry, DashMap};
+use std::sync::Arc;
 
 // Type aliases matching the original implementation
 pub type TaskID = u64;
@@ -24,7 +24,9 @@ pub struct TaskNotify {
 
 impl TaskNotify {
     pub fn new() -> Self {
-        Self { inner: Arc::new(()) }
+        Self {
+            inner: Arc::new(()),
+        }
     }
 
     /// Returns true if two notifies are the same instance
@@ -180,7 +182,7 @@ impl VersionedDependencyController {
             if *seq_num > self.initial_version && !ignore_prior {
                 current_handles.push(self.entry_helper(*obj_id, *seq_num, task_id));
             }
-            
+
             // Register next version handles unless ignored
             // This creates forward dependencies for future tasks
             if !ignore_next {
@@ -195,7 +197,7 @@ impl VersionedDependencyController {
     ///
     /// # Specification:
     /// - ensures: forall (obj_id, seq_num) in obj_versions:
-    ///           !result.obj_task_map.contains_key((obj_id, seq_num))
+    ///   !result.obj_task_map.contains_key((obj_id, seq_num))
     /// - ensures: inv_initial_version is preserved
     #[inline]
     pub fn remove_dependency(&self, obj_versions: Vec<(ObjectID, SequenceNumber)>) {
@@ -239,10 +241,7 @@ mod tests {
         let task_id = 1;
         let obj_id1 = 100;
         let obj_id2 = 200;
-        let obj_versions = vec![
-            (obj_id1, 2),
-            (obj_id2, 2),
-        ];
+        let obj_versions = vec![(obj_id1, 2), (obj_id2, 2)];
 
         let (prior_tasks, current_tasks) = dependency_controller.get_prior_dependency_and_update(
             task_id,
@@ -371,7 +370,7 @@ mod tests {
         let (prior_tasks, next_tasks) = dependency_controller.get_prior_dependency_and_update(
             task_id + 1,
             vec![(obj_id, seq_num)],
-            true,  // ignore prior dependencies
+            true, // ignore prior dependencies
             false,
         );
 
@@ -400,7 +399,7 @@ mod tests {
             task_id,
             vec![(obj_id, seq_num)],
             false,
-            true,  // ignore next dependencies
+            true, // ignore next dependencies
         );
 
         assert_eq!(
@@ -427,8 +426,8 @@ mod tests {
         let (prior_tasks, next_tasks) = dependency_controller.get_prior_dependency_and_update(
             task_id,
             vec![(obj_id, seq_num)],
-            true,  // ignore prior dependencies
-            true,  // ignore next dependencies
+            true, // ignore prior dependencies
+            true, // ignore next dependencies
         );
 
         assert_eq!(
@@ -503,11 +502,7 @@ mod tests {
 
     #[test]
     fn test_calculate_next_version() {
-        let obj_versions = vec![
-            (1, 5),
-            (2, 10),
-            (3, 3),
-        ];
+        let obj_versions = vec![(1, 5), (2, 10), (3, 3)];
 
         let next_v = VersionedDependencyController::calculate_next_version(&obj_versions);
 
@@ -549,7 +544,12 @@ mod tests {
         let obj_versions = vec![(1, 5), (2, 10)];
 
         // Create dependencies
-        dependency_controller.get_prior_dependency_and_update(1, obj_versions.clone(), false, false);
+        dependency_controller.get_prior_dependency_and_update(
+            1,
+            obj_versions.clone(),
+            false,
+            false,
+        );
 
         assert!(dependency_controller.has_task_for_object(&1, 5));
         assert!(dependency_controller.has_task_for_object(&2, 10));
