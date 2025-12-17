@@ -1,0 +1,10 @@
+[package]
+name = "verified_vdc"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# For a working executable implementation
+dashmap = "6.1"
+
+[dev-dependencies]
