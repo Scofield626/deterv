@@ -54,9 +54,13 @@ Some proofs use `assume` and require additional work for full mechanization:
 
 | Lemma | Reason |
 |-------|--------|
-| `lemma_next_version_monotonic` | Requires induction on `fold_left` |
-| `lemma_max_is_upper_bound` | Requires induction on sequence length |
-| `lemma_version_monotonicity_property` | Depends on above |
+| `lemma_fold_equals_rec` | Requires proof that `fold_left` and recursive max are equivalent |
+| `lemma_max_rec_is_upper_bound` | Requires detailed induction on recursive structure |
+| `lemma_next_version_monotonic` | Uses above, plus arithmetic reasoning for `> from >=` |
+| `lemma_build_prior_keys_properties` | Requires induction on sequence construction |
+| `lemma_build_next_keys_properties` | Requires induction on sequence construction |
+| `lemma_apply_next_updates_properties` | Requires induction on map updates |
+| `lemma_get_prior_deps_satisfies_post` | Uses above helpers with admitted connection |
 | `lemma_complete_and_notify_preserves_ordering` | Requires Map/Set proof automation |
 
 These are mathematically sound properties that can be fully proven with additional proof engineering.
@@ -73,13 +77,13 @@ unzip verus-x86_64-linux.zip
 
 ### Run
 ```bash
-cd /path/to/sui/crates/remora
-verus --crate-type lib src/executor/verus_verification/mod.rs
+cd /path/to/verified-vdc
+verus --crate-type lib mod.rs
 ```
 
 ### Expected Output
 ```
-verification results:: 19 verified, 0 errors
+verification results:: 31 verified, 0 errors
 ```
 
 ## Mapping to Original Code
@@ -100,3 +104,30 @@ verification results:: 19 verified, 0 errors
 2. **Abstract Types**: External types (`ObjectID`, `SequenceNumber`) are modeled abstractly to avoid dependencies on Sui's type system.
 
 3. **State Machine for Concurrency**: The `TaskState` model captures the ordering protocol between async tasks without modeling actual async execution.
+
+4. **Overflow Alignment**: `SeqNum::next_spec` now has a `recommends` clause matching `next_exec`'s overflow precondition.
+
+5. **Linearizability Model**: `ConcurrentMapSpec` includes documented linearization points and rely-guarantee conditions for concurrent operations.
+
+## Verification Scope
+
+### What Is Verified
+- Sequential correctness of dependency tracking algorithm
+- Version monotonicity properties (`next_version > all input versions`)
+- Prior key construction (only returns existing entries with version > initial)
+- Next key construction (creates entries for all objects)
+- Map update correctness
+- Task ordering invariant (predecessors signaled before completion)
+- Entry immutability invariant for concurrent map
+
+### What Is Not Verified (Admitted)
+- `fold_left` to recursive equivalence (requires vstd axioms)
+- Detailed inductive proofs on sequences (requires more proof engineering)
+- Full concurrency interleaving behavior
+- Memory safety (assumed by Rust's type system)
+- Tokio async runtime correctness
+
+### Assumptions
+1. **Linearizability**: DashMap operations are linearizable
+2. **Notify Semantics**: `Notify::notify_one()` eventually signals exactly one waiter
+3. **Spawn Ordering**: Tasks are spawned and call `get_prior_dependency_and_update` atomically with respect to the dependency map

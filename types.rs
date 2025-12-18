@@ -41,7 +41,10 @@ impl View for SeqNum {
 
 impl SeqNum {
     /// Returns the next sequence number (value + 1) - spec version
-    pub open spec fn next_spec(self) -> SeqNum {
+    /// Recommends value < u64::MAX to match executable semantics
+    pub open spec fn next_spec(self) -> SeqNum
+        recommends self.value < u64::MAX
+    {
         SeqNum { value: (self.value + 1) as u64 }
     }
 
