@@ -1,40 +1,44 @@
 # Specification-Driven Development Methodology
 
-**Project**: Verified-VDC  
-**Methodology**: Spec-First Verification  
+**Project**: Verified-VDC\
+**Methodology**: Spec-First Verification\
 **Last Updated**: 2026-02-03
 
----
+______________________________________________________________________
 
 ## 1. Overview
 
 This document defines the development methodology for the Verified-VDC project, following a **specification-driven approach** where formal specifications guide implementation and verification.
 
----
+______________________________________________________________________
 
 ## 2. Core Principles
 
 ### 2.1 Specification Before Implementation
-```
+
+```text
 Specification → Properties → Proofs → Implementation
 ```
 
 **NOT**:
-```
+
+```text
 Implementation → Tests → Hope it's correct ❌
 ```
 
 ### 2.2 Admit Early, Prove Later
+
 - Use `assume(...)` to scaffold complex proofs
 - Focus on getting the specification right first
 - Fill in admitted proofs systematically
 
 ### 2.3 Incremental Verification
+
 - Verify small components before composing
 - Build proof dependency graph bottom-up
 - Test each lemma independently
 
----
+______________________________________________________________________
 
 ## 3. Development Workflow
 
@@ -43,14 +47,16 @@ Implementation → Tests → Hope it's correct ❌
 **Goal**: Define what correctness means
 
 **Steps**:
+
 1. **Identify the component** to verify
-2. **Write abstract types** (e.g., `ObjId`, `SeqNum`)
-3. **Define state representation** (e.g., `DependencyControllerSpec`)
-4. **Specify operations** using `open spec fn`
-5. **State invariants** as `open spec fn` predicates
-6. **Write postconditions** for key operations
+1. **Write abstract types** (e.g., `ObjId`, `SeqNum`)
+1. **Define state representation** (e.g., `DependencyControllerSpec`)
+1. **Specify operations** using `open spec fn`
+1. **State invariants** as `open spec fn` predicates
+1. **Write postconditions** for key operations
 
 **Example**:
+
 ```rust
 // Step 3: State
 pub struct DependencyControllerSpec {
@@ -74,19 +80,21 @@ pub open spec fn get_prior_deps_post(...) -> bool {
 
 **Deliverable**: Specification file with `spec` functions (no proofs yet)
 
----
+______________________________________________________________________
 
 ### Phase 2: Property Identification
 
 **Goal**: State what needs to be proven
 
 **Steps**:
+
 1. **List key properties** (safety, liveness, monotonicity, etc.)
-2. **Write property statements** as `ensures` clauses
-3. **Identify dependencies** between properties
-4. **Create proof skeleton** with `assume(...)`
+1. **Write property statements** as `ensures` clauses
+1. **Identify dependencies** between properties
+1. **Create proof skeleton** with `assume(...)`
 
 **Example**:
+
 ```rust
 /// Property: next_version is monotonic
 pub proof fn lemma_next_version_monotonic(versions: Seq<(ObjId, SeqNum)>)
@@ -102,20 +110,22 @@ pub proof fn lemma_next_version_monotonic(versions: Seq<(ObjId, SeqNum)>)
 
 **Deliverable**: Proof skeletons with admitted proofs
 
----
+______________________________________________________________________
 
 ### Phase 3: Proof Engineering
 
 **Goal**: Replace `assume` with actual proofs
 
 **Steps**:
+
 1. **Identify helper lemmas** needed
-2. **Prove helpers bottom-up** (leaves first)
-3. **Use helpers in main proofs**
-4. **Run Verus frequently** to catch errors early
-5. **Iterate on triggers** for quantifiers
+1. **Prove helpers bottom-up** (leaves first)
+1. **Use helpers in main proofs**
+1. **Run Verus frequently** to catch errors early
+1. **Iterate on triggers** for quantifiers
 
 **Example**:
+
 ```rust
 // Helper lemma
 pub proof fn lemma_max_is_upper_bound(versions: Seq<(ObjId, SeqNum)>)
@@ -146,46 +156,50 @@ pub proof fn lemma_next_version_monotonic(versions: Seq<(ObjId, SeqNum)>)
 
 **Deliverable**: Fully proven lemmas (no `assume`)
 
----
+______________________________________________________________________
 
 ### Phase 4: Verification
 
 **Goal**: Ensure Verus accepts all proofs
 
 **Steps**:
+
 1. **Run Verus**: `verus --crate-type lib mod.rs`
-2. **Check for errors**: Fix any verification failures
-3. **Audit `assume` statements**: Ensure none remain in critical paths
-4. **Document admitted proofs**: If any remain, document why
+1. **Check for errors**: Fix any verification failures
+1. **Audit `assume` statements**: Ensure none remain in critical paths
+1. **Document admitted proofs**: If any remain, document why
 
 **Success Criteria**:
-```
+
+```text
 verification results:: X verified, 0 errors
 ```
 
 **Deliverable**: Verified codebase
 
----
+______________________________________________________________________
 
 ### Phase 5: Documentation
 
 **Goal**: Make verification accessible to others
 
 **Steps**:
+
 1. **Update README**: Reflect current verification status
-2. **Document invariants**: Explain what properties hold
-3. **Write integration guide**: How to use verified component
-4. **Create proof guide**: Explain proof structure for maintainers
+1. **Document invariants**: Explain what properties hold
+1. **Write integration guide**: How to use verified component
+1. **Create proof guide**: Explain proof structure for maintainers
 
 **Deliverable**: Comprehensive documentation
 
----
+______________________________________________________________________
 
 ## 4. Proof Engineering Techniques
 
 ### 4.1 Structural Induction on Sequences
 
 **Pattern**:
+
 ```rust
 pub proof fn lemma_sequence_property(seq: Seq<T>)
     requires seq.len() > 0
@@ -197,7 +211,7 @@ pub proof fn lemma_sequence_property(seq: Seq<T>)
     } else {
         // Inductive hypothesis: property holds for seq.drop_first()
         lemma_sequence_property(seq.drop_first());
-        
+
         // Inductive step: show property(seq) using IH
         // ...
     }
@@ -205,11 +219,12 @@ pub proof fn lemma_sequence_property(seq: Seq<T>)
 ```
 
 **Use Cases**:
+
 - `build_prior_keys_properties`
 - `build_next_keys_properties`
 - `apply_next_updates_properties`
 
----
+______________________________________________________________________
 
 ### 4.2 Quantifier Triggers
 
@@ -218,6 +233,7 @@ pub proof fn lemma_sequence_property(seq: Seq<T>)
 **Solution**: Use `#[trigger]` annotations
 
 **Example**:
+
 ```rust
 // Bad: Verus may not know when to instantiate
 ensures forall|i: int| 0 <= i < seq.len() ==> seq[i] > 0
@@ -227,15 +243,17 @@ ensures forall|i: int| 0 <= i < seq.len() ==> #[trigger] seq[i] > 0
 ```
 
 **Guidelines**:
+
 - Trigger on expressions that appear in the proof context
 - Avoid triggers on constants or simple variables
 - Use multiple triggers if needed: `#[trigger] expr1, #[trigger] expr2`
 
----
+______________________________________________________________________
 
 ### 4.3 Proof by Cases
 
 **Pattern**:
+
 ```rust
 pub proof fn lemma_property(x: T)
     ensures property(x)
@@ -249,14 +267,16 @@ pub proof fn lemma_property(x: T)
 ```
 
 **Use Cases**:
+
 - `entry_or_insert` (key exists vs. doesn't exist)
 - `ignore_prior` / `ignore_next` flags
 
----
+______________________________________________________________________
 
 ### 4.4 Lemma Composition
 
 **Pattern**:
+
 ```rust
 pub proof fn lemma_main_property(...)
     ensures main_property(...)
@@ -268,20 +288,23 @@ pub proof fn lemma_main_property(...)
 ```
 
 **Use Cases**:
+
 - `lemma_get_prior_deps_satisfies_post` uses multiple helper lemmas
 
----
+______________________________________________________________________
 
 ## 5. Common Pitfalls & Solutions
 
 ### 5.1 Verus Can't Prove Obvious Arithmetic
 
 **Problem**:
+
 ```rust
 ensures x + 1 > x  // Verus may fail
 ```
 
 **Solution**: Use explicit arithmetic lemmas or `recommends` clauses
+
 ```rust
 pub open spec fn next_spec(self) -> SeqNum
     recommends self.value < u64::MAX
@@ -290,13 +313,14 @@ pub open spec fn next_spec(self) -> SeqNum
 }
 ```
 
----
+______________________________________________________________________
 
 ### 5.2 Quantifier Instantiation Failures
 
 **Problem**: Verus doesn't know when to apply `forall` statements
 
 **Solution**: Add triggers or call helper lemmas explicitly
+
 ```rust
 // Instead of relying on automatic instantiation
 assert(forall|i| property(i));
@@ -305,13 +329,14 @@ assert(forall|i| property(i));
 assert(property(5));  // Verus can use forall to prove this
 ```
 
----
+______________________________________________________________________
 
 ### 5.3 Recursive Function Termination
 
 **Problem**: Verus requires proof of termination
 
 **Solution**: Add `decreases` clause
+
 ```rust
 pub open spec fn recursive_fn(seq: Seq<T>) -> U
     decreases seq.len()  // Show this decreases each call
@@ -321,7 +346,7 @@ pub open spec fn recursive_fn(seq: Seq<T>) -> U
 }
 ```
 
----
+______________________________________________________________________
 
 ## 6. Verification Checklist
 
@@ -341,23 +366,26 @@ pub open spec fn recursive_fn(seq: Seq<T>) -> U
 - [ ] Documentation updated (README, design doc)
 - [ ] Proof dependency graph updated (if structure changed)
 
----
+______________________________________________________________________
 
 ## 7. Tools & Commands
 
 ### 7.1 Verus Verification
 
 **Basic**:
+
 ```bash
 verus --crate-type lib mod.rs
 ```
 
 **Verbose** (show proof details):
+
 ```bash
 verus --crate-type lib mod.rs --verbose
 ```
 
 **Single File**:
+
 ```bash
 verus --crate-type lib types.rs
 ```
@@ -365,16 +393,19 @@ verus --crate-type lib types.rs
 ### 7.2 Proof Metrics
 
 **Count admitted proofs**:
+
 ```bash
 grep -r "assume(" . --include="*.rs" | wc -l
 ```
 
 **Count proof functions**:
+
 ```bash
 grep -r "pub proof fn" . --include="*.rs" | wc -l
 ```
 
 **Lines of code**:
+
 ```bash
 find . -name "*.rs" -exec wc -l {} + | tail -1
 ```
@@ -382,22 +413,25 @@ find . -name "*.rs" -exec wc -l {} + | tail -1
 ### 7.3 Proof Debugging
 
 **Isolate failing proof**:
+
 1. Comment out other proofs
-2. Run Verus on single file
-3. Add `assert(...)` statements to narrow down issue
+1. Run Verus on single file
+1. Add `assert(...)` statements to narrow down issue
 
 **Check SMT solver output**:
+
 ```bash
 verus --crate-type lib mod.rs --log-all
 ```
 
----
+______________________________________________________________________
 
 ## 8. Example: Adding a New Property
 
 **Scenario**: Prove that `build_next_keys` preserves object IDs
 
 ### Step 1: Write Specification
+
 ```rust
 pub open spec fn build_next_keys_preserves_obj_ids(
     obj_versions: Seq<(ObjId, SeqNum)>,
@@ -410,6 +444,7 @@ pub open spec fn build_next_keys_preserves_obj_ids(
 ```
 
 ### Step 2: Write Proof Skeleton
+
 ```rust
 pub proof fn lemma_build_next_keys_preserves_obj_ids(
     obj_versions: Seq<(ObjId, SeqNum)>,
@@ -423,6 +458,7 @@ pub proof fn lemma_build_next_keys_preserves_obj_ids(
 ```
 
 ### Step 3: Prove by Induction
+
 ```rust
 pub proof fn lemma_build_next_keys_preserves_obj_ids(
     obj_versions: Seq<(ObjId, SeqNum)>,
@@ -436,7 +472,7 @@ pub proof fn lemma_build_next_keys_preserves_obj_ids(
     } else {
         // Inductive hypothesis
         lemma_build_next_keys_preserves_obj_ids(obj_versions.drop_first(), next_version);
-        
+
         // Inductive step: show property holds for full sequence
         let next_keys = DependencyControllerSpec::build_next_keys(obj_versions, next_version);
         assert(next_keys[0].0 == obj_versions[0].0);  // First element
@@ -446,17 +482,20 @@ pub proof fn lemma_build_next_keys_preserves_obj_ids(
 ```
 
 ### Step 4: Verify
+
 ```bash
 verus --crate-type lib get_prior_deps.rs
 ```
 
 ### Step 5: Document
+
 Add to README:
+
 ```markdown
 - ✅ `build_next_keys` preserves object IDs
 ```
 
----
+______________________________________________________________________
 
 ## 9. Phase-Specific Guidelines
 
@@ -465,6 +504,7 @@ Add to README:
 **Focus**: Get specifications right, admit proofs liberally
 
 **Guidelines**:
+
 - Prioritize specification clarity over proof completeness
 - Use `assume` to scaffold complex proofs
 - Document all admitted proofs with reason
@@ -472,13 +512,14 @@ Add to README:
 
 **Deliverable**: Complete specification with admitted proofs
 
----
+______________________________________________________________________
 
 ### Phase 2: Proof Completion
 
 **Focus**: Replace `assume` with real proofs
 
 **Guidelines**:
+
 - Work bottom-up (helper lemmas first)
 - Test each lemma independently
 - Use induction templates for sequences/maps
@@ -486,13 +527,14 @@ Add to README:
 
 **Deliverable**: Fully verified component (0 admitted proofs)
 
----
+______________________________________________________________________
 
 ### Phase 3: Refinement Extension
 
 **Focus**: Prove refinement to sequential model
 
 **Guidelines**:
+
 - Define sequential reference model first
 - Prove forward simulation for each operation
 - Build global lifting lemma carefully
@@ -500,32 +542,35 @@ Add to README:
 
 **Deliverable**: End-to-end refinement proof
 
----
+______________________________________________________________________
 
 ## 10. Success Metrics
 
 ### Phase 1
+
 - [ ] Specification complete (all operations defined)
 - [ ] Postconditions stated (all key properties)
 - [ ] Verus accepts specifications (0 spec errors)
 - [ ] Admitted proofs documented (reason + complexity)
 
 ### Phase 2
+
 - [ ] All admitted proofs completed (0 `assume`)
 - [ ] Verus verification passes (0 errors)
 - [ ] Proof dependency graph documented
 - [ ] Integration contracts written
 
 ### Phase 3
+
 - [ ] Sequential model defined
 - [ ] Forward simulation proven
 - [ ] Global lifting lemma proven
 - [ ] Refinement theorem proven
 
----
+______________________________________________________________________
 
 ## 11. References
 
-- **Verus Tutorial**: https://verus-lang.github.io/verus/guide/
-- **vstd Documentation**: https://verus-lang.github.io/verus/verusdoc/vstd/
+- **Verus Tutorial**: <https://verus-lang.github.io/verus/guide/>
+- **vstd Documentation**: <https://verus-lang.github.io/verus/verusdoc/vstd/>
 - **Proof Patterns**: See `docs/proof_patterns.md` (TODO)

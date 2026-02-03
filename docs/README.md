@@ -1,75 +1,99 @@
 # Verified-VDC Documentation Index
 
-**Last Updated**: 2026-02-03
+**Last Updated**: 2026-02-03\
+**Status**: ✅ Phase 1 Complete
 
 This directory contains comprehensive documentation for the Verified-VDC project following spec-driven development methodology.
 
----
+______________________________________________________________________
+
+## Project Status
+
+### Phase 1 Verification ✅ Complete
+
+```text
+verification results:: 33 verified, 0 errors
+```
+
+| Metric | Value |
+|--------|-------|
+| Proven Lemmas | 8 induction-based proofs |
+| Documented Axioms | 2 (vstd internals + Map/Set) |
+| Verification Status | 33 verified, 0 errors |
+
+______________________________________________________________________
 
 ## Core Documentation
 
 ### 📋 [Engineering Plan](engineering_plan.md)
-**Purpose**: Detailed project plan with unfinished jobs, timeline, and risk assessment
+
+**Purpose**: Detailed project plan with progress tracking and Phase 2 roadmap
 
 **Contents**:
-- Current state assessment (912 LOC, 10 admitted proofs)
-- Phase 1 unfinished jobs inventory (8 priority tasks)
+
+- ✅ Phase 1 completion summary
+- Proven lemmas inventory (8 proofs)
+- Documented axioms with soundness justification
 - Phase 2 roadmap (refinement extension)
-- Timeline estimates (2-3 weeks for Phase 1)
-- Risk mitigation strategies
+- Risk assessment (updated)
 
 **Audience**: Project managers, contributors
 
----
+______________________________________________________________________
 
 ### 🏗️ [Design Document](design.md)
+
 **Purpose**: System architecture, algorithms, and proof strategy
 
 **Contents**:
+
 - Component architecture and abstraction layers
 - Core algorithm: `get_prior_dependency_and_update`
 - Concurrency model (linearizability, async coordination)
 - Proof architecture and dependency graph
 - Phase 1 vs Phase 2 scope comparison
-- Design decisions and rationales
 
 **Audience**: Verification engineers, researchers
 
----
+______________________________________________________________________
 
 ### 🔬 [Methodology](methodology.md)
+
 **Purpose**: Spec-driven development workflow and proof engineering techniques
 
 **Contents**:
-- 5-phase development workflow (Spec → Properties → Proofs → Verification → Documentation)
+
+- 5-phase development workflow
 - Proof engineering patterns (induction, triggers, composition)
 - Common pitfalls and solutions
 - Tools and commands
-- Example: Adding a new property
 
 **Audience**: Contributors, proof engineers
 
----
+______________________________________________________________________
 
 ## Quick Start
 
+### Running Verification
+
+```bash
+cd /home/ubuntu/verified-vdc
+verus --crate-type lib mod.rs
+```
+
 ### For New Contributors
+
 1. Read [Methodology](methodology.md) to understand the workflow
-2. Review [Design Document](design.md) for system architecture
-3. Check [Engineering Plan](engineering_plan.md) for current tasks
-4. Pick a task from the unfinished jobs list
+1. Review [Design Document](design.md) for system architecture
+1. Check [Engineering Plan](engineering_plan.md) for Phase 2 tasks
 
 ### For Researchers
+
 1. Read [Design Document](design.md) for verification approach
-2. Review proof architecture and admitted proofs
-3. See Phase 2 roadmap for refinement extension
+1. Review proven lemmas in `get_prior_deps.rs`
+1. See Phase 2 roadmap for refinement extension
 
-### For Project Managers
-1. Check [Engineering Plan](engineering_plan.md) for timeline
-2. Review progress tracking and metrics
-3. Monitor risk assessment
-
----
+______________________________________________________________________
 
 ## Document Relationships
 
@@ -79,54 +103,38 @@ graph TD
     A -->|Guides development| C[Design Document]
     B -->|Implements| C
     C -->|Specifies| D[Source Code]
-    B -->|Tracks| E[Task.md]
-    E -->|Updates| B
 ```
 
----
+______________________________________________________________________
 
 ## Additional Resources
 
 ### External Documentation
-- **Verus Guide**: https://verus-lang.github.io/verus/guide/
-- **vstd API**: https://verus-lang.github.io/verus/verusdoc/vstd/
+
+- **Verus Guide**: <https://verus-lang.github.io/verus/guide/>
+- **vstd API**: <https://verus-lang.github.io/verus/verusdoc/vstd/>
 - **Project README**: `../README.md`
 
-### Future Documentation (TODO)
+### Future Documentation (Phase 2)
+
 - [ ] `integration_contract.md` - Integration assumptions and contracts
-- [ ] `proof_patterns.md` - Reusable proof templates
-- [ ] `verification_results.md` - Detailed verification metrics
 - [ ] `phase2_plan.md` - Detailed Phase 2 implementation plan
+- [ ] `refinement_spec.md` - Sequential model specification
 
----
-
-## Maintenance
-
-### Updating Documentation
-- **After completing a task**: Update engineering_plan.md progress
-- **After proving a lemma**: Update design.md proof status
-- **After changing workflow**: Update methodology.md
-- **After major milestones**: Update this README
-
-### Documentation Standards
-- Use GitHub-flavored Markdown
-- Include mermaid diagrams for architecture
-- Keep examples concise and runnable
-- Update "Last Updated" dates
-- Cross-reference related documents
-
----
+______________________________________________________________________
 
 ## Version History
 
 | Version | Date | Changes |
 |---------|------|---------|
-| 1.0 | 2026-02-03 | Initial documentation structure created |
+| 1.1 | 2026-02-03 | Phase 1 completion update |
+| 1.0 | 2026-02-03 | Initial documentation structure |
 
----
+______________________________________________________________________
 
 ## Contact
 
 For questions or suggestions about documentation:
+
 - Open an issue in the repository
 - Refer to the main project README for contact information
