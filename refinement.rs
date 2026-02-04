@@ -268,14 +268,19 @@ pub proof fn lemma_set_subset_insert<A>(s: Set<A>, a: A)
 }
 
 /// Set of committed versions for a given object.
+/// Redefined to use Set::new with exists for better SMT automation.
 pub open spec fn committed_versions_for_object(
     next_writer_map: Map<ObjKey, TaskId>,
     completed_tasks: Set<TaskId>,
     obj_id: ObjId,
 ) -> Set<SeqNum> {
-    next_writer_map.dom().filter(
-        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-    ).map(|key: ObjKey| key.1)
+    Set::new(
+        |ver: SeqNum|
+            exists|key: ObjKey|
+                next_writer_map.dom().contains(key) && key.0 == obj_id && completed_tasks.contains(
+                    next_writer_map[key],
+                ) && key.1 == ver,
+    )
 }
 
 /// Domain characterization for compute_committed_versions.
@@ -378,25 +383,59 @@ pub proof fn lemma_committed_versions_finite(
         committed_versions_for_object(next_writer_map, completed_tasks, obj_id).finite(),
 {
     reveal(committed_versions_for_object);
-    reveal(Set::map);
-    assert(committed_versions_for_object(next_writer_map, completed_tasks, obj_id)
-        == next_writer_map.dom().filter(
-        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-    ).map(|key: ObjKey| key.1));
-    next_writer_map.dom().lemma_len_filter(
-        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-    );
-    assert(next_writer_map.dom().filter(
-        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-    ).finite());
-    next_writer_map.dom().filter(
-        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-    ).lemma_map_finite(|key: ObjKey| key.1);
-    assert(committed_versions_for_object(next_writer_map, completed_tasks, obj_id).finite()) by {
-        assert(next_writer_map.dom().filter(
-            |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-        ).map(|key: ObjKey| key.1).finite());
+    broadcast use vstd::set::axiom_set_new;
+    // The key insight: committed_versions_for_object is a subset of filtered.map(|k| k.1)
+    // where filtered = {key | key in dom && predicate(key)}
+
+    let pred = |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]);
+    let filtered = next_writer_map.dom().filter(pred);
+
+    // Prove filtered set is finite
+    next_writer_map.dom().lemma_len_filter(pred);
+    assert(filtered.finite());
+
+    // Prove filtered.map(|k| k.1) is finite
+    filtered.lemma_map_finite(|key: ObjKey| key.1);
+    let mapped = filtered.map(|key: ObjKey| key.1);
+    assert(mapped.finite());
+
+    // Show committed_versions_for_object is subset of mapped
+    // committed_versions_for_object.contains(ver) <==> exists|key| dom.contains(key) && pred(key) && key.1 == ver
+    // mapped.contains(ver) <==> exists|key| filtered.contains(key) && key.1 == ver
+    // These are equivalent since filtered = dom.filter(pred)
+    assert(committed_versions_for_object(next_writer_map, completed_tasks, obj_id).subset_of(
+        mapped,
+    )) by {
+        reveal(Set::map);
+        reveal(Set::filter);
+        broadcast use vstd::set::axiom_set_intersect;
+
+        assert forall|ver: SeqNum|
+            committed_versions_for_object(next_writer_map, completed_tasks, obj_id).contains(
+                ver,
+            ) implies mapped.contains(ver) by {
+            vstd::set::axiom_set_new(
+                |v: SeqNum|
+                    exists|key: ObjKey|
+                        next_writer_map.dom().contains(key) && key.0 == obj_id
+                            && completed_tasks.contains(next_writer_map[key]) && key.1 == v,
+                ver,
+            );
+            let key = choose|key: ObjKey|
+                next_writer_map.dom().contains(key) && key.0 == obj_id && completed_tasks.contains(
+                    next_writer_map[key],
+                ) && key.1 == ver;
+            vstd::set::axiom_set_intersect(next_writer_map.dom(), Set::new(pred), key);
+            vstd::set::axiom_set_new(pred, key);
+            assert(filtered.contains(key));
+        }
     }
+
+    // Finite set containing a subset means the subset is finite
+    vstd::set_lib::lemma_set_subset_finite(
+        committed_versions_for_object(next_writer_map, completed_tasks, obj_id),
+        mapped,
+    );
 }
 
 /// A task's next_version is at least all committed versions for an object.
@@ -497,27 +536,25 @@ pub proof fn lemma_committed_versions_contains_key(
     ensures
         committed_versions_for_object(map, completed_tasks, obj).contains(key.1),
 {
-    assert(committed_versions_for_object(map, completed_tasks, obj).contains(key.1)) by {
-        reveal(committed_versions_for_object);
-        reveal(Set::map);
-        reveal(Set::filter);
-        broadcast use vstd::set::axiom_set_intersect;
-        broadcast use vstd::set::axiom_set_new;
+    reveal(committed_versions_for_object);
+    broadcast use vstd::set::axiom_set_new;
+    // With the new definition: committed_versions_for_object.contains(ver) <==>
+    //   exists|k| map.dom().contains(k) && k.0 == obj && completed_tasks.contains(map[k]) && k.1 == ver
+    // We have key as our witness satisfying all conditions
 
-        let pred = |k: ObjKey| k.0 == obj && completed_tasks.contains(map[k]);
-        assert(map.dom().filter(pred).contains(key)) by {
-            vstd::set::axiom_set_intersect(map.dom(), Set::new(pred), key);
-            vstd::set::axiom_set_new(pred, key);
-            assert(map.dom().contains(key));
-            assert(pred(key));
-        }
-        assert(committed_versions_for_object(map, completed_tasks, obj).contains(key.1) == (exists|
-            x: ObjKey,
-        |
-            map.dom().filter(pred).contains(x) && key.1 == x.1));
-        assert(exists|x: ObjKey| map.dom().filter(pred).contains(x) && key.1 == x.1) by {
-            assert(map.dom().filter(pred).contains(key));
-        }
+    vstd::set::axiom_set_new(
+        |ver: SeqNum|
+            exists|k: ObjKey|
+                map.dom().contains(k) && k.0 == obj && completed_tasks.contains(map[k]) && k.1
+                    == ver,
+        key.1,
+    );
+
+    assert(committed_versions_for_object(map, completed_tasks, obj).contains(key.1)) by {
+        assert(map.dom().contains(key));
+        assert(key.0 == obj);
+        assert(completed_tasks.contains(map[key]));
+        assert(key.1 == key.1);
     }
 }
 
@@ -537,26 +574,18 @@ pub proof fn lemma_committed_versions_witness(
 {
     if committed_versions_for_object(map, completed_tasks, obj).contains(ver) {
         reveal(committed_versions_for_object);
-        reveal(Set::map);
-        reveal(Set::filter);
-        broadcast use vstd::set::axiom_set_intersect;
         broadcast use vstd::set::axiom_set_new;
+        // With the new definition: committed_versions_for_object.contains(ver) <==>
+        //   exists|k| map.dom().contains(k) && k.0 == obj && completed_tasks.contains(map[k]) && k.1 == ver
+        // The exists is exactly what we need to prove, and it follows directly from membership
 
-        let pred = |k: ObjKey| k.0 == obj && completed_tasks.contains(map[k]);
-        assert(committed_versions_for_object(map, completed_tasks, obj).contains(ver) == (exists|
-            key: ObjKey,
-        |
-            map.dom().filter(pred).contains(key) && ver == key.1));
-        assert(exists|key: ObjKey| map.dom().filter(pred).contains(key) && ver == key.1) by {
-            assert(committed_versions_for_object(map, completed_tasks, obj).contains(ver));
-        }
-        let key = choose|key: ObjKey| map.dom().filter(pred).contains(key) && key.1 == ver;
-        vstd::set::axiom_set_intersect(map.dom(), Set::new(pred), key);
-        vstd::set::axiom_set_new(pred, key);
-        assert(map.dom().contains(key));
-        assert(key.0 == obj);
-        assert(completed_tasks.contains(map[key]));
-        assert(key.1 == ver);
+        vstd::set::axiom_set_new(
+            |v: SeqNum|
+                exists|k: ObjKey|
+                    map.dom().contains(k) && k.0 == obj && completed_tasks.contains(map[k]) && k.1
+                        == v,
+            ver,
+        );
     }
 }
 

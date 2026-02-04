@@ -20,7 +20,7 @@ ______________________________________________________________________
 ### Verification Results
 
 ```text
-verification results:: 54 verified, 0 errors
+verification results:: 85 verified, 0 errors
 ```
 
 > [!IMPORTANT]
