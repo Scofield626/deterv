@@ -184,9 +184,65 @@ pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, 
     ensures
         sequential_step(state, txn).well_formed(),
 {
-    // The new versions are >= INITIAL_VERSION by precondition
-    // Existing versions are preserved (well-formed by induction)
-    assume(sequential_step(state, txn).well_formed());
+    // Need to show: update_versions_for_transaction result is well-formed
+    lemma_update_versions_preserves_well_formed(
+        state.object_versions,
+        txn.obj_versions,
+        txn.next_version,
+    );
+}
+
+/// Helper lemma: update_versions_for_transaction preserves well-formedness.
+proof fn lemma_update_versions_preserves_well_formed(
+    versions: Map<ObjId, SeqNum>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    next_version: SeqNum,
+)
+    requires
+// Input map is well-formed
+
+        forall|obj: ObjId| versions.contains_key(obj) ==> versions[obj].value >= INITIAL_VERSION,
+        // New version is valid
+        next_version.value >= INITIAL_VERSION,
+    ensures
+// Output map is well-formed
+
+        forall|obj: ObjId|
+            update_versions_for_transaction(versions, obj_versions, next_version).contains_key(obj)
+                ==> update_versions_for_transaction(versions, obj_versions, next_version)[obj].value
+                >= INITIAL_VERSION,
+    decreases obj_versions.len(),
+{
+    if obj_versions.len() == 0 {
+        // Base case: update_versions_for_transaction just returns versions
+        assert(update_versions_for_transaction(versions, obj_versions, next_version) == versions);
+    } else {
+        let (obj_id, _) = obj_versions[0];
+        let updated = versions.insert(obj_id, next_version);
+
+        // Show updated is well-formed (precondition for recursive call)
+        assert forall|obj: ObjId| updated.contains_key(obj) implies updated[obj].value
+            >= INITIAL_VERSION by {
+            if obj == obj_id {
+                // inserted with next_version
+            } else {
+                // preserved from versions
+            }
+        }
+
+        // Apply IH: the recursive call produces a well-formed result
+        lemma_update_versions_preserves_well_formed(
+            updated,
+            obj_versions.drop_first(),
+            next_version,
+        );
+
+        // Key insight: update_versions_for_transaction(versions, obj_versions, next_version)
+        // == update_versions_for_transaction(updated, obj_versions.drop_first(), next_version)
+        // This follows from the spec definition when obj_versions.len() > 0
+        assert(update_versions_for_transaction(versions, obj_versions, next_version)
+            == update_versions_for_transaction(updated, obj_versions.drop_first(), next_version));
+    }
 }
 
 /// Lemma: Sequential step adds exactly one task to executed set.
@@ -210,6 +266,7 @@ pub proof fn lemma_sequential_execution_version_monotonic(log: Seq<Transaction>,
     if log.len() == 0 {
         // Base case: initial state returns INITIAL_VERSION for any object
         assert(sequential_execution(log) == ExecutionState::init());
+        // get_version on init returns INITIAL_VERSION since Map::empty doesn't contain obj_id
     } else {
         // Inductive case
         lemma_sequential_execution_version_monotonic(log.drop_last(), obj_id);
@@ -217,12 +274,56 @@ pub proof fn lemma_sequential_execution_version_monotonic(log: Seq<Transaction>,
         let prefix_state = sequential_execution(log.drop_last());
         let final_state = sequential_step(prefix_state, log.last());
 
-        // By IH: prefix_state.get_version(obj_id).value >= INITIAL_VERSION
-        // After step: version is either:
-        //   (a) unchanged from prefix (if obj not touched) - still >= INITIAL_VERSION
-        //   (b) updated to next_version which is >= INITIAL_VERSION by precondition
-        // This reasoning requires Map insert/lookup properties
-        assume(final_state.get_version(obj_id).value >= INITIAL_VERSION);
+        // Need to prove: final_state.get_version(obj_id).value >= INITIAL_VERSION
+        //
+        // get_version returns either:
+        //   - INITIAL_VERSION (if obj_id not in map) - satisfies postcondition
+        //   - object_versions[obj_id] (if in map)
+        //
+        // If obj_id is in the map, by well-formedness object_versions[obj_id].value >= INITIAL_VERSION
+
+        // First, establish prefix_state is well-formed
+        lemma_sequential_execution_preserves_well_formed(log.drop_last());
+
+        // Then, prove step preserves well-formedness
+        // Need: log.last().next_version.value >= INITIAL_VERSION (from precondition)
+        assert(log.last().next_version.value >= INITIAL_VERSION);
+        lemma_sequential_step_preserves_well_formed(prefix_state, log.last());
+
+        // Now final_state is well-formed
+        assert(final_state.well_formed());
+
+        // By definition of get_version and well_formed:
+        if final_state.object_versions.contains_key(obj_id) {
+            // well_formed implies object_versions[obj_id].value >= INITIAL_VERSION
+        } else {
+            // get_version returns INITIAL_VERSION
+        }
+    }
+}
+
+/// Lemma: Sequential execution preserves well-formedness.
+proof fn lemma_sequential_execution_preserves_well_formed(log: Seq<Transaction>)
+    requires
+        forall|i: int| 0 <= i < log.len() ==> log[i].next_version.value >= INITIAL_VERSION,
+    ensures
+        sequential_execution(log).well_formed(),
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        // init().well_formed() is trivially true (empty map has no keys)
+        assert(sequential_execution(log) == ExecutionState::init());
+        assert forall|obj: ObjId|
+            ExecutionState::init().object_versions.contains_key(
+                obj,
+            ) implies ExecutionState::init().object_versions[obj].value >= INITIAL_VERSION by {
+            // Map::empty().contains_key(obj) is always false
+        }
+    } else {
+        lemma_sequential_execution_preserves_well_formed(log.drop_last());
+        let prefix_state = sequential_execution(log.drop_last());
+        assert(log.last().next_version.value >= INITIAL_VERSION);
+        lemma_sequential_step_preserves_well_formed(prefix_state, log.last());
     }
 }
 

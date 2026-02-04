@@ -225,14 +225,28 @@ pub proof fn lemma_dependency_controller_preserves_monotone(
     ensures
         next_writer_monotone(old_map.contents, new_map.contents),
 {
-    // The requires clause states preservation on ConcurrentMapSpec (wrapper).
-    // The ensures clause requires preservation on Map (contents).
-    // The connection is: old_map.contains_key(k) <==> old_map.contents.contains_key(k)
-    // by definition of ConcurrentMapSpec::contains_key.
+    // Need to prove: forall|key: ObjKey| old_map.contents.contains_key(key)
+    //   ==> (new_map.contents.contains_key(key) && new_map.contents[key] == old_map.contents[key])
     //
-    // This reasoning requires unfolding ConcurrentMapSpec::contains_key definition
-    // which Verus sometimes needs help with.
-    assume(next_writer_monotone(old_map.contents, new_map.contents));
+    // The precondition states same thing but with old_map.contains_key(key)
+    // which is defined as old_map.contents.contains_key(key).
+    //
+    // The issue is Verus needs help instantiating the precondition quantifier.
+    assert forall|key: ObjKey| #[trigger] old_map.contents.contains_key(key) implies (
+    new_map.contents.contains_key(key) && new_map.contents[key] == old_map.contents[key]) by {
+        // Step 1: old_map.contents.contains_key(key) == old_map.contains_key(key) by definition
+        // Step 2: From precondition (instantiated at key):
+        //         old_map.contains_key(key) ==> new_map.contains_key(key) && ...
+        // Step 3: new_map.contains_key(key) == new_map.contents.contains_key(key) by definition
+        // Explicitly trigger the precondition by referencing old_map.contains_key(key)
+        if old_map.contents.contains_key(key) {
+            assert(old_map.contains_key(key));  // unfold contains_key definition
+            // Now precondition fires: new_map.contains_key(key) && ...
+            assert(new_map.contains_key(key));
+            assert(new_map.contents.contains_key(key));  // unfold back
+            assert(new_map.contents[key] == old_map.contents[key]);
+        }
+    }
 }
 
 } // verus!

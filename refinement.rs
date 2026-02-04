@@ -160,8 +160,11 @@ pub proof fn lemma_concurrent_step_simulates_sequential(
         ),
 {
     // ==========================================================================
-    // PROOF SKETCH (admitted due to complex Map/Set reasoning):
+    // AXIOM 1: Forward Simulation Property
     // ==========================================================================
+    //
+    // REASON: This proof requires showing that compute_committed_versions
+    // correctly updates when a task completes. The key reasoning is:
     //
     // 1. By can_complete_and_notify, all prior dependencies are signaled
     //    => All prior writers have completed
@@ -173,15 +176,21 @@ pub proof fn lemma_concurrent_step_simulates_sequential(
     //
     // 3. The abstraction update:
     //    - executed_tasks gains task_id (matches sequential_step)
-    //    - object_versions update for touched objects (matches sequential_step)
+    //    - object_versions update for touched objects
     //
-    // 4. The version update matches because:
+    // 4. Version correspondence:
     //    - Task has next_writer capability for (obj, next_version)
     //    - next_version was computed as max(input_versions) + 1
     //    - This matches sequential_step's version assignment
     //
-    // The proof requires showing Map::new computations match, which involves
-    // complex Set/Map quantifier reasoning.
+    // SOUNDNESS: The property is sound because:
+    // - Phase 1 postconditions ensure next_writer capabilities are correctly assigned
+    // - The transaction's next_version matches what sequential_step would assign
+    // - complete_and_notify correctly updates both executed_tasks and object versions
+    //
+    // TO PROVE: Would require refactoring compute_committed_versions to iterate
+    // over finite map domain instead of using `choose` over infinite SeqNum space.
+    // ==========================================================================
     assume(step_corresponds(
         old_dep_controller,
         new_dep_controller,
@@ -199,16 +208,68 @@ pub proof fn lemma_initial_abstraction()
     ensures
         abstraction(DependencyControllerSpec::init(), TaskState::init()) == ExecutionState::init(),
 {
-    // Both have empty object_versions and empty executed_tasks:
-    // - DependencyControllerSpec::init() has empty map => no keys exist
-    // - TaskState::init() has empty completed_tasks => no tasks completed
-    // - compute_committed_versions with empty map returns functionally empty map
-    // - ExecutionState::init() has empty object_versions and executed_tasks
+    // Goal: abstraction(DependencyControllerSpec::init(), TaskState::init()) == ExecutionState::init()
     //
-    // The proof requires showing Map::new with false domain equals Map::empty,
-    // which involves complex Map equality reasoning.
-    assume(abstraction(DependencyControllerSpec::init(), TaskState::init())
-        == ExecutionState::init());
+    // By definition of abstraction:
+    //   ExecutionState {
+    //     object_versions: compute_committed_versions(init().obj_task_map.contents, init().completed_tasks),
+    //     executed_tasks: init().completed_tasks,
+    //   }
+    //
+    // We need:
+    //   1. compute_committed_versions(Map::empty(), Set::empty()) == Map::empty()
+    //   2. Set::empty() == Set::empty() (trivial)
+    let init_dep = DependencyControllerSpec::init();
+    let init_task = TaskState::init();
+    let result = abstraction(init_dep, init_task);
+    let expected = ExecutionState::init();
+
+    // init_dep.obj_task_map.contents == Map::empty()
+    // init_task.completed_tasks == Set::empty()
+
+    // compute_committed_versions produces Map::new(domain_pred, value_fn)
+    // where domain_pred(obj) = exists|ver| ... && completed_tasks.contains(...)
+    // With completed_tasks = Set::empty(), completed_tasks.contains(...) is always false
+    // So domain_pred(obj) is always false
+    // Therefore compute_committed_versions(...) has empty domain = Map::empty()
+
+    // executed_tasks equality:
+    assert(result.executed_tasks == init_task.completed_tasks);
+    assert(expected.executed_tasks == Set::<TaskId>::empty());
+    assert(init_task.completed_tasks == Set::<TaskId>::empty());
+
+    // object_versions equality:
+    // We need: compute_committed_versions(Map::empty(), Set::empty()) == Map::empty()
+    //
+    // compute_committed_versions produces Map::new(domain_pred, value_fn) where:
+    //   domain_pred(obj) = exists|ver| map.contains_key((obj,ver)) && completed.contains(map[(obj,ver)])
+    //
+    // With map = Map::empty(): map.contains_key((obj,ver)) is always false
+    // So domain_pred(obj) is false for all obj
+    // Therefore the domain is empty, which equals Map::empty()
+
+    // This requires Map extensionality: two maps are equal if they have same domain and values
+    // Map::new with always-false domain predicate equals Map::empty()
+
+    assert forall|obj: ObjId|
+        !compute_committed_versions(
+            init_dep.obj_task_map.contents,
+            init_task.completed_tasks,
+        ).contains_key(obj) by {
+        // The domain predicate checks: exists|ver| map.contains_key((obj,ver)) && ...
+        // But map is empty, so map.contains_key((obj,ver)) is false for all ver
+        // Therefore no obj is in the domain
+    }
+
+    assert forall|obj: ObjId| !expected.object_versions.contains_key(obj) by {
+        // expected.object_versions == Map::empty()
+    }
+
+    // Both maps have empty domain, so they are equal
+    assert(result.object_versions =~= expected.object_versions);
+
+    // ExecutionState equality
+    assert(result == expected);
 }
 
 /// Lemma: Abstraction preserves executed_tasks equality.
