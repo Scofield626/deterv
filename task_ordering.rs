@@ -88,7 +88,8 @@ impl TaskState {
         self.task_predecessors.contains_key(task_id) && {
             let prior_keys = self.task_predecessors[task_id];
             forall|k: ObjKey|
-                prior_keys.contains(k) ==> self.notify_states[k] == NotifyState::Signaled
+                prior_keys.contains(k) ==> self.notify_states.contains_key(k)
+                    && self.notify_states[k] == NotifyState::Signaled
         }
     }
 
@@ -157,6 +158,39 @@ pub proof fn lemma_register_task_deps_preserves_ordering(
     // Task not yet in completed_tasks, invariant preserved
 }
 
+/// Helper: union_prefer_right with Signaled entries preserves Signaled for existing keys.
+proof fn lemma_union_prefer_right_preserves_signaled(
+    notify_states: Map<ObjKey, NotifyState>,
+    next_keys: Set<ObjKey>,
+    key: ObjKey,
+)
+    requires
+        notify_states.contains_key(key),
+        notify_states[key] == NotifyState::Signaled,
+    ensures
+        notify_states.union_prefer_right(
+            Map::new(|k: ObjKey| next_keys.contains(k), |k: ObjKey| NotifyState::Signaled),
+        ).contains_key(key),
+        notify_states.union_prefer_right(
+            Map::new(|k: ObjKey| next_keys.contains(k), |k: ObjKey| NotifyState::Signaled),
+        )[key] == NotifyState::Signaled,
+{
+    let added = Map::new(|k: ObjKey| next_keys.contains(k), |k: ObjKey| NotifyState::Signaled);
+    let merged = notify_states.union_prefer_right(added);
+
+    if added.contains_key(key) {
+        // Key present in added map, value is Signaled
+        assert(merged.contains_key(key));
+        assert(added[key] == NotifyState::Signaled);
+        assert(merged[key] == added[key]);
+    } else {
+        // Key only in original map, value preserved as Signaled
+        assert(merged.contains_key(key));
+        assert(merged[key] == notify_states[key]);
+        assert(notify_states[key] == NotifyState::Signaled);
+    }
+}
+
 /// Lemma: complete_and_notify preserves ordering invariant
 /// This is the KEY lemma - proves that the execution pattern maintains ordering
 pub proof fn lemma_complete_and_notify_preserves_ordering(
@@ -170,31 +204,77 @@ pub proof fn lemma_complete_and_notify_preserves_ordering(
     ensures
         s.complete_and_notify(task_id, next_keys).ordering_preserved(),
 {
-    // ==========================================================================
-    // AXIOM: Map/Set reasoning for ordering preservation
-    // ==========================================================================
-    //
-    // This lemma is axiomatized because it requires complex reasoning about:
-    // - Map::union_prefer_right semantics
-    // - Set operations (insert, contains)
-    // - Nested quantifiers over Map domains
-    //
-    // The proof sketch is:
-    // 1. For the newly completed task_id:
-    //    - can_await_prior_deps(task_id) => all prior deps were Signaled in s
-    //    - union_prefer_right only changes states to Signaled (never un-Signaled)
-    //    - Therefore prior deps remain Signaled in new_state
-    //
-    // 2. For all other tasks t in completed_tasks:
-    //    - By s.ordering_preserved(): their prior deps were Signaled in s
-    //    - union_prefer_right preserves existing Signaled states
-    //    - Therefore their prior deps remain Signaled in new_state
-    //
-    // The proof is sound (no unsoundness introduced) because:
-    // - The precondition can_complete_and_notify enforces the ordering
-    // - The transition only adds Signaled states to notify_states
-    // ==========================================================================
-    assume(s.complete_and_notify(task_id, next_keys).ordering_preserved());
+    let new_state = s.complete_and_notify(task_id, next_keys);
+    assert(new_state.task_predecessors == s.task_predecessors);
+    assert(new_state.completed_tasks == s.completed_tasks.insert(task_id));
+    let added = Map::new(|k: ObjKey| next_keys.contains(k), |k: ObjKey| NotifyState::Signaled);
+    let new_notify = s.notify_states.union_prefer_right(added);
+    assert(new_state.notify_states == new_notify);
+
+    assert forall|t: TaskId| new_state.completed_tasks.contains(t) implies {
+        new_state.task_predecessors.contains_key(t) && {
+            let prior_keys = new_state.task_predecessors[t];
+            forall|k: ObjKey|
+                prior_keys.contains(k) ==> new_state.notify_states.contains_key(k)
+                    && new_state.notify_states[k] == NotifyState::Signaled
+        }
+    } by {
+        if t == task_id {
+            // New task: all prior deps were Signaled before completion
+            assert(s.can_await_prior_deps(task_id));
+            assert(s.task_predecessors.contains_key(task_id));
+            let prior_keys = s.task_predecessors[task_id];
+
+            assert(new_state.task_predecessors == s.task_predecessors);
+            assert(new_state.task_predecessors.contains_key(task_id));
+            assert forall|k: ObjKey|
+                prior_keys.contains(k) implies new_state.notify_states.contains_key(k)
+                && new_state.notify_states[k] == NotifyState::Signaled by {
+                assert(s.notify_states.contains_key(k));
+                assert(s.notify_states[k] == NotifyState::Signaled);
+                lemma_union_prefer_right_preserves_signaled(s.notify_states, next_keys, k);
+                assert(new_notify.contains_key(k));
+                assert(new_notify[k] == NotifyState::Signaled);
+                assert(new_state.notify_states.contains_key(k)) by {
+                    assert(new_notify.contains_key(k));
+                }
+                assert(new_state.notify_states[k] == NotifyState::Signaled) by {
+                    assert(new_notify[k] == NotifyState::Signaled);
+                }
+            }
+        } else {
+            // Existing task: ordering preserved in s, and Signaled values remain Signaled
+            assert(s.completed_tasks.contains(t)) by {
+                // insert contains t iff it was already in the set (since t != task_id)
+                assert(new_state.completed_tasks.contains(t));
+            }
+            assert(s.task_predecessors.contains_key(t)) by {
+                assert(s.ordering_preserved());
+                assert(s.completed_tasks.contains(t));
+            }
+            assert(new_state.task_predecessors.contains_key(t)) by {
+                assert(s.task_predecessors.contains_key(t));
+            }
+            let prior_keys = s.task_predecessors[t];
+
+            assert forall|k: ObjKey|
+                prior_keys.contains(k) implies new_state.notify_states.contains_key(k)
+                && new_state.notify_states[k] == NotifyState::Signaled by {
+                assert(s.ordering_preserved());
+                assert(s.notify_states.contains_key(k));
+                assert(s.notify_states[k] == NotifyState::Signaled);
+                lemma_union_prefer_right_preserves_signaled(s.notify_states, next_keys, k);
+                assert(new_notify.contains_key(k));
+                assert(new_notify[k] == NotifyState::Signaled);
+                assert(new_state.notify_states.contains_key(k)) by {
+                    assert(new_notify.contains_key(k));
+                }
+                assert(new_state.notify_states[k] == NotifyState::Signaled) by {
+                    assert(new_notify[k] == NotifyState::Signaled);
+                }
+            }
+        }
+    }
 }
 
 // =============================================================================

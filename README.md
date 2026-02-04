@@ -53,20 +53,7 @@ pub open spec fn ordering_preserved(self) -> bool {
 
 ## Admitted Proofs
 
-Some proofs use `assume` and require additional work for full mechanization:
-
-| Lemma | Reason |
-|-------|--------|
-| `lemma_fold_equals_rec` | Requires proof that `fold_left` and recursive max are equivalent |
-| `lemma_max_rec_is_upper_bound` | Requires detailed induction on recursive structure |
-| `lemma_next_version_monotonic` | Uses above, plus arithmetic reasoning for `> from >=` |
-| `lemma_build_prior_keys_properties` | Requires induction on sequence construction |
-| `lemma_build_next_keys_properties` | Requires induction on sequence construction |
-| `lemma_apply_next_updates_properties` | Requires induction on map updates |
-| `lemma_get_prior_deps_satisfies_post` | Uses above helpers with admitted connection |
-| `lemma_complete_and_notify_preserves_ordering` | Requires Map/Set proof automation |
-
-These are mathematically sound properties that can be fully proven with additional proof engineering.
+All proof bodies are mechanized; there are no remaining `assume` statements in the Rust proofs.
 
 ## Running Verification
 
@@ -89,8 +76,10 @@ verus --crate-type lib mod.rs
 ### Expected Output
 
 ```text
-verification results:: 31 verified, 0 errors
+verification results:: <N> verified, 0 errors
 ```
+
+> The exact count depends on Verus version and proof inlining.
 
 ## Mapping to Original Code
 

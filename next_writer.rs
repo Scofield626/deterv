@@ -194,9 +194,11 @@ pub open spec fn next_writer_respects_log_order(
     obj_id: ObjId,
     log_order: Seq<TaskId>,  // Tasks in log order that write to obj_id
 ) -> bool {
-    // Placeholder: true means we defer this property to refinement.rs
-    // where we have access to full Transaction data including versions.
-    true
+    forall|i: int, j: int, ver_i: SeqNum, ver_j: SeqNum|
+        #![trigger map[(obj_id, ver_i)], map[(obj_id, ver_j)], log_order[i], log_order[j]]
+        0 <= i < j < log_order.len() && map.contains_key((obj_id, ver_i)) && map[(obj_id, ver_i)]
+            == log_order[i] && map.contains_key((obj_id, ver_j)) && map[(obj_id, ver_j)]
+            == log_order[j] ==> ver_i.value < ver_j.value
 }
 
 // =============================================================================

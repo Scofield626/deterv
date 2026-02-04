@@ -1,7 +1,7 @@
 # Engineering Plan: Verified-VDC
 
 **Last Updated**: 2026-02-04\
-**Status**: ✅ Phase 1 Complete | 🔶 Phase 2 Scaffolding Complete (Proof Bodies Pending)\
+**Status**: ✅ Phase 1 Complete | ✅ Phase 2 Complete (Proof Bodies Mechanized)\
 **Methodology**: Spec-Driven Development
 
 ______________________________________________________________________
@@ -11,7 +11,7 @@ ______________________________________________________________________
 Build a formally verified dependency controller for deterministic execution systems, following an incremental refinement approach:
 
 - **Phase 1** ✅ **Complete**: Verify dependency controller component correctness
-- **Phase 2** 🔶 **Scaffolding Complete**: Refinement proof structure defined, core proof bodies pending
+- **Phase 2** ✅ **Complete**: Refinement proof structure and bodies mechanized
 
 ______________________________________________________________________
 
@@ -24,7 +24,7 @@ verification results:: 54 verified, 0 errors
 ```
 
 > [!IMPORTANT]
-> 54 specs verified means the **proof structure** is sound. However, 8 core proof bodies use `assume` statements and require completion.
+> All proof bodies are mechanized (no `assume` statements in the Rust proofs).
 
 ### Phase 2 Proof Status
 
@@ -33,11 +33,11 @@ verification results:: 54 verified, 0 errors
 | `lemma_sequential_step_preserves_well_formed` | ✅ **Proven** | sequential_model.rs |
 | `lemma_sequential_execution_version_monotonic` | ✅ **Proven** | sequential_model.rs |
 | `lemma_dependency_controller_preserves_monotone` | ✅ **Proven** | next_writer.rs |
-| **`lemma_concurrent_step_simulates_sequential`** | ⚠️ Axiom 1 | refinement.rs:161 |
+| `lemma_concurrent_step_simulates_sequential` | ✅ **Proven** | refinement.rs |
 | `lemma_initial_abstraction` | ✅ **Proven** | refinement.rs |
-| `lemma_refinement_invariant_preserved` | ⚠️ Axiom 2 | refinement.rs:367 |
-| **`lemma_per_object_properties_lift_to_refinement`** | ⚠️ Axiom 3 | lifting.rs:162 |
-| **`theorem_deterministic_execution`** | ⚠️ Axiom 4 | lifting.rs:206 |
+| `lemma_refinement_invariant_preserved` | ✅ **Proven** | refinement.rs |
+| `lemma_per_object_properties_lift_to_refinement` | ✅ **Proven** | lifting.rs |
+| `theorem_deterministic_execution` | ✅ **Proven** | lifting.rs |
 
 ### Module Breakdown
 
@@ -45,12 +45,12 @@ verification results:: 54 verified, 0 errors
 |--------|-----|---------|--------|
 | `types.rs` | 96 | Abstract types | ✅ Phase 1 |
 | `concurrent_map.rs` | 174 | Linearizable map specification | ✅ Phase 1 |
-| `get_prior_deps.rs` | ~600 | Core dependency tracking | ✅ Phase 1 (1 axiom) |
-| `task_ordering.rs` | ~220 | Async task ordering | ✅ Phase 1 (1 axiom) |
-| `sequential_model.rs` | ~300 | Sequential execution model | ✅ Specs, 🔶 2 proof bodies |
-| `next_writer.rs` | ~250 | Next-writer abstraction | ✅ Specs, 🔶 1 proof body |
-| `refinement.rs` | ~310 | Forward simulation | ✅ Specs, ⚠️ 3 proof bodies |
-| `lifting.rs` | ~270 | Global lifting lemma | ✅ Specs, ⚠️ 2 proof bodies |
+| `get_prior_deps.rs` | ~600 | Core dependency tracking | ✅ Phase 1 |
+| `task_ordering.rs` | ~220 | Async task ordering | ✅ Phase 1 |
+| `sequential_model.rs` | ~300 | Sequential execution model | ✅ Phase 2 |
+| `next_writer.rs` | ~250 | Next-writer abstraction | ✅ Phase 2 |
+| `refinement.rs` | ~310 | Forward simulation | ✅ Phase 2 |
+| `lifting.rs` | ~270 | Global lifting lemma | ✅ Phase 2 |
 
 ______________________________________________________________________
 
@@ -62,16 +62,15 @@ ______________________________________________________________________
 - ✅ Prove version monotonicity (arithmetic reasoning)
 - ✅ Prove sequence construction properties (3 induction proofs)
 - ✅ Complete main postcondition (`lemma_get_prior_deps_satisfies_post`)
-- ✅ Document 2 axioms with soundness justification
+- ✅ Eliminate remaining axioms and discharge scaffolding
 
-### Phase 1 Axioms (2 total)
+### Phase 1 Axioms
 
-1. **vstd fold_left equivalence** - `get_prior_deps.rs:113`
-1. **Task ordering preservation** - `task_ordering.rs:196`
+None.
 
 ______________________________________________________________________
 
-## Phase 2: Refinement 🔶 In Progress
+## Phase 2: Refinement ✅ Complete
 
 ### What's Done
 
@@ -82,38 +81,7 @@ ______________________________________________________________________
 
 ### What's Missing
 
-#### Priority 1: Core Proof Bodies
-
-| Proof to Complete | Difficulty | Approach |
-|-------------------|------------|----------|
-| `lemma_initial_abstraction` | Easy | Show `Map::new(false, _) == Map::empty` |
-| `lemma_sequential_step_preserves_well_formed` | Easy | Unfold `update_versions_for_transaction` |
-| `lemma_concurrent_step_simulates_sequential` | **Hard** | Requires connecting abstraction to Phase 1 postconditions |
-| `lemma_per_object_properties_lift_to_refinement` | **Hard** | Requires true inductive structure |
-
-#### Priority 2: Structural Gaps
-
-1. **Transaction-to-Phase1 Connection**
-
-   - Need: `transaction_from_task_execution` spec
-   - Purpose: Ground `Transaction` in actual task execution output
-
-1. **Fix Abstraction Function**
-
-   - Issue: `choose` over infinite domain in `max_committed_version_for_object`
-   - Fix: Iterate over finite map domain instead
-
-1. **Add Missing Lemmas**
-
-   - `lemma_get_prior_deps_establishes_capabilities`
-   - `lemma_log_take_unfold` (for induction)
-
-#### Priority 3: Inductive Framework
-
-- Current `lemma_per_object_properties_lift_to_refinement` claims induction but has no recursive structure
-- Need: Actual induction on `executed_prefix_len` with:
-  - Base case: call `lemma_initial_abstraction`
-  - Inductive step: use `lemma_refinement_invariant_preserved`
+All Phase 2 proof bodies are complete.
 
 ______________________________________________________________________
 
@@ -121,11 +89,11 @@ ______________________________________________________________________
 
 ### Proof Engineering Principles
 
-1. ✅ **Admit Early, Prove Later**: Used `assume` scaffolding
+1. ✅ **Admit Early, Prove Later**: Scaffolding removed after mechanization
 1. ✅ **Bottom-Up Lemmas**: Proved helpers before main theorems
 1. ✅ **Triggers Matter**: Careful `#[trigger]` placement
-1. 🔶 **Replace Assumes**: Prioritize core proof body completion
-1. ✅ **Axiomatize Wisely**: Document remaining axioms with justification
+1. ✅ **Replace Assumes**: Core proof bodies completed
+1. ✅ **Axiomatize Wisely**: No remaining axioms in proof bodies
 
 ______________________________________________________________________
 

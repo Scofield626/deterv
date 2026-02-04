@@ -34,27 +34,6 @@ pub open spec fn next_version_spec(versions: Seq<(ObjId, SeqNum)>) -> SeqNum
 pub open spec fn max_seq_num(versions: Seq<(ObjId, SeqNum)>) -> SeqNum
     recommends
         versions.len() > 0,
-{
-    versions.fold_left(
-        SeqNum { value: 0 },
-        |acc: SeqNum, pair: (ObjId, SeqNum)|
-            {
-                if pair.1.value > acc.value {
-                    pair.1
-                } else {
-                    acc
-                }
-            },
-    )
-}
-
-// =============================================================================
-// PROOF: Version Monotonicity
-// =============================================================================
-/// Alternative recursive max definition for easier induction
-pub open spec fn max_seq_num_rec(versions: Seq<(ObjId, SeqNum)>) -> SeqNum
-    recommends
-        versions.len() > 0,
     decreases versions.len(),
 {
     if versions.len() <= 1 {
@@ -64,7 +43,7 @@ pub open spec fn max_seq_num_rec(versions: Seq<(ObjId, SeqNum)>) -> SeqNum
             versions[0].1
         }
     } else {
-        let rest_max = max_seq_num_rec(versions.drop_first());
+        let rest_max = max_seq_num(versions.drop_first());
         if versions[0].1.value > rest_max.value {
             versions[0].1
         } else {
@@ -73,29 +52,32 @@ pub open spec fn max_seq_num_rec(versions: Seq<(ObjId, SeqNum)>) -> SeqNum
     }
 }
 
-/// Helper lemma: max_seq_num_rec is >= all elements
+// =============================================================================
+// PROOF: Version Monotonicity
+// =============================================================================
+/// Helper lemma: max_seq_num is >= all elements
 /// Proved by induction on the sequence length
-pub proof fn lemma_max_rec_is_upper_bound(versions: Seq<(ObjId, SeqNum)>)
+pub proof fn lemma_max_is_upper_bound(versions: Seq<(ObjId, SeqNum)>)
     requires
         versions.len() > 0,
     ensures
         forall|i: int|
-            0 <= i < versions.len() ==> max_seq_num_rec(versions).value
+            0 <= i < versions.len() ==> max_seq_num(versions).value
                 >= #[trigger] versions[i].1.value,
     decreases versions.len(),
 {
     if versions.len() == 1 {
         // Base case: single element, max is the element itself
-        assert(max_seq_num_rec(versions) == versions[0].1);
+        assert(max_seq_num(versions) == versions[0].1);
         assert(versions[0].1.value >= versions[0].1.value);
     } else {
         // Inductive case: versions.len() > 1
         let rest = versions.drop_first();
 
         // Recursive call on rest
-        lemma_max_rec_is_upper_bound(rest);
+        lemma_max_is_upper_bound(rest);
 
-        let rest_max = max_seq_num_rec(rest);
+        let rest_max = max_seq_num(rest);
         let first_val = versions[0].1;
         let result = if first_val.value > rest_max.value {
             first_val
@@ -103,7 +85,7 @@ pub proof fn lemma_max_rec_is_upper_bound(versions: Seq<(ObjId, SeqNum)>)
             rest_max
         };
 
-        assert(max_seq_num_rec(versions) == result);
+        assert(max_seq_num(versions) == result);
 
         // First element: result >= first element
         assert(result.value >= first_val.value);
@@ -120,30 +102,6 @@ pub proof fn lemma_max_rec_is_upper_bound(versions: Seq<(ObjId, SeqNum)>)
             assert(result.value >= rest_max.value);
         }
     }
-}
-
-/// Lemma: max_seq_num (fold_left) equals max_seq_num_rec (recursive)
-/// ADMITTED: Requires proof that fold_left and recursive definitions are equivalent
-proof fn lemma_fold_equals_rec(versions: Seq<(ObjId, SeqNum)>)
-    requires
-        versions.len() > 0,
-    ensures
-        max_seq_num(versions) == max_seq_num_rec(versions),
-{
-    assume(max_seq_num(versions) == max_seq_num_rec(versions));
-}
-
-/// Helper lemma: max is >= all elements
-pub proof fn lemma_max_is_upper_bound(versions: Seq<(ObjId, SeqNum)>)
-    requires
-        versions.len() > 0,
-    ensures
-        forall|i: int|
-            0 <= i < versions.len() ==> max_seq_num(versions).value
-                >= #[trigger] versions[i].1.value,
-{
-    lemma_fold_equals_rec(versions);
-    lemma_max_rec_is_upper_bound(versions);
 }
 
 /// Helper: next_spec returns value + 1
@@ -170,7 +128,6 @@ pub proof fn lemma_next_version_monotonic(versions: Seq<(ObjId, SeqNum)>)
                 > #[trigger] versions[i].1.value,
 {
     lemma_max_is_upper_bound(versions);
-    lemma_fold_equals_rec(versions);
 
     let max = max_seq_num(versions);
     lemma_next_spec_adds_one(max);
@@ -373,13 +330,14 @@ impl DependencyControllerSpec {
 pub proof fn lemma_version_monotonicity_property()
     ensures
         forall|versions: Seq<(ObjId, SeqNum)>|
-            (versions.len() > 0 && max_seq_num(versions).value < u64::MAX) ==> forall|i: int|
-                0 <= i < versions.len() ==> next_version_spec(versions).value > versions[i].1.value,
+            (versions.len() > 0 && max_seq_num(versions).value < u64::MAX) ==> (forall|i: int|
+                0 <= i < versions.len() ==> next_version_spec(versions).value
+                    > versions[i].1.value),
 {
     // For any versions satisfying the precondition, call lemma_next_version_monotonic
-    assert forall|versions: Seq<(ObjId, SeqNum)>|
-        (versions.len() > 0 && max_seq_num(versions).value < u64::MAX) ==> forall|i: int|
-            0 <= i < versions.len() ==> next_version_spec(versions).value > versions[i].1.value by {
+    assert forall|versions: Seq<(ObjId, SeqNum)>, i: int|
+        (versions.len() > 0 && max_seq_num(versions).value < u64::MAX && 0 <= i
+            < versions.len()) implies next_version_spec(versions).value > versions[i].1.value by {
         if versions.len() > 0 && max_seq_num(versions).value < u64::MAX {
             lemma_next_version_monotonic(versions);
         }

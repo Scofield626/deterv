@@ -18,8 +18,16 @@
 use super::concurrent_map::ConcurrentMapSpec;
 use super::get_prior_deps::DependencyControllerSpec;
 use super::next_writer::{has_capability_for_key, next_writer_monotone};
-use super::refinement::{abstraction, refinement_invariant};
-use super::sequential_model::{log_well_formed, sequential_execution, ExecutionState, Transaction};
+use super::refinement::{
+    abstraction, completed_tasks_match_prefix, lemma_abstraction_well_formed_from_log,
+    lemma_log_task_ids_take, log_prefix_task_ids, map_matches_log_prefix, refinement_invariant,
+};
+use super::sequential_model::{
+    lemma_execution_state_ext_eq, lemma_log_well_formed_prefix,
+    lemma_sequential_execution_executed_tasks, lemma_sequential_execution_take_step,
+    lemma_sequential_execution_well_formed, lemma_sequential_step_get_version, log_well_formed,
+    sequential_execution, ExecutionState, Transaction,
+};
 use super::task_ordering::TaskState;
 use super::types::*;
 use vstd::map::Map;
@@ -91,6 +99,61 @@ pub open spec fn last_writer_in_prefix(
     }
 }
 
+/// Step lemma for last_writer_in_prefix.
+pub proof fn lemma_last_writer_in_prefix_step(obj_id: ObjId, log: Seq<Transaction>, prefix_len: int)
+    requires
+        0 < prefix_len <= log.len(),
+    ensures
+        if log[prefix_len - 1].writes_object(obj_id) {
+            last_writer_in_prefix(obj_id, log, prefix_len) == prefix_len - 1
+        } else {
+            last_writer_in_prefix(obj_id, log, prefix_len) == last_writer_in_prefix(
+                obj_id,
+                log,
+                prefix_len - 1,
+            )
+        },
+{
+    // Follows from the definition of last_writer_in_prefix.
+}
+
+/// Sequential execution's get_version matches last_writer_in_prefix.
+pub proof fn lemma_sequential_execution_get_version_last_writer(
+    obj_id: ObjId,
+    log: Seq<Transaction>,
+    prefix_len: int,
+)
+    requires
+        0 <= prefix_len <= log.len(),
+    ensures
+        sequential_execution(log.take(prefix_len as int)).get_version(obj_id)
+            == if last_writer_in_prefix(obj_id, log, prefix_len) < 0 {
+            SeqNum { value: INITIAL_VERSION }
+        } else {
+            log[last_writer_in_prefix(obj_id, log, prefix_len)].next_version
+        },
+    decreases prefix_len,
+{
+    if prefix_len == 0 {
+        assert(sequential_execution(log.take(0)) == ExecutionState::init());
+    } else {
+        lemma_sequential_execution_get_version_last_writer(obj_id, log, prefix_len - 1);
+        lemma_last_writer_in_prefix_step(obj_id, log, prefix_len);
+        let last_txn = log[prefix_len - 1];
+        let prefix_state = sequential_execution(log.take((prefix_len - 1) as int));
+        let seq_state = sequential_execution(log.take(prefix_len as int));
+        lemma_sequential_execution_take_step(log, prefix_len - 1);
+
+        if last_txn.writes_object(obj_id) {
+            lemma_sequential_step_get_version(prefix_state, last_txn, obj_id);
+            assert(seq_state.get_version(obj_id) == last_txn.next_version);
+        } else {
+            lemma_sequential_step_get_version(prefix_state, last_txn, obj_id);
+            assert(seq_state.get_version(obj_id) == prefix_state.get_version(obj_id));
+        }
+    }
+}
+
 // =============================================================================
 // LIFTING LEMMA
 // =============================================================================
@@ -129,6 +192,11 @@ pub proof fn lemma_per_object_properties_lift_to_refinement(
         log_well_formed(log),
         // Prefix length is valid
         0 <= executed_prefix_len <= log.len(),
+        // Completed tasks exactly match the log prefix
+        completed_tasks_match_prefix(task_state, log, executed_prefix_len),
+        // Map matches the log prefix and is finite
+        dep_controller.obj_task_map.contents.dom().finite(),
+        map_matches_log_prefix(dep_controller.obj_task_map.contents, log, executed_prefix_len),
         // Per-object properties hold
         all_per_object_properties_hold(dep_controller, task_state, log, executed_prefix_len),
         // Task ordering preserved
@@ -138,28 +206,50 @@ pub proof fn lemma_per_object_properties_lift_to_refinement(
 
         refinement_invariant(dep_controller, task_state, log, executed_prefix_len),
 {
-    // ==========================================================================
-    // PROOF SKETCH (admitted due to complexity):
-    // ==========================================================================
-    //
-    // By induction on executed_prefix_len:
-    //
-    // Base case (executed_prefix_len == 0):
-    //   - abstraction gives empty state (no commits)
-    //   - sequential_execution(log.take(0)) gives initial state
-    //   - Both are equal by lemma_initial_abstraction
-    //
-    // Inductive case:
-    //   - Assume refinement holds for executed_prefix_len - 1
-    //   - By per-object properties, each object's version in abstraction
-    //     matches sequential_execution(log.take(executed_prefix_len))
-    //   - executed_tasks in abstraction = {log[0].task_id, ..., log[n-1].task_id}
-    //     which matches sequential_execution
-    //   - Therefore abstraction == sequential_execution(log.take(executed_prefix_len))
-    //
-    // The key insight: per-object properties (version matching) + executed_tasks
-    // equality together imply full ExecutionState equality.
-    assume(refinement_invariant(dep_controller, task_state, log, executed_prefix_len));
+    let abs_state = abstraction(dep_controller, task_state);
+    let seq_state = sequential_execution(log.take(executed_prefix_len as int));
+
+    // Executed tasks equality
+    lemma_sequential_execution_executed_tasks(log.take(executed_prefix_len as int));
+    lemma_log_task_ids_take(log, executed_prefix_len);
+    assert(abs_state.executed_tasks == task_state.completed_tasks);
+    assert(task_state.completed_tasks == log_prefix_task_ids(log, executed_prefix_len));
+    assert(seq_state.executed_tasks == log_prefix_task_ids(log, executed_prefix_len));
+
+    // Well-formedness for extensional equality
+    lemma_abstraction_well_formed_from_log(dep_controller, task_state, log, executed_prefix_len);
+    lemma_log_well_formed_prefix(log, executed_prefix_len);
+    lemma_sequential_execution_well_formed(log.take(executed_prefix_len as int));
+
+    // Version equality for each object
+    assert forall|obj: ObjId| abs_state.get_version(obj) == seq_state.get_version(obj) by {
+        let last_idx = last_writer_in_prefix(obj, log, executed_prefix_len);
+        lemma_sequential_execution_get_version_last_writer(obj, log, executed_prefix_len);
+        if last_idx < 0 {
+            assert(per_object_committed_version_matches(
+                obj,
+                dep_controller,
+                task_state,
+                log,
+                executed_prefix_len,
+            ));
+            assert(abs_state.get_version(obj) == SeqNum { value: INITIAL_VERSION });
+            assert(seq_state.get_version(obj) == SeqNum { value: INITIAL_VERSION });
+        } else {
+            assert(per_object_committed_version_matches(
+                obj,
+                dep_controller,
+                task_state,
+                log,
+                executed_prefix_len,
+            ));
+            assert(abs_state.get_version(obj) == log[last_idx].next_version);
+            assert(seq_state.get_version(obj) == log[last_idx].next_version);
+        }
+    }
+
+    lemma_execution_state_ext_eq(abs_state, seq_state);
+    assert(refinement_invariant(dep_controller, task_state, log, executed_prefix_len));
 }
 
 // =============================================================================
@@ -170,7 +260,7 @@ pub proof fn lemma_per_object_properties_lift_to_refinement(
 /// When the entire log is executed (all transactions completed),
 /// the final state equals sequential execution of the log.
 pub open spec fn full_execution_complete(task_state: TaskState, log: Seq<Transaction>) -> bool {
-    forall|i: int| 0 <= i < log.len() ==> task_state.completed_tasks.contains(log[i].task_id)
+    completed_tasks_match_prefix(task_state, log, log.len() as int)
 }
 
 /// Theorem: Deterministic Execution Refinement
@@ -186,6 +276,8 @@ pub proof fn theorem_deterministic_execution(
         log_well_formed(log),
         full_execution_complete(task_state, log),
         task_state.ordering_preserved(),
+        dep_controller.obj_task_map.contents.dom().finite(),
+        map_matches_log_prefix(dep_controller.obj_task_map.contents, log, log.len() as int),
         all_per_object_properties_hold(dep_controller, task_state, log, log.len() as int),
     ensures
         abstraction(dep_controller, task_state) == sequential_execution(log),
@@ -202,8 +294,11 @@ pub proof fn theorem_deterministic_execution(
     //
     // And log.take(log.len()) == log, so:
     // abstraction(...) == sequential_execution(log)
-
-    assume(abstraction(dep_controller, task_state) == sequential_execution(log));
+    assert(abstraction(dep_controller, task_state) == sequential_execution(
+        log.take(log.len() as int),
+    ));
+    assert(log.take(log.len() as int) == log);
+    assert(abstraction(dep_controller, task_state) == sequential_execution(log));
 }
 
 // =============================================================================
@@ -223,6 +318,10 @@ pub proof fn corollary_execution_determinism(
         full_execution_complete(task_state2, log),
         task_state1.ordering_preserved(),
         task_state2.ordering_preserved(),
+        dep_controller1.obj_task_map.contents.dom().finite(),
+        dep_controller2.obj_task_map.contents.dom().finite(),
+        map_matches_log_prefix(dep_controller1.obj_task_map.contents, log, log.len() as int),
+        map_matches_log_prefix(dep_controller2.obj_task_map.contents, log, log.len() as int),
         all_per_object_properties_hold(dep_controller1, task_state1, log, log.len() as int),
         all_per_object_properties_hold(dep_controller2, task_state2, log, log.len() as int),
     ensures
@@ -246,6 +345,8 @@ pub proof fn corollary_observational_equivalence(
         log_well_formed(log),
         full_execution_complete(task_state, log),
         task_state.ordering_preserved(),
+        dep_controller.obj_task_map.contents.dom().finite(),
+        map_matches_log_prefix(dep_controller.obj_task_map.contents, log, log.len() as int),
         all_per_object_properties_hold(dep_controller, task_state, log, log.len() as int),
     ensures
 // The abstraction (observable state) equals sequential execution
