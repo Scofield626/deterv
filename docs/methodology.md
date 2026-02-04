@@ -2,7 +2,7 @@
 
 **Project**: Verified-VDC\
 **Methodology**: Spec-First Verification\
-**Last Updated**: 2026-02-03
+**Last Updated**: 2026-02-04
 
 ______________________________________________________________________
 
@@ -290,6 +290,31 @@ pub proof fn lemma_main_property(...)
 **Use Cases**:
 
 - `lemma_get_prior_deps_satisfies_post` uses multiple helper lemmas
+
+______________________________________________________________________
+
+### 4.5 Set Comprehension for SMT Automation
+
+**Pattern**: Prefer `Set::new` with an existential witness when defining sets derived
+from map domains or filtered collections. This makes membership conditions explicit
+and often improves SMT automation.
+
+**Example**:
+
+```rust
+pub open spec fn committed_versions_for_object(
+    next_writer_map: Map<ObjKey, TaskId>,
+    completed_tasks: Set<TaskId>,
+    obj_id: ObjId,
+) -> Set<SeqNum> {
+    Set::new(|ver: SeqNum|
+        exists|key: ObjKey|
+            next_writer_map.dom().contains(key)
+            && key.0 == obj_id
+            && completed_tasks.contains(next_writer_map[key])
+            && key.1 == ver)
+}
+```
 
 ______________________________________________________________________
 

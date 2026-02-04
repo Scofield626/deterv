@@ -26,6 +26,11 @@ verification results:: 85 verified, 0 errors
 > [!IMPORTANT]
 > All proof bodies are mechanized (no `assume` statements in the Rust proofs).
 
+## Recent Spec Update (2026-02-04)
+
+- `committed_versions_for_object` is defined via `Set::new` with an existential witness,
+  preserving set semantics and improving SMT automation in refinement proofs.
+
 ### Phase 2 Proof Status
 
 | Proof | Status | File |
@@ -106,20 +111,14 @@ verus --crate-type lib mod.rs
 # verification results:: 33 verified, 0 errors
 ```
 
-### Phase 2 Validation 🔶
-
-**Current**:
+### Phase 2 Validation ✅
 
 ```bash
 verus --crate-type lib mod.rs
-# verification results:: 54 verified, 0 errors (structure only)
+# verification results:: 85 verified, 0 errors
 ```
 
-**Target** (after completing proof bodies):
-
-- [ ] `lemma_concurrent_step_simulates_sequential` proven (no assume)
-- [ ] `lemma_per_object_properties_lift_to_refinement` proven (no assume)
-- [ ] `theorem_deterministic_execution` proven (no assume)
+All Phase 2 proof bodies are mechanized (no `assume` statements).
 
 ______________________________________________________________________
 
@@ -129,21 +128,14 @@ ______________________________________________________________________
 |------|--------|------------|
 | vstd fold_left | ✅ Mitigated | Axiomatized |
 | Map/Set automation | ✅ Mitigated | Axiomatized |
-| Phase 2 core proofs | ⚠️ **Active** | Proof sketches documented, need completion |
-| Abstraction function design | ⚠️ **Active** | May need `choose` replacement |
+| Phase 2 core proofs | ✅ Resolved | All proof bodies mechanized |
+| Abstraction function design | ✅ Resolved | Abstraction fixed and used in proofs |
 
 ______________________________________________________________________
 
 ## Next Steps
 
-1. **Immediate**: Complete easy proofs (`lemma_initial_abstraction`, `lemma_sequential_step_preserves_well_formed`)
-1. **Short-term**: Add `transaction_from_task_execution` connection spec
-1. **Medium-term**: Fill `lemma_concurrent_step_simulates_sequential` proof body
-1. **Long-term**: Complete lifting lemma with true inductive structure
-
-### Estimated Remaining Effort
-
-- **Easy proofs**: 1-2 days
-- **Medium proofs**: 1-2 weeks
-- **Core proofs**: 2-4 weeks
-- **Total**: 3-6 weeks to complete Phase 2
+1. **Immediate**: Document the integration contract and link it from the docs index
+1. **Short-term**: Add an implementation-to-spec traceability note for key APIs
+1. **Medium-term**: Explore GC and abort-handling extensions
+1. **Long-term**: Evaluate distributed extension or performance optimizations

@@ -1,7 +1,7 @@
 # Design Document: Verified Dependency Controller
 
-**Version**: 1.1
-**Date**: 2026-02-03\
+**Version**: 1.2
+**Date**: 2026-02-04\
 **Status**: ✅ Phase 1 Complete | 33 verified, 0 errors
 
 ______________________________________________________________________
@@ -129,6 +129,27 @@ pub struct TaskState {
 ```
 
 **Meaning**: A task can only complete after all its dependencies are signaled.
+
+### 3.4 Committed Versions Set (Refinement)
+
+For refinement proofs, we compute the set of committed versions for a given object by
+scanning the next-writer map for keys whose tasks are completed. The definition is
+written as a set comprehension to preserve set semantics and improve SMT automation.
+
+```rust
+pub open spec fn committed_versions_for_object(
+    next_writer_map: Map<ObjKey, TaskId>,
+    completed_tasks: Set<TaskId>,
+    obj_id: ObjId,
+) -> Set<SeqNum> {
+    Set::new(|ver: SeqNum|
+        exists|key: ObjKey|
+            next_writer_map.dom().contains(key)
+            && key.0 == obj_id
+            && completed_tasks.contains(next_writer_map[key])
+            && key.1 == ver)
+}
+```
 
 ______________________________________________________________________
 

@@ -1,6 +1,6 @@
 # Verified-VDC Documentation Index
 
-**Last Updated**: 2026-02-03\
+**Last Updated**: 2026-02-04\
 **Status**: ✅ Phase 1 Complete
 
 This directory contains comprehensive documentation for the Verified-VDC project following spec-driven development methodology.
@@ -115,10 +115,9 @@ ______________________________________________________________________
 - **vstd API**: <https://verus-lang.github.io/verus/verusdoc/vstd/>
 - **Project README**: `../README.md`
 
-### Future Documentation (Phase 2)
+### Future Documentation (Post-Phase 2)
 
 - [ ] `integration_contract.md` - Integration assumptions and contracts
-- [ ] `phase2_plan.md` - Detailed Phase 2 implementation plan
 - [ ] `refinement_spec.md` - Sequential model specification
 
 ______________________________________________________________________
@@ -127,6 +126,7 @@ ______________________________________________________________________
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.2 | 2026-02-04 | Document committed_versions_for_object set-comprehension definition |
 | 1.1 | 2026-02-03 | Phase 1 completion update |
 | 1.0 | 2026-02-03 | Initial documentation structure |
 
