@@ -1,11 +1,9 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-
 //! Abstract types for Verus verification.
 //!
 //! These types model the behavior of external types (ObjectID, SequenceNumber)
 //! that are used in the dependency controller.
-
 use vstd::prelude::*;
 
 verus! {
@@ -43,7 +41,8 @@ impl SeqNum {
     /// Returns the next sequence number (value + 1) - spec version
     /// Recommends value < u64::MAX to match executable semantics
     pub open spec fn next_spec(self) -> SeqNum
-        recommends self.value < u64::MAX
+        recommends
+            self.value < u64::MAX,
     {
         SeqNum { value: (self.value + 1) as u64 }
     }
@@ -60,15 +59,18 @@ impl SeqNum {
 
     /// Create a new SeqNum from a u64 value
     pub fn from_u64(v: u64) -> (result: Self)
-        ensures result.value == v
+        ensures
+            result.value == v,
     {
         SeqNum { value: v }
     }
 
     /// Get the next sequence number (executable version)
     pub fn next_exec(self) -> (result: Self)
-        requires self.value < u64::MAX
-        ensures result.value == self.value + 1
+        requires
+            self.value < u64::MAX,
+        ensures
+            result.value == self.value + 1,
     {
         SeqNum { value: self.value + 1 }
     }

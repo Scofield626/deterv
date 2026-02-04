@@ -1,6 +1,5 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-
 //! Concurrent HashMap wrapper with linearizability specification.
 //!
 //! This module provides a verified concurrent hashmap specification that models
@@ -25,7 +24,6 @@
 //! ## Invariants
 //! - Once a key is inserted, its value never changes (immutability of version entries)
 //! - Keys are unique by construction (ObjId, SeqNum pairs)
-
 use super::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -62,9 +60,7 @@ impl ConcurrentMapSpec {
 
     /// Insert a key-value pair
     pub open spec fn insert(self, key: ObjKey, value: TaskId) -> Self {
-        ConcurrentMapSpec {
-            contents: self.contents.insert(key, value)
-        }
+        ConcurrentMapSpec { contents: self.contents.insert(key, value) }
     }
 
     /// Get or insert: return existing value or insert new
@@ -78,49 +74,53 @@ impl ConcurrentMapSpec {
 
     /// Remove a key
     pub open spec fn remove(self, key: ObjKey) -> Self {
-        ConcurrentMapSpec {
-            contents: self.contents.remove(key)
-        }
+        ConcurrentMapSpec { contents: self.contents.remove(key) }
     }
 }
 
 // =============================================================================
 // PROPERTIES of the concurrent map specification
 // =============================================================================
-
 /// Property: insert makes key present
 pub proof fn lemma_insert_contains(m: ConcurrentMapSpec, key: ObjKey, value: TaskId)
-    ensures m.insert(key, value).contains_key(key)
+    ensures
+        m.insert(key, value).contains_key(key),
 {
     // Follows from vstd::map::Map::insert semantics
 }
 
 /// Property: remove makes key absent
 pub proof fn lemma_remove_not_contains(m: ConcurrentMapSpec, key: ObjKey)
-    ensures !m.remove(key).contains_key(key)
+    ensures
+        !m.remove(key).contains_key(key),
 {
     // Follows from vstd::map::Map::remove semantics
 }
 
 /// Property: entry_or_insert always results in key being present
 pub proof fn lemma_entry_or_insert_contains(m: ConcurrentMapSpec, key: ObjKey, value: TaskId)
-    ensures m.entry_or_insert(key, value).0.contains_key(key)
+    ensures
+        m.entry_or_insert(key, value).0.contains_key(key),
 {
     // Either key was already present, or we inserted it
 }
 
 /// Property: entry_or_insert returns existing value if present
 pub proof fn lemma_entry_or_insert_existing(m: ConcurrentMapSpec, key: ObjKey, value: TaskId)
-    requires m.contains_key(key)
-    ensures m.entry_or_insert(key, value).1 == m.contents[key]
+    requires
+        m.contains_key(key),
+    ensures
+        m.entry_or_insert(key, value).1 == m.contents[key],
 {
     // If key exists, return existing value
 }
 
 /// Property: entry_or_insert returns new value if not present
 pub proof fn lemma_entry_or_insert_new(m: ConcurrentMapSpec, key: ObjKey, value: TaskId)
-    requires !m.contains_key(key)
-    ensures m.entry_or_insert(key, value).1 == value
+    requires
+        !m.contains_key(key),
+    ensures
+        m.entry_or_insert(key, value).1 == value,
 {
     // If key doesn't exist, insert and return new value
 }
@@ -128,44 +128,36 @@ pub proof fn lemma_entry_or_insert_new(m: ConcurrentMapSpec, key: ObjKey, value:
 // =============================================================================
 // CONCURRENCY INVARIANTS
 // =============================================================================
-
 /// Invariant: Once a key is inserted, its value never changes.
 /// This is a key property for the dependency controller's correctness.
 pub open spec fn map_invariant_entry_immutable(
     old_map: ConcurrentMapSpec,
     new_map: ConcurrentMapSpec,
-    key: ObjKey
+    key: ObjKey,
 ) -> bool {
-    old_map.contains_key(key) ==> (
-        new_map.contains_key(key) &&
-        new_map.contents[key] == old_map.contents[key]
-    )
+    old_map.contains_key(key) ==> (new_map.contains_key(key) && new_map.contents[key]
+        == old_map.contents[key])
 }
 
 /// Lemma: entry_or_insert preserves the immutability invariant for all existing keys
 pub proof fn lemma_entry_or_insert_preserves_existing(
     m: ConcurrentMapSpec,
     key: ObjKey,
-    value: TaskId
+    value: TaskId,
 )
     ensures
-        forall|k: ObjKey| m.contains_key(k) ==> (
-            #[trigger] m.entry_or_insert(key, value).0.contains_key(k) &&
-            m.entry_or_insert(key, value).0.contents[k] == m.contents[k]
-        )
+        forall|k: ObjKey|
+            m.contains_key(k) ==> (#[trigger] m.entry_or_insert(key, value).0.contains_key(k)
+                && m.entry_or_insert(key, value).0.contents[k] == m.contents[k]),
 {
     // Insert only affects the inserted key, all other keys are preserved
 }
 
 /// Lemma: Monotonicity - keys are never removed during normal operation
-pub proof fn lemma_entry_or_insert_monotonic(
-    m: ConcurrentMapSpec,
-    key: ObjKey,
-    value: TaskId
-)
+pub proof fn lemma_entry_or_insert_monotonic(m: ConcurrentMapSpec, key: ObjKey, value: TaskId)
     ensures
-        forall|k: ObjKey| #[trigger] m.contains_key(k) ==>
-            m.entry_or_insert(key, value).0.contains_key(k)
+        forall|k: ObjKey| #[trigger]
+            m.contains_key(k) ==> m.entry_or_insert(key, value).0.contains_key(k),
 {
     // entry_or_insert only adds keys, never removes
 }
