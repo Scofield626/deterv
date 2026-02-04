@@ -273,11 +273,9 @@ pub open spec fn committed_versions_for_object(
     completed_tasks: Set<TaskId>,
     obj_id: ObjId,
 ) -> Set<SeqNum> {
-    let keys = next_writer_map.dom();
-    let committed_keys = keys.filter(
+    next_writer_map.dom().filter(
         |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-    );
-    committed_keys.map(|key: ObjKey| key.1)
+    ).map(|key: ObjKey| key.1)
 }
 
 /// Domain characterization for compute_committed_versions.
@@ -313,6 +311,33 @@ pub proof fn lemma_compute_committed_versions_domain(
     assert(compute_committed_versions(next_writer_map, completed_tasks).contains_key(obj) == pred(
         obj,
     ));
+}
+
+/// Value characterization for compute_committed_versions at a key in its domain.
+pub proof fn lemma_compute_committed_versions_value(
+    map: Map<ObjKey, TaskId>,
+    completed_tasks: Set<TaskId>,
+    obj: ObjId,
+)
+    requires
+        map.dom().finite(),
+        total_ordering(|a: SeqNum, b: SeqNum| seqnum_leq(a, b)),
+        committed_versions_for_object(map, completed_tasks, obj).len() > 0,
+    ensures
+        compute_committed_versions(map, completed_tasks)[obj] == max_committed_version_for_object(
+            map,
+            completed_tasks,
+            obj,
+        ),
+{
+    reveal(compute_committed_versions);
+    broadcast use vstd::set::axiom_mk_map_index;
+    broadcast use vstd::set::axiom_set_new;
+
+    let pred = |o: ObjId| committed_versions_for_object(map, completed_tasks, o).len() > 0;
+    assert(pred(obj));
+    vstd::set::axiom_set_new(pred, obj);
+    assert(Set::new(pred).contains(obj));
 }
 
 /// If the map is empty, compute_committed_versions has empty domain.
@@ -353,22 +378,25 @@ pub proof fn lemma_committed_versions_finite(
         committed_versions_for_object(next_writer_map, completed_tasks, obj_id).finite(),
 {
     reveal(committed_versions_for_object);
-    let keys = next_writer_map.dom();
-    keys.lemma_len_filter(
-        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-    );
-    let committed_keys = keys.filter(
-        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-    );
-    assert(committed_keys.finite()) by {
-        keys.lemma_len_filter(
-            |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
-        );
-    }
-    committed_keys.lemma_map_finite(|key: ObjKey| key.1);
+    reveal(Set::map);
     assert(committed_versions_for_object(next_writer_map, completed_tasks, obj_id)
-        == committed_keys.map(|key: ObjKey| key.1));
-    assert(committed_versions_for_object(next_writer_map, completed_tasks, obj_id).finite());
+        == next_writer_map.dom().filter(
+        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
+    ).map(|key: ObjKey| key.1));
+    next_writer_map.dom().lemma_len_filter(
+        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
+    );
+    assert(next_writer_map.dom().filter(
+        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
+    ).finite());
+    next_writer_map.dom().filter(
+        |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
+    ).lemma_map_finite(|key: ObjKey| key.1);
+    assert(committed_versions_for_object(next_writer_map, completed_tasks, obj_id).finite()) by {
+        assert(next_writer_map.dom().filter(
+            |key: ObjKey| key.0 == obj_id && completed_tasks.contains(next_writer_map[key]),
+        ).map(|key: ObjKey| key.1).finite());
+    }
 }
 
 /// A task's next_version is at least all committed versions for an object.
@@ -469,20 +497,26 @@ pub proof fn lemma_committed_versions_contains_key(
     ensures
         committed_versions_for_object(map, completed_tasks, obj).contains(key.1),
 {
-    reveal(committed_versions_for_object);
-    let keys = map.dom();
-    let committed_keys = keys.filter(|k: ObjKey| k.0 == obj && completed_tasks.contains(map[k]));
-    assert(committed_keys.contains(key)) by {
-        assert(keys.contains(key));
-        assert(key.0 == obj);
-        assert(completed_tasks.contains(map[key]));
-    }
-    assert(committed_versions_for_object(map, completed_tasks, obj) == committed_keys.map(
-        |k: ObjKey| k.1,
-    ));
     assert(committed_versions_for_object(map, completed_tasks, obj).contains(key.1)) by {
-        assert(committed_keys.map(|k: ObjKey| k.1).contains(key.1)) by {
-            assert(committed_keys.contains(key));
+        reveal(committed_versions_for_object);
+        reveal(Set::map);
+        reveal(Set::filter);
+        broadcast use vstd::set::axiom_set_intersect;
+        broadcast use vstd::set::axiom_set_new;
+
+        let pred = |k: ObjKey| k.0 == obj && completed_tasks.contains(map[k]);
+        assert(map.dom().filter(pred).contains(key)) by {
+            vstd::set::axiom_set_intersect(map.dom(), Set::new(pred), key);
+            vstd::set::axiom_set_new(pred, key);
+            assert(map.dom().contains(key));
+            assert(pred(key));
+        }
+        assert(committed_versions_for_object(map, completed_tasks, obj).contains(key.1) == (exists|
+            x: ObjKey,
+        |
+            map.dom().filter(pred).contains(x) && key.1 == x.1));
+        assert(exists|x: ObjKey| map.dom().filter(pred).contains(x) && key.1 == x.1) by {
+            assert(map.dom().filter(pred).contains(key));
         }
     }
 }
@@ -501,11 +535,24 @@ pub proof fn lemma_committed_versions_witness(
             map.dom().contains(key) && key.0 == obj && completed_tasks.contains(map[key]) && key.1
                 == ver,
 {
-    reveal(committed_versions_for_object);
-    let keys = map.dom();
-    let committed_keys = keys.filter(|k: ObjKey| k.0 == obj && completed_tasks.contains(map[k]));
     if committed_versions_for_object(map, completed_tasks, obj).contains(ver) {
-        let key = choose|key: ObjKey| committed_keys.contains(key) && key.1 == ver;
+        reveal(committed_versions_for_object);
+        reveal(Set::map);
+        reveal(Set::filter);
+        broadcast use vstd::set::axiom_set_intersect;
+        broadcast use vstd::set::axiom_set_new;
+
+        let pred = |k: ObjKey| k.0 == obj && completed_tasks.contains(map[k]);
+        assert(committed_versions_for_object(map, completed_tasks, obj).contains(ver) == (exists|
+            key: ObjKey,
+        |
+            map.dom().filter(pred).contains(key) && ver == key.1));
+        assert(exists|key: ObjKey| map.dom().filter(pred).contains(key) && ver == key.1) by {
+            assert(committed_versions_for_object(map, completed_tasks, obj).contains(ver));
+        }
+        let key = choose|key: ObjKey| map.dom().filter(pred).contains(key) && key.1 == ver;
+        vstd::set::axiom_set_intersect(map.dom(), Set::new(pred), key);
+        vstd::set::axiom_set_new(pred, key);
         assert(map.dom().contains(key));
         assert(key.0 == obj);
         assert(completed_tasks.contains(map[key]));
@@ -1190,6 +1237,7 @@ pub proof fn lemma_concurrent_step_simulates_sequential(
             == seq_state.object_versions[obj] by {
             if txn.writes_object(obj) {
                 // Updated to txn.next_version on both sides
+                lemma_sequential_step_writes_object(old_abs, txn, obj);
                 lemma_committed_versions_after_complete(
                     old_dep_controller.obj_task_map.contents,
                     old_task_state.completed_tasks,
@@ -1231,7 +1279,48 @@ pub proof fn lemma_concurrent_step_simulates_sequential(
                 assert(seq_state.object_versions[obj] == txn.next_version);
             } else {
                 // No update, values are preserved
+                let map = old_dep_controller.obj_task_map.contents;
+                let old_completed = old_task_state.completed_tasks;
+                let new_set = committed_versions_for_object(map, new_completed, obj);
+                let old_set = committed_versions_for_object(map, old_completed, obj);
+                reveal(abstraction);
+                assert(new_dep_controller.obj_task_map.contents == map);
+                assert(new_task_state.completed_tasks == new_completed);
+                assert(old_dep_controller.obj_task_map.contents == map);
+                assert(old_task_state.completed_tasks == old_completed);
+
+                assert(seq_state.object_versions.contains_key(obj)) by {
+                    assert(new_abs.object_versions.contains_key(obj));
+                }
+                lemma_sequential_step_preserves_unwritten(old_abs, txn, obj);
+                assert(old_abs.object_versions.contains_key(obj)) by {
+                    assert(seq_state.object_versions.contains_key(obj)
+                        == old_abs.object_versions.contains_key(obj));
+                }
                 assert(seq_state.object_versions[obj] == old_abs.object_versions[obj]);
+
+                assert(map.dom().finite()) by {
+                    assert(old_dep_controller.obj_task_map.contents.dom().finite());
+                }
+                lemma_committed_versions_after_complete(map, old_completed, txn);
+                assert(new_set == old_set);
+
+                lemma_compute_committed_versions_domain(map, new_completed, obj);
+                assert(committed_versions_for_object(map, new_completed, obj).len() > 0) by {
+                    assert(new_abs.object_versions.contains_key(obj));
+                }
+                assert(committed_versions_for_object(map, old_completed, obj).len() > 0) by {
+                    assert(new_set.len() > 0);
+                    assert(new_set == old_set);
+                }
+
+                lemma_compute_committed_versions_value(map, new_completed, obj);
+                lemma_compute_committed_versions_value(map, old_completed, obj);
+                assert(max_committed_version_for_object(map, new_completed, obj)
+                    == max_committed_version_for_object(map, old_completed, obj)) by {
+                    reveal(max_committed_version_for_object);
+                    assert(new_set == old_set);
+                }
                 assert(new_abs.object_versions[obj] == old_abs.object_versions[obj]);
             }
         }
