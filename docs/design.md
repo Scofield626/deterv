@@ -1,8 +1,8 @@
 # Design Document: Verified Dependency Controller
 
-**Version**: 1.2
-**Date**: 2026-02-04\
-**Status**: ✅ Phase 1 Complete | 33 verified, 0 errors
+**Version**: 1.3
+**Date**: 2026-02-05\
+**Status**: ✅ Phase 1 + Phase 2 Complete | 85 verified, 0 errors
 
 ______________________________________________________________________
 
@@ -16,14 +16,14 @@ The Versioned Dependency Controller (VDC) is a formally verified component for m
 
 - **Correctness First**: Formal verification over performance optimization
 - **Modular Reasoning**: Per-object local properties compose to global guarantees
-- **Incremental Refinement**: Build foundation first, extend to full refinement later
+- **Incremental Refinement**: Build foundation first, then extend to full refinement (completed)
 
 ### 1.3 Verification Approach
 
 We follow **Option C: Hybrid (Incremental Refinement)** from the comparison analysis:
 
-- **Phase 1**: Verify dependency controller component correctness
-- **Phase 2**: Extend to full refinement proof (execution ≡ sequential log order)
+- **Phase 1**: Verify dependency controller component correctness (complete)
+- **Phase 2**: Full refinement proof (execution ≡ sequential log order) (complete)
 
 ______________________________________________________________________
 
@@ -204,15 +204,11 @@ pub open spec fn get_prior_dependency_and_update_spec(
 
 ### 4.3 Version Calculation
 
-**Algorithm**: Compute `max(versions) + 1`
+**Algorithm**: Compute `max(versions) + 1` via a recursive max
 
 ```rust
 pub open spec fn next_version_spec(versions: Seq<(ObjId, SeqNum)>) -> SeqNum {
-    let max = versions.fold_left(
-        SeqNum { value: 0 },
-        |acc, pair| if pair.1.value > acc.value { pair.1 } else { acc }
-    );
-    max.next_spec()  // max + 1
+    max_seq_num(versions).next_spec()  // max + 1
 }
 ```
 
@@ -301,15 +297,16 @@ graph TD
     style J fill:#ccffcc
 ```
 
-**Legend**: 🟡 Yellow = Documented axiom, 🟢 Green = Proven/Target Properties
+**Legend**: 🔴 Red = Helper Lemmas, 🟢 Green = Proven/Target Properties
 
-> **Phase 1 Status**: All induction-based proofs complete. 2 documented axioms (vstd fold_left + Map/Set reasoning).
+> **Status**: Phase 1 + Phase 2 proof bodies are mechanized (no `assume` statements).
+> Uses standard vstd Map/Set axioms for set/map reasoning.
 
 ### 6.2 Proof Strategy
 
 **Bottom-Up Approach**:
 
-1. Prove helper lemmas about sequences (max, fold_left)
+1. Prove helper lemmas about sequences (recursive max)
 1. Prove version monotonicity using helpers
 1. Prove sequence construction properties (prior/next keys)
 1. Compose helpers into main postcondition
@@ -324,7 +321,7 @@ ______________________________________________________________________
 
 ## 7. Phase 1 vs Phase 2 Scope
 
-### 7.1 Phase 1: Component Verification (Current)
+### 7.1 Phase 1: Component Verification (Complete)
 
 **What We Prove**:
 
@@ -332,48 +329,43 @@ ______________________________________________________________________
 - ✅ Dependency tracking: Prior keys exist, next keys created
 - ✅ Task ordering: Completed tasks have signaled predecessors
 
-**What We DON'T Prove**:
-
-- ❌ Execution refines to sequential log order
-- ❌ Global lifting from per-object properties
-- ❌ Deterministic output guarantee
+**Note**: Phase 1 alone does not establish refinement or determinism; Phase 2 closes this gap.
 
 **Deliverable**: Verified building block with interface contracts
 
-### 7.2 Phase 2: Refinement Extension (Future)
+### 7.2 Phase 2: Refinement (Complete)
 
-**Additional Proofs Required**:
+**What We Prove**:
 
-1. **Sequential Reference Model**:
+1. **Sequential Reference Model** (defined in `sequential_model.rs`):
 
    ```rust
-   pub open spec fn sequential_log_execution(log: Seq<Transaction>) -> State
+   pub open spec fn sequential_execution(log: Seq<Transaction>) -> ExecutionState
    ```
 
-1. **Next-Writer Capability Abstraction**:
+1. **Next-Writer Capability Abstraction** (defined in `next_writer.rs`):
 
    ```rust
-   pub open spec fn next_writer_for_object(
+   pub open spec fn get_next_writer(
        map: Map<ObjKey, TaskId>,
-       obj_id: ObjId
-   ) -> Option<SeqNum>
+       obj_id: ObjId,
+       version: SeqNum,
+   ) -> Option<TaskId>
    ```
 
-1. **Forward Simulation**:
+1. **Forward Simulation** (in `refinement.rs`):
 
    ```rust
-   pub proof fn lemma_commit_refines_to_sequential_step(...)
-       ensures parallel_commit ≈ sequential_step
+   pub proof fn lemma_concurrent_step_simulates_sequential(...)
    ```
 
-1. **Global Lifting Lemma**:
+1. **Global Lifting Lemma** (in `lifting.rs`):
 
    ```rust
    pub proof fn lemma_per_object_properties_lift_to_refinement(...)
-       ensures (∀ obj. per_object_property(obj)) ⟹ global_refinement
    ```
 
-**Deliverable**: End-to-end determinism guarantee
+**Deliverable**: End-to-end determinism guarantee (concurrent execution ≡ sequential log order)
 
 ______________________________________________________________________
 
@@ -389,7 +381,7 @@ ______________________________________________________________________
 
 - **Scalability**: Proof complexity O(objects) vs O(transactions × objects)
 - **Modularity**: Can verify objects independently
-- **Composability**: Local properties lift to global via lifting lemma (Phase 2)
+- **Composability**: Local properties lift to global via lifting lemma (proved in `lifting.rs`)
 
 ### 8.2 Why Specification-Only (No Executable Code)?
 
@@ -475,20 +467,18 @@ ______________________________________________________________________
 
 ______________________________________________________________________
 
-## 10. Future Extensions
+## 10. Extensions and Future Work
 
-### 10.1 Phase 2 Refinement (Planned)
+### 10.1 Phase 2 Refinement (Completed)
 
 **Goal**: Prove deterministic execution ≡ sequential log order
 
-**Key Additions**:
+**Implemented In**:
 
-- Sequential reference model
-- Next-writer capability abstraction
-- Forward simulation proof
-- Global lifting lemma
-
-**Estimated Effort**: 4-6 weeks after Phase 1 complete
+- Sequential reference model (`sequential_model.rs`)
+- Next-writer capability abstraction (`next_writer.rs`)
+- Forward simulation proof (`refinement.rs`)
+- Global lifting lemma + determinism theorem (`lifting.rs`)
 
 ### 10.2 Potential Enhancements (Exploratory)
 
@@ -526,7 +516,7 @@ ______________________________________________________________________
 **IronFleet** (Verified distributed systems):
 
 - Proves refinement to state machine specification
-- Our Phase 2 goal: Similar refinement approach
+- Our refinement proof follows a similar approach
 
 **Verus** (Verification tool):
 
@@ -559,23 +549,19 @@ ______________________________________________________________________
 
 ______________________________________________________________________
 
-## Appendix A: Proof Complexity Analysis
+## Appendix A: Proof Inventory (Current)
 
-| Lemma | LOC | Complexity | Status |
-|-------|-----|------------|--------|
-| `lemma_max_rec_is_upper_bound` | 35 | Medium | ✅ Proven |
-| `lemma_fold_equals_rec` | 6 | High | 🟡 Axiom (vstd) |
-| `lemma_next_spec_adds_one` | 6 | Low | ✅ Proven |
-| `lemma_next_version_monotonic` | 20 | Low | ✅ Proven |
-| `lemma_version_monotonicity_property` | 15 | Low | ✅ Proven |
-| `lemma_build_prior_keys_properties` | 40 | Medium | ✅ Proven |
-| `lemma_build_next_keys_properties` | 45 | Medium | ✅ Proven |
-| `lemma_apply_next_updates_properties` | 50 | Medium | ✅ Proven |
-| `lemma_apply_updates_preserves_key` | 20 | Low | ✅ Proven |
-| `lemma_get_prior_deps_satisfies_post` | 42 | Low | ✅ Proven |
-| `lemma_complete_and_notify_preserves_ordering` | 35 | Medium | 🟡 Axiom (Map/Set) |
+| Lemma / Theorem | File | Status |
+|-----------------|------|--------|
+| `lemma_next_version_monotonic` | `get_prior_deps.rs` | ✅ Proven |
+| `lemma_get_prior_deps_satisfies_post` | `get_prior_deps.rs` | ✅ Proven |
+| `lemma_complete_and_notify_preserves_ordering` | `task_ordering.rs` | ✅ Proven |
+| `lemma_dependency_controller_preserves_monotone` | `next_writer.rs` | ✅ Proven |
+| `lemma_concurrent_step_simulates_sequential` | `refinement.rs` | ✅ Proven |
+| `lemma_per_object_properties_lift_to_refinement` | `lifting.rs` | ✅ Proven |
+| `theorem_deterministic_execution` | `lifting.rs` | ✅ Proven |
 
-**Proven Lemmas**: 8 | **Documented Axioms**: 2
+> For a full proof inventory and validation results, see `docs/engineering_plan.md`.
 
 ______________________________________________________________________
 
@@ -583,17 +569,19 @@ ______________________________________________________________________
 
 ### Phase 1 Completion Criteria ✅
 
-- [x] Core induction proofs completed (8 lemmas)
-- [x] Verus verification passes (33 verified, 0 errors)
-- [x] Axioms documented with soundness justification (2 axioms)
-- [ ] Monotone next-writer property proven (Phase 2)
-- [ ] Integration contract documented (Phase 2)
+- [x] Core induction proofs completed
+- [x] Dependency tracking postcondition proven
+- [x] Task ordering invariant proven
 
-### Phase 2 Completion Criteria
+### Phase 2 Completion Criteria ✅
 
-- [ ] Sequential reference model defined
-- [ ] Next-writer abstraction proven
-- [ ] Forward simulation proven
-- [ ] Global lifting lemma proven
-- [ ] Refinement theorem proven
-- [ ] End-to-end determinism documented
+- [x] Sequential reference model defined
+- [x] Next-writer abstraction proven
+- [x] Forward simulation proven
+- [x] Global lifting lemma proven
+- [x] Refinement theorem proven
+- [x] End-to-end determinism documented
+
+### Current Verification Snapshot ✅
+
+- [x] `verus --crate-type lib mod.rs` → `verification results:: 85 verified, 0 errors`

@@ -1,7 +1,7 @@
 # Verified-VDC Documentation Index
 
-**Last Updated**: 2026-02-04\
-**Status**: ✅ Phase 1 Complete
+**Last Updated**: 2026-02-05\
+**Status**: ✅ Phase 1 + Phase 2 Complete
 
 This directory contains comprehensive documentation for the Verified-VDC project following spec-driven development methodology.
 
@@ -9,17 +9,17 @@ ______________________________________________________________________
 
 ## Project Status
 
-### Phase 1 Verification ✅ Complete
+### Phase 2 Verification ✅ Complete
 
 ```text
-verification results:: 33 verified, 0 errors
+verification results:: 85 verified, 0 errors
 ```
 
 | Metric | Value |
 |--------|-------|
-| Proven Lemmas | 8 induction-based proofs |
-| Documented Axioms | 2 (vstd internals + Map/Set) |
-| Verification Status | 33 verified, 0 errors |
+| Proof Bodies | Mechanized (no `assume`) |
+| Verification Status | 85 verified, 0 errors |
+| Phase Status | Phase 1 + Phase 2 complete |
 
 ______________________________________________________________________
 
@@ -27,14 +27,14 @@ ______________________________________________________________________
 
 ### 📋 [Engineering Plan](engineering_plan.md)
 
-**Purpose**: Detailed project plan with progress tracking and Phase 2 roadmap
+**Purpose**: Detailed project plan with progress tracking, proof inventory, and follow-on roadmap
 
 **Contents**:
 
 - ✅ Phase 1 completion summary
-- Proven lemmas inventory (8 proofs)
-- Documented axioms with soundness justification
-- Phase 2 roadmap (refinement extension)
+- ✅ Phase 2 completion summary
+- Proof inventory and validation results
+- Follow-on roadmap (post-Phase 2)
 - Risk assessment (updated)
 
 **Audience**: Project managers, contributors
@@ -51,7 +51,7 @@ ______________________________________________________________________
 - Core algorithm: `get_prior_dependency_and_update`
 - Concurrency model (linearizability, async coordination)
 - Proof architecture and dependency graph
-- Phase 1 vs Phase 2 scope comparison
+- Phase 1 + Phase 2 scope comparison
 
 **Audience**: Verification engineers, researchers
 
@@ -85,13 +85,13 @@ verus --crate-type lib mod.rs
 
 1. Read [Methodology](methodology.md) to understand the workflow
 1. Review [Design Document](design.md) for system architecture
-1. Check [Engineering Plan](engineering_plan.md) for Phase 2 tasks
+1. Check [Engineering Plan](engineering_plan.md) for follow-on tasks
 
 ### For Researchers
 
 1. Read [Design Document](design.md) for verification approach
 1. Review proven lemmas in `get_prior_deps.rs`
-1. See Phase 2 roadmap for refinement extension
+1. See refinement proofs and results in the Engineering Plan
 
 ______________________________________________________________________
 
@@ -126,6 +126,7 @@ ______________________________________________________________________
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.3 | 2026-02-05 | Align docs with Phase 2 completion |
 | 1.2 | 2026-02-04 | Document committed_versions_for_object set-comprehension definition |
 | 1.1 | 2026-02-03 | Phase 1 completion update |
 | 1.0 | 2026-02-03 | Initial documentation structure |

@@ -1,14 +1,17 @@
 # Verus Verification for VersionedDependencyController
 
-This module provides formal verification specifications for the `VersionedDependencyController` using [Verus](https://github.com/verus-lang/verus).
+This module provides formal verification specifications for the `VersionedDependencyController`
+using [Verus](https://github.com/verus-lang/verus).
 
 ## Overview
 
-The `VersionedDependencyController` manages task dependencies based on object versions in a concurrent execution environment. This verification module proves key correctness properties about:
+The `VersionedDependencyController` manages task dependencies based on object versions in a concurrent
+execution environment. This verification module proves key correctness properties about:
 
 1. **Version monotonicity** - computed next versions are always greater than input versions
 1. **Dependency tracking** - the `get_prior_dependency_and_update` function maintains correct invariants
 1. **Task ordering** - async tasks execute in dependency order
+1. **Refinement** - concurrent execution refines to sequential log order under stated assumptions
 
 ## Files
 
@@ -19,6 +22,10 @@ The `VersionedDependencyController` manages task dependencies based on object ve
 | `concurrent_map.rs` | Pure specification model for concurrent HashMap |
 | `get_prior_deps.rs` | Specifications and proofs for `get_prior_dependency_and_update` |
 | `task_ordering.rs` | State machine model for async task ordering |
+| `sequential_model.rs` | Sequential reference model for refinement |
+| `next_writer.rs` | Next-writer capability abstraction |
+| `refinement.rs` | Forward-simulation refinement proof |
+| `lifting.rs` | Global lifting lemma + determinism theorem |
 
 ## Properties Verified
 
@@ -51,6 +58,17 @@ pub open spec fn ordering_preserved(self) -> bool {
 }
 ```
 
+### Refinement and Determinism
+
+```rust
+/// Deterministic execution refines to sequential log execution
+pub proof fn theorem_deterministic_execution(
+    dep_controller: DependencyControllerSpec,
+    task_state: TaskState,
+    log: Seq<Transaction>,
+) -> ...
+```
+
 ## Admitted Proofs
 
 All proof bodies are mechanized; there are no remaining `assume` statements in the Rust proofs.
@@ -79,7 +97,8 @@ verus --crate-type lib mod.rs
 verification results:: <N> verified, 0 errors
 ```
 
-> The exact count depends on Verus version and proof inlining.
+> As of 2026-02-04: `verification results:: 85 verified, 0 errors` (exact count depends on Verus version
+> and proof inlining).
 
 ## Mapping to Original Code
 
@@ -115,14 +134,18 @@ verification results:: <N> verified, 0 errors
 - Map update correctness
 - Task ordering invariant (predecessors signaled before completion)
 - Entry immutability invariant for concurrent map
+- Sequential reference model and log well-formedness conditions
+- Abstraction from concurrent state to sequential state
+- Forward-simulation refinement and global lifting lemma
+- Determinism theorem (concurrent execution ≡ sequential log execution)
 
-### What Is Not Verified (Admitted)
+### What Is Not Verified (Out of Scope)
 
-- `fold_left` to recursive equivalence (requires vstd axioms)
-- Detailed inductive proofs on sequences (requires more proof engineering)
-- Full concurrency interleaving behavior
-- Memory safety (assumed by Rust's type system)
-- Tokio async runtime correctness
+- Full concurrency interleavings beyond the specified linearizable map model
+- Runtime behavior of DashMap and Tokio (assumed by specification)
+- Liveness / progress properties (e.g., eventual completion)
+- Non-determinism from time, randomness, or external I/O
+- Implementation conformance (specification vs. concrete Rust code)
 
 ### Assumptions
 

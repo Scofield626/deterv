@@ -1,7 +1,7 @@
 # Engineering Plan: Verified-VDC
 
-**Last Updated**: 2026-02-04\
-**Status**: ✅ Phase 1 Complete | ✅ Phase 2 Complete (Proof Bodies Mechanized)\
+**Last Updated**: 2026-02-05\
+**Status**: ✅ Phase 1 + Phase 2 Complete (Proof Bodies Mechanized)\
 **Methodology**: Spec-Driven Development
 
 ______________________________________________________________________
@@ -126,7 +126,6 @@ ______________________________________________________________________
 
 | Risk | Status | Mitigation |
 |------|--------|------------|
-| vstd fold_left | ✅ Mitigated | Axiomatized |
 | Map/Set automation | ✅ Mitigated | Axiomatized |
 | Phase 2 core proofs | ✅ Resolved | All proof bodies mechanized |
 | Abstraction function design | ✅ Resolved | Abstraction fixed and used in proofs |
