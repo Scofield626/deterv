@@ -344,14 +344,6 @@ pub proof fn lemma_version_monotonicity_property()
     }
 }
 
-/// Property: initial state has empty map
-pub proof fn lemma_init_empty()
-    ensures
-        DependencyControllerSpec::init().view() === Map::empty(),
-{
-    // Follows from ConcurrentMapSpec::new()
-}
-
 // =============================================================================
 // INDUCTIVE PROOFS FOR SPEC HELPERS
 // =============================================================================

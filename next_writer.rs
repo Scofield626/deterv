@@ -115,63 +115,6 @@ pub open spec fn prior_keys_have_existing_capabilities(
 }
 
 // =============================================================================
-// LEMMAS: NEXT-WRITER PROPERTIES
-// =============================================================================
-/// Lemma: Monotonicity is preserved after insert of a new key.
-pub proof fn lemma_insert_preserves_monotone(
-    old_map: Map<ObjKey, TaskId>,
-    key: ObjKey,
-    task_id: TaskId,
-)
-    requires
-        !old_map.contains_key(key),
-    ensures
-        next_writer_monotone(old_map, old_map.insert(key, task_id)),
-{
-    // For any key k in old_map:
-    //   - If k == key: contradiction (key not in old_map)
-    //   - If k != key: old_map[k] == new_map[k] by insert semantics
-}
-
-/// Lemma: entry_or_insert preserves monotonicity (from ConcurrentMapSpec).
-pub proof fn lemma_entry_or_insert_preserves_monotone(
-    map: ConcurrentMapSpec,
-    key: ObjKey,
-    task_id: TaskId,
-)
-    ensures
-        next_writer_monotone(map.contents, map.entry_or_insert(key, task_id).0.contents),
-{
-    let (new_map, _) = map.entry_or_insert(key, task_id);
-
-    // Case 1: key already exists -> map unchanged
-    // Case 2: key doesn't exist -> only the new key is added
-    // In both cases, existing entries are preserved
-}
-
-/// Lemma: Uniqueness is trivially preserved (Map semantics).
-pub proof fn lemma_uniqueness_preserved(map: Map<ObjKey, TaskId>, key: ObjKey, task_id: TaskId)
-    ensures
-        next_writer_unique(map.insert(key, task_id)),
-{
-    // Uniqueness is built into Map definition
-}
-
-/// Lemma: After acquiring capability, the task is the next-writer.
-pub proof fn lemma_acquired_capability_is_next_writer(
-    map: Map<ObjKey, TaskId>,
-    task_id: TaskId,
-    key: ObjKey,
-)
-    requires
-        has_capability_for_key(map, task_id, key),
-    ensures
-        get_next_writer(map, key.0, key.1) == Some(task_id),
-{
-    // Direct from definitions
-}
-
-// =============================================================================
 // VERSION ORDERING CONNECTION
 // =============================================================================
 /// For an object, collect all versions that have assigned next-writers.

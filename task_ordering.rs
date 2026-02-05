@@ -121,43 +121,6 @@ impl TaskState {
     }
 }
 
-// =============================================================================
-// PROOFS
-// =============================================================================
-/// Lemma: initial state satisfies ordering invariant
-pub proof fn lemma_init_preserves_ordering()
-    ensures
-        TaskState::init().ordering_preserved(),
-{
-    // Empty completed_tasks, so invariant trivially holds
-}
-
-/// Lemma: register_notify preserves ordering invariant
-pub proof fn lemma_register_notify_preserves_ordering(s: TaskState, key: ObjKey)
-    requires
-        s.ordering_preserved(),
-        s.can_register_notify(key),
-    ensures
-        s.register_notify(key).ordering_preserved(),
-{
-    // register_notify doesn't change completed_tasks, invariant preserved
-}
-
-/// Lemma: register_task_deps preserves ordering invariant
-pub proof fn lemma_register_task_deps_preserves_ordering(
-    s: TaskState,
-    task_id: TaskId,
-    prior_keys: Set<ObjKey>,
-)
-    requires
-        s.ordering_preserved(),
-        s.can_register_task_deps(task_id, prior_keys),
-    ensures
-        s.register_task_deps(task_id, prior_keys).ordering_preserved(),
-{
-    // Task not yet in completed_tasks, invariant preserved
-}
-
 /// Helper: union_prefer_right with Signaled entries preserves Signaled for existing keys.
 proof fn lemma_union_prefer_right_preserves_signaled(
     notify_states: Map<ObjKey, NotifyState>,

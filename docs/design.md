@@ -353,17 +353,14 @@ ______________________________________________________________________
    ) -> Option<TaskId>
    ```
 
-1. **Forward Simulation** (in `refinement.rs`):
-
-   ```rust
-   pub proof fn lemma_concurrent_step_simulates_sequential(...)
-   ```
-
-1. **Global Lifting Lemma** (in `lifting.rs`):
+1. **Final-State Lifting** (in `lifting.rs`):
 
    ```rust
    pub proof fn lemma_per_object_properties_lift_to_refinement(...)
    ```
+
+   (Step-wise forward simulation against a completion-order log is optional and pruned in the
+   final-state-only verification.)
 
 **Deliverable**: End-to-end determinism guarantee (concurrent execution ≡ sequential log order)
 
@@ -557,7 +554,6 @@ ______________________________________________________________________
 | `lemma_get_prior_deps_satisfies_post` | `get_prior_deps.rs` | ✅ Proven |
 | `lemma_complete_and_notify_preserves_ordering` | `task_ordering.rs` | ✅ Proven |
 | `lemma_dependency_controller_preserves_monotone` | `next_writer.rs` | ✅ Proven |
-| `lemma_concurrent_step_simulates_sequential` | `refinement.rs` | ✅ Proven |
 | `lemma_per_object_properties_lift_to_refinement` | `lifting.rs` | ✅ Proven |
 | `theorem_deterministic_execution` | `lifting.rs` | ✅ Proven |
 

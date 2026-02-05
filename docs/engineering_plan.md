@@ -38,9 +38,7 @@ verification results:: 85 verified, 0 errors
 | `lemma_sequential_step_preserves_well_formed` | ✅ **Proven** | sequential_model.rs |
 | `lemma_sequential_execution_version_monotonic` | ✅ **Proven** | sequential_model.rs |
 | `lemma_dependency_controller_preserves_monotone` | ✅ **Proven** | next_writer.rs |
-| `lemma_concurrent_step_simulates_sequential` | ✅ **Proven** | refinement.rs |
 | `lemma_initial_abstraction` | ✅ **Proven** | refinement.rs |
-| `lemma_refinement_invariant_preserved` | ✅ **Proven** | refinement.rs |
 | `lemma_per_object_properties_lift_to_refinement` | ✅ **Proven** | lifting.rs |
 | `theorem_deterministic_execution` | ✅ **Proven** | lifting.rs |
 
@@ -81,7 +79,7 @@ ______________________________________________________________________
 
 - ✅ **Sequential Model** - `Transaction`, `ExecutionState`, `sequential_execution` defined
 - ✅ **Next-Writer Abstraction** - `has_capability_for_key`, `next_writer_monotone` defined
-- ✅ **Forward Simulation Structure** - `abstraction`, `step_corresponds`, `refinement_invariant` defined
+- ✅ **Abstraction + Lifting Structure** - `abstraction` and per-object lifting defined
 - ✅ **Main Theorem Statement** - `theorem_deterministic_execution` stated correctly
 
 ### What's Missing
