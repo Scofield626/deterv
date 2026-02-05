@@ -20,7 +20,7 @@ ______________________________________________________________________
 ### Verification Results
 
 ```text
-verification results:: 85 verified, 0 errors
+verification results:: 58 verified, 0 errors
 ```
 
 > [!IMPORTANT]
@@ -52,7 +52,7 @@ verification results:: 85 verified, 0 errors
 | `task_ordering.rs` | ~220 | Async task ordering | ✅ Phase 1 |
 | `sequential_model.rs` | ~300 | Sequential execution model | ✅ Phase 2 |
 | `next_writer.rs` | ~250 | Next-writer abstraction | ✅ Phase 2 |
-| `refinement.rs` | ~310 | Forward simulation | ✅ Phase 2 |
+| `refinement.rs` | ~310 | Abstraction + final‑state refinement | ✅ Phase 2 |
 | `lifting.rs` | ~270 | Global lifting lemma | ✅ Phase 2 |
 
 ______________________________________________________________________
@@ -113,7 +113,7 @@ verus --crate-type lib mod.rs
 
 ```bash
 verus --crate-type lib mod.rs
-# verification results:: 85 verified, 0 errors
+# verification results:: 58 verified, 0 errors
 ```
 
 All Phase 2 proof bodies are mechanized (no `assume` statements).

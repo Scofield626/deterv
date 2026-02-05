@@ -554,18 +554,19 @@ ______________________________________________________________________
 
 ______________________________________________________________________
 
-### Phase 3: Refinement Extension
+### Phase 3: Final-State Refinement
 
-**Focus**: Prove refinement to sequential model
+**Focus**: Prove final‑state equivalence to the sequential model
 
 **Guidelines**:
 
 - Define sequential reference model first
-- Prove forward simulation for each operation
-- Build global lifting lemma carefully
-- Document linearization points
+- Define an abstraction from concurrent state to sequential state
+- Prove per‑object invariants and a global lifting lemma
+- Prove a full‑execution completion condition (all tasks in the log complete)
+- Treat step‑wise simulation and linearization points as optional extensions
 
-**Deliverable**: End-to-end refinement proof
+**Deliverable**: End‑to‑end final‑state determinism proof
 
 ______________________________________________________________________
 
@@ -588,9 +589,10 @@ ______________________________________________________________________
 ### Phase 3
 
 - [ ] Sequential model defined
-- [ ] Forward simulation proven
-- [ ] Global lifting lemma proven
-- [ ] Refinement theorem proven
+- [ ] Abstraction function defined
+- [ ] Per‑object invariants + lifting lemma proven
+- [ ] Final‑state determinism theorem proven
+- [ ] (Optional) Step‑wise simulation documented as future work
 
 ______________________________________________________________________
 

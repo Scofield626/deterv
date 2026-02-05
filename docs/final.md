@@ -1,18 +1,18 @@
 # Verified Deterministic Execution: A Walkthrough
 
 **Abstract**\
-This artifact presents a formally verified core for a deterministic execution engine. By separating (1) a step‑by‑step simulation against a linearization log (completion order) and (2) a final‑state equivalence proof against a fixed semantic log (intended order), we avoid conflating intermediate scheduling freedom with the final determinism guarantee. The proof leverages capability‑based local reasoning, mechanized in Verus, to lift per‑object ordering invariants to global refinement.
+This artifact presents a formally verified core for a deterministic execution engine. By focusing on final‑state equivalence against a fixed semantic log (intended order) and explicitly *not* requiring step‑wise simulation, we avoid conflating intermediate scheduling freedom with the final determinism guarantee. The proof leverages capability‑based local reasoning, mechanized in Verus, to lift per‑object ordering invariants to global refinement.
 
 ## 1. Introduction
 
 Deterministic execution is a cornerstone of modern replicated systems, ensuring that replicas diverge only when intended. While “determinism‑by‑construction” is a frequent claim, the gap between architectural intent and implementation reality remains a source of subtle bugs. This repository closes that gap by providing a mechanized proof of correctness for a core deterministic scheduler, the Versioned Dependency Controller (VDC).
 
-We intentionally distinguish two notions of order:
+We distinguish two notions of order:
 
 - **Linearization order (completion order)**: a ghost log that records the order in which tasks actually complete.
 - **Semantic log (fixed order)**: the external, intended transaction order (e.g., consensus order).
 
-The proof treats these separately, because intermediate concurrency may violate fixed‑log prefix order while still producing the correct final state.
+The current proof uses only the **semantic log**. The linearization order is an optional extension if one wants step‑wise simulation. This separation matters because intermediate concurrency may violate fixed‑log prefix order while still producing the correct final state.
 
 ## 2. System Model
 
@@ -158,7 +158,7 @@ Any proof machinery that enforces **prefix‑by‑prefix** refinement against a 
 
 ### 6.3 Why Two Notions of “Log”
 
-- The **linearization log** supports step‑wise simulation and reasoning about intermediate states.
+- The **linearization log** supports step‑wise simulation and reasoning about intermediate states (not implemented in the pruned version).
 - The **fixed semantic log** is used for the final determinism theorem.
 - Conflating these would incorrectly force out‑of‑order completions to violate invariants.
 
@@ -169,6 +169,6 @@ This artifact demonstrates how to verify a deterministic scheduler without forci
 1. Local capability invariants
 1. Per‑object correctness
 1. Global final‑state refinement
-1. Optional step‑wise simulation against a linearization log
+1. Optional step‑wise simulation against a linearization log (out‑of‑scope in this repo)
 
 This yields a strong determinism guarantee (final state equals sequential execution of the fixed log) while preserving real‑world concurrency freedom.
