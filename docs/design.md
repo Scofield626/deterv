@@ -359,9 +359,6 @@ ______________________________________________________________________
    pub proof fn lemma_per_object_properties_lift_to_refinement(...)
    ```
 
-   (Step-wise forward simulation against a completion-order log is optional and pruned in the
-   final-state-only verification.)
-
 **Deliverable**: End-to-end determinism guarantee (concurrent execution ≡ sequential log order)
 
 ______________________________________________________________________

@@ -564,7 +564,6 @@ ______________________________________________________________________
 - Define an abstraction from concurrent state to sequential state
 - Prove per‑object invariants and a global lifting lemma
 - Prove a full‑execution completion condition (all tasks in the log complete)
-- Treat step‑wise simulation and linearization points as optional extensions
 
 **Deliverable**: End‑to‑end final‑state determinism proof
 
