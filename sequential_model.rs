@@ -395,54 +395,6 @@ pub proof fn lemma_sequential_step_get_version(state: ExecutionState, txn: Trans
     }
 }
 
-/// Sequential step inserts the written object's version.
-pub proof fn lemma_sequential_step_writes_object(
-    state: ExecutionState,
-    txn: Transaction,
-    obj: ObjId,
-)
-    ensures
-        txn.writes_object(obj) ==> sequential_step(state, txn).object_versions.contains_key(obj)
-            && sequential_step(state, txn).object_versions[obj] == txn.next_version,
-{
-    if txn.writes_object(obj) {
-        lemma_update_versions_for_transaction_written(
-            state.object_versions,
-            txn.obj_versions,
-            txn.next_version,
-            obj,
-        );
-        assert(sequential_step(state, txn).object_versions.contains_key(obj));
-        assert(sequential_step(state, txn).object_versions[obj] == txn.next_version);
-    }
-}
-
-/// Sequential step preserves versions for objects it does not write.
-pub proof fn lemma_sequential_step_preserves_unwritten(
-    state: ExecutionState,
-    txn: Transaction,
-    obj: ObjId,
-)
-    ensures
-        !txn.writes_object(obj) ==> sequential_step(state, txn).object_versions.contains_key(obj)
-            == state.object_versions.contains_key(obj) && (state.object_versions.contains_key(obj)
-            ==> sequential_step(state, txn).object_versions[obj] == state.object_versions[obj]),
-{
-    if !txn.writes_object(obj) {
-        lemma_update_versions_for_transaction_preserves_unwritten(
-            state.object_versions,
-            txn.obj_versions,
-            txn.next_version,
-            obj,
-        );
-        assert(sequential_step(state, txn).object_versions.contains_key(obj)
-            == state.object_versions.contains_key(obj));
-        if state.object_versions.contains_key(obj) {
-            assert(sequential_step(state, txn).object_versions[obj] == state.object_versions[obj]);
-        }
-    }
-}
-
 /// Execute all transactions in a log sequentially.
 ///
 /// This is the reference semantics that concurrent execution must match.
@@ -481,20 +433,6 @@ pub proof fn lemma_sequential_execution_take_step(log: Seq<Transaction>, n: int)
 // =============================================================================
 // SEQUENTIAL EXECUTION PROPERTIES
 // =============================================================================
-/// Lemma: Sequential execution is deterministic.
-/// Same log always produces the same final state.
-pub proof fn lemma_sequential_execution_deterministic(
-    log1: Seq<Transaction>,
-    log2: Seq<Transaction>,
-)
-    requires
-        log1 == log2,
-    ensures
-        sequential_execution(log1) == sequential_execution(log2),
-{
-    // Trivial: identical inputs produce identical outputs (function determinism)
-}
-
 /// Lemma: Sequential step preserves well-formedness.
 pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, txn: Transaction)
     requires
@@ -562,14 +500,6 @@ proof fn lemma_update_versions_preserves_well_formed(
         assert(update_versions_for_transaction(versions, obj_versions, next_version)
             == update_versions_for_transaction(updated, obj_versions.drop_first(), next_version));
     }
-}
-
-/// Lemma: Sequential step adds exactly one task to executed set.
-pub proof fn lemma_sequential_step_adds_task(state: ExecutionState, txn: Transaction)
-    ensures
-        sequential_step(state, txn).executed_tasks == state.executed_tasks.insert(txn.task_id),
-{
-    // Follows from definition of sequential_step
 }
 
 /// Lemma: Version monotonicity - versions never decrease during sequential execution.
@@ -776,22 +706,6 @@ pub proof fn lemma_sequential_execution_well_formed(log: Seq<Transaction>)
             sequential_execution(log.drop_last()),
             log.last(),
         );
-    }
-}
-
-/// Prefixes of a well-formed log are well-formed.
-pub proof fn lemma_log_well_formed_prefix(log: Seq<Transaction>, n: int)
-    requires
-        log_well_formed(log),
-        0 <= n <= log.len(),
-    ensures
-        log_well_formed(log.take(n as int)),
-{
-    assert forall|i: int| 0 <= i < n implies log_has_unique_task_ids(log.take(n as int))
-        && log_respects_version_order(log.take(n as int)) && txn_versions_well_formed(
-        log.take(n as int)[i],
-    ) by {
-        assert(log_well_formed(log));
     }
 }
 
