@@ -1043,6 +1043,59 @@ pub proof fn lemma_committed_versions_max_after_complete_for_write(
         == txn.next_version);
 }
 
+/// For a non-written object, compute_committed_versions preserves domain and value.
+pub proof fn lemma_compute_committed_versions_preserves_nonwrite(
+    map: Map<ObjKey, TaskId>,
+    completed_tasks: Set<TaskId>,
+    txn: Transaction,
+    obj: ObjId,
+)
+    requires
+        map_contains_transaction_keys(map, txn),
+        map_keys_exact_for_txn(map, txn),
+        map.dom().finite(),
+        total_ordering(|a: SeqNum, b: SeqNum| seqnum_leq(a, b)),
+        !txn.writes_object(obj),
+    ensures
+        compute_committed_versions(map, completed_tasks.insert(txn.task_id)).contains_key(obj)
+            <==> compute_committed_versions(map, completed_tasks).contains_key(obj),
+        compute_committed_versions(map, completed_tasks.insert(txn.task_id)).contains_key(obj)
+            ==> compute_committed_versions(map, completed_tasks.insert(txn.task_id))[obj]
+            == compute_committed_versions(map, completed_tasks)[obj],
+{
+    lemma_committed_versions_after_complete(map, completed_tasks, txn);
+    let new_set = committed_versions_for_object(map, completed_tasks.insert(txn.task_id), obj);
+    let old_set = committed_versions_for_object(map, completed_tasks, obj);
+    assert(new_set == old_set);
+
+    lemma_committed_versions_finite(map, completed_tasks, obj);
+    lemma_committed_versions_finite(map, completed_tasks.insert(txn.task_id), obj);
+    assert(new_set.finite());
+    assert(old_set.finite());
+
+    lemma_compute_committed_versions_domain(map, completed_tasks.insert(txn.task_id), obj);
+    lemma_compute_committed_versions_domain(map, completed_tasks, obj);
+    assert((new_set.len() > 0) <==> (old_set.len() > 0)) by {
+        lemma_set_len_pos_iff_equal(new_set, old_set);
+    }
+
+    // Domain equivalence follows from len equivalence.
+    assert(compute_committed_versions(map, completed_tasks.insert(txn.task_id)).contains_key(obj)
+        <==> compute_committed_versions(map, completed_tasks).contains_key(obj));
+
+    if compute_committed_versions(map, completed_tasks.insert(txn.task_id)).contains_key(obj) {
+        assert(new_set.len() > 0);
+        assert(old_set.len() > 0);
+        lemma_compute_committed_versions_value(map, completed_tasks.insert(txn.task_id), obj);
+        lemma_compute_committed_versions_value(map, completed_tasks, obj);
+        assert(max_committed_version_for_object(map, completed_tasks.insert(txn.task_id), obj)
+            == max_committed_version_for_object(map, completed_tasks, obj)) by {
+            reveal(max_committed_version_for_object);
+            assert(new_set == old_set);
+        }
+    }
+}
+
 /// Derive latest-version property from log order and prefix completion.
 pub proof fn lemma_task_is_latest_from_log(
     map: Map<ObjKey, TaskId>,
@@ -1354,28 +1407,31 @@ pub proof fn lemma_concurrent_step_simulates_sequential(
             } else {
                 // Non-write case: committed set for obj is unchanged, so domain membership
                 // is preserved across the concurrent step.
-                lemma_committed_versions_after_complete(map, old_completed, txn);
-                let new_set = committed_versions_for_object(map, new_completed, obj);
-                let old_set = committed_versions_for_object(map, old_completed, obj);
-                assert(new_set =~= old_set);
-
-                // Finiteness of both sets to use len/choose reasoning below.
-                lemma_committed_versions_finite(map, new_completed, obj);
-                lemma_committed_versions_finite(map, old_completed, obj);
-                assert(new_set.finite());
-                assert(old_set.finite());
-                // Show set non-emptiness is preserved (domain equivalence).
-                lemma_set_len_pos_iff_equal(new_set, old_set);
-
-                lemma_compute_committed_versions_domain(map, new_completed, obj);
-                lemma_compute_committed_versions_domain(map, old_completed, obj);
+                lemma_compute_committed_versions_preserves_nonwrite(map, old_completed, txn, obj);
+                reveal(abstraction);
+                assert(new_dep_controller.obj_task_map.contents == map);
+                assert(new_task_state.completed_tasks == new_completed);
+                assert(old_dep_controller.obj_task_map.contents == map);
+                assert(old_task_state.completed_tasks == old_completed);
+                assert(new_abs.object_versions.contains_key(obj) == compute_committed_versions(
+                    map,
+                    new_completed,
+                ).contains_key(obj));
+                assert(old_abs.object_versions.contains_key(obj) == compute_committed_versions(
+                    map,
+                    old_completed,
+                ).contains_key(obj));
+                assert(new_abs.object_versions.contains_key(obj)
+                    <==> old_abs.object_versions.contains_key(obj)) by {
+                    assert(compute_committed_versions(map, new_completed).contains_key(obj)
+                        <==> compute_committed_versions(map, old_completed).contains_key(obj));
+                }
                 // Sequential step leaves unwritten objects unchanged.
                 lemma_sequential_step_preserves_unwritten(old_abs, txn, obj);
                 assert(seq_state.object_versions.contains_key(obj)
                     == old_abs.object_versions.contains_key(obj));
-                assert(new_task_state.completed_tasks == new_completed);
-                assert(new_abs.object_versions.contains_key(obj) == (new_set.len() > 0));
-                assert(old_abs.object_versions.contains_key(obj) == (old_set.len() > 0));
+                assert(new_abs.object_versions.contains_key(obj)
+                    <==> seq_state.object_versions.contains_key(obj));
             }
         }
 
@@ -1403,46 +1459,46 @@ pub proof fn lemma_concurrent_step_simulates_sequential(
                 assert(seq_state.object_versions[obj] == txn.next_version);
             } else {
                 // Non-write case: committed set is unchanged, and sequential step preserves value.
-                let new_set = committed_versions_for_object(map, new_completed, obj);
-                let old_set = committed_versions_for_object(map, old_completed, obj);
+                lemma_compute_committed_versions_preserves_nonwrite(map, old_completed, txn, obj);
                 reveal(abstraction);
                 assert(new_dep_controller.obj_task_map.contents == map);
                 assert(new_task_state.completed_tasks == new_completed);
                 assert(old_dep_controller.obj_task_map.contents == map);
                 assert(old_task_state.completed_tasks == old_completed);
 
-                assert(seq_state.object_versions.contains_key(obj)) by {
+                assert(compute_committed_versions(map, new_completed).contains_key(obj)) by {
                     assert(new_abs.object_versions.contains_key(obj));
                 }
-                lemma_sequential_step_preserves_unwritten(old_abs, txn, obj);
-                assert(old_abs.object_versions.contains_key(obj)) by {
-                    assert(seq_state.object_versions.contains_key(obj)
-                        == old_abs.object_versions.contains_key(obj));
-                }
-                assert(seq_state.object_versions[obj] == old_abs.object_versions[obj]);
-
-                assert(map.dom().finite());
-                lemma_committed_versions_after_complete(map, old_completed, txn);
-                assert(new_set == old_set);
-
-                lemma_compute_committed_versions_domain(map, new_completed, obj);
-                assert(committed_versions_for_object(map, new_completed, obj).len() > 0) by {
-                    assert(new_abs.object_versions.contains_key(obj));
-                }
-                assert(committed_versions_for_object(map, old_completed, obj).len() > 0) by {
-                    assert(new_set.len() > 0);
-                    assert(new_set == old_set);
+                assert(compute_committed_versions(map, old_completed).contains_key(obj)) by {
+                    assert(compute_committed_versions(map, new_completed).contains_key(obj));
+                    assert(compute_committed_versions(map, new_completed).contains_key(obj)
+                        <==> compute_committed_versions(map, old_completed).contains_key(obj));
                 }
 
-                // Same committed set implies same max committed version.
-                lemma_compute_committed_versions_value(map, new_completed, obj);
-                lemma_compute_committed_versions_value(map, old_completed, obj);
-                assert(max_committed_version_for_object(map, new_completed, obj)
-                    == max_committed_version_for_object(map, old_completed, obj)) by {
-                    reveal(max_committed_version_for_object);
-                    assert(new_set == old_set);
+                assert(new_abs.object_versions[obj] == compute_committed_versions(
+                    map,
+                    new_completed,
+                )[obj]);
+                assert(old_abs.object_versions[obj] == compute_committed_versions(
+                    map,
+                    old_completed,
+                )[obj]);
+                assert(compute_committed_versions(map, new_completed)[obj]
+                    == compute_committed_versions(map, old_completed)[obj]) by {
+                    assert(compute_committed_versions(map, new_completed).contains_key(obj));
                 }
                 assert(new_abs.object_versions[obj] == old_abs.object_versions[obj]);
+
+                assert(old_abs.object_versions.contains_key(obj)) by {
+                    assert(new_abs.object_versions.contains_key(obj));
+                    assert(new_abs.object_versions.contains_key(obj)
+                        <==> old_abs.object_versions.contains_key(obj)) by {
+                        assert(compute_committed_versions(map, new_completed).contains_key(obj)
+                            <==> compute_committed_versions(map, old_completed).contains_key(obj));
+                    }
+                }
+                lemma_sequential_step_preserves_unwritten(old_abs, txn, obj);
+                assert(seq_state.object_versions[obj] == old_abs.object_versions[obj]);
             }
         }
     }
