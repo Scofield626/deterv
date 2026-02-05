@@ -1283,6 +1283,131 @@ pub open spec fn step_corresponds(
     )
 }
 
+/// Helper lemma: object correspondence for a single object.
+///
+/// Proves that for a specific object, the concurrent step matches the sequential step
+/// in terms of abstract state (domain membership and value).
+pub proof fn lemma_concurrent_step_object_correspondence(
+    old_dep_controller: DependencyControllerSpec,
+    new_dep_controller: DependencyControllerSpec,
+    old_task_state: TaskState,
+    new_task_state: TaskState,
+    task_id: TaskId,
+    txn: Transaction,
+    next_keys: Set<ObjKey>,
+    obj: ObjId,
+)
+    requires
+        txn.task_id == task_id,
+        // Preconditions carried over from main lemma
+        next_keys == transaction_next_keys(txn),
+        old_task_state.can_complete_and_notify(task_id, next_keys),
+        new_task_state == old_task_state.complete_and_notify(task_id, next_keys),
+        new_dep_controller.obj_task_map.contents == old_dep_controller.obj_task_map.contents,
+        map_keys_exact_for_txn(old_dep_controller.obj_task_map.contents, txn),
+        map_contains_transaction_keys(old_dep_controller.obj_task_map.contents, txn),
+        task_is_latest_for_objects(
+            old_dep_controller.obj_task_map.contents,
+            old_task_state.completed_tasks,
+            txn.obj_versions,
+            txn.next_version,
+        ),
+        old_dep_controller.obj_task_map.contents.dom().finite(),
+        total_ordering(|a: SeqNum, b: SeqNum| seqnum_leq(a, b)),
+    ensures
+// The object versions match for this object
+
+        ({
+            let old_abs = abstraction(old_dep_controller, old_task_state);
+            let new_abs = abstraction(new_dep_controller, new_task_state);
+            let seq_state = sequential_step(old_abs, txn);
+            &&& new_abs.object_versions.contains_key(obj)
+                <==> seq_state.object_versions.contains_key(obj)
+            &&& new_abs.object_versions.contains_key(obj) ==> new_abs.object_versions[obj]
+                == seq_state.object_versions[obj]
+        }),
+{
+    let old_abs = abstraction(old_dep_controller, old_task_state);
+    let new_abs = abstraction(new_dep_controller, new_task_state);
+    let seq_state = sequential_step(old_abs, txn);
+
+    let map = old_dep_controller.obj_task_map.contents;
+    let old_completed = old_task_state.completed_tasks;
+    let new_completed = new_task_state.completed_tasks;
+
+    // Helper assertions about state transitions
+    assert(new_completed == old_completed.insert(task_id));
+    assert(new_dep_controller.obj_task_map.contents == map);
+
+    if txn.writes_object(obj) {
+        // Write case
+        lemma_sequential_step_writes_object(old_abs, txn, obj);
+        assert(seq_state.object_versions.contains_key(obj));
+
+        // Domain check
+        lemma_committed_versions_nonempty_after_complete_for_write(map, old_completed, txn, obj);
+        lemma_compute_committed_versions_domain(map, new_completed, obj);
+        assert(new_abs.object_versions.contains_key(obj));
+
+        // Value check
+        lemma_committed_versions_max_after_complete_for_write(map, old_completed, txn, obj);
+        lemma_compute_committed_versions_value(map, new_completed, obj);
+
+        assert(new_abs.object_versions[obj] == max_committed_version_for_object(
+            map,
+            new_completed,
+            obj,
+        ));
+        assert(new_abs.object_versions[obj] == txn.next_version);
+        assert(seq_state.object_versions[obj] == txn.next_version);
+    } else {
+        // Non-write case
+        // Domain check
+        lemma_compute_committed_versions_preserves_nonwrite(map, old_completed, txn, obj);
+        assert(new_abs.object_versions.contains_key(obj) == compute_committed_versions(
+            map,
+            new_completed,
+        ).contains_key(obj));
+        assert(old_abs.object_versions.contains_key(obj) == compute_committed_versions(
+            map,
+            old_completed,
+        ).contains_key(obj));
+        assert(new_abs.object_versions.contains_key(obj) <==> old_abs.object_versions.contains_key(
+            obj,
+        ));
+
+        lemma_sequential_step_preserves_unwritten(old_abs, txn, obj);
+        assert(seq_state.object_versions.contains_key(obj) == old_abs.object_versions.contains_key(
+            obj,
+        ));
+        assert(new_abs.object_versions.contains_key(obj)
+            <==> seq_state.object_versions.contains_key(obj));
+
+        // Value check
+        if new_abs.object_versions.contains_key(obj) {
+            assert(compute_committed_versions(map, new_completed).contains_key(obj));
+            assert(compute_committed_versions(map, old_completed).contains_key(obj));
+
+            assert(new_abs.object_versions[obj] == compute_committed_versions(
+                map,
+                new_completed,
+            )[obj]);
+            assert(old_abs.object_versions[obj] == compute_committed_versions(
+                map,
+                old_completed,
+            )[obj]);
+
+            // Value is preserved by compute_committed_versions for non-written objects
+            // (Implied by lemma_compute_committed_versions_preserves_nonwrite ensuring equality of values if domain matches)
+            assert(compute_committed_versions(map, new_completed)[obj]
+                == compute_committed_versions(map, old_completed)[obj]);
+
+            assert(new_abs.object_versions[obj] == old_abs.object_versions[obj]);
+            assert(seq_state.object_versions[obj] == old_abs.object_versions[obj]);
+        }
+    }
+}
+
 /// Lemma: Complete_and_notify step simulates sequential_step.
 ///
 /// This is the core forward simulation lemma.
@@ -1341,21 +1466,12 @@ pub proof fn lemma_concurrent_step_simulates_sequential(
 {
     // Proof strategy:
     // 1) Show executed_tasks match (both insert task_id).
-    // 2) Show object_versions maps match by extensionality:
-    //    same domain and same value at each key.
-    //
-    // Assertion map (why the noisy assertions exist):
-    // - Domain (contains_key): in write case, show committed set becomes non-empty;
-    //   in non-write case, show committed set unchanged and sequential step preserves.
-    // - Values: in write case, show max(committed ∪ {next}) == next_version (latest);
-    //   in non-write case, show committed set unchanged and sequential value preserved.
-    // - Finiteness/len: required to use max/choose lemmas on committed version sets.
+    // 2) Show object_versions maps match by extensionality using a helper lemma.
     let old_abs = abstraction(old_dep_controller, old_task_state);
     let new_abs = abstraction(new_dep_controller, new_task_state);
     let seq_state = sequential_step(old_abs, txn);
 
     // Establish that the next-writer map contains exactly the txn's keys.
-    // This follows from capabilities plus next_keys == transaction_next_keys(txn).
     assert(map_contains_transaction_keys(old_dep_controller.obj_task_map.contents, txn)) by {
         assert forall|key: ObjKey|
             transaction_next_keys(txn).contains(
@@ -1372,134 +1488,39 @@ pub proof fn lemma_concurrent_step_simulates_sequential(
     assert(seq_state.executed_tasks == old_abs.executed_tasks.insert(txn.task_id));
     assert(old_abs.executed_tasks == old_task_state.completed_tasks);
     assert(new_abs.executed_tasks == seq_state.executed_tasks);
-    let new_completed = old_task_state.completed_tasks.insert(task_id);
-    let map = old_dep_controller.obj_task_map.contents;
-    let old_completed = old_task_state.completed_tasks;
-    assert(new_task_state.completed_tasks == new_completed) by {
-        assert(new_abs.executed_tasks == new_task_state.completed_tasks);
-        assert(seq_state.executed_tasks == old_abs.executed_tasks.insert(txn.task_id));
-        assert(old_abs.executed_tasks == old_task_state.completed_tasks);
-        assert(new_abs.executed_tasks == seq_state.executed_tasks);
-    }
 
     // Object versions match by extensionality: same domain and same values.
     assert(new_abs.object_versions =~= seq_state.object_versions) by {
+        // Prove domain equality
         assert forall|obj: ObjId|
             new_abs.object_versions.contains_key(obj) <==> seq_state.object_versions.contains_key(
                 obj,
             ) by {
-            assert(map.dom().finite());
-            if txn.writes_object(obj) {
-                // Write case: sequential step introduces/updates obj; concurrent completion
-                // inserts txn.next_version into committed set, making obj present in domain.
-                lemma_sequential_step_writes_object(old_abs, txn, obj);
-                assert(seq_state.object_versions.contains_key(obj));
-
-                lemma_committed_versions_nonempty_after_complete_for_write(
-                    map,
-                    old_completed,
-                    txn,
-                    obj,
-                );
-                lemma_compute_committed_versions_domain(map, new_completed, obj);
-                assert(new_task_state.completed_tasks == new_completed);
-                assert(new_abs.object_versions.contains_key(obj));
-            } else {
-                // Non-write case: committed set for obj is unchanged, so domain membership
-                // is preserved across the concurrent step.
-                lemma_compute_committed_versions_preserves_nonwrite(map, old_completed, txn, obj);
-                reveal(abstraction);
-                assert(new_dep_controller.obj_task_map.contents == map);
-                assert(new_task_state.completed_tasks == new_completed);
-                assert(old_dep_controller.obj_task_map.contents == map);
-                assert(old_task_state.completed_tasks == old_completed);
-                assert(new_abs.object_versions.contains_key(obj) == compute_committed_versions(
-                    map,
-                    new_completed,
-                ).contains_key(obj));
-                assert(old_abs.object_versions.contains_key(obj) == compute_committed_versions(
-                    map,
-                    old_completed,
-                ).contains_key(obj));
-                assert(new_abs.object_versions.contains_key(obj)
-                    <==> old_abs.object_versions.contains_key(obj)) by {
-                    assert(compute_committed_versions(map, new_completed).contains_key(obj)
-                        <==> compute_committed_versions(map, old_completed).contains_key(obj));
-                }
-                // Sequential step leaves unwritten objects unchanged.
-                lemma_sequential_step_preserves_unwritten(old_abs, txn, obj);
-                assert(seq_state.object_versions.contains_key(obj)
-                    == old_abs.object_versions.contains_key(obj));
-                assert(new_abs.object_versions.contains_key(obj)
-                    <==> seq_state.object_versions.contains_key(obj));
-            }
+            lemma_concurrent_step_object_correspondence(
+                old_dep_controller,
+                new_dep_controller,
+                old_task_state,
+                new_task_state,
+                task_id,
+                txn,
+                next_keys,
+                obj,
+            );
         }
-
-        // Now show values match for every object in the domain.
+        // Prove value equality
         assert forall|obj: ObjId|
-            new_abs.object_versions.contains_key(obj) implies new_abs.object_versions[obj]
-            == seq_state.object_versions[obj] by {
-            if txn.writes_object(obj) {
-                // Write case: updated to txn.next_version on both sides.
-                // "Latest" assumption makes txn.next_version the max committed version.
-                lemma_sequential_step_writes_object(old_abs, txn, obj);
-                lemma_committed_versions_max_after_complete_for_write(map, old_completed, txn, obj);
-
-                // Unfold abstraction to connect new_abs.object_versions to committed versions.
-                reveal(abstraction);
-                assert(new_dep_controller.obj_task_map.contents == map);
-                assert(new_task_state.completed_tasks == new_completed);
-                lemma_compute_committed_versions_value(map, new_completed, obj);
-                assert(new_abs.object_versions[obj] == max_committed_version_for_object(
-                    map,
-                    new_completed,
-                    obj,
-                ));
-                assert(new_abs.object_versions[obj] == txn.next_version);
-                assert(seq_state.object_versions[obj] == txn.next_version);
-            } else {
-                // Non-write case: committed set is unchanged, and sequential step preserves value.
-                lemma_compute_committed_versions_preserves_nonwrite(map, old_completed, txn, obj);
-                reveal(abstraction);
-                assert(new_dep_controller.obj_task_map.contents == map);
-                assert(new_task_state.completed_tasks == new_completed);
-                assert(old_dep_controller.obj_task_map.contents == map);
-                assert(old_task_state.completed_tasks == old_completed);
-
-                assert(compute_committed_versions(map, new_completed).contains_key(obj)) by {
-                    assert(new_abs.object_versions.contains_key(obj));
-                }
-                assert(compute_committed_versions(map, old_completed).contains_key(obj)) by {
-                    assert(compute_committed_versions(map, new_completed).contains_key(obj));
-                    assert(compute_committed_versions(map, new_completed).contains_key(obj)
-                        <==> compute_committed_versions(map, old_completed).contains_key(obj));
-                }
-
-                assert(new_abs.object_versions[obj] == compute_committed_versions(
-                    map,
-                    new_completed,
-                )[obj]);
-                assert(old_abs.object_versions[obj] == compute_committed_versions(
-                    map,
-                    old_completed,
-                )[obj]);
-                assert(compute_committed_versions(map, new_completed)[obj]
-                    == compute_committed_versions(map, old_completed)[obj]) by {
-                    assert(compute_committed_versions(map, new_completed).contains_key(obj));
-                }
-                assert(new_abs.object_versions[obj] == old_abs.object_versions[obj]);
-
-                assert(old_abs.object_versions.contains_key(obj)) by {
-                    assert(new_abs.object_versions.contains_key(obj));
-                    assert(new_abs.object_versions.contains_key(obj)
-                        <==> old_abs.object_versions.contains_key(obj)) by {
-                        assert(compute_committed_versions(map, new_completed).contains_key(obj)
-                            <==> compute_committed_versions(map, old_completed).contains_key(obj));
-                    }
-                }
-                lemma_sequential_step_preserves_unwritten(old_abs, txn, obj);
-                assert(seq_state.object_versions[obj] == old_abs.object_versions[obj]);
-            }
+            new_abs.object_versions.contains_key(obj) ==> new_abs.object_versions[obj]
+                == seq_state.object_versions[obj] by {
+            lemma_concurrent_step_object_correspondence(
+                old_dep_controller,
+                new_dep_controller,
+                old_task_state,
+                new_task_state,
+                task_id,
+                txn,
+                next_keys,
+                obj,
+            );
         }
     }
 
