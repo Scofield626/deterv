@@ -36,6 +36,19 @@ impl AtomicInvariantPredicate<(), u64, ()> for LinPred {
     }
 }
 
+/// Callback interface for business execution inside the schedule wrapper.
+pub trait ScheduleExecBody {
+    fn run(&mut self);
+}
+
+/// No-op execution body used by `schedule_exec_linearized`.
+pub struct NoopScheduleExecBody {}
+
+impl ScheduleExecBody for NoopScheduleExecBody {
+    fn run(&mut self) {
+    }
+}
+
 impl VerifiedVdcExec {
     pub proof fn initialize_for_proof(initial_version: SeqNum) -> (tracked result: Self)
         ensures
@@ -553,6 +566,10 @@ impl VerifiedVdcExec {
                 next_keys@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
         ensures
             self.token_coherent(),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value().insert(
+                task_id,
+            ),
             self.completed_tasks_tok@.value().contains(task_id),
             forall|k: ObjKey|
                 next_keys@.contains(k) ==> self.notify_state_tok@.value().contains_key(k)
@@ -572,6 +589,164 @@ impl VerifiedVdcExec {
                 self.completed_tasks_tok.borrow_mut(),
             );
         });
+    }
+
+    /// Linearized scheduler API: register predecessor dependencies for `task_id`.
+    ///
+    /// This is the runtime-facing prepare step before readiness/await handling.
+    pub fn schedule_prepare_linearized(&mut self, task_id: TaskId, deps: Ghost<Set<ObjKey>>)
+        requires
+            old(self).token_coherent(),
+            !old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                deps@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.task_predecessors_tok@.value().contains_key(task_id),
+            self.task_predecessors_tok@.value()[task_id] == deps@,
+            self.notify_state_tok@.value() == old(self).notify_state_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value(),
+    {
+        self.register_task_deps_linearized(task_id, deps);
+    }
+
+    /// Linearized scheduler API: explicit await boundary for registered
+    /// predecessor dependencies.
+    pub fn schedule_await_ready_linearized(&mut self, task_id: TaskId)
+        requires
+            old(self).token_coherent(),
+            old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                old(self).task_predecessors_tok@.value()[task_id].contains(k) ==> old(
+                    self,
+                ).notify_state_tok@.value().contains_key(k) && old(
+                    self,
+                ).notify_state_tok@.value()[k] == NotifyState::Signaled,
+        ensures
+            self.token_coherent(),
+            self.next_writer_tok@.value() == old(self).next_writer_tok@.value(),
+            self.notify_state_tok@.value() == old(self).notify_state_tok@.value(),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value(),
+    {
+        let ghost deps = self.task_predecessors_tok@.value()[task_id];
+        self.notify_rt.await_set_exec(Ghost(deps));
+    }
+
+    /// Linearized scheduler API: run completion/signaling once dependency
+    /// readiness has been established by the caller.
+    pub fn schedule_exec_when_ready_linearized(
+        &mut self,
+        task_id: TaskId,
+        next_keys: Ghost<Set<ObjKey>>,
+    )
+        requires
+            old(self).token_coherent(),
+            old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                old(self).task_predecessors_tok@.value()[task_id].contains(k) ==> old(
+                    self,
+                ).notify_state_tok@.value().contains_key(k) && old(
+                    self,
+                ).notify_state_tok@.value()[k] == NotifyState::Signaled,
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value().insert(
+                task_id,
+            ),
+            self.completed_tasks_tok@.value().contains(task_id),
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> self.notify_state_tok@.value().contains_key(k)
+                    && self.notify_state_tok@.value()[k] == NotifyState::Signaled,
+    {
+        self.complete_and_signal_linearized(task_id, next_keys);
+    }
+
+    /// Linearized schedule API with explicit execution callback.
+    ///
+    /// Call shape:
+    /// `register deps -> await deps -> exec body -> complete+signal`.
+    pub fn schedule_exec_with_body_linearized(
+        &mut self,
+        task_id: TaskId,
+        deps: Ghost<Set<ObjKey>>,
+        next_keys: Ghost<Set<ObjKey>>,
+        exec_body: &mut impl ScheduleExecBody,
+    )
+        requires
+            old(self).token_coherent(),
+            !old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                deps@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k) && old(
+                    self,
+                ).notify_state_tok@.value()[k] == NotifyState::Signaled,
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.task_predecessors_tok@.value().contains_key(task_id),
+            self.task_predecessors_tok@.value()[task_id] == deps@,
+            self.completed_tasks_tok@.value().contains(task_id),
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> self.notify_state_tok@.value().contains_key(k)
+                    && self.notify_state_tok@.value()[k] == NotifyState::Signaled,
+    {
+        let ghost notify_before = self.notify_state_tok@.value();
+        self.schedule_prepare_linearized(task_id, deps);
+        proof {
+            assert(self.notify_state_tok@.value() == notify_before);
+            assert forall|k: ObjKey|
+                self.task_predecessors_tok@.value()[task_id].contains(
+                    k,
+                ) implies self.notify_state_tok@.value().contains_key(k)
+                && self.notify_state_tok@.value()[k] == NotifyState::Signaled by {
+                assert(self.task_predecessors_tok@.value()[task_id].contains(k));
+                assert(self.task_predecessors_tok@.value()[task_id] == deps@);
+                assert(deps@.contains(k));
+            }
+            assert forall|k: ObjKey|
+                next_keys@.contains(k) implies self.notify_state_tok@.value().contains_key(k) by {
+                assert(notify_before.contains_key(k));
+            }
+        }
+        self.schedule_await_ready_linearized(task_id);
+        exec_body.run();
+        self.schedule_exec_when_ready_linearized(task_id, next_keys);
+    }
+
+    /// Linearized end-to-end scheduling API:
+    /// register deps, execute under readiness precondition, then notify next deps.
+    ///
+    /// This provides the standalone call-shape expected by runtime call sites.
+    pub fn schedule_exec_linearized(
+        &mut self,
+        task_id: TaskId,
+        deps: Ghost<Set<ObjKey>>,
+        next_keys: Ghost<Set<ObjKey>>,
+    )
+        requires
+            old(self).token_coherent(),
+            !old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                deps@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k) && old(
+                    self,
+                ).notify_state_tok@.value()[k] == NotifyState::Signaled,
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.task_predecessors_tok@.value().contains_key(task_id),
+            self.task_predecessors_tok@.value()[task_id] == deps@,
+            self.completed_tasks_tok@.value().contains(task_id),
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> self.notify_state_tok@.value().contains_key(k)
+                    && self.notify_state_tok@.value()[k] == NotifyState::Signaled,
+    {
+        let mut no_op_body = NoopScheduleExecBody {  };
+        self.schedule_exec_with_body_linearized(task_id, deps, next_keys, &mut no_op_body);
     }
 
     pub proof fn register_task_deps_step(tracked &mut self, task_id: TaskId, deps: Set<ObjKey>)

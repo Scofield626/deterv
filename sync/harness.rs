@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Harness entry points for transition-backed dependency protocol proofs.
 use crate::get_prior_deps;
-use crate::sync::vdc_exec::VerifiedVdcExec;
+use crate::sync::scheduler_notify_await;
+use crate::sync::vdc_exec::{ScheduleExecBody, VerifiedVdcExec};
 use crate::sync::vdc_sm;
 use crate::types::*;
 use vstd::prelude::*;
@@ -12,6 +13,17 @@ verus! {
 /// Initial placeholder harness used to keep the module wired while we add
 /// transition-level concurrent scenarios.
 pub proof fn harness_sync_scaffold() {
+}
+
+/// Stub business logic callback object for schedule-exec-with-body harnesses.
+pub struct HarnessExecBody {
+    pub called: bool,
+}
+
+impl ScheduleExecBody for HarnessExecBody {
+    fn run(&mut self) {
+        self.called = true;
+    }
 }
 
 /// First concrete transition harness: initialize and perform two
@@ -56,6 +68,58 @@ pub proof fn harness_wrapper_dependency_flow() {
     assert(exec.token_coherent());
 }
 
+/// Contract-level flow:
+/// prepare deps, acquire execution permit when ready, then complete via permit.
+pub proof fn harness_schedule_exec_contract_flow() {
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+
+    let key = (ObjId { id: 33 }, SeqNum { value: 8 });
+    exec.register_next_key_step(1100, key);
+
+    exec.schedule_prepare_step(1101, Set::<ObjKey>::empty());
+    exec.complete_and_signal_step(1101, set! { key });
+
+    assert(!exec.task_predecessors_tok@.value().contains_key(1102));
+    exec.schedule_prepare_step(1102, set! { key });
+    assert(exec.ready_to_execute(1102));
+    let tracked permit = exec.acquire_execution_permit(1102);
+    exec.schedule_exec_step(1102, Set::<ObjKey>::empty(), permit);
+
+    assert(exec.completed_tasks_tok@.value().contains(1102));
+    assert(exec.token_coherent());
+}
+
+/// Notify/await-specific scheduler lemma discharges the tool-agnostic
+/// readiness contract, then execution uses the high-level schedule API.
+pub proof fn harness_notify_await_ready_then_schedule_exec() {
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+
+    let key = (ObjId { id: 34 }, SeqNum { value: 9 });
+    exec.register_next_key_step(1200, key);
+
+    exec.schedule_prepare_step(1201, Set::<ObjKey>::empty());
+    exec.complete_and_signal_step(1201, set! { key });
+
+    assert(!exec.task_predecessors_tok@.value().contains_key(1202));
+    exec.schedule_prepare_step(1202, set! { key });
+
+    let awaited = set! { key };
+    assert(awaited == exec.task_predecessors_tok@.value()[1202]);
+    assert(exec.notify_state_tok@.value().contains_key(key));
+    assert(exec.notify_state_tok@.value()[key] == NotifyState::Signaled);
+    scheduler_notify_await::lemma_notify_await_establishes_ready_from_maps(
+        exec.notify_state_tok@.value(),
+        exec.task_predecessors_tok@.value(),
+        1202,
+        awaited,
+    );
+    assert(exec.ready_to_execute(1202));
+    exec.schedule_exec_when_ready_step(1202, Set::<ObjKey>::empty());
+
+    assert(exec.completed_tasks_tok@.value().contains(1202));
+    assert(exec.token_coherent());
+}
+
 /// Executable harness for the first `atomic_with_ghost!` linearization point.
 pub fn harness_wrapper_register_next_key_linearized_exec() {
     let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
@@ -91,6 +155,52 @@ pub fn harness_wrapper_linearized_dependency_flow_exec() {
     proof {
         assert(exec.token_coherent());
         assert(exec.completed_tasks_tok@.value().contains(62));
+    }
+}
+
+/// Runtime-facing schedule API harness:
+/// `schedule_exec_linearized` is used as the standalone execution entrypoint.
+pub fn harness_schedule_exec_linearized_exec() {
+    let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
+    let key = (ObjId { id: 6 }, SeqNum { value: 8 });
+
+    exec.register_next_key_linearized(1300, key);
+
+    let ghost no_deps = Set::<ObjKey>::empty();
+    let ghost signal_key = set! { key };
+    exec.schedule_exec_linearized(1301, Ghost(no_deps), Ghost(signal_key));
+
+    proof {
+        assert(exec.token_coherent());
+        assert(exec.task_predecessors_tok@.value().contains_key(1301));
+        assert(exec.completed_tasks_tok@.value().contains(1301));
+    }
+}
+
+/// Runtime-facing callback schedule API harness:
+/// `schedule_exec_with_body_linearized` invokes explicit await + callback + notify.
+pub fn harness_schedule_exec_with_body_linearized_exec() {
+    let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
+    let key = (ObjId { id: 7 }, SeqNum { value: 9 });
+
+    exec.register_next_key_linearized(1310, key);
+
+    let ghost no_deps = Set::<ObjKey>::empty();
+    let ghost signal_key = set! { key };
+    let mut body = HarnessExecBody { called: false };
+    exec.schedule_exec_with_body_linearized(1311, Ghost(no_deps), Ghost(signal_key), &mut body);
+
+    proof {
+        assert(exec.token_coherent());
+        assert(exec.task_predecessors_tok@.value().contains_key(1311));
+        assert(exec.completed_tasks_tok@.value().contains(1311));
+        assert(signal_key.contains(key));
+        assert(exec.notify_state_tok@.value().contains_key(key)) by {
+            assert(signal_key.contains(key));
+        }
+        assert(exec.notify_state_tok@.value()[key] == NotifyState::Signaled) by {
+            assert(signal_key.contains(key));
+        }
     }
 }
 

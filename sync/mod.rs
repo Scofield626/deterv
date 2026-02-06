@@ -7,5 +7,7 @@
 pub mod harness;
 pub mod refines_spec;
 pub mod runtime_adapters;
+pub mod schedule_contract;
+pub mod scheduler_notify_await;
 pub mod vdc_exec;
 pub mod vdc_sm;
