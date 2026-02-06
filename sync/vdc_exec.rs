@@ -7,17 +7,265 @@
 use crate::sync::runtime_adapters::{TrustedMapAdapter, TrustedNotifyAdapter};
 use crate::sync::vdc_sm;
 use crate::types::*;
+use vstd::atomic_ghost::{AtomicInvariantPredicate, AtomicU64};
+use vstd::atomic_with_ghost;
+use vstd::map::Map;
 use vstd::prelude::*;
+use vstd::set::Set;
 
 verus! {
 
 pub struct VerifiedVdcExec {
     pub map_rt: TrustedMapAdapter,
     pub notify_rt: TrustedNotifyAdapter,
-    pub tracked inst: vdc_sm::VdcSM::Instance,
+    pub inst: Tracked<vdc_sm::VdcSM::Instance>,
+    pub next_writer_tok: Tracked<vdc_sm::VdcSM::next_writer>,
+    pub notify_state_tok: Tracked<vdc_sm::VdcSM::notify_state>,
+    pub task_predecessors_tok: Tracked<vdc_sm::VdcSM::task_predecessors>,
+    pub completed_tasks_tok: Tracked<vdc_sm::VdcSM::completed_tasks>,
+}
+
+pub struct LinPred {}
+
+impl AtomicInvariantPredicate<(), u64, ()> for LinPred {
+    open spec fn atomic_inv(_k: (), _v: u64, _g: ()) -> bool {
+        true
+    }
 }
 
 impl VerifiedVdcExec {
+    pub proof fn initialize_phase_a(initial_version: SeqNum) -> (tracked result: Self)
+        ensures
+            result.token_coherent(),
+            result.next_writer_tok@.value() == Map::<ObjKey, TaskId>::empty(),
+            result.notify_state_tok@.value() == Map::<ObjKey, NotifyState>::empty(),
+            result.task_predecessors_tok@.value() == Map::<TaskId, Set<ObjKey>>::empty(),
+            result.completed_tasks_tok@.value() == Set::<TaskId>::empty(),
+    {
+        let tracked (
+            Tracked(inst),
+            Tracked(next_writer_tok),
+            Tracked(notify_state_tok),
+            Tracked(task_predecessors_tok),
+            Tracked(completed_tasks_tok),
+        ) = vdc_sm::VdcSM::Instance::initialize(initial_version);
+
+        VerifiedVdcExec {
+            map_rt: TrustedMapAdapter {  },
+            notify_rt: TrustedNotifyAdapter {  },
+            inst: Tracked(inst),
+            next_writer_tok: Tracked(next_writer_tok),
+            notify_state_tok: Tracked(notify_state_tok),
+            task_predecessors_tok: Tracked(task_predecessors_tok),
+            completed_tasks_tok: Tracked(completed_tasks_tok),
+        }
+    }
+
+    /// Exec constructor mirroring `initialize_phase_a` for wrappers that need
+    /// to run transition-backed methods inside executable code.
+    pub fn initialize_phase_a_exec(initial_version: SeqNum) -> (result: Self)
+        ensures
+            result.token_coherent(),
+            result.next_writer_tok@.value() == Map::<ObjKey, TaskId>::empty(),
+            result.notify_state_tok@.value() == Map::<ObjKey, NotifyState>::empty(),
+            result.task_predecessors_tok@.value() == Map::<TaskId, Set<ObjKey>>::empty(),
+            result.completed_tasks_tok@.value() == Set::<TaskId>::empty(),
+    {
+        let tracked (
+            Tracked(inst),
+            Tracked(next_writer_tok),
+            Tracked(notify_state_tok),
+            Tracked(task_predecessors_tok),
+            Tracked(completed_tasks_tok),
+        ) = vdc_sm::VdcSM::Instance::initialize(initial_version);
+
+        VerifiedVdcExec {
+            map_rt: TrustedMapAdapter {  },
+            notify_rt: TrustedNotifyAdapter {  },
+            inst: Tracked(inst),
+            next_writer_tok: Tracked(next_writer_tok),
+            notify_state_tok: Tracked(notify_state_tok),
+            task_predecessors_tok: Tracked(task_predecessors_tok),
+            completed_tasks_tok: Tracked(completed_tasks_tok),
+        }
+    }
+
+    pub open spec fn token_coherent(self) -> bool {
+        &&& self.next_writer_tok@.instance_id() == self.inst@.id()
+        &&& self.notify_state_tok@.instance_id() == self.inst@.id()
+        &&& self.task_predecessors_tok@.instance_id() == self.inst@.id()
+        &&& self.completed_tasks_tok@.instance_id() == self.inst@.id()
+    }
+
+    /// Wrapper-level transition step with explicit token-coherence precondition.
+    pub proof fn register_next_key_step(tracked &mut self, task_id: TaskId, key: ObjKey)
+        requires
+            old(self).token_coherent(),
+            !old(self).next_writer_tok@.value().contains_key(key),
+        ensures
+            self.token_coherent(),
+            self.next_writer_tok@.value().contains_key(key),
+            self.notify_state_tok@.value().contains_key(key),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value(),
+    {
+        self.inst.borrow().register_next_key(
+            task_id,
+            key,
+            self.next_writer_tok.borrow_mut(),
+            self.notify_state_tok.borrow_mut(),
+        );
+    }
+
+    /// First executable linearization point using `atomic_with_ghost!`.
+    ///
+    /// For Phase A this uses a local linearization marker atomic; later phases
+    /// will replace this with the real runtime atomic/map operation boundary.
+    pub fn register_next_key_linearized(&mut self, task_id: TaskId, key: ObjKey)
+        requires
+            old(self).token_coherent(),
+            !old(self).next_writer_tok@.value().contains_key(key),
+        ensures
+            self.token_coherent(),
+            self.next_writer_tok@.value().contains_key(key),
+            self.notify_state_tok@.value().contains_key(key),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value(),
+    {
+        let owner = self.map_rt.entry_or_insert_exec(key, task_id);
+        assert(owner == task_id);
+        self.notify_rt.register_exec(key);
+
+        let lin = AtomicU64::<(), (), LinPred>::new(Ghost(()), 0, Tracked(()));
+        let _ =
+            atomic_with_ghost!(
+            &lin => load();
+            ghost g =>
+        {
+            self.inst.borrow().register_next_key(
+                task_id,
+                key,
+                self.next_writer_tok.borrow_mut(),
+                self.notify_state_tok.borrow_mut(),
+            );
+        });
+    }
+
+    /// Linearized wrapper for dependency registration.
+    pub fn register_task_deps_linearized(&mut self, task_id: TaskId, deps: Ghost<Set<ObjKey>>)
+        requires
+            old(self).token_coherent(),
+            !old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                deps@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.task_predecessors_tok@.value().contains_key(task_id),
+            self.task_predecessors_tok@.value()[task_id] == deps@,
+            self.notify_state_tok@.value() == old(self).notify_state_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value(),
+    {
+        let lin = AtomicU64::<(), (), LinPred>::new(Ghost(()), 0, Tracked(()));
+        let _ =
+            atomic_with_ghost!(
+            &lin => load();
+            ghost g =>
+        {
+            self.inst.borrow().register_task_deps(
+                task_id,
+                deps@,
+                self.notify_state_tok.borrow(),
+                self.task_predecessors_tok.borrow_mut(),
+            );
+        });
+    }
+
+    /// Linearized wrapper for task completion and signaling.
+    pub fn complete_and_signal_linearized(&mut self, task_id: TaskId, next_keys: Ghost<Set<ObjKey>>)
+        requires
+            old(self).token_coherent(),
+            old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                old(self).task_predecessors_tok@.value()[task_id].contains(k) ==> old(
+                    self,
+                ).notify_state_tok@.value().contains_key(k) && old(
+                    self,
+                ).notify_state_tok@.value()[k] == NotifyState::Signaled,
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.completed_tasks_tok@.value().contains(task_id),
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> self.notify_state_tok@.value().contains_key(k)
+                    && self.notify_state_tok@.value()[k] == NotifyState::Signaled,
+    {
+        let lin = AtomicU64::<(), (), LinPred>::new(Ghost(()), 0, Tracked(()));
+        let _ =
+            atomic_with_ghost!(
+            &lin => load();
+            ghost g =>
+        {
+            self.inst.borrow().complete_and_signal(
+                task_id,
+                next_keys@,
+                self.notify_state_tok.borrow_mut(),
+                self.task_predecessors_tok.borrow(),
+                self.completed_tasks_tok.borrow_mut(),
+            );
+        });
+    }
+
+    pub proof fn register_task_deps_step(tracked &mut self, task_id: TaskId, deps: Set<ObjKey>)
+        requires
+            old(self).token_coherent(),
+            !old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                deps.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.task_predecessors_tok@.value().contains_key(task_id),
+            self.task_predecessors_tok@.value()[task_id] == deps,
+            self.notify_state_tok@.value() == old(self).notify_state_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value(),
+    {
+        self.inst.borrow().register_task_deps(
+            task_id,
+            deps,
+            self.notify_state_tok.borrow(),
+            self.task_predecessors_tok.borrow_mut(),
+        );
+    }
+
+    pub proof fn complete_and_signal_step(
+        tracked &mut self,
+        task_id: TaskId,
+        next_keys: Set<ObjKey>,
+    )
+        requires
+            old(self).token_coherent(),
+            old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                old(self).task_predecessors_tok@.value()[task_id].contains(k) ==> old(
+                    self,
+                ).notify_state_tok@.value().contains_key(k) && old(
+                    self,
+                ).notify_state_tok@.value()[k] == NotifyState::Signaled,
+            forall|k: ObjKey|
+                next_keys.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.completed_tasks_tok@.value().contains(task_id),
+    {
+        self.inst.borrow().complete_and_signal(
+            task_id,
+            next_keys,
+            self.notify_state_tok.borrow_mut(),
+            self.task_predecessors_tok.borrow(),
+            self.completed_tasks_tok.borrow_mut(),
+        );
+    }
+
     /// Phase A executable shape: preserves ignore-flag behavior while we build
     /// transition-backed `atomic_with_ghost!` linearization points.
     pub fn get_prior_dependency_and_update_exec(
