@@ -1,6 +1,7 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 //! Phase A harness entry points for incremental interleaving proofs.
+use crate::get_prior_deps;
 use crate::sync::vdc_exec::VerifiedVdcExec;
 use crate::sync::vdc_sm;
 use crate::types::*;
@@ -91,6 +92,25 @@ pub fn harness_wrapper_linearized_phase_a_flow_exec() {
         assert(exec.token_coherent());
         assert(exec.completed_tasks_tok@.value().contains(62));
     }
+}
+
+/// Phase B harness: multi-object `get_prior_dependency_and_update` proof step.
+pub proof fn harness_phase_b_multi_object_step(obj_versions: Seq<(ObjId, SeqNum)>)
+    requires
+        obj_versions.len() >= 2,
+        get_prior_deps::max_seq_num(obj_versions).value < u64::MAX,
+{
+    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+
+    let (_prior_keys, next_keys) = exec.get_prior_dependency_and_update_phase_b_step(
+        70,
+        obj_versions,
+        false,
+        false,
+    );
+
+    assert(next_keys.len() == obj_versions.len());
+    assert(exec.token_coherent());
 }
 
 } // verus!
