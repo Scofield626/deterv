@@ -1,8 +1,8 @@
 # Design Document: Verified Dependency Controller
 
-**Version**: 1.3
-**Date**: 2026-02-05\
-**Status**: ✅ Phase 1 + Phase 2 Complete | 85 verified, 0 errors
+**Version**: 1.4
+**Date**: 2026-02-06\
+**Status**: ✅ Phase 1 + Phase 2 Complete | VerusSync Phase B Slices In Progress | 94 verified, 0 errors
 
 ______________________________________________________________________
 
@@ -24,6 +24,7 @@ We follow **Option C: Hybrid (Incremental Refinement)** from the comparison anal
 
 - **Phase 1**: Verify dependency controller component correctness (complete)
 - **Phase 2**: Full refinement proof (execution ≡ sequential log order) (complete)
+- **VerusSync Track (Phase B slices)**: Transition-backed wrappers and concrete harnesses for executable migration (in progress)
 
 ______________________________________________________________________
 
@@ -299,7 +300,7 @@ graph TD
 
 **Legend**: 🔴 Red = Helper Lemmas, 🟢 Green = Proven/Target Properties
 
-> **Status**: Phase 1 + Phase 2 proof bodies are mechanized (no `assume` statements).
+> **Status**: Phase 1 + Phase 2 proof bodies and VerusSync Phase B harness slices are mechanized (no `assume` statements).
 > Uses standard vstd Map/Set axioms for set/map reasoning.
 
 ### 6.2 Proof Strategy
@@ -319,7 +320,7 @@ graph TD
 
 ______________________________________________________________________
 
-## 7. Phase 1 vs Phase 2 Scope
+## 7. Phase Scope
 
 ### 7.1 Phase 1: Component Verification (Complete)
 
@@ -360,6 +361,17 @@ ______________________________________________________________________
    ```
 
 **Deliverable**: End-to-end determinism guarantee (concurrent execution ≡ sequential log order)
+
+### 7.3 VerusSync Track: Phase B Slices (In Progress)
+
+**What We Prove**:
+
+- ✅ Transition-backed wrapper proof step for multi-object `get_prior_dependency_and_update`
+- ✅ Linearized executable wrapper using `atomic_with_ghost!`
+- ✅ Concrete no-precondition harnesses for `(ignore_prior, ignore_next)` settings: `(false, false)`, `(true, false)`, `(false, true)`
+- ✅ Overflow-bound helper (`max_seq_num < u64::MAX`) for concrete harness construction
+
+**Deliverable**: Verified bridge from dependency spec contracts to executable wrapper linearization points
 
 ______________________________________________________________________
 
@@ -548,6 +560,7 @@ ______________________________________________________________________
 | Lemma / Theorem | File | Status |
 |-----------------|------|--------|
 | `lemma_next_version_monotonic` | `get_prior_deps.rs` | ✅ Proven |
+| `lemma_max_seq_num_lt_u64_max` | `get_prior_deps.rs` | ✅ Proven |
 | `lemma_get_prior_deps_satisfies_post` | `get_prior_deps.rs` | ✅ Proven |
 | `lemma_complete_and_notify_preserves_ordering` | `task_ordering.rs` | ✅ Proven |
 | `lemma_dependency_controller_preserves_monotone` | `next_writer.rs` | ✅ Proven |
@@ -575,6 +588,13 @@ ______________________________________________________________________
 - [x] Refinement theorem proven
 - [x] End-to-end determinism documented
 
+### VerusSync Track (Phase B Slices) Snapshot ✅
+
+- [x] Transition-backed Phase B proof step in `sync/vdc_exec.rs`
+- [x] Linearized Phase B wrapper in `sync/vdc_exec.rs`
+- [x] Concrete no-precondition harnesses in `sync/harness.rs` for `ignore_prior` and `ignore_next` branches
+- [x] Overflow-bound helper lemma in `get_prior_deps.rs`
+
 ### Current Verification Snapshot ✅
 
-- [x] `verus --crate-type lib mod.rs` → `verification results:: 85 verified, 0 errors`
+- [x] `verus --crate-type lib mod.rs` → `verification results:: 94 verified, 0 errors`

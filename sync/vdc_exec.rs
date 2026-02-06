@@ -229,6 +229,173 @@ impl VerifiedVdcExec {
         }
     }
 
+    /// Token-level Phase B helper usable from both proof and linearized exec wrappers.
+    proof fn apply_next_version_keys_for_objects_tokens_step(
+        tracked inst: &vdc_sm::VdcSM::Instance,
+        tracked next_writer_tok: &mut vdc_sm::VdcSM::next_writer,
+        tracked notify_state_tok: &mut vdc_sm::VdcSM::notify_state,
+        task_id: TaskId,
+        obj_versions: Seq<(ObjId, SeqNum)>,
+        next_version: SeqNum,
+    )
+        requires
+            old(next_writer_tok).instance_id() == inst.id(),
+            old(notify_state_tok).instance_id() == inst.id(),
+        ensures
+            next_writer_tok.instance_id() == old(next_writer_tok).instance_id(),
+            notify_state_tok.instance_id() == old(notify_state_tok).instance_id(),
+            forall|k: ObjKey|
+                old(next_writer_tok).value().contains_key(k)
+                    ==> next_writer_tok.value().contains_key(k),
+            forall|i: int|
+                0 <= i < obj_versions.len() ==> next_writer_tok.value().contains_key(
+                    (obj_versions[i].0, next_version),
+                ),
+        decreases obj_versions.len(),
+    {
+        if obj_versions.len() == 0 {
+        } else {
+            let ghost entry_next_writer = next_writer_tok.value();
+            let key = (obj_versions[0].0, next_version);
+            inst.register_next_key(task_id, key, next_writer_tok, notify_state_tok);
+
+            let ghost after_register_next_writer = next_writer_tok.value();
+            let rest = obj_versions.drop_first();
+            Self::apply_next_version_keys_for_objects_tokens_step(
+                inst,
+                next_writer_tok,
+                notify_state_tok,
+                task_id,
+                rest,
+                next_version,
+            );
+
+            assert forall|i: int|
+                0 <= i < obj_versions.len() implies next_writer_tok.value().contains_key(
+                (obj_versions[i].0, next_version),
+            ) by {
+                if i == 0 {
+                    assert(obj_versions[i].0 == obj_versions[0].0);
+                    assert(after_register_next_writer.contains_key(key));
+                    assert(next_writer_tok.value().contains_key(key));
+                } else {
+                    assert(0 <= i - 1 < rest.len());
+                    assert(obj_versions[i] == rest[i - 1]);
+                    assert(next_writer_tok.value().contains_key((rest[i - 1].0, next_version)));
+                }
+            }
+
+            assert forall|k: ObjKey|
+                entry_next_writer.contains_key(k) implies next_writer_tok.value().contains_key(
+                k,
+            ) by {
+                assert(after_register_next_writer.contains_key(k));
+                assert(next_writer_tok.value().contains_key(k));
+            }
+        }
+    }
+
+    /// Token-level Phase B proof slice with full `get_prior_deps_post` guarantee.
+    proof fn get_prior_dependency_and_update_phase_b_tokens_step(
+        tracked inst: &vdc_sm::VdcSM::Instance,
+        tracked next_writer_tok: &mut vdc_sm::VdcSM::next_writer,
+        tracked notify_state_tok: &mut vdc_sm::VdcSM::notify_state,
+        tracked task_predecessors_tok: &vdc_sm::VdcSM::task_predecessors,
+        tracked completed_tasks_tok: &vdc_sm::VdcSM::completed_tasks,
+        initial_version: SeqNum,
+        task_id: TaskId,
+        obj_versions: Seq<(ObjId, SeqNum)>,
+        ignore_prior: bool,
+        ignore_next: bool,
+    ) -> (res: (Seq<ObjKey>, Seq<ObjKey>))
+        requires
+            old(next_writer_tok).instance_id() == inst.id(),
+            old(notify_state_tok).instance_id() == inst.id(),
+            task_predecessors_tok.instance_id() == inst.id(),
+            completed_tasks_tok.instance_id() == inst.id(),
+            obj_versions.len() > 0,
+            get_prior_deps::max_seq_num(obj_versions).value < u64::MAX,
+        ensures
+            next_writer_tok.instance_id() == old(next_writer_tok).instance_id(),
+            notify_state_tok.instance_id() == old(notify_state_tok).instance_id(),
+            get_prior_deps::get_prior_deps_post(
+                old(next_writer_tok).value(),
+                next_writer_tok.value(),
+                obj_versions,
+                initial_version,
+                ignore_prior,
+                ignore_next,
+                res.0,
+                res.1,
+            ),
+    {
+        let ghost old_next_writer = next_writer_tok.value();
+        let ghost state = DependencyControllerSpec {
+            obj_task_map: ConcurrentMapSpec { contents: old_next_writer },
+            initial_version: initial_version,
+        };
+        let ghost (new_state_spec, prior_keys, next_keys) =
+            state.get_prior_dependency_and_update_spec(
+            task_id,
+            obj_versions,
+            ignore_prior,
+            ignore_next,
+        );
+
+        if !ignore_next {
+            let next_v = get_prior_deps::next_version_spec(obj_versions);
+            Self::apply_next_version_keys_for_objects_tokens_step(
+                inst,
+                next_writer_tok,
+                notify_state_tok,
+                task_id,
+                obj_versions,
+                next_v,
+            );
+        }
+        get_prior_deps::lemma_get_prior_deps_satisfies_post(
+            state,
+            task_id,
+            obj_versions,
+            ignore_prior,
+            ignore_next,
+        );
+        assert(get_prior_deps::get_prior_deps_post(
+            old_next_writer,
+            new_state_spec.view(),
+            obj_versions,
+            initial_version,
+            ignore_prior,
+            ignore_next,
+            prior_keys,
+            next_keys,
+        ));
+
+        if !ignore_next {
+            let next_v = get_prior_deps::next_version_spec(obj_versions);
+            assert forall|i: int|
+                obj_versions[i].0.id >= 0 && 0 <= i
+                    < obj_versions.len() implies next_writer_tok.value().contains_key(
+                (obj_versions[i].0, next_v),
+            ) by {
+                assert(0 <= i < obj_versions.len());
+                assert(next_writer_tok.value().contains_key((obj_versions[i].0, next_v)));
+            }
+        }
+        assert(get_prior_deps::get_prior_deps_post(
+            old_next_writer,
+            next_writer_tok.value(),
+            obj_versions,
+            initial_version,
+            ignore_prior,
+            ignore_next,
+            prior_keys,
+            next_keys,
+        ));
+
+        (prior_keys, next_keys)
+    }
+
     /// Phase B proof slice:
     /// compute prior/next keys by existing spec model and apply next-key inserts
     /// through transition-backed wrapper steps.
@@ -259,64 +426,73 @@ impl VerifiedVdcExec {
                 res.1,
             ),
     {
-        let ghost old_next_writer = self.next_writer_tok@.value();
-        let ghost state = DependencyControllerSpec {
-            obj_task_map: ConcurrentMapSpec { contents: old_next_writer },
-            initial_version: self.initial_version_ghost@,
-        };
-        let ghost (new_state_spec, prior_keys, next_keys) =
-            state.get_prior_dependency_and_update_spec(
+        Self::get_prior_dependency_and_update_phase_b_tokens_step(
+            self.inst.borrow(),
+            self.next_writer_tok.borrow_mut(),
+            self.notify_state_tok.borrow_mut(),
+            self.task_predecessors_tok.borrow(),
+            self.completed_tasks_tok.borrow(),
+            self.initial_version_ghost@,
             task_id,
             obj_versions,
             ignore_prior,
             ignore_next,
-        );
+        )
+    }
 
-        if !ignore_next {
-            let next_v = get_prior_deps::next_version_spec(obj_versions);
-            self.apply_next_version_keys_for_objects_step(task_id, obj_versions, next_v);
-        }
-        get_prior_deps::lemma_get_prior_deps_satisfies_post(
-            state,
-            task_id,
-            obj_versions,
-            ignore_prior,
-            ignore_next,
-        );
-        assert(get_prior_deps::get_prior_deps_post(
-            old_next_writer,
-            new_state_spec.view(),
-            obj_versions,
-            self.initial_version_ghost@,
-            ignore_prior,
-            ignore_next,
-            prior_keys,
-            next_keys,
-        ));
-
-        if !ignore_next {
-            let next_v = get_prior_deps::next_version_spec(obj_versions);
-            assert forall|i: int|
-                obj_versions[i].0.id >= 0 && 0 <= i
-                    < obj_versions.len() implies self.next_writer_tok@.value().contains_key(
-                (obj_versions[i].0, next_v),
-            ) by {
-                assert(0 <= i < obj_versions.len());
-                assert(self.next_writer_tok@.value().contains_key((obj_versions[i].0, next_v)));
-            }
-        }
-        assert(get_prior_deps::get_prior_deps_post(
-            old_next_writer,
-            self.next_writer_tok@.value(),
-            obj_versions,
-            self.initial_version_ghost@,
-            ignore_prior,
-            ignore_next,
-            prior_keys,
-            next_keys,
-        ));
-
-        (prior_keys, next_keys)
+    /// Linearized Phase B wrapper for `get_prior_dependency_and_update`.
+    ///
+    /// Runtime-side map/notify operations are still adapter stubs; this method
+    /// establishes the linearization point and carries the verified postcondition.
+    pub fn get_prior_dependency_and_update_linearized(
+        &mut self,
+        task_id: TaskId,
+        obj_versions: Ghost<Seq<(ObjId, SeqNum)>>,
+        ignore_prior: bool,
+        ignore_next: bool,
+    ) -> (res: Ghost<(Seq<ObjKey>, Seq<ObjKey>)>)
+        requires
+            old(self).token_coherent(),
+            obj_versions@.len() > 0,
+            get_prior_deps::max_seq_num(obj_versions@).value < u64::MAX,
+        ensures
+            self.token_coherent(),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value(),
+            self.initial_version_ghost@ == old(self).initial_version_ghost@,
+            get_prior_deps::get_prior_deps_post(
+                old(self).next_writer_tok@.value(),
+                self.next_writer_tok@.value(),
+                obj_versions@,
+                old(self).initial_version_ghost@,
+                ignore_prior,
+                ignore_next,
+                res@.0,
+                res@.1,
+            ),
+    {
+        let ghost mut out = (Seq::<ObjKey>::empty(), Seq::<ObjKey>::empty());
+        let lin = AtomicU64::<(), (), LinPred>::new(Ghost(()), 0, Tracked(()));
+        let _ =
+            atomic_with_ghost!(
+            &lin => load();
+            ghost g =>
+        {
+            let (prior_keys, next_keys) = Self::get_prior_dependency_and_update_phase_b_tokens_step(
+                self.inst.borrow(),
+                self.next_writer_tok.borrow_mut(),
+                self.notify_state_tok.borrow_mut(),
+                self.task_predecessors_tok.borrow(),
+                self.completed_tasks_tok.borrow(),
+                self.initial_version_ghost@,
+                task_id,
+                obj_versions@,
+                ignore_prior,
+                ignore_next,
+            );
+            out = (prior_keys, next_keys);
+        });
+        Ghost(out)
     }
 
     /// Linearized wrapper for dependency registration.

@@ -104,6 +104,53 @@ pub proof fn lemma_max_is_upper_bound(versions: Seq<(ObjId, SeqNum)>)
     }
 }
 
+/// Helper lemma: if every input sequence number is below `u64::MAX`,
+/// then `max_seq_num` is also below `u64::MAX`.
+pub proof fn lemma_max_seq_num_lt_u64_max(versions: Seq<(ObjId, SeqNum)>)
+    requires
+        versions.len() > 0,
+        forall|i: int| 0 <= i < versions.len() ==> versions[i].1.value < u64::MAX,
+    ensures
+        max_seq_num(versions).value < u64::MAX,
+    decreases versions.len(),
+{
+    if versions.len() == 1 {
+        assert(max_seq_num(versions) == versions[0].1);
+        assert(0 <= 0 < versions.len());
+        assert(versions[0].1.value < u64::MAX);
+    } else {
+        let rest = versions.drop_first();
+        assert(rest.len() == versions.len() - 1);
+        assert(rest.len() > 0);
+
+        assert forall|i: int| 0 <= i < rest.len() implies rest[i].1.value < u64::MAX by {
+            assert(0 <= i + 1 < versions.len());
+            assert(rest[i] == versions[i + 1]);
+            assert(versions[i + 1].1.value < u64::MAX);
+        }
+        lemma_max_seq_num_lt_u64_max(rest);
+
+        let rest_max = max_seq_num(rest);
+        let first_val = versions[0].1;
+        let result = if first_val.value > rest_max.value {
+            first_val
+        } else {
+            rest_max
+        };
+
+        assert(0 <= 0 < versions.len());
+        assert(first_val.value < u64::MAX);
+        assert(rest_max.value < u64::MAX);
+        assert(max_seq_num(versions) == result);
+
+        if first_val.value > rest_max.value {
+            assert(result == first_val);
+        } else {
+            assert(result == rest_max);
+        }
+    }
+}
+
 /// Helper: next_spec returns value + 1
 /// This is a simple unfolding of the definition for proof automation
 pub proof fn lemma_next_spec_adds_one(s: SeqNum)

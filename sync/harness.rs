@@ -113,4 +113,188 @@ pub proof fn harness_phase_b_multi_object_step(obj_versions: Seq<(ObjId, SeqNum)
     assert(exec.token_coherent());
 }
 
+/// Executable harness for Phase B linearization wrapper.
+pub fn harness_wrapper_phase_b_linearized_exec(obj_versions: Ghost<Seq<(ObjId, SeqNum)>>)
+    requires
+        obj_versions@.len() >= 2,
+        get_prior_deps::max_seq_num(obj_versions@).value < u64::MAX,
+{
+    let mut exec = VerifiedVdcExec::initialize_phase_a_exec(SeqNum { value: INITIAL_VERSION });
+    let res = exec.get_prior_dependency_and_update_linearized(71, obj_versions, false, false);
+
+    proof {
+        assert(exec.token_coherent());
+        assert(res@.1.len() == obj_versions@.len());
+    }
+}
+
+/// Concrete Phase B proof harness with no caller preconditions.
+pub proof fn harness_phase_b_multi_object_step_concrete() {
+    let obj_versions = Seq::<(ObjId, SeqNum)>::empty().push(
+        (ObjId { id: 10 }, SeqNum { value: 3 }),
+    ).push((ObjId { id: 11 }, SeqNum { value: 4 }));
+
+    assert(obj_versions.len() == 2);
+    assert(obj_versions[0] == (ObjId { id: 10 }, SeqNum { value: 3 }));
+    assert(obj_versions[1] == (ObjId { id: 11 }, SeqNum { value: 4 }));
+    assert forall|i: int| 0 <= i < obj_versions.len() implies obj_versions[i].1.value
+        < u64::MAX by {
+        if i == 0 {
+            assert(obj_versions[i].1.value == 3);
+        } else {
+            assert(i == 1);
+            assert(obj_versions[i].1.value == 4);
+        }
+    }
+    get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions);
+    harness_phase_b_multi_object_step(obj_versions);
+}
+
+/// Concrete Phase B executable harness with no caller preconditions.
+pub fn harness_wrapper_phase_b_linearized_exec_concrete() {
+    let obj_versions = Ghost(
+        Seq::<(ObjId, SeqNum)>::empty().push((ObjId { id: 20 }, SeqNum { value: 6 })).push(
+            (ObjId { id: 21 }, SeqNum { value: 9 }),
+        ),
+    );
+
+    proof {
+        assert(obj_versions@.len() == 2);
+        assert(obj_versions@[0] == (ObjId { id: 20 }, SeqNum { value: 6 }));
+        assert(obj_versions@[1] == (ObjId { id: 21 }, SeqNum { value: 9 }));
+        assert forall|i: int| 0 <= i < obj_versions@.len() implies obj_versions@[i].1.value
+            < u64::MAX by {
+            if i == 0 {
+                assert(obj_versions@[i].1.value == 6);
+            } else {
+                assert(i == 1);
+                assert(obj_versions@[i].1.value == 9);
+            }
+        }
+        get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions@);
+    }
+
+    harness_wrapper_phase_b_linearized_exec(obj_versions);
+}
+
+/// Concrete Phase B proof harness for `ignore_prior = true`.
+pub proof fn harness_phase_b_ignore_prior_step_concrete() {
+    let obj_versions = Seq::<(ObjId, SeqNum)>::empty().push(
+        (ObjId { id: 30 }, SeqNum { value: 8 }),
+    ).push((ObjId { id: 31 }, SeqNum { value: 11 }));
+
+    assert(obj_versions.len() == 2);
+    assert forall|i: int| 0 <= i < obj_versions.len() implies obj_versions[i].1.value
+        < u64::MAX by {
+        if i == 0 {
+            assert(obj_versions[i].1.value == 8);
+        } else {
+            assert(i == 1);
+            assert(obj_versions[i].1.value == 11);
+        }
+    }
+    get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions);
+
+    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+    let (prior_keys, next_keys) = exec.get_prior_dependency_and_update_phase_b_step(
+        72,
+        obj_versions,
+        true,
+        false,
+    );
+    assert(prior_keys.len() == 0);
+    assert(next_keys.len() == obj_versions.len());
+    assert(exec.token_coherent());
+}
+
+/// Concrete Phase B proof harness for `ignore_next = true`.
+pub proof fn harness_phase_b_ignore_next_step_concrete() {
+    let obj_versions = Seq::<(ObjId, SeqNum)>::empty().push(
+        (ObjId { id: 40 }, SeqNum { value: 12 }),
+    ).push((ObjId { id: 41 }, SeqNum { value: 13 }));
+
+    assert(obj_versions.len() == 2);
+    assert forall|i: int| 0 <= i < obj_versions.len() implies obj_versions[i].1.value
+        < u64::MAX by {
+        if i == 0 {
+            assert(obj_versions[i].1.value == 12);
+        } else {
+            assert(i == 1);
+            assert(obj_versions[i].1.value == 13);
+        }
+    }
+    get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions);
+
+    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+    let (_prior_keys, next_keys) = exec.get_prior_dependency_and_update_phase_b_step(
+        73,
+        obj_versions,
+        false,
+        true,
+    );
+    assert(next_keys.len() == 0);
+    assert(exec.token_coherent());
+}
+
+/// Concrete Phase B executable harness for `ignore_prior = true`.
+pub fn harness_wrapper_phase_b_linearized_ignore_prior_exec_concrete() {
+    let obj_versions = Ghost(
+        Seq::<(ObjId, SeqNum)>::empty().push((ObjId { id: 50 }, SeqNum { value: 14 })).push(
+            (ObjId { id: 51 }, SeqNum { value: 15 }),
+        ),
+    );
+
+    proof {
+        assert(obj_versions@.len() == 2);
+        assert forall|i: int| 0 <= i < obj_versions@.len() implies obj_versions@[i].1.value
+            < u64::MAX by {
+            if i == 0 {
+                assert(obj_versions@[i].1.value == 14);
+            } else {
+                assert(i == 1);
+                assert(obj_versions@[i].1.value == 15);
+            }
+        }
+        get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions@);
+    }
+
+    let mut exec = VerifiedVdcExec::initialize_phase_a_exec(SeqNum { value: INITIAL_VERSION });
+    let res = exec.get_prior_dependency_and_update_linearized(74, obj_versions, true, false);
+    proof {
+        assert(exec.token_coherent());
+        assert(res@.0.len() == 0);
+        assert(res@.1.len() == obj_versions@.len());
+    }
+}
+
+/// Concrete Phase B executable harness for `ignore_next = true`.
+pub fn harness_wrapper_phase_b_linearized_ignore_next_exec_concrete() {
+    let obj_versions = Ghost(
+        Seq::<(ObjId, SeqNum)>::empty().push((ObjId { id: 60 }, SeqNum { value: 16 })).push(
+            (ObjId { id: 61 }, SeqNum { value: 17 }),
+        ),
+    );
+
+    proof {
+        assert(obj_versions@.len() == 2);
+        assert forall|i: int| 0 <= i < obj_versions@.len() implies obj_versions@[i].1.value
+            < u64::MAX by {
+            if i == 0 {
+                assert(obj_versions@[i].1.value == 16);
+            } else {
+                assert(i == 1);
+                assert(obj_versions@[i].1.value == 17);
+            }
+        }
+        get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions@);
+    }
+
+    let mut exec = VerifiedVdcExec::initialize_phase_a_exec(SeqNum { value: INITIAL_VERSION });
+    let res = exec.get_prior_dependency_and_update_linearized(75, obj_versions, false, true);
+    proof {
+        assert(exec.token_coherent());
+        assert(res@.1.len() == 0);
+    }
+}
+
 } // verus!
