@@ -1,16 +1,50 @@
 # VerusSync Architecture (`sync/`)
 
-This directory is the transition-backed verification track for the dependency
-controller executable path. It composes:
+This directory is the transition-backed verification track for deterministic
+execution of the dependency controller. It composes:
 
 1. A VerusSync protocol state machine.
-1. A verified executable wrapper over runtime adapters.
-1. A tool-agnostic scheduling contract layer (`ready_to_execute` + permit).
+1. A core verified wrapper over trusted runtime adapters.
+1. A canonical Hoare-triple API with three operations.
+1. A tool-agnostic scheduling contract layer (readiness predicate + permit).
 1. Scheduler-specific readiness lemmas (notify/await today).
 1. A refinement bridge back to existing spec theorems.
 1. Harnesses that exercise representative interleavings.
 
-## 1. Layered Composition
+## Hoare Triple Summary
+
+### `register_objects(task_id, obj_versions, ignore_prior, ignore_next)`
+
+```text
+{ token_coherent(self) /\ obj_versions.len() > 0 /\ max_seq_num < u64::MAX }
+  register_objects(...)
+{ token_coherent(self) /\ get_prior_deps_post(old_map, new_map, ...) }
+```
+
+### `schedule(task_id, deps, next_keys, body)`
+
+```text
+{ token_coherent(self)
+  /\ !task_predecessors.contains_key(task_id)
+  /\ forall k in deps: notify_state[k] = Signaled
+  /\ forall k in next_keys: notify_state.contains_key(k) }
+  schedule(...)
+{ token_coherent(self) /\ task_id in completed_tasks
+  /\ forall k in next_keys: notify_state[k] = Signaled }
+```
+
+### `schedule_when_ready(task_id, next_keys)` (proof-only)
+
+```text
+{ token_coherent(self)
+  /\ ready_to_execute(task_id)
+  /\ forall k in next_keys: notify_state.contains_key(k) }
+  schedule_when_ready(...)
+{ token_coherent(self) /\ task_id in completed_tasks
+  /\ forall k in next_keys: notify_state[k] = Signaled }
+```
+
+## Layered Composition
 
 ### Layer 0: Shared Domain + Existing Spec Theorems
 
@@ -53,205 +87,73 @@ Adapters isolate unverified runtime internals from protocol proofs:
 - `TrustedMapAdapter`
 - `TrustedNotifyAdapter`
 
-They expose executable operations (`entry_or_insert_exec`, `contains_exec`,
-`register_exec`, `notify_one_exec`, `await_one_exec`, `await_all_exec`) plus
-ghost-keyed schedule integration (`await_set_exec`) and proof-only constructors
-(`stub_for_proof`) for non-executing proof contexts.
+Each `#[verifier::external_body]` method carries an `ensures` clause documenting
+the assumed contract. Correctness depends on the runtime honouring these.
 
-### Layer 3: Verified Executable Wrapper (`sync/vdc_exec.rs`)
+### Layer 3: Core Verified Wrapper (`sync/vdc_core.rs`)
 
 `VerifiedVdcExec` is the main composition point:
 
-- Runtime handles: `map_rt`, `notify_rt`.
+- Runtime handles: `map_rt`, `notify_rt` (fields are `pub(crate)`).
 - Ghost state ownership: `inst` + tracked tokens for all `VdcSM` fields.
+- Consistency invariant: `token_coherent()`.
+- Constructors: `initialize_for_proof`, `initialize_for_exec`.
+- Private transition wrappers and multi-object helpers.
 
-Core structure:
+### Layer 4: Canonical Hoare-Triple API (`sync/hoare_api.rs`)
 
-- Constructors:
-  - `initialize_for_proof`
-  - `initialize_for_exec`
-- Consistency invariant:
-  - `token_coherent()`
-- Callback hook:
-  - `ScheduleExecBody` (runtime body integration point for schedule API)
+Three operations with explicit `{P} op {Q}` doc comments:
 
-Transition-backed methods (proof-only steps):
+- `register_objects` — proof + exec versions
+- `schedule` — exec with body callback
+- `schedule_when_ready` — proof-only execution gate
 
-- `register_next_key_step`
-- `register_task_deps_step`
-- `complete_and_signal_step`
+### Layer 5: Tool-Agnostic Scheduling Contract (`sync/schedule_contract.rs`)
 
-Linearized executable methods (`atomic_with_ghost!`):
+Execution gate independent of scheduler mechanism:
 
-- `register_next_key_linearized`
-- `register_task_deps_linearized`
-- `complete_and_signal_linearized`
-- `schedule_prepare_linearized`
-- `schedule_await_ready_linearized`
-- `schedule_exec_when_ready_linearized`
-- `schedule_exec_with_body_linearized`
-- `schedule_exec_linearized`
-- `get_prior_dependency_and_update_linearized`
+- `ready_to_execute(exec, task_id)` — readiness predicate
+- `ExecutionPermit` — tracked proof capability
+- Permit-based API: acquire permit from readiness, finish/signal with permit
 
-Multi-object helper stack:
+### Layer 5b: Scheduler-Specific Readiness (`sync/scheduler_notify_await.rs`)
 
-- `apply_next_version_keys_for_objects_step`
-- `apply_next_version_keys_for_objects_tokens_step`
-- `get_prior_dependency_and_update_tokens_core`
-- `get_prior_dependency_and_update_tokens_step`
-
-Executable compatibility function:
-
-- `get_prior_dependency_and_update_exec` (preserves ignore-flag behavior).
-
-### Layer 4: Tool-Agnostic Scheduling Contract (`sync/schedule_contract.rs`)
-
-This layer defines the key execution contract independent of a specific
-scheduler mechanism (notify/await, polling, channels, etc.).
-
-Core contract pieces:
-
-- readiness predicate:
-  - `ready_to_execute(exec, task_id)`
-- proof capability:
-  - `ExecutionPermit`
-- permit API:
-  - acquire permit from readiness proof
-  - finish/signal using permit
-
-The intent is:
-
-1. Scheduler-specific logic proves readiness.
-1. Business execution is allowed only with permit.
-1. Completion/signal reuses existing transition proofs.
-
-This shifts verification obligations toward a single key precondition for
-execution and keeps scheduler choices modular.
-
-### Layer 4b: Scheduler-Specific Readiness (`sync/scheduler_notify_await.rs`)
-
-This module proves that one concrete scheduler strategy (notify/await) satisfies
-the generic readiness contract:
+Proves notify/await satisfies the generic readiness contract:
 
 - `lemma_notify_await_establishes_ready_from_maps`
 - `lemma_notify_await_establishes_ready_in_sync_state`
 
-The intent is to keep scheduler mechanism proofs separate from the shared
-execution contract.
+### Layer 6: Refinement Bridge (`sync/refines_spec.rs`)
 
-### Layer 5: Refinement Bridge (`sync/refines_spec.rs`)
-
-This layer connects `VdcSM::State` to existing spec abstractions.
-
-Abstraction functions:
+Connects `VdcSM::State` to existing spec abstractions:
 
 - `abs_dep_controller(s) -> DependencyControllerSpec`
 - `abs_task_state(s) -> TaskState`
+- Transition correspondence, monotonicity, and ordering-preservation lemmas
+- `lemma_sync_state_reuses_existing_refinement_path` — reuses determinism theorem
 
-Transition-shape abstractions:
+### Layer 7: Scenario Harnesses (`sync/harness.rs`)
 
-- `dep_after_register_next_key`
-- `task_after_register_next_key`
-- `task_after_register_task_deps`
-- `task_after_complete_and_signal`
+Harnesses grouped by category:
 
-Key bridge lemmas:
+- **A. Transition sanity**: raw state-machine transitions
+- **B. register_objects**: parametric, concrete, ignore-flag variants
+- **C. schedule**: exec with body callback
+- **D. schedule_when_ready**: proof-only with notify/await readiness
+- **E. Interleaving safety**: same-object ordering, overlapping write sets, independence
 
-- Transition correspondence:
-  - `lemma_dep_after_register_next_key_refines_entry_helper`
-  - `lemma_task_after_register_next_key_refines_task_transition`
-  - `lemma_task_after_register_task_deps_refines_task_transition`
-  - `lemma_task_after_complete_and_signal_refines_task_transition`
-- Monotonicity and precondition alignment:
-  - `lemma_dep_after_register_next_key_monotone`
-  - `lemma_sync_register_task_deps_pre_refines_task_pre`
-  - `lemma_sync_complete_and_signal_pre_refines_task_pre`
-  - `lemma_ready_contract_pre_refines_task_pre`
-- Ordering and theorem reuse:
-  - `lemma_task_after_complete_and_signal_preserves_ordering_from_sync`
-  - `lemma_abs_task_state_ordering_from_sync`
-  - `lemma_sync_state_reuses_existing_refinement_path`
+## Reading Order
 
-### Layer 6: Scenario Harnesses (`sync/harness.rs`)
+1. `sync/vdc_sm.rs` (protocol semantics)
+1. `sync/vdc_core.rs` (struct + private transitions)
+1. `sync/hoare_api.rs` (canonical {P} op {Q} API)
+1. `sync/schedule_contract.rs` (readiness predicate + permit)
+1. `sync/scheduler_notify_await.rs` (concrete scheduler proof)
+1. `sync/refines_spec.rs` (bridge to existing theorem stack)
+1. `sync/harness.rs` (usage examples and safety checks)
+1. `sync/runtime_adapters.rs` (trusted boundary details)
 
-Harnesses are grouped by purpose:
-
-- Basic transition/wrapper sanity:
-  - `harness_register_next_key_transition`
-  - `harness_wrapper_register_next_key_transition`
-  - `harness_wrapper_dependency_flow`
-  - `harness_schedule_exec_linearized_exec`
-  - `harness_schedule_exec_with_body_linearized_exec`
-  - `harness_schedule_exec_contract_flow`
-  - `harness_notify_await_ready_then_schedule_exec`
-  - `harness_wrapper_register_next_key_linearized_exec`
-  - `harness_wrapper_linearized_dependency_flow_exec`
-- Multi-object `get_prior_dependency_and_update`:
-  - `harness_multi_object_get_prior_step`
-  - `harness_wrapper_linearized_get_prior_exec`
-  - concrete ignore-flag variants
-- Interleaving safety:
-  - `harness_two_tasks_same_object_ordering_safety`
-  - `harness_overlapping_write_set_ordering_safety`
-  - `harness_independent_objects_non_interference`
-
-## 2. Hierarchical Proof/Exec Flows
-
-### Flow A: Single-step transition + linearization
-
-`register_next_key_linearized` composition:
-
-1. Runtime side effects via adapters (`entry_or_insert_exec`, `register_exec`).
-1. `atomic_with_ghost!` linearization point.
-1. Inside atomic block: `VdcSM::register_next_key` token transition.
-1. Ensures prove post-state facts over tracked tokens.
-
-The same pattern is used for `register_task_deps_linearized` and
-`complete_and_signal_linearized`.
-
-### Flow B: Multi-object dependency update
-
-`get_prior_dependency_and_update_linearized` composition:
-
-1. Runtime entry point creates atomic linearization region.
-1. Delegates to `get_prior_dependency_and_update_tokens_core`.
-1. Core function:
-   - derives spec result from existing model (`DependencyControllerSpec`),
-   - applies `register_next_key` transitions across objects when `!ignore_next`,
-   - proves `get_prior_deps_post` against old/new token maps.
-1. Returns ghost `(prior_keys, next_keys)` with proven postcondition.
-
-### Flow C: Permit-Oriented Schedule Contract
-
-Permit-oriented schedule flow composition:
-
-1. Register dependencies (`register_task_deps_*`).
-1. Establish `ready_to_execute(...)` (scheduler-specific proof).
-1. Acquire `ExecutionPermit`.
-1. Run business execution under permit contract.
-1. Complete/signal with permit-backed API.
-
-### Flow D: Reuse Existing Determinism Theorem Chain
-
-`lemma_sync_state_reuses_existing_refinement_path` composition:
-
-1. Translate sync ordering to `TaskState` ordering (`lemma_abs_task_state_ordering_from_sync`).
-1. Apply existing lifting theorem (`lifting::lemma_per_object_properties_lift_to_refinement`).
-1. Conclude sync abstraction equals sequential execution.
-
-## 3. Reading Order
-
-If you are new to this directory, read in this order:
-
-1. `sync/vdc_sm.rs` (protocol semantics).
-1. `sync/vdc_exec.rs` (wrapper + linearization strategy).
-1. `sync/schedule_contract.rs` (tool-agnostic execution precondition layer).
-1. `sync/scheduler_notify_await.rs` (one concrete scheduler strategy proof).
-1. `sync/refines_spec.rs` (bridge into existing theorem stack).
-1. `sync/harness.rs` (usage examples and interleaving checks).
-1. `sync/runtime_adapters.rs` (trusted boundary details).
-
-## 4. Verification Command
+## Verification Command
 
 From repository root:
 

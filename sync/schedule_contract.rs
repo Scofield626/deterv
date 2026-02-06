@@ -6,7 +6,7 @@
 //! (`ready_to_execute`) and a tracked capability (`ExecutionPermit`).
 //! Scheduler-specific strategies (notify/await, polling, channels) can prove
 //! readiness in different ways while reusing the same execution contract.
-use crate::sync::vdc_exec::VerifiedVdcExec;
+use crate::sync::vdc_core::VerifiedVdcExec;
 use crate::sync::vdc_sm;
 use crate::types::*;
 use vstd::map::Map;
