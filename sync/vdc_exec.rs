@@ -54,8 +54,8 @@ impl VerifiedVdcExec {
         ) = vdc_sm::VdcSM::Instance::initialize(initial_version);
 
         VerifiedVdcExec {
-            map_rt: TrustedMapAdapter {  },
-            notify_rt: TrustedNotifyAdapter {  },
+            map_rt: TrustedMapAdapter::stub_for_proof(),
+            notify_rt: TrustedNotifyAdapter::stub_for_proof(),
             initial_version_ghost: Ghost(initial_version),
             inst: Tracked(inst),
             next_writer_tok: Tracked(next_writer_tok),
@@ -84,8 +84,8 @@ impl VerifiedVdcExec {
         ) = vdc_sm::VdcSM::Instance::initialize(initial_version);
 
         VerifiedVdcExec {
-            map_rt: TrustedMapAdapter {  },
-            notify_rt: TrustedNotifyAdapter {  },
+            map_rt: TrustedMapAdapter::new(),
+            notify_rt: TrustedNotifyAdapter::new(),
             initial_version_ghost: Ghost(initial_version),
             inst: Tracked(inst),
             next_writer_tok: Tracked(next_writer_tok),
@@ -612,22 +612,84 @@ impl VerifiedVdcExec {
 
     /// Phase A executable shape: preserves ignore-flag behavior while we build
     /// transition-backed `atomic_with_ghost!` linearization points.
+    #[verifier::exec_allows_no_decreases_clause]
     pub fn get_prior_dependency_and_update_exec(
-        &self,
-        _task_id: TaskId,
+        &mut self,
+        task_id: TaskId,
         obj_versions: Vec<(ObjId, SeqNum)>,
         ignore_prior: bool,
         ignore_next: bool,
     ) -> (res: (Vec<ObjKey>, Vec<ObjKey>))
         requires
             obj_versions@.len() > 0,
+            get_prior_deps::max_seq_num(obj_versions@).value < u64::MAX,
         ensures
             ignore_prior ==> res.0@.len() == 0,
             ignore_next ==> res.1@.len() == 0,
     {
-        let prior = Vec::new();
-        let next = Vec::new();
+        let mut prior: Vec<ObjKey> = Vec::new();
+        let mut next: Vec<ObjKey> = Vec::new();
 
+        proof {
+            get_prior_deps::lemma_max_is_upper_bound(obj_versions@);
+            assert forall|j: int| 0 <= j < obj_versions@.len() implies obj_versions@[j].1.value
+                < u64::MAX by {
+                assert(get_prior_deps::max_seq_num(obj_versions@).value
+                    >= obj_versions@[j].1.value);
+                assert(get_prior_deps::max_seq_num(obj_versions@).value < u64::MAX);
+            }
+            assert(0 <= 0 < obj_versions@.len());
+            assert(obj_versions@[0].1.value < u64::MAX);
+        }
+
+        let mut max_value = obj_versions[0].1.value;
+        let mut i: usize = 1;
+        while i < obj_versions.len()
+            invariant
+                i <= obj_versions.len(),
+                max_value < u64::MAX,
+                forall|j: int| 0 <= j < obj_versions@.len() ==> obj_versions@[j].1.value < u64::MAX,
+        {
+            let curr = obj_versions[i].1.value;
+            if curr > max_value {
+                if curr < u64::MAX {
+                    max_value = curr;
+                }
+            }
+            assert(max_value < u64::MAX);
+            i = i + 1;
+        }
+        let next_version = SeqNum { value: max_value + 1 };
+
+        if !ignore_prior {
+            let mut j: usize = 0;
+            while j < obj_versions.len()
+                invariant
+                    j <= obj_versions.len(),
+            {
+                let obj_id = obj_versions[j].0;
+                let seq_num = obj_versions[j].1;
+                let key = (obj_id, seq_num);
+                if seq_num.value > INITIAL_VERSION && self.map_rt.contains_exec(key) {
+                    prior.push(key);
+                }
+                j = j + 1;
+            }
+        }
+        if !ignore_next {
+            let mut k: usize = 0;
+            while k < obj_versions.len()
+                invariant
+                    k <= obj_versions.len(),
+            {
+                let obj_id = obj_versions[k].0;
+                let key = (obj_id, next_version);
+                let _owner = self.map_rt.entry_or_insert_exec(key, task_id);
+                self.notify_rt.register_exec(key);
+                next.push(key);
+                k = k + 1;
+            }
+        }
         if ignore_prior {
             assert(prior@.len() == 0);
         }

@@ -2,7 +2,7 @@
 
 **Version**: 1.4
 **Date**: 2026-02-06\
-**Status**: ✅ Phase 1 + Phase 2 Complete | VerusSync Phase B Slices In Progress | 94 verified, 0 errors
+**Status**: ✅ Phase 1 + Phase 2 Complete | VerusSync Phase B + Phase C Complete | 102 verified, 0 errors
 
 ______________________________________________________________________
 
@@ -24,7 +24,7 @@ We follow **Option C: Hybrid (Incremental Refinement)** from the comparison anal
 
 - **Phase 1**: Verify dependency controller component correctness (complete)
 - **Phase 2**: Full refinement proof (execution ≡ sequential log order) (complete)
-- **VerusSync Track (Phase B slices)**: Transition-backed wrappers and concrete harnesses for executable migration (in progress)
+- **VerusSync Track (Phase B + C complete)**: Transition-backed wrappers, concrete harnesses, and refinement-bridge theorem reuse for executable migration
 
 ______________________________________________________________________
 
@@ -300,7 +300,7 @@ graph TD
 
 **Legend**: 🔴 Red = Helper Lemmas, 🟢 Green = Proven/Target Properties
 
-> **Status**: Phase 1 + Phase 2 proof bodies and VerusSync Phase B harness slices are mechanized (no `assume` statements).
+> **Status**: Phase 1 + Phase 2 proof bodies plus VerusSync Phase B/C bridge lemmas are mechanized (no `assume` statements).
 > Uses standard vstd Map/Set axioms for set/map reasoning.
 
 ### 6.2 Proof Strategy
@@ -362,7 +362,7 @@ ______________________________________________________________________
 
 **Deliverable**: End-to-end determinism guarantee (concurrent execution ≡ sequential log order)
 
-### 7.3 VerusSync Track: Phase B Slices (In Progress)
+### 7.3 VerusSync Track: Phase B + Phase C (Complete)
 
 **What We Prove**:
 
@@ -370,8 +370,10 @@ ______________________________________________________________________
 - ✅ Linearized executable wrapper using `atomic_with_ghost!`
 - ✅ Concrete no-precondition harnesses for `(ignore_prior, ignore_next)` settings: `(false, false)`, `(true, false)`, `(false, true)`
 - ✅ Overflow-bound helper (`max_seq_num < u64::MAX`) for concrete harness construction
+- ✅ Phase C bridge lemmas in `sync/refines_spec.rs` connecting sync transition shapes to `DependencyControllerSpec`/`TaskState` operations
+- ✅ Phase C theorem-reuse bridge from sync abstraction to existing Phase 2 lifting/refinement theorem path
 
-**Deliverable**: Verified bridge from dependency spec contracts to executable wrapper linearization points
+**Deliverable**: Verified bridge from dependency spec contracts to executable wrapper linearization points and theorem reuse path
 
 ______________________________________________________________________
 
@@ -588,13 +590,15 @@ ______________________________________________________________________
 - [x] Refinement theorem proven
 - [x] End-to-end determinism documented
 
-### VerusSync Track (Phase B Slices) Snapshot ✅
+### VerusSync Track Snapshot ✅
 
 - [x] Transition-backed Phase B proof step in `sync/vdc_exec.rs`
 - [x] Linearized Phase B wrapper in `sync/vdc_exec.rs`
 - [x] Concrete no-precondition harnesses in `sync/harness.rs` for `ignore_prior` and `ignore_next` branches
 - [x] Overflow-bound helper lemma in `get_prior_deps.rs`
+- [x] Phase C refinement bridge lemmas in `sync/refines_spec.rs`
+- [x] Phase C theorem-reuse bridge to existing refinement/lifting theorem path
 
 ### Current Verification Snapshot ✅
 
-- [x] `verus --crate-type lib mod.rs` → `verification results:: 94 verified, 0 errors`
+- [x] `verus --crate-type lib mod.rs` → `verification results:: 102 verified, 0 errors`

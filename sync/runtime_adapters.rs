@@ -5,40 +5,78 @@
 //! These are executable stubs for Phase A. They will be replaced by trusted
 //! wrappers over concrete runtime primitives (DashMap / Notify) in later phases.
 use crate::types::*;
+use std::collections::{HashMap, HashSet};
 use vstd::prelude::*;
 
 verus! {
 
-pub struct TrustedMapAdapter {}
+pub struct TrustedMapAdapter {
+    entries: Option<HashMap<ObjKey, TaskId>>,
+}
 
 impl TrustedMapAdapter {
+    #[verifier::external_body]
     pub fn new() -> (result: Self) {
-        TrustedMapAdapter {  }
+        TrustedMapAdapter { entries: Some(HashMap::new()) }
     }
 
-    pub fn entry_or_insert_exec(&self, _key: ObjKey, task: TaskId) -> (owner: TaskId)
-        ensures
-            owner == task,
-    {
-        task
+    /// Proof-only constructor used by proof wrappers that never execute adapter code.
+    pub proof fn stub_for_proof() -> (tracked result: Self) {
+        TrustedMapAdapter { entries: None }
     }
 
-    pub fn contains_exec(&self, _key: ObjKey) -> (present: bool) {
-        false
+    /// Trusted executable entry-or-insert behavior with stable owner once inserted.
+    #[verifier::external_body]
+    pub fn entry_or_insert_exec(&mut self, key: ObjKey, task: TaskId) -> (owner: TaskId) {
+        match &mut self.entries {
+            None => task,
+            Some(entries) => *entries.entry(key).or_insert(task),
+        }
+    }
+
+    #[verifier::external_body]
+    pub fn contains_exec(&self, key: ObjKey) -> (present: bool) {
+        match &self.entries {
+            None => false,
+            Some(entries) => entries.contains_key(&key),
+        }
     }
 }
 
-pub struct TrustedNotifyAdapter {}
+pub struct TrustedNotifyAdapter {
+    registered: Option<HashSet<ObjKey>>,
+    signaled: Option<HashSet<ObjKey>>,
+}
 
 impl TrustedNotifyAdapter {
+    #[verifier::external_body]
     pub fn new() -> (result: Self) {
-        TrustedNotifyAdapter {  }
+        TrustedNotifyAdapter { registered: Some(HashSet::new()), signaled: Some(HashSet::new()) }
     }
 
-    pub fn notify_one_exec(&self, _key: ObjKey) {
+    /// Proof-only constructor used by proof wrappers that never execute adapter code.
+    pub proof fn stub_for_proof() -> (tracked result: Self) {
+        TrustedNotifyAdapter { registered: None, signaled: None }
     }
 
-    pub fn register_exec(&self, _key: ObjKey) {
+    #[verifier::external_body]
+    pub fn notify_one_exec(&mut self, key: ObjKey) {
+        match &mut self.signaled {
+            None => {},
+            Some(signaled) => {
+                signaled.insert(key);
+            },
+        }
+    }
+
+    #[verifier::external_body]
+    pub fn register_exec(&mut self, key: ObjKey) {
+        match &mut self.registered {
+            None => {},
+            Some(registered) => {
+                registered.insert(key);
+            },
+        }
     }
 }
 

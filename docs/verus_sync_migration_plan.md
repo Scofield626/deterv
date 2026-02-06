@@ -98,7 +98,7 @@ Exit criteria:
 - Executable method proves postconditions equivalent to `get_prior_deps_post`.
 - Existing pure-spec lemmas reused where possible.
 
-### Phase C: Refinement Bridge
+### Phase C: Refinement Bridge ✅
 
 Goal: Reconnect new executable track to existing determinism theorem.
 
@@ -327,10 +327,10 @@ ______________________________________________________________________
 
 ### C. Refinement Bridge
 
-- [ ] Define abstraction functions to `DependencyControllerSpec` and `TaskState`.
-- [ ] Prove each sync transition simulates corresponding spec transition.
-- [ ] Re-establish assumptions needed by `refinement.rs` and `lifting.rs`.
-- [ ] Prove theorem reuse path (no regression to final determinism theorem).
+- [x] Define abstraction functions to `DependencyControllerSpec` and `TaskState`.
+- [x] Prove each sync transition simulates corresponding spec transition.
+- [x] Re-establish assumptions needed by `refinement.rs` and `lifting.rs`.
+- [x] Prove theorem reuse path (no regression to final determinism theorem).
 
 ### D. Harness/Interleavings
 
@@ -362,7 +362,7 @@ ______________________________________________________________________
 
 - Milestone 1: Phase A complete, single-object executable path verified.
 - Milestone 2: Full executable `get_prior_dependency_and_update` verified against existing postcondition shape.
-- Milestone 3: Refinement bridge proved; existing determinism theorem remains valid.
+- Milestone 3: ✅ Refinement bridge proved; existing determinism theorem remains valid.
 - Milestone 4: Harness suite covers representative interleavings with no ordering violations.
 
 ______________________________________________________________________
