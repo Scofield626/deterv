@@ -1,6 +1,6 @@
 # Verified-VDC Documentation Index
 
-**Last Updated**: 2026-02-05\
+**Last Updated**: 2026-02-06\
 **Status**: ✅ Phase 1 + Phase 2 Complete
 
 This directory contains comprehensive documentation for the Verified-VDC project following spec-driven development methodology.
@@ -72,6 +72,21 @@ ______________________________________________________________________
 
 ______________________________________________________________________
 
+### 🔁 [VerusSync Migration Plan](verus_sync_migration_plan.md)
+
+**Purpose**: Plan for migrating from pure spec verification to executable protocol verification using VerusSync
+
+**Contents**:
+
+- Phased migration scope and trusted boundary
+- Proposed `sync/` module architecture and code skeletons
+- Proof TODO checklists by phase
+- Risks, mitigations, and milestone acceptance criteria
+
+**Audience**: Verification engineers implementing executable concurrency proofs
+
+______________________________________________________________________
+
 ## Quick Start
 
 ### Running Verification
@@ -86,6 +101,7 @@ verus --crate-type lib mod.rs
 1. Read [Methodology](methodology.md) to understand the workflow
 1. Review [Design Document](design.md) for system architecture
 1. Check [Engineering Plan](engineering_plan.md) for follow-on tasks
+1. Use [VerusSync Migration Plan](verus_sync_migration_plan.md) for executable-verification work
 
 ### For Researchers
 
@@ -126,6 +142,7 @@ ______________________________________________________________________
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.4 | 2026-02-06 | Add VerusSync migration plan to documentation index |
 | 1.3 | 2026-02-05 | Align docs with Phase 2 completion |
 | 1.2 | 2026-02-04 | Document committed_versions_for_object set-comprehension definition |
 | 1.1 | 2026-02-03 | Phase 1 completion update |

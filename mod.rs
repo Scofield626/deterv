@@ -16,3 +16,6 @@ pub mod lifting;
 pub mod next_writer;
 pub mod refinement;
 pub mod sequential_model;
+
+// Phase A: VerusSync executable-verification track
+pub mod sync;
