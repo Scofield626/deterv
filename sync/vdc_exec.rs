@@ -108,6 +108,20 @@ impl VerifiedVdcExec {
             old(self).token_coherent(),
         ensures
             self.token_coherent(),
+            self.next_writer_tok@.value() == if old(self).next_writer_tok@.value().contains_key(
+                key,
+            ) {
+                old(self).next_writer_tok@.value()
+            } else {
+                old(self).next_writer_tok@.value().insert(key, task_id)
+            },
+            self.notify_state_tok@.value() == if old(self).next_writer_tok@.value().contains_key(
+                key,
+            ) {
+                old(self).notify_state_tok@.value()
+            } else {
+                old(self).notify_state_tok@.value().insert(key, NotifyState::Pending)
+            },
             self.next_writer_tok@.value().contains_key(key),
             !old(self).next_writer_tok@.value().contains_key(key)
                 ==> self.notify_state_tok@.value().contains_key(key),
@@ -568,6 +582,10 @@ impl VerifiedVdcExec {
                 deps.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
         ensures
             self.token_coherent(),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value().insert(
+                task_id,
+                deps,
+            ),
             self.task_predecessors_tok@.value().contains_key(task_id),
             self.task_predecessors_tok@.value()[task_id] == deps,
             self.notify_state_tok@.value() == old(self).notify_state_tok@.value(),
@@ -599,7 +617,14 @@ impl VerifiedVdcExec {
                 next_keys.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
         ensures
             self.token_coherent(),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value().insert(
+                task_id,
+            ),
             self.completed_tasks_tok@.value().contains(task_id),
+            forall|k: ObjKey|
+                next_keys.contains(k) ==> self.notify_state_tok@.value().contains_key(k)
+                    && self.notify_state_tok@.value()[k] == NotifyState::Signaled,
     {
         self.inst.borrow().complete_and_signal(
             task_id,

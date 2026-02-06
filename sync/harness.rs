@@ -297,4 +297,133 @@ pub fn harness_wrapper_phase_b_linearized_ignore_next_exec_concrete() {
     }
 }
 
+/// Phase D harness: two tasks touching the same object complete in dependency order.
+pub proof fn harness_phase_d_two_tasks_same_object_ordering_safety() {
+    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+
+    let shared_key = (ObjId { id: 70 }, SeqNum { value: 18 });
+    exec.register_next_key_step(800, shared_key);
+
+    let empty = Set::<ObjKey>::empty();
+    exec.register_task_deps_step(801, empty);
+    exec.complete_and_signal_step(801, set! { shared_key });
+
+    assert(!exec.task_predecessors_tok@.value().contains_key(802));
+    assert(exec.notify_state_tok@.value().contains_key(shared_key));
+    assert(exec.notify_state_tok@.value()[shared_key] == NotifyState::Signaled);
+    exec.register_task_deps_step(802, set! { shared_key });
+    assert(exec.task_predecessors_tok@.value().contains_key(802));
+    assert(exec.task_predecessors_tok@.value()[802].contains(shared_key));
+    assert(exec.notify_state_tok@.value().contains_key(shared_key));
+    assert(exec.notify_state_tok@.value()[shared_key] == NotifyState::Signaled);
+    exec.complete_and_signal_step(802, Set::<ObjKey>::empty());
+
+    assert(exec.completed_tasks_tok@.value().contains(801));
+    assert(exec.completed_tasks_tok@.value().contains(802));
+    assert(exec.task_predecessors_tok@.value().contains_key(802));
+    assert(exec.task_predecessors_tok@.value()[802].contains(shared_key));
+    assert(exec.token_coherent());
+}
+
+/// Phase D harness: overlapping multi-object write sets preserve ordering.
+pub proof fn harness_phase_d_overlapping_write_set_safety() {
+    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+
+    let prior_a = (ObjId { id: 80 }, SeqNum { value: 20 });
+    let prior_b = (ObjId { id: 81 }, SeqNum { value: 20 });
+    let prior_c = (ObjId { id: 82 }, SeqNum { value: 20 });
+    exec.register_next_key_step(900, prior_a);
+    exec.register_next_key_step(900, prior_b);
+    exec.register_next_key_step(900, prior_c);
+
+    assert(exec.notify_state_tok@.value().contains_key(prior_a));
+    assert(exec.notify_state_tok@.value().contains_key(prior_b));
+    assert(exec.notify_state_tok@.value().contains_key(prior_c));
+    exec.register_task_deps_step(901, Set::<ObjKey>::empty());
+    assert(exec.task_predecessors_tok@.value().contains_key(901));
+    assert(exec.notify_state_tok@.value().contains_key(prior_a));
+    assert(exec.notify_state_tok@.value().contains_key(prior_b));
+    assert(exec.notify_state_tok@.value().contains_key(prior_c));
+    exec.complete_and_signal_step(901, set! { prior_a, prior_b, prior_c });
+
+    assert(!exec.task_predecessors_tok@.value().contains_key(902));
+    assert(exec.notify_state_tok@.value().contains_key(prior_a));
+    assert(exec.notify_state_tok@.value().contains_key(prior_b));
+    exec.register_task_deps_step(902, set! { prior_a, prior_b });
+    assert(!exec.task_predecessors_tok@.value().contains_key(903));
+    assert(exec.notify_state_tok@.value().contains_key(prior_b));
+    assert(exec.notify_state_tok@.value().contains_key(prior_c));
+    exec.register_task_deps_step(903, set! { prior_b, prior_c });
+
+    assert(exec.task_predecessors_tok@.value().contains_key(902));
+    assert(exec.task_predecessors_tok@.value()[902].contains(prior_a));
+    assert(exec.task_predecessors_tok@.value()[902].contains(prior_b));
+    assert(exec.notify_state_tok@.value()[prior_a] == NotifyState::Signaled);
+    assert(exec.notify_state_tok@.value()[prior_b] == NotifyState::Signaled);
+    exec.complete_and_signal_step(902, set! { prior_b, prior_c });
+    assert(exec.task_predecessors_tok@.value().contains_key(903));
+    assert(exec.task_predecessors_tok@.value()[903].contains(prior_b));
+    assert(exec.task_predecessors_tok@.value()[903].contains(prior_c));
+    assert(exec.notify_state_tok@.value().contains_key(prior_b));
+    assert(exec.notify_state_tok@.value().contains_key(prior_c));
+    assert(exec.notify_state_tok@.value()[prior_b] == NotifyState::Signaled);
+    assert(exec.notify_state_tok@.value()[prior_c] == NotifyState::Signaled);
+    exec.complete_and_signal_step(903, Set::<ObjKey>::empty());
+
+    assert(exec.completed_tasks_tok@.value().contains(902));
+    assert(exec.completed_tasks_tok@.value().contains(903));
+    assert(exec.token_coherent());
+}
+
+/// Phase D harness: independent objects do not interfere with each other's progress.
+pub proof fn harness_phase_d_independent_objects_non_interference() {
+    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+
+    let left_key = (ObjId { id: 90 }, SeqNum { value: 30 });
+    let right_key = (ObjId { id: 91 }, SeqNum { value: 30 });
+    exec.register_next_key_step(1000, left_key);
+    exec.register_next_key_step(1001, right_key);
+
+    assert(!exec.task_predecessors_tok@.value().contains_key(1010));
+    assert(exec.notify_state_tok@.value().contains_key(left_key));
+    exec.register_task_deps_step(1010, set! { left_key });
+    assert(!exec.task_predecessors_tok@.value().contains_key(1011));
+    assert(exec.notify_state_tok@.value().contains_key(right_key));
+    exec.register_task_deps_step(1011, set! { right_key });
+
+    assert(!exec.task_predecessors_tok@.value().contains_key(1002));
+    exec.register_task_deps_step(1002, Set::<ObjKey>::empty());
+    assert(exec.task_predecessors_tok@.value().contains_key(1002));
+    assert(exec.notify_state_tok@.value().contains_key(left_key));
+    assert(exec.notify_state_tok@.value().contains_key(right_key));
+    exec.complete_and_signal_step(1002, set! { left_key, right_key });
+    assert(exec.task_predecessors_tok@.value().contains_key(1010));
+    assert(exec.task_predecessors_tok@.value()[1010].contains(left_key));
+    assert(exec.notify_state_tok@.value().contains_key(left_key));
+    assert(exec.notify_state_tok@.value()[left_key] == NotifyState::Signaled);
+    let right_only = set! { right_key };
+    assert(right_only.contains(right_key));
+    assert(exec.notify_state_tok@.value().contains_key(right_key));
+    exec.complete_and_signal_step(1010, right_only);
+
+    assert(exec.completed_tasks_tok@.value().contains(1010));
+    assert(!exec.completed_tasks_tok@.value().contains(1011));
+
+    assert(!exec.task_predecessors_tok@.value().contains_key(1003));
+    exec.register_task_deps_step(1003, Set::<ObjKey>::empty());
+    assert(exec.task_predecessors_tok@.value().contains_key(1003));
+    assert(right_only.contains(right_key));
+    assert(exec.notify_state_tok@.value().contains_key(right_key));
+    exec.complete_and_signal_step(1003, right_only);
+    assert(exec.task_predecessors_tok@.value().contains_key(1011));
+    assert(exec.task_predecessors_tok@.value()[1011].contains(right_key));
+    assert(exec.notify_state_tok@.value().contains_key(right_key));
+    assert(exec.notify_state_tok@.value()[right_key] == NotifyState::Signaled);
+    exec.complete_and_signal_step(1011, Set::<ObjKey>::empty());
+
+    assert(exec.completed_tasks_tok@.value().contains(1010));
+    assert(exec.completed_tasks_tok@.value().contains(1011));
+    assert(exec.token_coherent());
+}
+
 } // verus!

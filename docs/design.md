@@ -2,7 +2,7 @@
 
 **Version**: 1.4
 **Date**: 2026-02-06\
-**Status**: ✅ Phase 1 + Phase 2 Complete | VerusSync Phase B + Phase C Complete | 102 verified, 0 errors
+**Status**: ✅ Phase 1 + Phase 2 Complete | VerusSync Phase B + Phase C + Phase D Complete | 105 verified, 0 errors
 
 ______________________________________________________________________
 
@@ -24,7 +24,7 @@ We follow **Option C: Hybrid (Incremental Refinement)** from the comparison anal
 
 - **Phase 1**: Verify dependency controller component correctness (complete)
 - **Phase 2**: Full refinement proof (execution ≡ sequential log order) (complete)
-- **VerusSync Track (Phase B + C complete)**: Transition-backed wrappers, concrete harnesses, and refinement-bridge theorem reuse for executable migration
+- **VerusSync Track (Phase B + C + D complete)**: Transition-backed wrappers, concrete harnesses, and refinement-bridge theorem reuse for executable migration
 
 ______________________________________________________________________
 
@@ -362,7 +362,7 @@ ______________________________________________________________________
 
 **Deliverable**: End-to-end determinism guarantee (concurrent execution ≡ sequential log order)
 
-### 7.3 VerusSync Track: Phase B + Phase C (Complete)
+### 7.3 VerusSync Track: Phase B + Phase C + Phase D (Complete)
 
 **What We Prove**:
 
@@ -372,8 +372,9 @@ ______________________________________________________________________
 - ✅ Overflow-bound helper (`max_seq_num < u64::MAX`) for concrete harness construction
 - ✅ Phase C bridge lemmas in `sync/refines_spec.rs` connecting sync transition shapes to `DependencyControllerSpec`/`TaskState` operations
 - ✅ Phase C theorem-reuse bridge from sync abstraction to existing Phase 2 lifting/refinement theorem path
+- ✅ Phase D interleaving harnesses in `sync/harness.rs` for same-object ordering, overlapping write sets, and independent-object non-interference
 
-**Deliverable**: Verified bridge from dependency spec contracts to executable wrapper linearization points and theorem reuse path
+**Deliverable**: Verified bridge from dependency spec contracts to executable wrapper linearization points, theorem reuse path, and representative interleaving safety harnesses
 
 ______________________________________________________________________
 
@@ -598,7 +599,8 @@ ______________________________________________________________________
 - [x] Overflow-bound helper lemma in `get_prior_deps.rs`
 - [x] Phase C refinement bridge lemmas in `sync/refines_spec.rs`
 - [x] Phase C theorem-reuse bridge to existing refinement/lifting theorem path
+- [x] Phase D interleaving harness expansion in `sync/harness.rs`
 
 ### Current Verification Snapshot ✅
 
-- [x] `verus --crate-type lib mod.rs` → `verification results:: 102 verified, 0 errors`
+- [x] `verus --crate-type lib mod.rs` → `verification results:: 105 verified, 0 errors`

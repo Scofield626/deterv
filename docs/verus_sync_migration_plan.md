@@ -1,7 +1,7 @@
 # VerusSync Migration Plan: Executable Verification for VDC
 
 **Date**: 2026-02-06\
-**Status**: Draft v1\
+**Status**: Draft v1 | Phase A-D complete | 105 verified, 0 errors\
 **Owner**: Verified-VDC
 
 ______________________________________________________________________
@@ -113,7 +113,7 @@ Exit criteria:
 
 - Existing final theorem path (`lifting.rs`) remains provable from bridged assumptions.
 
-### Phase D: Interleaving Harness Expansion
+### Phase D: Interleaving Harness Expansion ✅
 
 Goal: Stress protocol under representative interleavings.
 
@@ -334,15 +334,15 @@ ______________________________________________________________________
 
 ### D. Harness/Interleavings
 
-- [ ] Prove two-task same-object ordering safety.
-- [ ] Prove overlapping write-set safety.
-- [ ] Prove independent-object non-interference.
-- [ ] Document which interleavings are modeled vs. trusted.
+- [x] Prove two-task same-object ordering safety.
+- [x] Prove overlapping write-set safety.
+- [x] Prove independent-object non-interference.
+- [x] Document which interleavings are modeled vs. trusted.
 
 ### E. Tooling and CI
 
 - [ ] Add target command for sync track verification.
-- [ ] Record expected verification count and module status in docs.
+- [x] Record expected verification count and module status in docs.
 - [ ] Add regression checklist for any runtime adapter contract changes.
 
 ______________________________________________________________________
@@ -363,12 +363,12 @@ ______________________________________________________________________
 - Milestone 1: Phase A complete, single-object executable path verified.
 - Milestone 2: Full executable `get_prior_dependency_and_update` verified against existing postcondition shape.
 - Milestone 3: ✅ Refinement bridge proved; existing determinism theorem remains valid.
-- Milestone 4: Harness suite covers representative interleavings with no ordering violations.
+- Milestone 4: ✅ Harness suite covers representative interleavings with no ordering violations.
 
 ______________________________________________________________________
 
 ## 10. Immediate Next Steps
 
-1. Create `sync/` module skeleton files with compile/verify stubs.
-1. Implement Phase A minimal state machine fields + two transitions.
-1. Add one executable method using `atomic_with_ghost!` and prove invariants are preserved.
+1. Add a dedicated CI target for the VerusSync track verification command.
+1. Add a regression checklist for runtime adapter contract changes that can affect wrapper proof obligations.
+1. Expand modeled-vs-trusted interleaving notes as harnesses evolve.
