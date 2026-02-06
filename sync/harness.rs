@@ -1,6 +1,6 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-//! Phase A harness entry points for incremental interleaving proofs.
+//! Harness entry points for transition-backed dependency protocol proofs.
 use crate::get_prior_deps;
 use crate::sync::vdc_exec::VerifiedVdcExec;
 use crate::sync::vdc_sm;
@@ -10,8 +10,8 @@ use vstd::prelude::*;
 verus! {
 
 /// Initial placeholder harness used to keep the module wired while we add
-/// transition-level concurrent scenarios in later phases.
-pub proof fn harness_phase_a_scaffold() {
+/// transition-level concurrent scenarios.
+pub proof fn harness_sync_scaffold() {
 }
 
 /// First concrete transition harness: initialize and perform two
@@ -33,7 +33,7 @@ pub proof fn harness_register_next_key_transition() {
 /// Wrapper-level harness for the same transition, using the
 /// `VerifiedVdcExec` coherence contract.
 pub proof fn harness_wrapper_register_next_key_transition() {
-    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
     assert(exec.token_coherent());
     let key = (ObjId { id: 2 }, SeqNum { value: 4 });
     exec.register_next_key_step(21, key);
@@ -42,8 +42,8 @@ pub proof fn harness_wrapper_register_next_key_transition() {
 
 /// Wrapper-level multi-step flow:
 /// register a key, register empty deps for a task, then complete and signal.
-pub proof fn harness_wrapper_phase_a_flow() {
-    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+pub proof fn harness_wrapper_dependency_flow() {
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
     let key = (ObjId { id: 3 }, SeqNum { value: 5 });
     exec.register_next_key_step(31, key);
 
@@ -58,7 +58,7 @@ pub proof fn harness_wrapper_phase_a_flow() {
 
 /// Executable harness for the first `atomic_with_ghost!` linearization point.
 pub fn harness_wrapper_register_next_key_linearized_exec() {
-    let mut exec = VerifiedVdcExec::initialize_phase_a_exec(SeqNum { value: INITIAL_VERSION });
+    let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
     let key = (ObjId { id: 4 }, SeqNum { value: 6 });
 
     proof {
@@ -76,8 +76,8 @@ pub fn harness_wrapper_register_next_key_linearized_exec() {
 }
 
 /// End-to-end executable flow using only linearized wrapper methods.
-pub fn harness_wrapper_linearized_phase_a_flow_exec() {
-    let mut exec = VerifiedVdcExec::initialize_phase_a_exec(SeqNum { value: INITIAL_VERSION });
+pub fn harness_wrapper_linearized_dependency_flow_exec() {
+    let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
     let key = (ObjId { id: 5 }, SeqNum { value: 7 });
 
     exec.register_next_key_linearized(61, key);
@@ -94,15 +94,15 @@ pub fn harness_wrapper_linearized_phase_a_flow_exec() {
     }
 }
 
-/// Phase B harness: multi-object `get_prior_dependency_and_update` proof step.
-pub proof fn harness_phase_b_multi_object_step(obj_versions: Seq<(ObjId, SeqNum)>)
+/// Multi-object `get_prior_dependency_and_update` proof step.
+pub proof fn harness_multi_object_get_prior_step(obj_versions: Seq<(ObjId, SeqNum)>)
     requires
         obj_versions.len() >= 2,
         get_prior_deps::max_seq_num(obj_versions).value < u64::MAX,
 {
-    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
 
-    let (_prior_keys, next_keys) = exec.get_prior_dependency_and_update_phase_b_step(
+    let (_prior_keys, next_keys) = exec.get_prior_dependency_and_update_tokens_step(
         70,
         obj_versions,
         false,
@@ -113,13 +113,13 @@ pub proof fn harness_phase_b_multi_object_step(obj_versions: Seq<(ObjId, SeqNum)
     assert(exec.token_coherent());
 }
 
-/// Executable harness for Phase B linearization wrapper.
-pub fn harness_wrapper_phase_b_linearized_exec(obj_versions: Ghost<Seq<(ObjId, SeqNum)>>)
+/// Executable harness for linearized `get_prior_dependency_and_update`.
+pub fn harness_wrapper_linearized_get_prior_exec(obj_versions: Ghost<Seq<(ObjId, SeqNum)>>)
     requires
         obj_versions@.len() >= 2,
         get_prior_deps::max_seq_num(obj_versions@).value < u64::MAX,
 {
-    let mut exec = VerifiedVdcExec::initialize_phase_a_exec(SeqNum { value: INITIAL_VERSION });
+    let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
     let res = exec.get_prior_dependency_and_update_linearized(71, obj_versions, false, false);
 
     proof {
@@ -128,8 +128,8 @@ pub fn harness_wrapper_phase_b_linearized_exec(obj_versions: Ghost<Seq<(ObjId, S
     }
 }
 
-/// Concrete Phase B proof harness with no caller preconditions.
-pub proof fn harness_phase_b_multi_object_step_concrete() {
+/// Concrete multi-object proof harness with no caller preconditions.
+pub proof fn harness_multi_object_get_prior_step_concrete() {
     let obj_versions = Seq::<(ObjId, SeqNum)>::empty().push(
         (ObjId { id: 10 }, SeqNum { value: 3 }),
     ).push((ObjId { id: 11 }, SeqNum { value: 4 }));
@@ -147,11 +147,11 @@ pub proof fn harness_phase_b_multi_object_step_concrete() {
         }
     }
     get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions);
-    harness_phase_b_multi_object_step(obj_versions);
+    harness_multi_object_get_prior_step(obj_versions);
 }
 
-/// Concrete Phase B executable harness with no caller preconditions.
-pub fn harness_wrapper_phase_b_linearized_exec_concrete() {
+/// Concrete executable harness with no caller preconditions.
+pub fn harness_wrapper_linearized_get_prior_exec_concrete() {
     let obj_versions = Ghost(
         Seq::<(ObjId, SeqNum)>::empty().push((ObjId { id: 20 }, SeqNum { value: 6 })).push(
             (ObjId { id: 21 }, SeqNum { value: 9 }),
@@ -174,11 +174,11 @@ pub fn harness_wrapper_phase_b_linearized_exec_concrete() {
         get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions@);
     }
 
-    harness_wrapper_phase_b_linearized_exec(obj_versions);
+    harness_wrapper_linearized_get_prior_exec(obj_versions);
 }
 
-/// Concrete Phase B proof harness for `ignore_prior = true`.
-pub proof fn harness_phase_b_ignore_prior_step_concrete() {
+/// Concrete proof harness for `ignore_prior = true`.
+pub proof fn harness_get_prior_ignore_prior_step_concrete() {
     let obj_versions = Seq::<(ObjId, SeqNum)>::empty().push(
         (ObjId { id: 30 }, SeqNum { value: 8 }),
     ).push((ObjId { id: 31 }, SeqNum { value: 11 }));
@@ -195,8 +195,8 @@ pub proof fn harness_phase_b_ignore_prior_step_concrete() {
     }
     get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions);
 
-    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
-    let (prior_keys, next_keys) = exec.get_prior_dependency_and_update_phase_b_step(
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let (prior_keys, next_keys) = exec.get_prior_dependency_and_update_tokens_step(
         72,
         obj_versions,
         true,
@@ -207,8 +207,8 @@ pub proof fn harness_phase_b_ignore_prior_step_concrete() {
     assert(exec.token_coherent());
 }
 
-/// Concrete Phase B proof harness for `ignore_next = true`.
-pub proof fn harness_phase_b_ignore_next_step_concrete() {
+/// Concrete proof harness for `ignore_next = true`.
+pub proof fn harness_get_prior_ignore_next_step_concrete() {
     let obj_versions = Seq::<(ObjId, SeqNum)>::empty().push(
         (ObjId { id: 40 }, SeqNum { value: 12 }),
     ).push((ObjId { id: 41 }, SeqNum { value: 13 }));
@@ -225,8 +225,8 @@ pub proof fn harness_phase_b_ignore_next_step_concrete() {
     }
     get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions);
 
-    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
-    let (_prior_keys, next_keys) = exec.get_prior_dependency_and_update_phase_b_step(
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let (_prior_keys, next_keys) = exec.get_prior_dependency_and_update_tokens_step(
         73,
         obj_versions,
         false,
@@ -236,8 +236,8 @@ pub proof fn harness_phase_b_ignore_next_step_concrete() {
     assert(exec.token_coherent());
 }
 
-/// Concrete Phase B executable harness for `ignore_prior = true`.
-pub fn harness_wrapper_phase_b_linearized_ignore_prior_exec_concrete() {
+/// Concrete executable harness for `ignore_prior = true`.
+pub fn harness_wrapper_linearized_get_prior_ignore_prior_exec_concrete() {
     let obj_versions = Ghost(
         Seq::<(ObjId, SeqNum)>::empty().push((ObjId { id: 50 }, SeqNum { value: 14 })).push(
             (ObjId { id: 51 }, SeqNum { value: 15 }),
@@ -258,7 +258,7 @@ pub fn harness_wrapper_phase_b_linearized_ignore_prior_exec_concrete() {
         get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions@);
     }
 
-    let mut exec = VerifiedVdcExec::initialize_phase_a_exec(SeqNum { value: INITIAL_VERSION });
+    let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
     let res = exec.get_prior_dependency_and_update_linearized(74, obj_versions, true, false);
     proof {
         assert(exec.token_coherent());
@@ -267,8 +267,8 @@ pub fn harness_wrapper_phase_b_linearized_ignore_prior_exec_concrete() {
     }
 }
 
-/// Concrete Phase B executable harness for `ignore_next = true`.
-pub fn harness_wrapper_phase_b_linearized_ignore_next_exec_concrete() {
+/// Concrete executable harness for `ignore_next = true`.
+pub fn harness_wrapper_linearized_get_prior_ignore_next_exec_concrete() {
     let obj_versions = Ghost(
         Seq::<(ObjId, SeqNum)>::empty().push((ObjId { id: 60 }, SeqNum { value: 16 })).push(
             (ObjId { id: 61 }, SeqNum { value: 17 }),
@@ -289,7 +289,7 @@ pub fn harness_wrapper_phase_b_linearized_ignore_next_exec_concrete() {
         get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions@);
     }
 
-    let mut exec = VerifiedVdcExec::initialize_phase_a_exec(SeqNum { value: INITIAL_VERSION });
+    let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
     let res = exec.get_prior_dependency_and_update_linearized(75, obj_versions, false, true);
     proof {
         assert(exec.token_coherent());
@@ -297,9 +297,9 @@ pub fn harness_wrapper_phase_b_linearized_ignore_next_exec_concrete() {
     }
 }
 
-/// Phase D harness: two tasks touching the same object complete in dependency order.
-pub proof fn harness_phase_d_two_tasks_same_object_ordering_safety() {
-    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+/// Two tasks touching the same object complete in dependency order.
+pub proof fn harness_two_tasks_same_object_ordering_safety() {
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
 
     let shared_key = (ObjId { id: 70 }, SeqNum { value: 18 });
     exec.register_next_key_step(800, shared_key);
@@ -325,9 +325,9 @@ pub proof fn harness_phase_d_two_tasks_same_object_ordering_safety() {
     assert(exec.token_coherent());
 }
 
-/// Phase D harness: overlapping multi-object write sets preserve ordering.
-pub proof fn harness_phase_d_overlapping_write_set_safety() {
-    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+/// Overlapping multi-object write sets preserve ordering.
+pub proof fn harness_overlapping_write_set_ordering_safety() {
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
 
     let prior_a = (ObjId { id: 80 }, SeqNum { value: 20 });
     let prior_b = (ObjId { id: 81 }, SeqNum { value: 20 });
@@ -375,9 +375,9 @@ pub proof fn harness_phase_d_overlapping_write_set_safety() {
     assert(exec.token_coherent());
 }
 
-/// Phase D harness: independent objects do not interfere with each other's progress.
-pub proof fn harness_phase_d_independent_objects_non_interference() {
-    let tracked mut exec = VerifiedVdcExec::initialize_phase_a(SeqNum { value: INITIAL_VERSION });
+/// Independent objects do not interfere with each other's progress.
+pub proof fn harness_independent_objects_non_interference() {
+    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
 
     let left_key = (ObjId { id: 90 }, SeqNum { value: 30 });
     let right_key = (ObjId { id: 91 }, SeqNum { value: 30 });

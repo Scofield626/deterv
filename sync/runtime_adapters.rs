@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Runtime adapter placeholders for the VerusSync migration track.
 //!
-//! These are executable stubs for Phase A. They will be replaced by trusted
-//! wrappers over concrete runtime primitives (DashMap / Notify) in later phases.
+//! These are executable stubs that can be replaced by trusted wrappers over
+//! concrete runtime primitives (DashMap / Notify).
 use crate::types::*;
 use std::collections::{HashMap, HashSet};
 use vstd::prelude::*;

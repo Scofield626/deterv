@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Executable-side wrapper skeleton for the VerusSync protocol.
 //!
-//! Phase A keeps a conservative executable surface while we establish the
-//! state-machine track and refinement bridge.
+//! This module keeps a conservative executable surface while we establish the
+//! transition-backed protocol and refinement bridge.
 use crate::concurrent_map::ConcurrentMapSpec;
 use crate::get_prior_deps::{self, DependencyControllerSpec};
 use crate::sync::runtime_adapters::{TrustedMapAdapter, TrustedNotifyAdapter};
@@ -37,7 +37,7 @@ impl AtomicInvariantPredicate<(), u64, ()> for LinPred {
 }
 
 impl VerifiedVdcExec {
-    pub proof fn initialize_phase_a(initial_version: SeqNum) -> (tracked result: Self)
+    pub proof fn initialize_for_proof(initial_version: SeqNum) -> (tracked result: Self)
         ensures
             result.token_coherent(),
             result.next_writer_tok@.value() == Map::<ObjKey, TaskId>::empty(),
@@ -65,9 +65,9 @@ impl VerifiedVdcExec {
         }
     }
 
-    /// Exec constructor mirroring `initialize_phase_a` for wrappers that need
+    /// Exec constructor mirroring `initialize_for_proof` for wrappers that need
     /// to run transition-backed methods inside executable code.
-    pub fn initialize_phase_a_exec(initial_version: SeqNum) -> (result: Self)
+    pub fn initialize_for_exec(initial_version: SeqNum) -> (result: Self)
         ensures
             result.token_coherent(),
             result.next_writer_tok@.value() == Map::<ObjKey, TaskId>::empty(),
@@ -145,8 +145,8 @@ impl VerifiedVdcExec {
 
     /// First executable linearization point using `atomic_with_ghost!`.
     ///
-    /// For Phase A this uses a local linearization marker atomic; later phases
-    /// will replace this with the real runtime atomic/map operation boundary.
+    /// This currently uses a local linearization marker atomic; it can be
+    /// swapped for real runtime atomic/map boundaries as adapters mature.
     pub fn register_next_key_linearized(&mut self, task_id: TaskId, key: ObjKey)
         requires
             old(self).token_coherent(),
@@ -183,7 +183,7 @@ impl VerifiedVdcExec {
         });
     }
 
-    /// Phase B helper: insert `(obj_id, next_version)` for each object version.
+    /// Helper: insert `(obj_id, next_version)` for each object version.
     pub proof fn apply_next_version_keys_for_objects_step(
         tracked &mut self,
         task_id: TaskId,
@@ -243,7 +243,7 @@ impl VerifiedVdcExec {
         }
     }
 
-    /// Token-level Phase B helper usable from both proof and linearized exec wrappers.
+    /// Token-level helper usable from both proof and linearized exec wrappers.
     proof fn apply_next_version_keys_for_objects_tokens_step(
         tracked inst: &vdc_sm::VdcSM::Instance,
         tracked next_writer_tok: &mut vdc_sm::VdcSM::next_writer,
@@ -309,8 +309,8 @@ impl VerifiedVdcExec {
         }
     }
 
-    /// Token-level Phase B proof slice with full `get_prior_deps_post` guarantee.
-    proof fn get_prior_dependency_and_update_phase_b_tokens_step(
+    /// Token-level proof slice with full `get_prior_deps_post` guarantee.
+    proof fn get_prior_dependency_and_update_tokens_core(
         tracked inst: &vdc_sm::VdcSM::Instance,
         tracked next_writer_tok: &mut vdc_sm::VdcSM::next_writer,
         tracked notify_state_tok: &mut vdc_sm::VdcSM::notify_state,
@@ -410,10 +410,10 @@ impl VerifiedVdcExec {
         (prior_keys, next_keys)
     }
 
-    /// Phase B proof slice:
+    /// Transition-backed proof slice:
     /// compute prior/next keys by existing spec model and apply next-key inserts
     /// through transition-backed wrapper steps.
-    pub proof fn get_prior_dependency_and_update_phase_b_step(
+    pub proof fn get_prior_dependency_and_update_tokens_step(
         tracked &mut self,
         task_id: TaskId,
         obj_versions: Seq<(ObjId, SeqNum)>,
@@ -440,7 +440,7 @@ impl VerifiedVdcExec {
                 res.1,
             ),
     {
-        Self::get_prior_dependency_and_update_phase_b_tokens_step(
+        Self::get_prior_dependency_and_update_tokens_core(
             self.inst.borrow(),
             self.next_writer_tok.borrow_mut(),
             self.notify_state_tok.borrow_mut(),
@@ -454,7 +454,7 @@ impl VerifiedVdcExec {
         )
     }
 
-    /// Linearized Phase B wrapper for `get_prior_dependency_and_update`.
+    /// Linearized wrapper for `get_prior_dependency_and_update`.
     ///
     /// Runtime-side map/notify operations are still adapter stubs; this method
     /// establishes the linearization point and carries the verified postcondition.
@@ -492,7 +492,7 @@ impl VerifiedVdcExec {
             &lin => load();
             ghost g =>
         {
-            let (prior_keys, next_keys) = Self::get_prior_dependency_and_update_phase_b_tokens_step(
+            let (prior_keys, next_keys) = Self::get_prior_dependency_and_update_tokens_core(
                 self.inst.borrow(),
                 self.next_writer_tok.borrow_mut(),
                 self.notify_state_tok.borrow_mut(),
@@ -635,7 +635,7 @@ impl VerifiedVdcExec {
         );
     }
 
-    /// Phase A executable shape: preserves ignore-flag behavior while we build
+    /// Executable shape: preserves ignore-flag behavior while we build
     /// transition-backed `atomic_with_ghost!` linearization points.
     #[verifier::exec_allows_no_decreases_clause]
     pub fn get_prior_dependency_and_update_exec(

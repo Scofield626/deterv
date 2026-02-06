@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! VerusSync migration track for executable protocol verification.
 //!
-//! This module is introduced incrementally and kept separate from the existing
-//! spec-only proof pipeline so we can land Phase A vertical slices safely.
+//! This module is kept separate from the existing spec-only proof pipeline so
+//! transition-backed executable verification can evolve independently.
 pub mod harness;
 pub mod refines_spec;
 pub mod runtime_adapters;

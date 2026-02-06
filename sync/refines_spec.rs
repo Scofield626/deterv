@@ -88,7 +88,7 @@ pub open spec fn task_after_complete_and_signal(
     }
 }
 
-/// Phase C slice: `register_next_key` map effect matches
+/// `register_next_key` map effect matches
 /// `DependencyControllerSpec::entry_helper_spec`.
 pub proof fn lemma_dep_after_register_next_key_refines_entry_helper(
     s: vdc_sm::VdcSM::State,
@@ -120,7 +120,7 @@ pub proof fn lemma_dep_after_register_next_key_refines_entry_helper(
     }
 }
 
-/// Phase C slice: `register_next_key` notify effect aligns with task spec
+/// `register_next_key` notify effect aligns with task spec
 /// transition shape (insert Pending only on first registration).
 pub proof fn lemma_task_after_register_next_key_refines_task_transition(
     s: vdc_sm::VdcSM::State,
@@ -147,7 +147,7 @@ pub proof fn lemma_task_after_register_next_key_refines_task_transition(
     }
 }
 
-/// Phase C slice: `register_task_deps` transition corresponds directly to
+/// `register_task_deps` transition corresponds directly to
 /// `TaskState::register_task_deps`.
 pub proof fn lemma_task_after_register_task_deps_refines_task_transition(
     s: vdc_sm::VdcSM::State,
@@ -162,7 +162,7 @@ pub proof fn lemma_task_after_register_task_deps_refines_task_transition(
 {
 }
 
-/// Phase C slice: `complete_and_signal` transition corresponds directly to
+/// `complete_and_signal` transition corresponds directly to
 /// `TaskState::complete_and_notify`.
 pub proof fn lemma_task_after_complete_and_signal_refines_task_transition(
     s: vdc_sm::VdcSM::State,
@@ -176,8 +176,8 @@ pub proof fn lemma_task_after_complete_and_signal_refines_task_transition(
 {
 }
 
-/// `register_next_key` preserves the next-writer monotonicity relation expected
-/// by Phase 2 lemmas.
+/// `register_next_key` preserves the next-writer monotonicity relation used by
+/// the existing refinement lemmas.
 pub proof fn lemma_dep_after_register_next_key_monotone(
     s: vdc_sm::VdcSM::State,
     task_id: TaskId,
@@ -293,10 +293,10 @@ pub proof fn lemma_task_after_complete_and_signal_preserves_ordering_from_sync(
     lemma_task_after_complete_and_signal_refines_task_transition(s, task_id, next_keys);
 }
 
-/// Phase C completion bridge:
-/// reuses the existing Phase 2 refinement/lifting theorem path from a sync
+/// Completion bridge:
+/// reuses the existing refinement/lifting theorem path from a sync
 /// state abstraction.
-pub proof fn lemma_sync_state_reuses_phase2_refinement(
+pub proof fn lemma_sync_state_reuses_existing_refinement_path(
     s: vdc_sm::VdcSM::State,
     log: Seq<sequential_model::Transaction>,
 )
@@ -323,7 +323,7 @@ pub proof fn lemma_sync_state_reuses_phase2_refinement(
     );
 }
 
-/// Phase A bridge lemma: sync ordering predicate implies the existing
+/// Bridge lemma: sync ordering predicate implies the existing
 /// task-ordering invariant after abstraction.
 pub proof fn lemma_abs_task_state_ordering_from_sync(s: vdc_sm::VdcSM::State)
     requires

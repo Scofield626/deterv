@@ -1,6 +1,6 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-//! Phase A VerusSync state machine for dependency protocol scaffolding.
+//! VerusSync state machine for dependency protocol scaffolding.
 //!
 //! This starts with a minimal transition system and will be refined into the
 //! full `get_prior_dependency_and_update` protocol.
