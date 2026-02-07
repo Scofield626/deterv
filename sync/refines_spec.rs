@@ -7,7 +7,6 @@ use crate::lifting;
 use crate::next_writer;
 use crate::refinement;
 use crate::sequential_model;
-use crate::sync::schedule_contract;
 use crate::sync::vdc_sm;
 use crate::task_ordering::{self, TaskState};
 use crate::types::*;
@@ -277,7 +276,7 @@ pub proof fn lemma_ready_contract_pre_refines_task_pre(
     next_keys: Set<ObjKey>,
 )
     requires
-        schedule_contract::ready_to_execute_in_sync_state(s, task_id),
+        vdc_sm::ready_to_execute_in_sync_state(s, task_id),
         forall|k: ObjKey| next_keys.contains(k) ==> s.notify_state.contains_key(k),
     ensures
         abs_task_state(s).can_complete_and_notify(task_id, next_keys),
@@ -286,7 +285,7 @@ pub proof fn lemma_ready_contract_pre_refines_task_pre(
     assert forall|k: ObjKey|
         s.task_predecessors.index(task_id).contains(k) implies s.notify_state.contains_key(k)
         && s.notify_state.index(k) == NotifyState::Signaled by {
-        assert(schedule_contract::ready_to_execute_in_sync_state(s, task_id));
+        assert(vdc_sm::ready_to_execute_in_sync_state(s, task_id));
     }
     lemma_sync_complete_and_signal_pre_refines_task_pre(s, task_id, next_keys);
 }

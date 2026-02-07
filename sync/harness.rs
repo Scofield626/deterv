@@ -3,9 +3,7 @@
 //! Harness entry points exercising the canonical Hoare-triple API and
 //! transition-backed dependency protocol proofs.
 use crate::get_prior_deps;
-use crate::sync::schedule_contract;
-use crate::sync::scheduler_notify_await;
-use crate::sync::vdc_core::{ScheduleExecBody, VerifiedVdcExec};
+use crate::sync::vdc_api::{ScheduleExecBody, VerifiedVdcExec};
 use crate::sync::vdc_sm;
 use crate::types::*;
 use vstd::prelude::*;
@@ -106,43 +104,6 @@ pub proof fn harness_register_objects_concrete() {
     harness_register_objects(obj_versions);
 }
 
-/// Executable harness for `register_objects_exec`.
-pub fn harness_register_objects_exec_concrete() {
-    let obj_versions = Ghost(
-        Seq::<(ObjId, SeqNum)>::empty().push((ObjId { id: 20 }, SeqNum { value: 6 })).push(
-            (ObjId { id: 21 }, SeqNum { value: 9 }),
-        ),
-    );
-
-    proof {
-        assert(obj_versions@.len() == 2);
-        assert(obj_versions@[0] == (ObjId { id: 20 }, SeqNum { value: 6 }));
-        assert(obj_versions@[1] == (ObjId { id: 21 }, SeqNum { value: 9 }));
-        assert forall|i: int| 0 <= i < obj_versions@.len() implies obj_versions@[i].1.value
-            < u64::MAX by {
-            if i == 0 {
-                assert(obj_versions@[i].1.value == 6);
-            } else {
-                assert(i == 1);
-                assert(obj_versions@[i].1.value == 9);
-            }
-        }
-        get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions@);
-    }
-
-    let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
-    let concrete_versions =
-        vec![
-        (ObjId { id: 20 }, SeqNum { value: 6 }),
-        (ObjId { id: 21 }, SeqNum { value: 9 }),
-    ];
-    let (prior, next) = exec.register_objects_exec(71, concrete_versions, false, false);
-
-    proof {
-        assert(prior@.len() == 0 || prior@.len() > 0);  // exercised
-    }
-}
-
 /// `ignore_prior = true` concrete harness.
 pub proof fn harness_register_objects_ignore_prior() {
     let obj_versions = Seq::<(ObjId, SeqNum)>::empty().push(
@@ -229,7 +190,7 @@ pub fn harness_schedule_with_body() {
 // ============================================================================
 // D. Canonical API — schedule_when_ready (proof-only)
 // ============================================================================
-/// Permit-contract flow exercising `schedule_when_ready`.
+/// Schedule-when-ready flow: set up signaled predecessors, then execute.
 pub proof fn harness_schedule_when_ready() {
     let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
 
@@ -243,42 +204,15 @@ pub proof fn harness_schedule_when_ready() {
     assert(!exec.task_predecessors_tok@.value().contains_key(1202));
     exec.register_task_deps_step(1202, set! { key });
 
-    // Prove readiness via notify/await lemma
-    let awaited = set! { key };
-    assert(awaited == exec.task_predecessors_tok@.value()[1202]);
+    // Readiness follows directly from signaled state
     assert(exec.notify_state_tok@.value().contains_key(key));
     assert(exec.notify_state_tok@.value()[key] == NotifyState::Signaled);
-    scheduler_notify_await::lemma_notify_await_establishes_ready_from_maps(
-        exec.notify_state_tok@.value(),
-        exec.task_predecessors_tok@.value(),
-        1202,
-        awaited,
-    );
+    assert(exec.ready_to_execute(1202));
 
     // Use the canonical proof-only API
     exec.schedule_when_ready(1202, Set::<ObjKey>::empty());
 
     assert(exec.completed_tasks_tok@.value().contains(1202));
-    assert(exec.token_coherent());
-}
-
-/// Contract-level flow using permit pattern.
-pub proof fn harness_permit_contract_flow() {
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
-
-    let key = (ObjId { id: 33 }, SeqNum { value: 8 });
-    exec.register_next_key_step(1100, key);
-
-    exec.schedule_prepare_step(1101, Set::<ObjKey>::empty());
-    exec.complete_and_signal_step(1101, set! { key });
-
-    assert(!exec.task_predecessors_tok@.value().contains_key(1102));
-    exec.schedule_prepare_step(1102, set! { key });
-    assert(exec.ready_to_execute(1102));
-    let tracked permit = exec.acquire_execution_permit(1102);
-    exec.schedule_exec_step(1102, Set::<ObjKey>::empty(), permit);
-
-    assert(exec.completed_tasks_tok@.value().contains(1102));
     assert(exec.token_coherent());
 }
 

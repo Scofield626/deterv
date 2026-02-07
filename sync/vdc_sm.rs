@@ -103,4 +103,26 @@ pub open spec fn next_writer_extends(old: VdcSM::State, new: VdcSM::State) -> bo
             && new.next_writer.index(k) == old.next_writer.index(k)
 }
 
+/// Tool-agnostic readiness predicate over raw protocol maps.
+///
+/// A task is ready to execute when all its predecessor keys are signaled.
+pub open spec fn ready_to_execute_from_maps(
+    notify_state: Map<ObjKey, NotifyState>,
+    task_predecessors: Map<TaskId, Set<ObjKey>>,
+    task_id: TaskId,
+) -> bool {
+    &&& task_predecessors.contains_key(task_id)
+    &&& {
+        let prior = task_predecessors[task_id];
+        forall|k: ObjKey|
+            prior.contains(k) ==> notify_state.contains_key(k) && notify_state[k]
+                == NotifyState::Signaled
+    }
+}
+
+/// Same readiness predicate projected from the sync state machine state.
+pub open spec fn ready_to_execute_in_sync_state(s: VdcSM::State, task_id: TaskId) -> bool {
+    ready_to_execute_from_maps(s.notify_state, s.task_predecessors, task_id)
+}
+
 } // verus!

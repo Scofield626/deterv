@@ -1,11 +1,15 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-//! Core verified VDC wrapper: struct definition, constructors, and private
-//! transition wrappers.
+//! Verified VDC API: struct, constructors, and three Hoare-triple operations.
 //!
-//! This module owns the `VerifiedVdcExec` type and its token-coherence
-//! invariant.  The public Hoare-triple API is in `sync/hoare_api.rs`;
-//! this module exposes only the pieces that other `sync/` modules need.
+//! This module owns the `VerifiedVdcExec` type, its token-coherence
+//! invariant, and the canonical `{P} op {Q}` entry points:
+//!
+//! | Operation            | Kind       | Purpose                                  |
+//! |----------------------|------------|------------------------------------------|
+//! | `register_objects`   | proof+exec | Register object versions, get prior/next |
+//! | `schedule`           | exec       | Full lifecycle with body callback         |
+//! | `schedule_when_ready`| proof      | Execute once readiness is established    |
 use crate::concurrent_map::ConcurrentMapSpec;
 use crate::get_prior_deps::{self, DependencyControllerSpec};
 use crate::sync::runtime_adapters::{TrustedMapAdapter, TrustedNotifyAdapter};
@@ -30,9 +34,9 @@ pub trait ScheduleExecBody {
 // ============================================================================
 /// Verified wrapper composing runtime adapters with VerusSync ghost tokens.
 ///
-/// Fields are `pub(crate)` so that sibling modules (`hoare_api`,
-/// `schedule_contract`, `refines_spec`, `harness`) can access tokens for
-/// proof obligations, while external code must go through the public API.
+/// Fields are `pub(crate)` so that sibling modules (`refines_spec`, `harness`)
+/// can access tokens for proof obligations, while external code must go
+/// through the public API.
 pub struct VerifiedVdcExec {
     pub(crate) map_rt: TrustedMapAdapter,
     pub(crate) notify_rt: TrustedNotifyAdapter,
@@ -54,6 +58,15 @@ impl VerifiedVdcExec {
         &&& self.notify_state_tok@.instance_id() == self.inst@.id()
         &&& self.task_predecessors_tok@.instance_id() == self.inst@.id()
         &&& self.completed_tasks_tok@.instance_id() == self.inst@.id()
+    }
+
+    /// Tool-agnostic readiness predicate: all predecessor keys are signaled.
+    pub open spec fn ready_to_execute(self, task_id: TaskId) -> bool {
+        vdc_sm::ready_to_execute_from_maps(
+            self.notify_state_tok@.value(),
+            self.task_predecessors_tok@.value(),
+            task_id,
+        )
     }
 
     // ========================================================================
@@ -118,7 +131,7 @@ impl VerifiedVdcExec {
     }
 
     // ========================================================================
-    // Private transition wrappers (used by hoare_api and harnesses)
+    // Private transition wrappers
     // ========================================================================
     /// Transition: register a single `(obj_id, version)` key in the next-writer map.
     ///
@@ -233,70 +246,9 @@ impl VerifiedVdcExec {
     }
 
     // ========================================================================
-    // Multi-object helpers (used by hoare_api::register_objects)
+    // Multi-object helpers (used by register_objects)
     // ========================================================================
-    /// Iteratively register `(obj_id, next_version)` for each object version.
-    pub(crate) proof fn apply_next_version_keys_for_objects_step(
-        tracked &mut self,
-        task_id: TaskId,
-        obj_versions: Seq<(ObjId, SeqNum)>,
-        next_version: SeqNum,
-    )
-        requires
-            old(self).token_coherent(),
-        ensures
-            self.token_coherent(),
-            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
-            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value(),
-            self.initial_version_ghost@ == old(self).initial_version_ghost@,
-            forall|k: ObjKey|
-                old(self).next_writer_tok@.value().contains_key(k)
-                    ==> self.next_writer_tok@.value().contains_key(k),
-            forall|i: int|
-                0 <= i < obj_versions.len() ==> self.next_writer_tok@.value().contains_key(
-                    (obj_versions[i].0, next_version),
-                ),
-        decreases obj_versions.len(),
-    {
-        if obj_versions.len() == 0 {
-        } else {
-            let ghost entry_next_writer = self.next_writer_tok@.value();
-            let key = (obj_versions[0].0, next_version);
-            self.register_next_key_step(task_id, key);
-
-            let ghost after_register_next_writer = self.next_writer_tok@.value();
-            let rest = obj_versions.drop_first();
-            self.apply_next_version_keys_for_objects_step(task_id, rest, next_version);
-
-            assert forall|i: int|
-                0 <= i < obj_versions.len() implies self.next_writer_tok@.value().contains_key(
-                (obj_versions[i].0, next_version),
-            ) by {
-                if i == 0 {
-                    assert(obj_versions[i].0 == obj_versions[0].0);
-                    assert(after_register_next_writer.contains_key(key));
-                    assert(self.next_writer_tok@.value().contains_key(key));
-                } else {
-                    assert(0 <= i - 1 < rest.len());
-                    assert(obj_versions[i] == rest[i - 1]);
-                    assert(self.next_writer_tok@.value().contains_key(
-                        (rest[i - 1].0, next_version),
-                    ));
-                }
-            }
-
-            assert forall|k: ObjKey|
-                entry_next_writer.contains_key(
-                    k,
-                ) implies self.next_writer_tok@.value().contains_key(k) by {
-                assert(after_register_next_writer.contains_key(k));
-                assert(self.next_writer_tok@.value().contains_key(k));
-            }
-        }
-    }
-
-    /// Token-level helper: same as above but operates on bare tokens.
-    /// Used by `register_objects_tokens_core`.
+    /// Token-level helper: iteratively register `(obj_id, next_version)` keys.
     pub(crate) proof fn apply_next_version_keys_for_objects_tokens_step(
         tracked inst: &vdc_sm::VdcSM::Instance,
         tracked next_writer_tok: &mut vdc_sm::VdcSM::next_writer,
@@ -467,95 +419,208 @@ impl VerifiedVdcExec {
     }
 
     // ========================================================================
-    // Executable helpers (used by hoare_api and get_prior_dependency_and_update_exec)
+    // (1) register_objects — version-stamped dependency registration
     // ========================================================================
-    /// Executable shape: preserves ignore-flag behavior.
-    /// This is the runtime-facing exec path that operates on concrete `Vec`s.
-    #[verifier::exec_allows_no_decreases_clause]
-    pub(crate) fn get_prior_dependency_and_update_exec(
-        &mut self,
+    /// Register all object versions in the next-writer map and return
+    /// prior dependency keys and next signaling keys.
+    ///
+    /// ## Hoare triple
+    ///
+    /// ```text
+    /// { token_coherent(self)
+    ///   /\ obj_versions.len() > 0
+    ///   /\ max_seq_num(obj_versions) < u64::MAX }
+    ///
+    ///   (prior_keys, next_keys) := register_objects(task_id, obj_versions,
+    ///                                               ignore_prior, ignore_next)
+    ///
+    /// { token_coherent(self)
+    ///   /\ get_prior_deps_post(old_map, new_map, obj_versions,
+    ///                          initial_version, ignore_prior, ignore_next,
+    ///                          prior_keys, next_keys) }
+    /// ```
+    pub proof fn register_objects(
+        tracked &mut self,
         task_id: TaskId,
-        obj_versions: Vec<(ObjId, SeqNum)>,
+        obj_versions: Seq<(ObjId, SeqNum)>,
         ignore_prior: bool,
         ignore_next: bool,
-    ) -> (res: (Vec<ObjKey>, Vec<ObjKey>))
+    ) -> (res: (Seq<ObjKey>, Seq<ObjKey>))
         requires
-            obj_versions@.len() > 0,
-            get_prior_deps::max_seq_num(obj_versions@).value < u64::MAX,
+            old(self).token_coherent(),
+            obj_versions.len() > 0,
+            get_prior_deps::max_seq_num(obj_versions).value < u64::MAX,
         ensures
-            ignore_prior ==> res.0@.len() == 0,
-            ignore_next ==> res.1@.len() == 0,
+            self.token_coherent(),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value(),
+            self.initial_version_ghost@ == old(self).initial_version_ghost@,
+            get_prior_deps::get_prior_deps_post(
+                old(self).next_writer_tok@.value(),
+                self.next_writer_tok@.value(),
+                obj_versions,
+                old(self).initial_version_ghost@,
+                ignore_prior,
+                ignore_next,
+                res.0,
+                res.1,
+            ),
     {
-        let mut prior: Vec<ObjKey> = Vec::new();
-        let mut next: Vec<ObjKey> = Vec::new();
+        Self::register_objects_tokens_core(
+            self.inst.borrow(),
+            self.next_writer_tok.borrow_mut(),
+            self.notify_state_tok.borrow_mut(),
+            self.task_predecessors_tok.borrow(),
+            self.completed_tasks_tok.borrow(),
+            self.initial_version_ghost@,
+            task_id,
+            obj_versions,
+            ignore_prior,
+            ignore_next,
+        )
+    }
 
+    // ========================================================================
+    // (2) schedule — full lifecycle with body callback
+    // ========================================================================
+    /// Full task lifecycle: register deps, await, execute body, complete,
+    /// and signal next keys.
+    ///
+    /// ## Hoare triple
+    ///
+    /// ```text
+    /// { token_coherent(self)
+    ///   /\ !task_predecessors.contains_key(task_id)
+    ///   /\ forall k in deps: notify_state.contains_key(k)
+    ///                        /\ notify_state[k] == Signaled
+    ///   /\ forall k in next_keys: notify_state.contains_key(k) }
+    ///
+    ///   schedule(task_id, deps, next_keys, body)
+    ///
+    /// { token_coherent(self)
+    ///   /\ task_predecessors.contains_key(task_id)
+    ///   /\ task_predecessors[task_id] == deps
+    ///   /\ task_id in completed_tasks
+    ///   /\ forall k in next_keys: notify_state[k] == Signaled }
+    /// ```
+    pub fn schedule(
+        &mut self,
+        task_id: TaskId,
+        deps: Ghost<Set<ObjKey>>,
+        next_keys: Ghost<Set<ObjKey>>,
+        exec_body: &mut impl ScheduleExecBody,
+    )
+        requires
+            old(self).token_coherent(),
+            !old(self).task_predecessors_tok@.value().contains_key(task_id),
+            forall|k: ObjKey|
+                deps@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k) && old(
+                    self,
+                ).notify_state_tok@.value()[k] == NotifyState::Signaled,
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.task_predecessors_tok@.value().contains_key(task_id),
+            self.task_predecessors_tok@.value()[task_id] == deps@,
+            self.completed_tasks_tok@.value().contains(task_id),
+            forall|k: ObjKey|
+                next_keys@.contains(k) ==> self.notify_state_tok@.value().contains_key(k)
+                    && self.notify_state_tok@.value()[k] == NotifyState::Signaled,
+    {
+        // Phase 1: register dependencies
+        let ghost notify_before = self.notify_state_tok@.value();
         proof {
-            get_prior_deps::lemma_max_is_upper_bound(obj_versions@);
-            assert forall|j: int| 0 <= j < obj_versions@.len() implies obj_versions@[j].1.value
-                < u64::MAX by {
-                assert(get_prior_deps::max_seq_num(obj_versions@).value
-                    >= obj_versions@[j].1.value);
-                assert(get_prior_deps::max_seq_num(obj_versions@).value < u64::MAX);
-            }
-            assert(0 <= 0 < obj_versions@.len());
-            assert(obj_versions@[0].1.value < u64::MAX);
+            self.inst.borrow().register_task_deps(
+                task_id,
+                deps@,
+                self.notify_state_tok.borrow(),
+                self.task_predecessors_tok.borrow_mut(),
+            );
         }
 
-        let mut max_value = obj_versions[0].1.value;
-        let mut i: usize = 1;
-        while i < obj_versions.len()
-            invariant
-                i <= obj_versions.len(),
-                max_value < u64::MAX,
-                forall|j: int| 0 <= j < obj_versions@.len() ==> obj_versions@[j].1.value < u64::MAX,
-        {
-            let curr = obj_versions[i].1.value;
-            if curr > max_value {
-                if curr < u64::MAX {
-                    max_value = curr;
-                }
+        // Phase 2: await (trusted adapter)
+        proof {
+            assert(self.notify_state_tok@.value() == notify_before);
+            assert forall|k: ObjKey|
+                self.task_predecessors_tok@.value()[task_id].contains(
+                    k,
+                ) implies self.notify_state_tok@.value().contains_key(k)
+                && self.notify_state_tok@.value()[k] == NotifyState::Signaled by {
+                assert(self.task_predecessors_tok@.value()[task_id] == deps@);
+                assert(deps@.contains(k));
             }
-            assert(max_value < u64::MAX);
-            i = i + 1;
         }
-        let next_version = SeqNum { value: max_value + 1 };
+        let ghost await_deps = self.task_predecessors_tok@.value()[task_id];
+        self.notify_rt.await_set_exec(Ghost(await_deps));
 
-        if !ignore_prior {
-            let mut j: usize = 0;
-            while j < obj_versions.len()
-                invariant
-                    j <= obj_versions.len(),
-            {
-                let obj_id = obj_versions[j].0;
-                let seq_num = obj_versions[j].1;
-                let key = (obj_id, seq_num);
-                if seq_num.value > INITIAL_VERSION && self.map_rt.contains_exec(key) {
-                    prior.push(key);
-                }
-                j = j + 1;
+        // Phase 3: execute business logic
+        exec_body.run();
+
+        // Phase 4: complete and signal
+        proof {
+            assert forall|k: ObjKey|
+                next_keys@.contains(k) implies self.notify_state_tok@.value().contains_key(k) by {
+                assert(notify_before.contains_key(k));
             }
         }
-        if !ignore_next {
-            let mut k: usize = 0;
-            while k < obj_versions.len()
-                invariant
-                    k <= obj_versions.len(),
-            {
-                let obj_id = obj_versions[k].0;
-                let key = (obj_id, next_version);
-                let _owner = self.map_rt.entry_or_insert_exec(key, task_id);
-                self.notify_rt.register_exec(key);
-                next.push(key);
-                k = k + 1;
-            }
+        proof {
+            self.inst.borrow().complete_and_signal(
+                task_id,
+                next_keys@,
+                self.notify_state_tok.borrow_mut(),
+                self.task_predecessors_tok.borrow(),
+                self.completed_tasks_tok.borrow_mut(),
+            );
         }
-        if ignore_prior {
-            assert(prior@.len() == 0);
+    }
+
+    // ========================================================================
+    // (3) schedule_when_ready — proof-only execution gate
+    // ========================================================================
+    /// Execute and signal once readiness has been established by a
+    /// scheduler-specific lemma (e.g. notify/await).
+    ///
+    /// ## Hoare triple
+    ///
+    /// ```text
+    /// { token_coherent(self)
+    ///   /\ ready_to_execute(self, task_id)
+    ///   /\ forall k in next_keys: notify_state.contains_key(k) }
+    ///
+    ///   schedule_when_ready(task_id, next_keys)
+    ///
+    /// { token_coherent(self)
+    ///   /\ task_id in completed_tasks
+    ///   /\ forall k in next_keys: notify_state[k] == Signaled }
+    /// ```
+    pub proof fn schedule_when_ready(tracked &mut self, task_id: TaskId, next_keys: Set<ObjKey>)
+        requires
+            old(self).token_coherent(),
+            old(self).ready_to_execute(task_id),
+            forall|k: ObjKey|
+                next_keys.contains(k) ==> old(self).notify_state_tok@.value().contains_key(k),
+        ensures
+            self.token_coherent(),
+            self.task_predecessors_tok@.value() == old(self).task_predecessors_tok@.value(),
+            self.completed_tasks_tok@.value() == old(self).completed_tasks_tok@.value().insert(
+                task_id,
+            ),
+            self.completed_tasks_tok@.value().contains(task_id),
+            forall|k: ObjKey|
+                next_keys.contains(k) ==> self.notify_state_tok@.value().contains_key(k)
+                    && self.notify_state_tok@.value()[k] == NotifyState::Signaled,
+    {
+        // readiness implies all prior deps are signaled
+        assert(old(self).task_predecessors_tok@.value().contains_key(task_id));
+        assert forall|k: ObjKey|
+            old(self).task_predecessors_tok@.value()[task_id].contains(k) implies old(
+            self,
+        ).notify_state_tok@.value().contains_key(k) && old(self).notify_state_tok@.value()[k]
+            == NotifyState::Signaled by {
+            // from ready_to_execute_from_maps
         }
-        if ignore_next {
-            assert(next@.len() == 0);
-        }
-        (prior, next)
+        self.complete_and_signal_step(task_id, next_keys);
     }
 }
 
