@@ -7,7 +7,7 @@ use crate::lifting;
 use crate::next_writer;
 use crate::refinement;
 use crate::sequential_model;
-use crate::sync::vdc_sm;
+use crate::sync::sync_sm;
 use crate::task_ordering::{self, TaskState};
 use crate::types::*;
 use vstd::map::Map;
@@ -17,14 +17,14 @@ use vstd::set::Set;
 
 verus! {
 
-pub open spec fn abs_dep_controller(s: vdc_sm::VdcSM::State) -> DependencyControllerSpec {
+pub open spec fn abs_dep_controller(s: sync_sm::SyncSM::State) -> DependencyControllerSpec {
     DependencyControllerSpec {
         obj_task_map: ConcurrentMapSpec { contents: s.next_writer },
         initial_version: s.initial_version,
     }
 }
 
-pub open spec fn abs_task_state(s: vdc_sm::VdcSM::State) -> TaskState {
+pub open spec fn abs_task_state(s: sync_sm::SyncSM::State) -> TaskState {
     TaskState {
         notify_states: s.notify_state,
         completed_tasks: s.completed_tasks,
@@ -34,7 +34,7 @@ pub open spec fn abs_task_state(s: vdc_sm::VdcSM::State) -> TaskState {
 
 /// Abstract dependency-controller state after the `register_next_key` transition.
 pub open spec fn dep_after_register_next_key(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     key: ObjKey,
 ) -> DependencyControllerSpec {
@@ -49,7 +49,7 @@ pub open spec fn dep_after_register_next_key(
 }
 
 /// Abstract task-ordering state after the `register_next_key` transition.
-pub open spec fn task_after_register_next_key(s: vdc_sm::VdcSM::State, key: ObjKey) -> TaskState {
+pub open spec fn task_after_register_next_key(s: sync_sm::SyncSM::State, key: ObjKey) -> TaskState {
     if s.next_writer.contains_key(key) {
         abs_task_state(s)
     } else {
@@ -63,7 +63,7 @@ pub open spec fn task_after_register_next_key(s: vdc_sm::VdcSM::State, key: ObjK
 
 /// Abstract task-ordering state after the `register_task_deps` transition.
 pub open spec fn task_after_register_task_deps(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     deps: Set<ObjKey>,
 ) -> TaskState {
@@ -76,7 +76,7 @@ pub open spec fn task_after_register_task_deps(
 
 /// Abstract task-ordering state after the `complete_and_signal` transition.
 pub open spec fn task_after_complete_and_signal(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     next_keys: Set<ObjKey>,
 ) -> TaskState {
@@ -91,7 +91,7 @@ pub open spec fn task_after_complete_and_signal(
 /// `register_next_key` map effect matches
 /// `DependencyControllerSpec::entry_helper_spec`.
 pub proof fn lemma_dep_after_register_next_key_refines_entry_helper(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     key: ObjKey,
 )
@@ -123,7 +123,7 @@ pub proof fn lemma_dep_after_register_next_key_refines_entry_helper(
 /// `register_next_key` notify effect aligns with task spec
 /// transition shape (insert Pending only on first registration).
 pub proof fn lemma_task_after_register_next_key_refines_task_transition(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     key: ObjKey,
 )
     ensures
@@ -150,7 +150,7 @@ pub proof fn lemma_task_after_register_next_key_refines_task_transition(
 /// `register_task_deps` transition corresponds directly to
 /// `TaskState::register_task_deps`.
 pub proof fn lemma_task_after_register_task_deps_refines_task_transition(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     deps: Set<ObjKey>,
 )
@@ -165,7 +165,7 @@ pub proof fn lemma_task_after_register_task_deps_refines_task_transition(
 /// `complete_and_signal` transition corresponds directly to
 /// `TaskState::complete_and_notify`.
 pub proof fn lemma_task_after_complete_and_signal_refines_task_transition(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     next_keys: Set<ObjKey>,
 )
@@ -179,7 +179,7 @@ pub proof fn lemma_task_after_complete_and_signal_refines_task_transition(
 /// `register_next_key` preserves the next-writer monotonicity relation used by
 /// the existing refinement lemmas.
 pub proof fn lemma_dep_after_register_next_key_monotone(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     key: ObjKey,
 )
@@ -215,7 +215,7 @@ pub proof fn lemma_dep_after_register_next_key_monotone(
 /// Sync preconditions for `register_task_deps` imply the corresponding
 /// `TaskState` precondition.
 pub proof fn lemma_sync_register_task_deps_pre_refines_task_pre(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     deps: Set<ObjKey>,
 )
@@ -236,7 +236,7 @@ pub proof fn lemma_sync_register_task_deps_pre_refines_task_pre(
 /// Sync preconditions for `complete_and_signal` imply the corresponding
 /// `TaskState` precondition.
 pub proof fn lemma_sync_complete_and_signal_pre_refines_task_pre(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     next_keys: Set<ObjKey>,
 )
@@ -271,12 +271,12 @@ pub proof fn lemma_sync_complete_and_signal_pre_refines_task_pre(
 /// tool-agnostic `ready_to_execute` precondition implies the task-ordering
 /// precondition for completion.
 pub proof fn lemma_ready_contract_pre_refines_task_pre(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     next_keys: Set<ObjKey>,
 )
     requires
-        vdc_sm::ready_to_execute_in_sync_state(s, task_id),
+        sync_sm::ready_to_execute_in_sync_state(s, task_id),
         forall|k: ObjKey| next_keys.contains(k) ==> s.notify_state.contains_key(k),
     ensures
         abs_task_state(s).can_complete_and_notify(task_id, next_keys),
@@ -285,19 +285,19 @@ pub proof fn lemma_ready_contract_pre_refines_task_pre(
     assert forall|k: ObjKey|
         s.task_predecessors.index(task_id).contains(k) implies s.notify_state.contains_key(k)
         && s.notify_state.index(k) == NotifyState::Signaled by {
-        assert(vdc_sm::ready_to_execute_in_sync_state(s, task_id));
+        assert(sync_sm::ready_to_execute_in_sync_state(s, task_id));
     }
     lemma_sync_complete_and_signal_pre_refines_task_pre(s, task_id, next_keys);
 }
 
 /// Ordering-preservation bridge for the sync `complete_and_signal` shape.
 pub proof fn lemma_task_after_complete_and_signal_preserves_ordering_from_sync(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     task_id: TaskId,
     next_keys: Set<ObjKey>,
 )
     requires
-        vdc_sm::ordering_preserved(s),
+        sync_sm::ordering_preserved(s),
         s.task_predecessors.contains_key(task_id),
         forall|k: ObjKey|
             s.task_predecessors.index(task_id).contains(k) ==> s.notify_state.contains_key(k)
@@ -320,12 +320,12 @@ pub proof fn lemma_task_after_complete_and_signal_preserves_ordering_from_sync(
 /// reuses the existing refinement/lifting theorem path from a sync
 /// state abstraction.
 pub proof fn lemma_sync_state_reuses_existing_refinement_path(
-    s: vdc_sm::VdcSM::State,
+    s: sync_sm::SyncSM::State,
     log: Seq<sequential_model::Transaction>,
 )
     requires
         sequential_model::log_well_formed(log),
-        vdc_sm::ordering_preserved(s),
+        sync_sm::ordering_preserved(s),
         abs_task_state(s).completed_tasks == sequential_model::log_task_ids(log),
         refinement::map_matches_log_prefix(
             abs_dep_controller(s).obj_task_map.contents,
@@ -348,9 +348,9 @@ pub proof fn lemma_sync_state_reuses_existing_refinement_path(
 
 /// Bridge lemma: sync ordering predicate implies the existing
 /// task-ordering invariant after abstraction.
-pub proof fn lemma_abs_task_state_ordering_from_sync(s: vdc_sm::VdcSM::State)
+pub proof fn lemma_abs_task_state_ordering_from_sync(s: sync_sm::SyncSM::State)
     requires
-        vdc_sm::ordering_preserved(s),
+        sync_sm::ordering_preserved(s),
     ensures
         abs_task_state(s).ordering_preserved(),
 {
@@ -363,7 +363,7 @@ pub proof fn lemma_abs_task_state_ordering_from_sync(s: vdc_sm::VdcSM::State)
         }
     } by {
         assert(s.completed_tasks.contains(task_id));
-        assert(vdc_sm::ordering_preserved(s));
+        assert(sync_sm::ordering_preserved(s));
         assert(s.task_predecessors.contains_key(task_id));
         let prior_sync = s.task_predecessors.index(task_id);
         assert(abs_task_state(s).task_predecessors[task_id] == prior_sync);

@@ -3,8 +3,8 @@
 //! Harness entry points exercising the canonical Hoare-triple API and
 //! transition-backed dependency protocol proofs.
 use crate::get_prior_deps;
-use crate::sync::vdc_api::{ScheduleExecBody, VerifiedVdcExec};
-use crate::sync::vdc_sm;
+use crate::sync::sync_api::{ScheduleExecBody, VerifiedSyncExec};
+use crate::sync::sync_sm;
 use crate::types::*;
 use vstd::prelude::*;
 
@@ -34,7 +34,7 @@ pub proof fn harness_register_next_key_transition() {
         Tracked(mut notify_state_tok),
         Tracked(_task_predecessors_tok),
         Tracked(_completed_tasks_tok),
-    ) = vdc_sm::VdcSM::Instance::initialize(SeqNum { value: INITIAL_VERSION });
+    ) = sync_sm::SyncSM::Instance::initialize(SeqNum { value: INITIAL_VERSION });
 
     let key = (ObjId { id: 1 }, SeqNum { value: 3 });
     inst.register_next_key(11, key, &mut next_writer_tok, &mut notify_state_tok);
@@ -43,7 +43,9 @@ pub proof fn harness_register_next_key_transition() {
 
 /// Wrapper-level transition using `token_coherent` contract.
 pub proof fn harness_wrapper_register_next_key() {
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedSyncExec::initialize_for_proof(
+        SeqNum { value: INITIAL_VERSION },
+    );
     assert(exec.token_coherent());
     let key = (ObjId { id: 2 }, SeqNum { value: 4 });
     exec.register_next_key_step(21, key);
@@ -52,7 +54,9 @@ pub proof fn harness_wrapper_register_next_key() {
 
 /// Full dependency flow: register key, register empty deps, complete.
 pub proof fn harness_dependency_flow() {
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedSyncExec::initialize_for_proof(
+        SeqNum { value: INITIAL_VERSION },
+    );
     let key = (ObjId { id: 3 }, SeqNum { value: 5 });
     exec.register_next_key_step(31, key);
 
@@ -74,7 +78,9 @@ pub proof fn harness_register_objects(obj_versions: Seq<(ObjId, SeqNum)>)
         obj_versions.len() >= 2,
         get_prior_deps::max_seq_num(obj_versions).value < u64::MAX,
 {
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedSyncExec::initialize_for_proof(
+        SeqNum { value: INITIAL_VERSION },
+    );
 
     let (_prior_keys, next_keys) = exec.register_objects(70, obj_versions, false, false);
 
@@ -122,7 +128,9 @@ pub proof fn harness_register_objects_ignore_prior() {
     }
     get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions);
 
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedSyncExec::initialize_for_proof(
+        SeqNum { value: INITIAL_VERSION },
+    );
     let (prior_keys, next_keys) = exec.register_objects(72, obj_versions, true, false);
     assert(prior_keys.len() == 0);
     assert(next_keys.len() == obj_versions.len());
@@ -147,7 +155,9 @@ pub proof fn harness_register_objects_ignore_next() {
     }
     get_prior_deps::lemma_max_seq_num_lt_u64_max(obj_versions);
 
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedSyncExec::initialize_for_proof(
+        SeqNum { value: INITIAL_VERSION },
+    );
     let (_prior_keys, next_keys) = exec.register_objects(73, obj_versions, false, true);
     assert(next_keys.len() == 0);
     assert(exec.token_coherent());
@@ -158,14 +168,19 @@ pub proof fn harness_register_objects_ignore_next() {
 // ============================================================================
 /// Full `schedule` lifecycle: register key, then schedule task with body.
 pub fn harness_schedule_with_body() {
-    let mut exec = VerifiedVdcExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
+    let mut exec = VerifiedSyncExec::initialize_for_exec(SeqNum { value: INITIAL_VERSION });
     let key = (ObjId { id: 7 }, SeqNum { value: 9 });
 
-    // Prepare: register a key so we can signal it (proof transition)
+    // Prepare: register a key so we can signal it
     exec.map_rt.entry_or_insert_exec(key, 1310);
     exec.notify_rt.register_exec(key);
     proof {
-        exec.register_next_key_step(1310, key);
+        exec.inst.borrow().register_next_key(
+            1310,
+            key,
+            exec.next_writer_tok.borrow_mut(),
+            exec.notify_state_tok.borrow_mut(),
+        );
     }
 
     let ghost no_deps = Set::<ObjKey>::empty();
@@ -192,7 +207,9 @@ pub fn harness_schedule_with_body() {
 // ============================================================================
 /// Schedule-when-ready flow: set up signaled predecessors, then execute.
 pub proof fn harness_schedule_when_ready() {
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedSyncExec::initialize_for_proof(
+        SeqNum { value: INITIAL_VERSION },
+    );
 
     // Set up: register key, complete a predecessor to signal it
     let key = (ObjId { id: 34 }, SeqNum { value: 9 });
@@ -221,7 +238,9 @@ pub proof fn harness_schedule_when_ready() {
 // ============================================================================
 /// Two tasks touching the same object complete in dependency order.
 pub proof fn harness_two_tasks_same_object_ordering_safety() {
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedSyncExec::initialize_for_proof(
+        SeqNum { value: INITIAL_VERSION },
+    );
 
     let shared_key = (ObjId { id: 70 }, SeqNum { value: 18 });
     exec.register_next_key_step(800, shared_key);
@@ -249,7 +268,9 @@ pub proof fn harness_two_tasks_same_object_ordering_safety() {
 
 /// Overlapping multi-object write sets preserve ordering.
 pub proof fn harness_overlapping_write_set_ordering_safety() {
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedSyncExec::initialize_for_proof(
+        SeqNum { value: INITIAL_VERSION },
+    );
 
     let prior_a = (ObjId { id: 80 }, SeqNum { value: 20 });
     let prior_b = (ObjId { id: 81 }, SeqNum { value: 20 });
@@ -299,7 +320,9 @@ pub proof fn harness_overlapping_write_set_ordering_safety() {
 
 /// Independent objects do not interfere with each other's progress.
 pub proof fn harness_independent_objects_non_interference() {
-    let tracked mut exec = VerifiedVdcExec::initialize_for_proof(SeqNum { value: INITIAL_VERSION });
+    let tracked mut exec = VerifiedSyncExec::initialize_for_proof(
+        SeqNum { value: INITIAL_VERSION },
+    );
 
     let left_key = (ObjId { id: 90 }, SeqNum { value: 30 });
     let right_key = (ObjId { id: 91 }, SeqNum { value: 30 });

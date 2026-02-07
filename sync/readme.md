@@ -1,28 +1,38 @@
-# VerusSync Architecture (`sync/`)
+# Verified Deterministic Execution (`sync/`)
 
-Verified deterministic execution: concurrent VDC execution refines
-a strict sequential reference model.
+Concurrent `{await; exec; notify}` execution refines a strict sequential
+reference model. The proof architecture separates a **reusable framework**
+from application-specific instantiation.
 
-## Three Layers
+## Reusable Framework (application-agnostic)
 
-1. **Protocol** (`vdc_sm.rs`) — tokenized state machine + readiness predicate
-1. **API** (`vdc_api.rs`) — struct, constructors, three Hoare-triple operations
-1. **Refinement** (`refines_spec.rs`) — bridge to existing determinism theorem
+1. **`sync_sm.rs`** — Tokenized state machine (`SyncSM`) with three
+   transitions: `register_next_key`, `register_task_deps`,
+   `complete_and_signal`. Plus the `ready_to_execute` predicate.
 
-Supporting:
+1. **`sync_api.rs`** — `VerifiedSyncExec` struct composing runtime adapters
+   with ghost tokens. Two Hoare-triple operations:
 
-- `runtime_adapters.rs` — trusted boundary (`#[verifier::external_body]`)
-- `harness.rs` — usage examples and interleaving safety checks
+   - `schedule` — full lifecycle with body callback
+   - `schedule_when_ready` — proof-only execution gate
+
+Anyone verifying `{await; exec; notify}` deterministic execution can
+reuse these two modules directly.
+
+## VDC-Specific Instantiation
+
+3. **`vdc_register.rs`** — Multi-object versioned dependency registration
+   (`register_objects`), bridging `get_prior_deps` to sync transitions.
+
+1. **`refines_spec.rs`** — Refinement bridge connecting `SyncSM::State` to
+   existing determinism theorem via abstraction functions.
+
+## Supporting
+
+5. **`runtime_adapters.rs`** — Trusted boundary (`#[verifier::external_body]`)
+1. **`harness.rs`** — Usage examples and interleaving safety checks
 
 ## Hoare Triple Summary
-
-### `register_objects(task_id, obj_versions, ignore_prior, ignore_next)`
-
-```text
-{ token_coherent(self) /\ obj_versions.len() > 0 /\ max_seq_num < u64::MAX }
-  register_objects(...)
-{ token_coherent(self) /\ get_prior_deps_post(old_map, new_map, ...) }
-```
 
 ### `schedule(task_id, deps, next_keys, body)`
 
@@ -47,18 +57,10 @@ Supporting:
   /\ forall k in next_keys: notify_state[k] = Signaled }
 ```
 
-## Reading Order
+### `register_objects(task_id, obj_versions, ...)` (VDC-specific)
 
-1. `vdc_sm.rs` — protocol state machine + readiness predicate
-1. `vdc_api.rs` — struct, constructors, three {P} op {Q} operations
-1. `refines_spec.rs` — bridge to existing determinism theorem
-1. `runtime_adapters.rs` — trusted boundary details
-1. `harness.rs` — usage examples and interleaving checks
-
-## Verification Command
-
-From repository root:
-
-```bash
-verus --crate-type lib mod.rs
+```text
+{ token_coherent(self) /\ obj_versions.len() > 0 /\ max_seq_num < u64::MAX }
+  register_objects(...)
+{ token_coherent(self) /\ get_prior_deps_post(old_map, new_map, ...) }
 ```

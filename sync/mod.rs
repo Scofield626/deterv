@@ -1,16 +1,24 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-//! VerusSync verification track for deterministic execution.
+//! Verified deterministic execution via the `{await; exec; notify}` pattern.
 //!
-//! ## Reading order
+//! ## Reusable framework (application-agnostic)
 //!
-//! 1. `vdc_sm`           — protocol state machine + readiness predicate
-//! 2. `vdc_api`          — struct, constructors, three {P} op {Q} operations
-//! 3. `refines_spec`     — bridge to existing determinism theorem
-//! 4. `runtime_adapters` — trusted boundary details
-//! 5. `harness`          — usage examples and interleaving checks
+//! 1. `sync_sm`    — tokenized state machine + readiness predicate
+//! 2. `sync_api`   — `VerifiedSyncExec` struct, two Hoare-triple operations
+//!
+//! ## VDC-specific instantiation
+//!
+//! 3. `vdc_register`    — multi-object versioned dependency registration
+//! 4. `refines_spec`    — refinement bridge to determinism theorem
+//!
+//! ## Supporting
+//!
+//! 5. `runtime_adapters` — trusted boundary (`#[verifier::external_body]`)
+//! 6. `harness`          — usage examples and interleaving checks
 pub mod harness;
 pub mod refines_spec;
 pub mod runtime_adapters;
-pub mod vdc_api;
-pub mod vdc_sm;
+pub mod sync_api;
+pub mod sync_sm;
+pub mod vdc_register;

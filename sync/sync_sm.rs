@@ -1,9 +1,19 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-//! VerusSync state machine for dependency protocol scaffolding.
+//! Reusable tokenized state machine for dependency-gated execution.
 //!
-//! This starts with a minimal transition system and will be refined into the
-//! full `get_prior_dependency_and_update` protocol.
+//! `SyncSM` captures the `{await; exec; notify}` synchronization protocol
+//! with three transitions:
+//!
+//! | Transition             | Effect                                       |
+//! |------------------------|----------------------------------------------|
+//! | `register_next_key`    | Allocate a synchronization point (key)       |
+//! | `register_task_deps`   | Declare what a task waits for                |
+//! | `complete_and_signal`  | Finish execution, signal successor keys      |
+//!
+//! The `ready_to_execute` predicate gates execution on dependency
+//! satisfaction.  This module is application-agnostic — any system using
+//! `{await; exec; notify}` for deterministic execution can instantiate it.
 use crate::types::*;
 use verus_state_machines_macros::tokenized_state_machine;
 use vstd::map::Map;
@@ -14,7 +24,7 @@ use vstd::state_machine_internal::*;
 verus! {
 
 tokenized_state_machine!(
-    VdcSM {
+    SyncSM {
         fields {
             #[sharding(constant)]
             pub initial_version: SeqNum,
@@ -83,8 +93,8 @@ tokenized_state_machine!(
     }
 );
 
-/// Ordering invariant used by bridge/harness modules.
-pub open spec fn ordering_preserved(s: VdcSM::State) -> bool {
+/// Ordering invariant: every completed task had all predecessors signaled.
+pub open spec fn ordering_preserved(s: SyncSM::State) -> bool {
     forall|task_id: TaskId|
         s.completed_tasks.contains(task_id) ==> {
             s.task_predecessors.contains_key(task_id) && {
@@ -97,7 +107,7 @@ pub open spec fn ordering_preserved(s: VdcSM::State) -> bool {
 }
 
 /// Monotonic-map relation mirroring `entry_or_insert` immutability semantics.
-pub open spec fn next_writer_extends(old: VdcSM::State, new: VdcSM::State) -> bool {
+pub open spec fn next_writer_extends(old: SyncSM::State, new: SyncSM::State) -> bool {
     forall|k: ObjKey|
         old.next_writer.contains_key(k) ==> new.next_writer.contains_key(k)
             && new.next_writer.index(k) == old.next_writer.index(k)
@@ -120,8 +130,8 @@ pub open spec fn ready_to_execute_from_maps(
     }
 }
 
-/// Same readiness predicate projected from the sync state machine state.
-pub open spec fn ready_to_execute_in_sync_state(s: VdcSM::State, task_id: TaskId) -> bool {
+/// Same readiness predicate projected from the state machine state.
+pub open spec fn ready_to_execute_in_sync_state(s: SyncSM::State, task_id: TaskId) -> bool {
     ready_to_execute_from_maps(s.notify_state, s.task_predecessors, task_id)
 }
 
