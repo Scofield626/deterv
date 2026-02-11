@@ -1,0 +1,59 @@
+\section{Design}\label{sec:design}
+
+We design \system, a verification framework for deterministic execution.
+Following the tool-agnostic methodology~\cite{power}, it relies only on Hoare Logic~\cite{hoare}, ghost variables, and quantifiers, features supported by most verification tools.
+We first present the target properties that \system establishes, then describe the ghost state and boundary contracts that achieve them, with pseudocode in Verus~\cite{verus} as it binds specification and implementation with support for concurrency.
+
+\noindent\textbf{Per-Object Local Reasoning.}\label{subsec:perobject}
+The key design decision is to represent each dependency as a versioned key $(O, v)$ naming one object at one version.
+Because each key names a single object, the dependency chain for each object is entirely independent: writers to an object form a version-ordered chain, and tasks that share no common objects have no dependency.
+This decomposes the global determinism goal into independent per-object properties.
+Concretely, if object $O$ has $N$ writers in the reference order and each writer advances $O$'s committed version by one, the final committed version equals $\textit{initial} + N$, which is exactly the version produced by the last writer to $O$ in the reference log.
+
+\noindent\textbf{Global Refinement.}\label{subsec:refinement}
+The per-object properties compose into a global refinement theorem via a lifting lemma: if every object's committed version matches the version produced by the sequential reference execution, then the entire concurrent state equals the sequential execution.
+The abstraction function that maps ghost state to the sequential model is a direct projection, since the committed version map is the ghost state itself, requiring no extra computation.
+No cross-object reasoning is needed; the global result follows directly from the per-object properties and the structure of the versioned-key abstraction.
+
+\noindent\textbf{Ghost State.}\label{subsec:ghost}
+To realize the per-object properties, the ghost state has two components: a shared \texttt{DepState} that tracks per-object committed versions, and ephemeral \texttt{Permit} tokens carried by each task.
+\texttt{DepState} maintains a single monotonically increasing version number per object, representing how far that object's commit chain has advanced.
+A \texttt{Permit} is a linear ghost token holding the task's predecessor dependencies and write set; it is consumed at the commit boundary and cannot be reused, preventing double-advancement.
+Whether a dependency key $(o, v)$ has been resolved is derived from the committed version, by checking $v \leq \texttt{head}[o]$, rather than stored in a per-key map, eliminating $O(\text{tasks} + \text{versions})$ ghost accumulation in favor of $O(\text{objects})$ entries.
+Note that ghost state only exists at verification time and is erased at runtime.
+
+\begin{lstlisting}[style=verus]
+ghost struct DepState {
+  head: Map<ObjId, Version>,
+}
+ghost struct Permit {
+  deps:   Set<(ObjId, Version)>,
+  writes: Set<ObjId>,
+}
+spec fn resolved(s: DepState, k: (ObjId, Version)) -> bool {
+  let (obj, ver) = k;
+  s.head.contains_key(obj) && ver <= s.head[obj]
+}
+\end{lstlisting}
+
+\noindent\textbf{Boundary Contract.}
+\label{subsec:boundary}
+The central boundary operation is called by a task to commit its effects and advance the ghost state.
+Its precondition requires that every key in the task's dependency set is resolved; its postcondition advances \texttt{head} by one for each written object.
+
+\begin{lstlisting}[style=verus]
+exec fn commit_effects(&self, tracked dep_state: &mut DepState, Tracked(permit): Tracked<Permit>)
+  requires
+    forall|k: (ObjId, Version)| permit.deps.contains(k) ==> resolved(old(dep_state), k),
+  ensures
+    forall|obj: ObjId| permit.writes.contains(obj) ==> dep_state.head[obj] == old(dep_state).head[obj] + 1,
+\end{lstlisting}
+
+Each task's postcondition, which advances $\texttt{head}[O]$ to $\textit{initial} + k$ for the $k$-th writer, establishes the precondition of the $(k{+}1)$-th writer whose permit requires $(O, \textit{initial} + k) \leq \texttt{head}[O]$.
+This creates a sequential inductive chain: the proof proceeds by induction over the reference total order despite concurrent execution.
+Monotonicity ($\texttt{head}$ only increases) guarantees that a resolved key remains resolved, so a satisfied precondition cannot be invalidated by concurrent steps.
+
+This design applies to both concurrency control schemes.
+In pessimistic systems, the scheduler processes tasks in reference order, constructing each permit with the correct predecessor versions before the task blocks on resolution; in optimistic systems, speculative execution proceeds freely and the validated snapshot versions become the permit's deps at commit time.
+In both cases, the boundary contract is identical: the runtime resolution mechanism (blocking or validation) is trusted but unverified, and the proof obligation reduces to showing that \texttt{commit\_effects} is invoked only when its precondition holds.
+From a developer's perspective, adopting this framework requires defining the object schema and the permit-construction logic for the chosen concurrency control strategy; the ghost state, boundary contract, and refinement theorem are reused as-is.
