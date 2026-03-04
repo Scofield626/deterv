@@ -1,0 +1,61 @@
+// Copyright (c) Mysten Labs, Inc.
+// SPDX-License-Identifier: Apache-2.0
+//! Token-based commit API wrapper.
+//!
+//! `TokenizedCommitCtx` holds an instance of `CommitSM` plus its tokens,
+//! and provides a `commit_effects` method that calls the state machine's
+//! `commit` transition.
+use super::sync_sm::CommitSM;
+use crate::boundary::advance_head;
+use crate::types::*;
+use vstd::map::Map;
+use vstd::prelude::*;
+use vstd::set::Set;
+
+verus! {
+
+/// Wrapper holding a CommitSM instance and its tokens.
+pub struct TokenizedCommitCtx {
+    pub inst: Tracked<CommitSM::Instance>,
+    pub head_tok: Tracked<CommitSM::head>,
+    pub completed_tasks_tok: Tracked<CommitSM::completed_tasks>,
+}
+
+impl TokenizedCommitCtx {
+    /// Token coherence: all tokens belong to the same instance.
+    pub open spec fn token_coherent(&self) -> bool {
+        &&& self.head_tok@.instance_id() == self.inst@.id()
+        &&& self.completed_tasks_tok@.instance_id() == self.inst@.id()
+    }
+
+    /// The head map as viewed through the token.
+    pub open spec fn head_view(&self) -> Map<ObjId, SeqNum> {
+        self.head_tok@.value()
+    }
+
+    /// The completed tasks as viewed through the token.
+    pub open spec fn completed_tasks_view(&self) -> Set<TaskId> {
+        self.completed_tasks_tok@.value()
+    }
+
+    /// Commit effects via tokenized state machine transition.
+    pub proof fn commit_effects(tracked &mut self, task_id: TaskId, writes: Set<ObjId>)
+        requires
+            old(self).token_coherent(),
+            !old(self).completed_tasks_view().contains(task_id),
+            forall|obj: ObjId| writes.contains(obj) ==> old(self).head_view().contains_key(obj),
+        ensures
+            self.token_coherent(),
+            self.head_view() == advance_head(old(self).head_view(), writes),
+            self.completed_tasks_view() == old(self).completed_tasks_view().insert(task_id),
+    {
+        self.inst.borrow().commit(
+            task_id,
+            writes,
+            &mut self.head_tok.borrow_mut(),
+            &mut self.completed_tasks_tok.borrow_mut(),
+        );
+    }
+}
+
+} // verus!

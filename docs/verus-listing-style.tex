@@ -1,0 +1,49 @@
+% Requires: \usepackage{listings}, \usepackage{xcolor}
+
+\definecolor{verus-keyword}{RGB}{0,0,160}
+\definecolor{verus-spec}{RGB}{128,0,128}
+\definecolor{verus-comment}{RGB}{0,128,0}
+\definecolor{verus-string}{RGB}{163,21,21}
+\definecolor{verus-type}{RGB}{0,112,160}
+\definecolor{verus-bg}{RGB}{248,248,248}
+
+\lstdefinestyle{verus}{
+  backgroundcolor=\color{verus-bg},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{verus-keyword}\bfseries,
+  keywordstyle=[2]\color{verus-spec}\bfseries,
+  commentstyle=\color{verus-comment}\itshape,
+  stringstyle=\color{verus-string},
+  numberstyle=\tiny\color{gray},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  tabsize=4,
+  xleftmargin=2em,
+  framexleftmargin=1.5em,
+  frame=l,
+  framerule=0.8pt,
+  rulecolor=\color{gray!40},
+  aboveskip=0.8em,
+  belowskip=0.6em,
+  % Rust keywords
+  morekeywords={fn,let,struct,impl,pub,mod,use,mut,self,exec,
+    if,else,for,in,while,loop,return,match,
+    true,false,type,where,as,ref,move},
+  % Verus-specific keywords (style 2)
+  morekeywords=[2]{ghost,tracked,spec,proof,requires,ensures,
+    forall,exists,old,Tracked,Ghost,open,
+    decreases,recommends,invariant},
+  % Type names rendered in type color
+  moredelim=[is][\color{verus-type}]{|>}{<|},
+  literate=
+    {->}{{$\rightarrow$}}2
+    {=>}{{$\Rightarrow$}}2
+    {==>}{{$\Longrightarrow$}}3
+    {&mut}{{{\color{verus-keyword}\&mut}}}4
+    {|}{{\textbar}}1,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+}
