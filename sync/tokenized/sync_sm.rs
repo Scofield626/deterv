@@ -35,7 +35,6 @@ tokenized_state_machine!(
         transition!{
             commit(task_id: TaskId, writes: Set<ObjId>) {
                 require(!pre.completed_tasks.contains(task_id));
-                require(forall|obj: ObjId| writes.contains(obj) ==> pre.head.contains_key(obj));
                 update head = advance_head(pre.head, writes);
                 update completed_tasks = pre.completed_tasks.insert(task_id);
             }

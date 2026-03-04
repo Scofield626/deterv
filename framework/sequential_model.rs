@@ -7,7 +7,7 @@
 //!
 //! Uses the same `advance_head` operation as the ghost state boundary,
 //! making the abstraction a direct projection.
-use super::boundary::advance_head;
+use super::boundary::{advance_head, head_version};
 use super::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -148,27 +148,31 @@ pub proof fn lemma_sequential_execution_take_step(log: Seq<Transaction>, n: int)
 // =============================================================================
 /// Sequential step updates get_version for written objects and preserves otherwise.
 pub proof fn lemma_sequential_step_get_version(state: ExecutionState, txn: Transaction, obj: ObjId)
-    requires
-// Written objects must already be in the domain for advance_head
-
-        forall|o: ObjId| txn.write_set.contains(o) ==> state.object_versions.contains_key(o),
     ensures
         if txn.write_set.contains(obj) {
-            sequential_step(state, txn).get_version(obj) == state.object_versions[obj].next_spec()
+            sequential_step(state, txn).get_version(obj) == state.get_version(obj).next_spec()
         } else {
             sequential_step(state, txn).get_version(obj) == state.get_version(obj)
         },
 {
     let new_versions = advance_head(state.object_versions, txn.write_set);
     if txn.write_set.contains(obj) {
-        // advance_head domain predicate: head.contains_key(obj) — from precondition
-        // advance_head value: head[obj].next_spec()
+        // advance_head domain: writes.contains(obj) so new_versions.contains_key(obj)
+        // advance_head value: head_version(state.object_versions, obj).next_spec()
+        // head_version == get_version, so result == state.get_version(obj).next_spec()
+        assert(new_versions.contains_key(obj));
+        assert(new_versions[obj] == head_version(state.object_versions, obj).next_spec());
+        assert(head_version(state.object_versions, obj) == state.get_version(obj));
     } else {
         if state.object_versions.contains_key(obj) {
-            // advance_head preserves: new_versions[obj] == state.object_versions[obj]
+            // advance_head domain: head.contains_key(obj) so preserved
+            // advance_head value: head[obj] unchanged
+            assert(new_versions.contains_key(obj));
+            assert(new_versions[obj] == state.object_versions[obj]);
         } else {
-            // obj not in domain of advance_head either
+            // obj not in domain of advance_head (no writes, no existing key)
             // get_version returns INITIAL_VERSION in both cases
+            assert(!new_versions.contains_key(obj));
         }
     }
 }
@@ -177,8 +181,9 @@ pub proof fn lemma_sequential_step_get_version(state: ExecutionState, txn: Trans
 pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, txn: Transaction)
     requires
         state.well_formed(),
-        forall|o: ObjId| txn.write_set.contains(o) ==> state.object_versions.contains_key(o),
-        forall|o: ObjId| txn.write_set.contains(o) ==> state.object_versions[o].value < u64::MAX,
+        forall|o: ObjId|
+            txn.write_set.contains(o) && state.object_versions.contains_key(o)
+                ==> state.object_versions[o].value < u64::MAX,
     ensures
         sequential_step(state, txn).well_formed(),
 {
@@ -186,27 +191,37 @@ pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, 
     assert forall|obj: ObjId| new_versions.contains_key(obj) implies new_versions[obj].value
         > INITIAL_VERSION by {
         if txn.write_set.contains(obj) {
-            // new version = old + 1, old > INITIAL_VERSION, so new > INITIAL_VERSION
+            assert(new_versions[obj] == head_version(state.object_versions, obj).next_spec());
+            if state.object_versions.contains_key(obj) {
+                // head_version = old value > INITIAL_VERSION (from well_formed)
+                // next = old + 1 > INITIAL_VERSION
+                assert(head_version(state.object_versions, obj) == state.object_versions[obj]);
+                assert(state.object_versions[obj].value > INITIAL_VERSION);
+            } else {
+                // head_version = INITIAL_VERSION, next = INITIAL_VERSION + 1 > INITIAL_VERSION
+                assert(head_version(state.object_versions, obj).value == INITIAL_VERSION);
+                assert(new_versions[obj].value == INITIAL_VERSION + 1);
+            }
         } else {
-            // preserved from state.object_versions
+            // preserved from state.object_versions (obj must be in old domain, not in writes)
+            assert(state.object_versions.contains_key(obj));
+            assert(new_versions[obj] == state.object_versions[obj]);
         }
     }
 }
 
 /// Sequential execution preserves well-formedness (helper for inductive step).
 ///
-/// Requires that the log prefix is already well-formed and the last
-/// transaction writes only to objects already in the domain.
+/// Requires that the log prefix is already well-formed.  New objects written
+/// by the last transaction default to INITIAL_VERSION and are safe to advance.
 pub proof fn lemma_sequential_execution_step_well_formed(log: Seq<Transaction>)
     requires
         log.len() > 0,
         sequential_execution(log.drop_last()).well_formed(),
         forall|o: ObjId| #[trigger]
-            log.last().write_set.contains(o) ==> sequential_execution(
+            log.last().write_set.contains(o) && sequential_execution(
                 log.drop_last(),
-            ).object_versions.contains_key(o),
-        forall|o: ObjId| #[trigger]
-            log.last().write_set.contains(o) ==> sequential_execution(
+            ).object_versions.contains_key(o) ==> sequential_execution(
                 log.drop_last(),
             ).object_versions[o].value < u64::MAX,
     ensures

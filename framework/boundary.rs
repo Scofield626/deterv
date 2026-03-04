@@ -14,14 +14,25 @@ use vstd::set::Set;
 
 verus! {
 
+/// Current version of an object: existing value or INITIAL_VERSION for new objects.
+pub open spec fn head_version(head: Map<ObjId, SeqNum>, obj: ObjId) -> SeqNum {
+    if head.contains_key(obj) {
+        head[obj]
+    } else {
+        SeqNum { value: INITIAL_VERSION }
+    }
+}
+
 /// Advance head by +1 for every object in `writes`.
+/// Written objects are added to the domain if not already present (new objects
+/// start at INITIAL_VERSION and advance to INITIAL_VERSION+1).
 /// Objects not in `writes` keep their current version.
 pub open spec fn advance_head(head: Map<ObjId, SeqNum>, writes: Set<ObjId>) -> Map<ObjId, SeqNum> {
     Map::new(
-        |obj: ObjId| head.contains_key(obj),
+        |obj: ObjId| head.contains_key(obj) || writes.contains(obj),
         |obj: ObjId|
             if writes.contains(obj) {
-                head[obj].next_spec()
+                head_version(head, obj).next_spec()
             } else {
                 head[obj]
             },
@@ -38,13 +49,16 @@ pub open spec fn advance_head(head: Map<ObjId, SeqNum>, writes: Set<ObjId>) -> M
 pub proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Permit)
     requires
         all_deps_resolved(*old(dep_state), permit),
-        forall|obj: ObjId| permit.writes.contains(obj) ==> old(dep_state).head.contains_key(obj),
         !old(dep_state).completed_tasks.contains(permit.task_id),
+        forall|obj: ObjId|
+            permit.writes.contains(obj) && old(dep_state).head.contains_key(obj) ==> old(
+                dep_state,
+            ).head[obj].value < u64::MAX,
     ensures
         dep_state.head == advance_head(old(dep_state).head, permit.writes),
         forall|obj: ObjId|
             permit.writes.contains(obj) ==> dep_state.head.contains_key(obj) && dep_state.head[obj]
-                == old(dep_state).head[obj].next_spec(),
+                == head_version(old(dep_state).head, obj).next_spec(),
         forall|obj: ObjId|
             !permit.writes.contains(obj) && old(dep_state).head.contains_key(obj)
                 ==> dep_state.head.contains_key(obj) && dep_state.head[obj] == old(
@@ -59,9 +73,9 @@ pub proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Pe
     };
     // Prove the per-object postconditions from advance_head definition
     assert forall|obj: ObjId| permit.writes.contains(obj) implies dep_state.head.contains_key(obj)
-        && dep_state.head[obj] == old(dep_state).head[obj].next_spec() by {
-        // advance_head maps written objects to head[obj].next_spec()
-        // Domain predicate: head.contains_key(obj) — given by precondition
+        && dep_state.head[obj] == head_version(old(dep_state).head, obj).next_spec() by {
+        // advance_head domain: writes.contains(obj) expands domain to include new objects
+        // advance_head value: head_version(head, obj).next_spec() for written objects
     }
     assert forall|obj: ObjId|
         !permit.writes.contains(obj) && old(dep_state).head.contains_key(
@@ -69,7 +83,8 @@ pub proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Pe
         ) implies dep_state.head.contains_key(obj) && dep_state.head[obj] == old(
         dep_state,
     ).head[obj] by {
-        // advance_head maps non-written objects to head[obj] unchanged
+        // advance_head domain: head.contains_key(obj) keeps non-written existing objects
+        // advance_head value: head[obj] unchanged for non-written objects
     }
 }
 
@@ -102,9 +117,12 @@ pub proof fn lemma_commit_preserves_resolved(
     assert(new_state.head.contains_key(obj));
 
     if writes.contains(obj) {
-        // new head = old + 1 >= old >= ver
+        // new head = head_version(old, obj).next_spec() = old[obj] + 1 >= old[obj] >= ver
+        // head_version uses old[obj] since obj is in old_state.head (from resolved precond)
+        assert(head_version(old_state.head, obj) == old_state.head[obj]);
         assert(old_state.head[obj].value < u64::MAX);
-        assert(new_state.head[obj].value >= old_state.head[obj].value);
+        assert(new_state.head[obj] == head_version(old_state.head, obj).next_spec());
+        assert(new_state.head[obj].value == old_state.head[obj].value + 1);
         assert(ver.value <= new_state.head[obj].value);
     } else {
         // new head = old >= ver

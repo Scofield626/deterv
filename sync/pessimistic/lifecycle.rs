@@ -7,7 +7,7 @@
 //! operation; the await step is trusted.
 use super::permit_mint::mint_permit;
 use super::runtime::TrustedNotifyAdapter;
-use crate::framework::boundary::commit_effects;
+use crate::framework::boundary::{commit_effects, head_version};
 use crate::framework::ghost_state::*;
 use crate::framework::types::*;
 use vstd::map::Map;
@@ -29,13 +29,16 @@ pub proof fn pessimistic_lifecycle(
     tracked dep_state: &mut DepState,
 )
     requires
-        forall|obj: ObjId| write_set.contains(obj) ==> old(dep_state).head.contains_key(obj),
         !old(dep_state).completed_tasks.contains(task_id),
+        forall|obj: ObjId|
+            write_set.contains(obj) && old(dep_state).head.contains_key(obj) ==> old(
+                dep_state,
+            ).head[obj].value < u64::MAX,
     ensures
         dep_state.completed_tasks == old(dep_state).completed_tasks.insert(task_id),
         forall|obj: ObjId|
             write_set.contains(obj) ==> dep_state.head.contains_key(obj) && dep_state.head[obj]
-                == old(dep_state).head[obj].next_spec(),
+                == head_version(old(dep_state).head, obj).next_spec(),
         forall|obj: ObjId|
             !write_set.contains(obj) && old(dep_state).head.contains_key(obj)
                 ==> dep_state.head.contains_key(obj) && dep_state.head[obj] == old(

@@ -1,4 +1,4 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 pub mod sync_api;
-pub mod sync_sm;
+pub(crate) mod sync_sm;
