@@ -1,66 +1,34 @@
-# Verified Deterministic Execution (`sync/`)
+# Concrete Implementations (`sync/`)
 
-Concurrent `{await; exec; notify}` execution refines a strict sequential
-reference model. The proof architecture separates a **reusable framework**
-from application-specific instantiation.
+Three alternative ghost-state management strategies, all built on the
+reusable framework (`ghost_state.rs`, `boundary.rs`, `refinement.rs`).
 
-## Reusable Framework (application-agnostic)
+## `tracked/`
 
-1. **`sync_sm.rs`** — Tokenized state machine (`SyncSM`) with three
-   transitions: `register_next_key`, `register_task_deps`,
-   `complete_and_signal`. Plus the `ready_to_execute` predicate.
+Plain `tracked` ghost structs — the simplest approach. Validates the
+framework by calling `commit_effects` directly in a harness proof.
 
-1. **`sync_api.rs`** — `VerifiedSyncExec` struct composing runtime adapters
-   with ghost tokens. Two Hoare-triple operations:
+- **`ghost_impl.rs`** — single-task commit harness
 
-   - `schedule` — full lifecycle with body callback
-   - `schedule_when_ready` — proof-only execution gate
+## `tokenized/`
 
-Anyone verifying `{await; exec; notify}` deterministic execution can
-reuse these two modules directly.
+VerusSync `tokenized_state_machine` for token-based ghost management.
 
-## VDC-Specific Instantiation
+- **`sync_sm.rs`** — `CommitSM` state machine (`head` + `completed_tasks`)
+  with a single `commit` transition using `advance_head`
+- **`sync_api.rs`** — `TokenizedCommitCtx` wrapper struct with token
+  coherence invariant
 
-3. **`vdc_register.rs`** — Multi-object versioned dependency registration
-   (`register_objects`), bridging `get_prior_deps` to sync transitions.
+## `pessimistic/`
 
-1. **`refines_spec.rs`** — Refinement bridge connecting `SyncSM::State` to
-   existing determinism theorem via abstraction functions.
+Full pessimistic scheduling lifecycle: mint permit, await deps, execute,
+commit, notify successors.
 
-## Supporting
-
-5. **`runtime_adapters.rs`** — Trusted boundary (`#[verifier::external_body]`)
-1. **`harness.rs`** — Usage examples and interleaving safety checks
-
-## Hoare Triple Summary
-
-### `schedule(task_id, deps, next_keys, body)`
-
-```text
-{ token_coherent(self)
-  /\ !task_predecessors.contains_key(task_id)
-  /\ forall k in deps: notify_state[k] = Signaled
-  /\ forall k in next_keys: notify_state.contains_key(k) }
-  schedule(...)
-{ token_coherent(self) /\ task_id in completed_tasks
-  /\ forall k in next_keys: notify_state[k] = Signaled }
-```
-
-### `schedule_when_ready(task_id, next_keys)` (proof-only)
-
-```text
-{ token_coherent(self)
-  /\ ready_to_execute(task_id)
-  /\ forall k in next_keys: notify_state.contains_key(k) }
-  schedule_when_ready(...)
-{ token_coherent(self) /\ task_id in completed_tasks
-  /\ forall k in next_keys: notify_state[k] = Signaled }
-```
-
-### `register_objects(task_id, obj_versions, ...)` (VDC-specific)
-
-```text
-{ token_coherent(self) /\ obj_versions.len() > 0 /\ max_seq_num < u64::MAX }
-  register_objects(...)
-{ token_coherent(self) /\ get_prior_deps_post(old_map, new_map, ...) }
-```
+- **`permit_mint.rs`** — trusted `mint_permit` (`#[verifier::external_body]`)
+- **`runtime.rs`** — trusted `TrustedNotifyAdapter` (await/notify)
+- **`lifecycle.rs`** — `pessimistic_lifecycle` proof composing the full flow
+- **`harness.rs`** — end-to-end proofs:
+  1. Single task on one object
+  1. Two tasks, same object (sequential chain)
+  1. Two tasks, independent objects
+  1. Three-task chain (full inductive argument)
