@@ -4,9 +4,9 @@
 //!
 //! Each harness constructs concrete ghost state and invokes the framework
 //! operations, demonstrating that the proof obligations discharge.
-use crate::boundary::{advance_head, commit_effects};
-use crate::ghost_state::*;
-use crate::types::*;
+use crate::framework::boundary::{advance_head, commit_effects};
+use crate::framework::ghost_state::*;
+use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;

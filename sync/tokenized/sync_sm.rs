@@ -5,8 +5,8 @@
 //! `CommitSM` maintains `head` (per-object versions) and `completed_tasks`
 //! as tokenized fields, providing linear token management as an alternative
 //! to plain `tracked` structs.
-use crate::boundary::advance_head;
-use crate::types::*;
+use crate::framework::boundary::advance_head;
+use crate::framework::types::*;
 use verus_state_machines_macros::tokenized_state_machine;
 use vstd::map::Map;
 use vstd::prelude::*;

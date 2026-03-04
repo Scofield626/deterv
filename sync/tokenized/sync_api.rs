@@ -6,8 +6,8 @@
 //! and provides a `commit_effects` method that calls the state machine's
 //! `commit` transition.
 use super::sync_sm::CommitSM;
-use crate::boundary::advance_head;
-use crate::types::*;
+use crate::framework::boundary::advance_head;
+use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;

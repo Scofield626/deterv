@@ -4,8 +4,8 @@
 //!
 //! These wrap the actual runtime primitives (Tokio Notify, etc.) with
 //! `#[verifier::external_body]` postconditions that the framework relies on.
-use crate::ghost_state::*;
-use crate::types::*;
+use crate::framework::ghost_state::*;
+use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;

@@ -8,7 +8,7 @@ Formal verification of deterministic concurrent execution using
 A two-layer architecture proving that concurrent task execution refines
 sequential log execution:
 
-1. **Framework** (root level, reusable, mechanism-agnostic) — ghost types,
+1. **Framework** (`framework/`, reusable, mechanism-agnostic) — ghost types,
    boundary contract, sequential reference model, refinement theorem.
 1. **Concrete implementations** (`sync/`) — plain tracked ghost structs,
    tokenized state machine, and pessimistic scheduling with trusted runtime
@@ -20,15 +20,15 @@ final state as the sequential reference model.
 
 ## Files
 
-### Framework
+### Framework (`framework/`)
 
 | File | Description |
 |------|-------------|
-| `types.rs` | `ObjId`, `SeqNum`, `TaskId` |
-| `ghost_state.rs` | `DepState`, `Permit`, `resolved`, `all_deps_resolved` |
-| `boundary.rs` | `commit_effects` contract + monotonicity lemmas |
-| `sequential_model.rs` | `Transaction`, `ExecutionState`, `sequential_execution` |
-| `refinement.rs` | Abstraction (direct projection), lifting lemma, determinism theorem |
+| `framework/types.rs` | `ObjId`, `SeqNum`, `TaskId` |
+| `framework/ghost_state.rs` | `DepState`, `Permit`, `resolved`, `all_deps_resolved` |
+| `framework/boundary.rs` | `commit_effects` contract + monotonicity lemmas |
+| `framework/sequential_model.rs` | `Transaction`, `ExecutionState`, `sequential_execution` |
+| `framework/refinement.rs` | Abstraction (direct projection), lifting lemma, determinism theorem |
 
 ### Concrete Implementations (`sync/`)
 

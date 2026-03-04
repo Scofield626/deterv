@@ -7,9 +7,9 @@
 //! operation; the await step is trusted.
 use super::permit_mint::mint_permit;
 use super::runtime::TrustedNotifyAdapter;
-use crate::boundary::commit_effects;
-use crate::ghost_state::*;
-use crate::types::*;
+use crate::framework::boundary::commit_effects;
+use crate::framework::ghost_state::*;
+use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;

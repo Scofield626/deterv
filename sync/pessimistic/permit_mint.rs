@@ -6,8 +6,8 @@
 //! dependency versions at scheduling time.  `mint_permit` constructs a
 //! `Permit` ghost token with an `external_body` — the caller is trusted to
 //! supply correct values.
-use crate::ghost_state::Permit;
-use crate::types::*;
+use crate::framework::ghost_state::Permit;
+use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;

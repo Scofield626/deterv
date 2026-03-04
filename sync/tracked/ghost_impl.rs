@@ -6,9 +6,9 @@
 //! verify using Verus's `tracked` keyword for linear ghost management.
 //! This module re-exports the framework's `commit_effects` and provides
 //! harness proofs demonstrating end-to-end usage.
-use crate::boundary::{advance_head, commit_effects};
-use crate::ghost_state::*;
-use crate::types::*;
+use crate::framework::boundary::{advance_head, commit_effects};
+use crate::framework::ghost_state::*;
+use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;
