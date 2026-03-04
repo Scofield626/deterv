@@ -17,29 +17,16 @@ verus! {
 
 /// Wrapper holding a CommitSM instance and its tokens.
 ///
-/// Fields are crate-private to ensure all commits go through
-/// `commit_effects`, which enforces dependency ordering and u64::MAX bounds.
+/// External callers cannot bypass `commit_effects` because the raw
+/// `CommitSM` types live in a `pub(crate)` module (`sync_sm`), making
+/// direct construction and transition calls impossible from outside the crate.
 pub struct TokenizedCommitCtx {
-    pub(crate) inst: Tracked<CommitSM::Instance>,
-    pub(crate) head_tok: Tracked<CommitSM::head>,
-    pub(crate) completed_tasks_tok: Tracked<CommitSM::completed_tasks>,
+    pub inst: Tracked<CommitSM::Instance>,
+    pub head_tok: Tracked<CommitSM::head>,
+    pub completed_tasks_tok: Tracked<CommitSM::completed_tasks>,
 }
 
 impl TokenizedCommitCtx {
-    /// Construct a new context from an initialized CommitSM instance and its tokens.
-    pub fn new(
-        inst: Tracked<CommitSM::Instance>,
-        head_tok: Tracked<CommitSM::head>,
-        completed_tasks_tok: Tracked<CommitSM::completed_tasks>,
-    ) -> (result: Self)
-        ensures
-            result.inst == inst,
-            result.head_tok == head_tok,
-            result.completed_tasks_tok == completed_tasks_tok,
-    {
-        TokenizedCommitCtx { inst, head_tok, completed_tasks_tok }
-    }
-
     /// Token coherence: all tokens belong to the same instance.
     pub open spec fn token_coherent(&self) -> bool {
         &&& self.head_tok@.instance_id() == self.inst@.id()
