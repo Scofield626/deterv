@@ -82,15 +82,6 @@ pub type TaskId = u64;
 /// Object key is a tuple of (ObjectId, SequenceNumber)
 pub type ObjKey = (ObjId, SeqNum);
 
-/// Notify state for verification of async signaling
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub ghost enum NotifyState {
-    /// Notify has not been signaled yet
-    Pending,
-    /// Notify has been signaled
-    Signaled,
-}
-
 /// The initial version constant (matching production code)
 pub const INITIAL_VERSION: u64 = 2;
 
