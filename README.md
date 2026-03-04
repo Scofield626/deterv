@@ -1,4 +1,4 @@
-# Verified Deterministic Execution Framework
+# DeterV: Verified Deterministic Execution
 
 Formal verification of deterministic concurrent execution using
 [Verus](https://github.com/verus-lang/verus).
