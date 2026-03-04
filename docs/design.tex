@@ -2,7 +2,7 @@
 
 We design \system, a verification framework for deterministic execution.
 Following the tool-agnostic methodology~\cite{power}, it relies only on Hoare Logic~\cite{hoare}, ghost variables, and quantifiers, features supported by most verification tools.
-We first present the target properties that \system establishes, then describe the ghost state and boundary contracts that achieve them, with pseudocode in Verus~\cite{verus} as it binds specification and implementation with support for concurrency.
+We first present the per-object proof decomposition and global refinement theorem, then describe the ghost state and boundary contracts that realize them, with pseudocode in Verus~\cite{verus} as it binds specification and implementation with support for concurrency.
 
 \noindent\textbf{Per-Object Local Reasoning.}\label{subsec:perobject}
 The key design decision is to represent each dependency as a versioned key $(O, v)$ naming one object at one version.
@@ -27,7 +27,7 @@ ghost struct DepState {
   head: Map<ObjId, Version>,
 }
 ghost struct Permit {
-  deps:   Set<(ObjId, Version)>,
+  deps:   Map<ObjId, Version>,
   writes: Set<ObjId>,
 }
 spec fn resolved(s: DepState, k: (ObjId, Version)) -> bool {
@@ -39,12 +39,12 @@ spec fn resolved(s: DepState, k: (ObjId, Version)) -> bool {
 \noindent\textbf{Boundary Contract.}
 \label{subsec:boundary}
 The central boundary operation is called by a task to commit its effects and advance the ghost state.
-Its precondition requires that every key in the task's dependency set is resolved; its postcondition advances \texttt{head} by one for each written object.
+Its precondition requires that every object in the task's dependency map is resolved at the specified version; its postcondition advances \texttt{head} by one for each written object.
 
 \begin{lstlisting}[style=verus]
 exec fn commit_effects(&self, tracked dep_state: &mut DepState, Tracked(permit): Tracked<Permit>)
   requires
-    forall|k: (ObjId, Version)| permit.deps.contains(k) ==> resolved(old(dep_state), k),
+    forall|obj: ObjId| permit.deps.contains_key(obj) ==> resolved(old(dep_state), (obj, permit.deps[obj])),
   ensures
     forall|obj: ObjId| permit.writes.contains(obj) ==> dep_state.head[obj] == old(dep_state).head[obj] + 1,
 \end{lstlisting}
