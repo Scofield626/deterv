@@ -32,6 +32,21 @@ use super::versioned_dependency_controller::VersionedDependencyController;
 /// completes before the `notify_one()` loop runs, because they are sequential
 /// statements in the same `async` block. In the ghost model this is enforced
 /// by `CommitProof` linearity — `notify_successors` consumes the proof.
+///
+/// # Task ID uniqueness
+///
+/// Each `task_id` must be unique across all `spawn_task` calls sharing
+/// the same `controller`. The ghost model requires
+/// `!completed_tasks.contains(task_id)`.  Use
+/// [`VersionedDependencyController::next_task_id`] to obtain guaranteed-
+/// unique IDs.  In debug builds, duplicate IDs trigger a panic inside
+/// `get_prior_dependency_and_update`.
+///
+/// # External preconditions (not enforced by this function)
+///
+/// - **Version consistency**: The `obj_versions` must reflect the versions
+///   obtained from the controller's registration protocol (i.e., from a
+///   prior `get_prior_dependency_and_update` for the same objects).
 pub fn spawn_task<F, Fut, T>(
     controller: Arc<VersionedDependencyController>,
     obj_versions: Vec<(ObjId, SeqNum)>,

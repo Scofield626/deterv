@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use dashmap::{mapref::entry::Entry, DashMap};
@@ -19,6 +20,13 @@ pub struct VersionedDependencyController {
     obj_task_map: ObjectTaskMap,
     /// The initial version.
     initial_version: SeqNum,
+    /// Monotonic task ID allocator.  Guarantees uniqueness when callers
+    /// use [`next_task_id`] instead of supplying their own IDs.
+    next_id: AtomicU64,
+    /// Debug-mode duplicate detection.  Only populated when
+    /// `cfg(debug_assertions)` is active; zero-cost in release builds.
+    #[cfg(debug_assertions)]
+    seen_task_ids: DashMap<TaskID, ()>,
 }
 
 impl Default for VersionedDependencyController {
@@ -32,7 +40,19 @@ impl VersionedDependencyController {
         Self {
             obj_task_map: DashMap::new(),
             initial_version: SeqNum::new(INITIAL_VERSION),
+            next_id: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            seen_task_ids: DashMap::new(),
         }
+    }
+
+    /// Allocate a fresh, unique task ID.
+    ///
+    /// IDs are generated from a monotonic counter, so uniqueness is
+    /// guaranteed for the lifetime of this controller.  This matches
+    /// the ghost model's precondition `!completed_tasks.contains(task_id)`.
+    pub fn next_task_id(&self) -> TaskID {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Checks if a given `(ObjId, SeqNum)` has an associated task.
@@ -61,6 +81,11 @@ impl VersionedDependencyController {
     /// - If `!ignore_next`: get/create Notify at `(obj, seq_num.next())` → next handle
     ///   (to signal). Each object gets its own per-object `+1`, matching the ghost
     ///   model's `register_task` which bumps `registered[obj]` independently.
+    ///
+    /// # Panics (debug builds only)
+    ///
+    /// Panics if `task_id` was already used with this controller, catching
+    /// violations of the ghost model's uniqueness precondition early.
     pub fn get_prior_dependency_and_update(
         &self,
         task_id: TaskID,
@@ -68,6 +93,16 @@ impl VersionedDependencyController {
         ignore_prior: bool,
         ignore_next: bool,
     ) -> (Vec<Arc<Notify>>, Vec<Arc<Notify>>) {
+        #[cfg(debug_assertions)]
+        {
+            let prev = self.seen_task_ids.insert(task_id, ());
+            debug_assert!(
+                prev.is_none(),
+                "duplicate task_id {task_id}: the ghost model requires \
+                 !completed_tasks.contains(task_id)"
+            );
+        }
+
         let mut current_handles = Vec::new();
         let mut next_handles = Vec::new();
 
@@ -105,15 +140,25 @@ mod tests {
     use super::*;
 
     fn random_obj() -> ObjId {
-        use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(1);
         ObjId::new(COUNTER.fetch_add(1, Ordering::Relaxed))
     }
 
     #[test]
+    fn test_next_task_id_is_unique() {
+        let controller = VersionedDependencyController::default();
+        let id1 = controller.next_task_id();
+        let id2 = controller.next_task_id();
+        let id3 = controller.next_task_id();
+        assert_ne!(id1, id2);
+        assert_ne!(id2, id3);
+        assert_ne!(id1, id3);
+    }
+
+    #[test]
     fn test_no_prior_dependencies() {
         let controller = VersionedDependencyController::default();
-        let task_id = 1;
+        let task_id = controller.next_task_id();
         let obj_versions = vec![
             (random_obj(), SeqNum::new(2)),
             (random_obj(), SeqNum::new(2)),
@@ -131,16 +176,18 @@ mod tests {
         let controller = VersionedDependencyController::default();
         let obj_id = random_obj();
 
+        let id1 = controller.next_task_id();
         let (prior1, current1) = controller.get_prior_dependency_and_update(
-            1,
+            id1,
             vec![(obj_id, SeqNum::new(2))],
             false,
             false,
         );
         assert_eq!(prior1.len(), 0);
 
+        let id2 = controller.next_task_id();
         let (prior2, current2) = controller.get_prior_dependency_and_update(
-            2,
+            id2,
             vec![(obj_id, SeqNum::new(3))],
             false,
             false,
@@ -159,10 +206,12 @@ mod tests {
         let v1 = vec![(obj_id1, SeqNum::new(2)), (obj_id2, SeqNum::new(2))];
         let v2 = vec![(obj_id1, SeqNum::new(3)), (obj_id2, SeqNum::new(3))];
 
+        let id1 = controller.next_task_id();
         let (_prior1, current1) =
-            controller.get_prior_dependency_and_update(1, v1.clone(), false, false);
+            controller.get_prior_dependency_and_update(id1, v1.clone(), false, false);
+        let id2 = controller.next_task_id();
         let (prior2, _current2) =
-            controller.get_prior_dependency_and_update(2, v2.clone(), false, false);
+            controller.get_prior_dependency_and_update(id2, v2.clone(), false, false);
 
         assert_eq!(prior2.len(), v2.len());
         assert!(Arc::ptr_eq(&prior2[0], &current1[0]));
@@ -175,10 +224,12 @@ mod tests {
         let obj_id = random_obj();
         let seq = SeqNum::new(3);
 
-        controller.get_prior_dependency_and_update(1, vec![(obj_id, seq)], false, false);
+        let id1 = controller.next_task_id();
+        controller.get_prior_dependency_and_update(id1, vec![(obj_id, seq)], false, false);
 
+        let id2 = controller.next_task_id();
         let (prior, next) =
-            controller.get_prior_dependency_and_update(2, vec![(obj_id, seq)], true, false);
+            controller.get_prior_dependency_and_update(id2, vec![(obj_id, seq)], true, false);
         assert_eq!(prior.len(), 0);
         assert_eq!(next.len(), 1);
     }
@@ -189,8 +240,9 @@ mod tests {
         let obj_id = random_obj();
         let seq = SeqNum::new(3);
 
+        let id1 = controller.next_task_id();
         let (prior, next) =
-            controller.get_prior_dependency_and_update(1, vec![(obj_id, seq)], false, true);
+            controller.get_prior_dependency_and_update(id1, vec![(obj_id, seq)], false, true);
         assert_eq!(prior.len(), 1);
         assert_eq!(next.len(), 0);
     }
@@ -201,8 +253,9 @@ mod tests {
         let obj_id = random_obj();
         let seq = SeqNum::new(3);
 
+        let id1 = controller.next_task_id();
         let (prior, next) =
-            controller.get_prior_dependency_and_update(1, vec![(obj_id, seq)], true, true);
+            controller.get_prior_dependency_and_update(id1, vec![(obj_id, seq)], true, true);
         assert_eq!(prior.len(), 0);
         assert_eq!(next.len(), 0);
         assert!(!controller.has_task_for_object(&obj_id, seq));
@@ -214,8 +267,9 @@ mod tests {
         let obj_id = random_obj();
 
         // seq == initial_version (2): no prior
+        let id1 = controller.next_task_id();
         let (prior, next) = controller.get_prior_dependency_and_update(
-            1,
+            id1,
             vec![(obj_id, SeqNum::new(2))],
             false,
             false,
@@ -224,13 +278,35 @@ mod tests {
         assert_eq!(next.len(), 1);
 
         // seq < initial_version: no prior
+        let id2 = controller.next_task_id();
         let (prior, next) = controller.get_prior_dependency_and_update(
-            2,
+            id2,
             vec![(obj_id, SeqNum::new(1))],
             false,
             false,
         );
         assert_eq!(prior.len(), 0);
         assert_eq!(next.len(), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate task_id")]
+    fn test_duplicate_task_id_panics() {
+        let controller = VersionedDependencyController::default();
+        let obj_id = random_obj();
+
+        // Same task_id used twice — must panic in debug builds
+        controller.get_prior_dependency_and_update(
+            42,
+            vec![(obj_id, SeqNum::new(2))],
+            false,
+            false,
+        );
+        controller.get_prior_dependency_and_update(
+            42,
+            vec![(obj_id, SeqNum::new(3))],
+            false,
+            false,
+        );
     }
 }

@@ -28,7 +28,7 @@ async fn diamond_dag_ordering() {
     let t1 = spawn_task(
         controller.clone(),
         vec![(obj_a, SeqNum::new(2)), (obj_b, SeqNum::new(2))],
-        1,
+        controller.next_task_id(),
         move || async move {
             let pos = c.fetch_add(1, Ordering::SeqCst);
             o[0].store(pos, Ordering::SeqCst);
@@ -41,7 +41,7 @@ async fn diamond_dag_ordering() {
     let t2 = spawn_task(
         controller.clone(),
         vec![(obj_a, SeqNum::new(3))],
-        2,
+        controller.next_task_id(),
         move || async move {
             let pos = c.fetch_add(1, Ordering::SeqCst);
             o[1].store(pos, Ordering::SeqCst);
@@ -54,7 +54,7 @@ async fn diamond_dag_ordering() {
     let t3 = spawn_task(
         controller.clone(),
         vec![(obj_b, SeqNum::new(3))],
-        3,
+        controller.next_task_id(),
         move || async move {
             let pos = c.fetch_add(1, Ordering::SeqCst);
             o[2].store(pos, Ordering::SeqCst);
@@ -62,16 +62,12 @@ async fn diamond_dag_ordering() {
     );
 
     // T4: version 4 on both objects — must wait for T2 and T3
-    // next_v = max(4, 4).next() = 5 for the "next" slot,
-    // but prior slots are (obj_a, 4) and (obj_b, 4) which were
-    // created as "next" handles by T2 (next_v=4 from max(3).next())
-    // and T3 (next_v=4 from max(3).next()).
     let c = counter.clone();
     let o = order.clone();
     let t4 = spawn_task(
         controller.clone(),
         vec![(obj_a, SeqNum::new(4)), (obj_b, SeqNum::new(4))],
-        4,
+        controller.next_task_id(),
         move || async move {
             let pos = c.fetch_add(1, Ordering::SeqCst);
             o[3].store(pos, Ordering::SeqCst);
@@ -117,12 +113,12 @@ async fn independent_tasks() {
     let completed = Arc::new(AtomicU64::new(0));
 
     let mut handles = Vec::new();
-    for i in 0..10 {
+    for _ in 0..10 {
         let c = completed.clone();
         let h = spawn_task(
             controller.clone(),
-            vec![(ObjId::new(100 + i), SeqNum::new(2))],
-            i,
+            vec![(ObjId::new(controller.next_task_id() + 100), SeqNum::new(2))],
+            controller.next_task_id(),
             move || async move {
                 c.fetch_add(1, Ordering::SeqCst);
             },
@@ -150,7 +146,7 @@ async fn linear_chain_ordering() {
     let t1 = spawn_task(
         controller.clone(),
         vec![(obj, SeqNum::new(2))],
-        1,
+        controller.next_task_id(),
         move || async move {
             o[0].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
         },
@@ -161,7 +157,7 @@ async fn linear_chain_ordering() {
     let t2 = spawn_task(
         controller.clone(),
         vec![(obj, SeqNum::new(3))],
-        2,
+        controller.next_task_id(),
         move || async move {
             o[1].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
         },
@@ -172,7 +168,7 @@ async fn linear_chain_ordering() {
     let t3 = spawn_task(
         controller.clone(),
         vec![(obj, SeqNum::new(4))],
-        3,
+        controller.next_task_id(),
         move || async move {
             o[2].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
         },

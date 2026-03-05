@@ -45,9 +45,17 @@
 //!
 //! # Protocol Invariants
 //!
-//! 1. **Unique task IDs**: Each `TaskID` is used exactly once. In the ghost
-//!    model, `commit_effects` requires `!completed_tasks.contains(task_id)`.
-//!    In the runtime, task IDs come from a monotonic counter.
+//! 1. **Unique task IDs**: Each `TaskID` must be used exactly once across
+//!    all `spawn_task` calls sharing a controller.  In the ghost model,
+//!    `commit_effects` requires `!completed_tasks.contains(task_id)`.
+//!    Enforcement:
+//!    - **Allocator**: `VersionedDependencyController::next_task_id()` returns
+//!      monotonically increasing IDs, guaranteeing uniqueness for callers
+//!      that use it.
+//!    - **Debug check**: In debug builds, `get_prior_dependency_and_update`
+//!      panics on duplicate task IDs, catching violations early.
+//!    - **External IDs**: Callers supplying their own IDs (not from the
+//!      allocator) must guarantee uniqueness themselves.
 //!
 //! 2. **Dependency resolution before execution**: A task's body runs only
 //!    after all `prior_notify.notified().await` calls complete. In the ghost

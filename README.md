@@ -9,7 +9,7 @@ Tokio runtime that implements the verified protocol.
 DeterV proves that concurrent task execution produces the same result as
 sequential execution, regardless of scheduling order. It combines:
 
-1. **Machine-checked proofs** (Verus) — 37 verified lemmas covering the
+1. **Machine-checked proofs** (Verus) — 36 verified lemmas covering the
    boundary contract, refinement, inductive generalization, and tokenized
    commit protocol.
 1. **Executable runtime** (Tokio) — a `VersionedDependencyController` and
@@ -92,14 +92,24 @@ N-task lemma (see below), so the theorem applies to arbitrary executions.
 ### Layer 3: Inductive Generalization (machine-checked)
 
 Rather than proving correctness only for fixed-size harnesses (1–3 tasks),
-`lemma_inductive_n_tasks` proves the property holds for arbitrary N:
+`lemma_inductive_n_tasks` proves the property holds for arbitrary N.
 
-- **Base case**: empty `DepState` matches `sequential_execution([])`.
-- **Inductive step**: if the state matches after k transactions, then
-  applying `advance_head` for transaction k+1 preserves the correspondence
-  — because both sides apply the same `advance_head` with the same write set.
+The proof takes an *execution trace* — a `Seq<TraceEntry>` of
+`(head, completed_tasks)` snapshots — as witness. The trace precondition
+(`valid_execution_trace`) requires only *individual step* relationships:
+each `trace[i+1].head == advance_head(trace[i].head, log[i].write_set)`.
+The recursive proof (`lemma_trace_matches_prefix`) then builds up the
+*cumulative* correspondence from base case to step N:
 
-This closes the gap between example harnesses and the general theorem.
+- **Base case** (n=0): empty trace entry matches `sequential_execution([])`.
+- **Inductive step** (n-1 → n): both the trace and `sequential_step`
+  apply `advance_head` with the same write set, so their per-object
+  versions agree — the key insight that makes the proof go through.
+
+This is non-circular: the precondition describes step-level relationships,
+while the postcondition is the full-log correspondence. It genuinely
+discharges the `per_object_version_correct` precondition of
+`theorem_deterministic_execution`.
 
 ### Layer 4: Runtime Correspondence (structural)
 
@@ -118,6 +128,14 @@ completes before `notify_one()` runs because they are sequential statements
 in the same `async` block. In the ghost model, this is enforced by
 `CommitProof` linearity. See `runtime/correspondence.rs` for the full
 mapping.
+
+**Task-ID uniqueness** is enforced at two levels:
+
+- `VersionedDependencyController::next_task_id()` returns monotonically
+  increasing IDs, guaranteeing uniqueness for callers that use it.
+- In debug builds, `get_prior_dependency_and_update` panics on duplicate
+  task IDs, catching violations of the ghost model's
+  `!completed_tasks.contains(task_id)` precondition early.
 
 ### Tokenized Path
 
@@ -158,7 +176,7 @@ enabling the same commit-before-signal enforcement.
 
 ## Trust Boundary
 
-| Verified (machine-checked, 37 lemmas) | Trusted |
+| Verified (machine-checked, 36 lemmas) | Trusted |
 |----------------------------------------|---------|
 | `commit_effects` pre/post | Permit construction (`mint_permit`) |
 | `commit_and_prove` (both paths) | `await_deps_proof` (models async await) |
@@ -166,7 +184,7 @@ enabling the same commit-before-signal enforcement.
 | Monotonicity lemmas | `init_controller` (models initial state) |
 | Inductive chain + N-task lemma | Runtime↔ghost correspondence (structural) |
 | Lifting lemma | `remove_dependency` safety (documented) |
-| Determinism theorem | |
+| Determinism theorem | Task-ID uniqueness (allocator + debug assert) |
 | Controller invariant preservation | |
 | Sequential model properties | |
 
@@ -190,7 +208,7 @@ verus --crate-type lib mod.rs
 Expected output:
 
 ```text
-verification results:: 37 verified, 0 errors
+verification results:: 36 verified, 0 errors
 ```
 
 ### Test (Runtime)
@@ -199,4 +217,4 @@ verification results:: 37 verified, 0 errors
 cargo test
 ```
 
-Expected output: 10 tests passing (7 unit + 3 integration).
+Expected output: 12 tests passing (9 unit + 3 integration).
