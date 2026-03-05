@@ -4,6 +4,7 @@
 //!
 //! These wrap the actual runtime primitives (Tokio Notify, etc.) with
 //! `#[verifier::external_body]` postconditions that the framework relies on.
+use super::protocol::CommitProof;
 use crate::framework::ghost_state::*;
 use crate::framework::types::*;
 use vstd::map::Map;
@@ -35,8 +36,14 @@ impl TrustedNotifyAdapter {
     }
 
     /// Trusted: signal successors that written objects have advanced.
+    ///
+    /// Requires a linear `CommitProof` whose writes match the write set,
+    /// enforcing commit-before-signal ordering structurally.
     #[verifier::external_body]
-    pub fn notify_successors(&self, write_set: &Ghost<Set<ObjId>>) {
+    pub fn notify_successors(&self, write_set: &Ghost<Set<ObjId>>, tracked proof: CommitProof)
+        requires
+            proof.writes == write_set@,
+    {
         unimplemented!()
     }
 }

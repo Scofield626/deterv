@@ -1,0 +1,156 @@
+// Copyright (c) Mysten Labs, Inc.
+// SPDX-License-Identifier: Apache-2.0
+//! Ghost model of the production `VersionedDependencyController`.
+//!
+//! `DepController` tracks per-object registered versions and links runtime
+//! registration to the ghost head state.  `register_task` models the
+//! production `get_prior_dependency_and_update` operation: it records
+//! per-object `ver+1` and produces a `Permit` whose deps reflect the
+//! prior version.
+use crate::framework::boundary::{advance_head, head_version};
+use crate::framework::ghost_state::*;
+use crate::framework::types::*;
+use vstd::map::Map;
+use vstd::prelude::*;
+use vstd::set::Set;
+
+verus! {
+
+/// Ghost model of the production VersionedDependencyController.
+///
+/// Tracks the highest registered version for each object.
+/// Invariant: `registered[obj] >= head[obj]` for all objects in `registered`.
+pub tracked struct DepController {
+    pub ghost registered: Map<ObjId, SeqNum>,
+}
+
+/// A registration receipt pairing a permit with updated controller state.
+pub tracked struct Registration {
+    pub tracked permit: Permit,
+    pub tracked controller: DepController,
+}
+
+/// Invariant: for every object tracked by the controller,
+/// the registered version is at least as large as the head version.
+pub open spec fn controller_inv(ctrl: DepController, dep_state: DepState) -> bool {
+    forall|obj: ObjId|
+        ctrl.registered.contains_key(obj) && dep_state.head.contains_key(obj)
+            ==> ctrl.registered[obj].value >= dep_state.head[obj].value
+}
+
+/// Bootstrap a controller with initial registrations matching head.
+///
+/// Trusted: models the initial state of the production controller.
+#[verifier::external_body]
+pub proof fn init_controller(tracked dep_state: &DepState) -> (tracked ctrl: DepController)
+    ensures
+        controller_inv(ctrl, *dep_state),
+        forall|obj: ObjId|
+            dep_state.head.contains_key(obj) ==> ctrl.registered.contains_key(obj)
+                && ctrl.registered[obj] == dep_state.head[obj],
+{
+    unimplemented!()
+}
+
+/// Model of `get_prior_dependency_and_update`: for each object in `key_set`,
+/// record `ver+1` as the new registered version and produce a permit whose
+/// deps contain the prior registered version.
+///
+/// Per-object semantics (matching production):
+/// - `prior_dep[obj] = registered[obj]` (what the task must wait for)
+/// - `registered'[obj] = registered[obj] + 1` (next task will wait for this)
+///
+/// Trusted: models the production registration map mutation.
+#[verifier::external_body]
+pub proof fn register_task(
+    tracked ctrl: DepController,
+    task_id: TaskId,
+    key_set: Set<ObjId>,
+    tracked dep_state: &DepState,
+) -> (tracked reg: Registration)
+    requires
+// All objects in key_set must be tracked by the controller
+
+        forall|obj: ObjId| key_set.contains(obj) ==> ctrl.registered.contains_key(obj),
+        // Overflow guard: registered versions must be below u64::MAX
+        forall|obj: ObjId| key_set.contains(obj) ==> ctrl.registered[obj].value < u64::MAX,
+        controller_inv(ctrl, *dep_state),
+    ensures
+// Permit has correct task_id and write set
+
+        reg.permit.task_id == task_id,
+        reg.permit.writes == key_set,
+        // Permit deps are the prior registered versions
+        forall|obj: ObjId|
+            key_set.contains(obj) ==> reg.permit.deps.contains_key(obj) && reg.permit.deps[obj]
+                == ctrl.registered[obj],
+        // Permit deps only contain objects in key_set
+        forall|obj: ObjId| reg.permit.deps.contains_key(obj) ==> key_set.contains(obj),
+        // Controller registered versions advanced by 1
+        forall|obj: ObjId|
+            key_set.contains(obj) ==> reg.controller.registered.contains_key(obj)
+                && reg.controller.registered[obj].value == ctrl.registered[obj].value + 1,
+        // Non-key objects unchanged
+        forall|obj: ObjId|
+            !key_set.contains(obj) && ctrl.registered.contains_key(obj)
+                ==> reg.controller.registered.contains_key(obj) && reg.controller.registered[obj]
+                == ctrl.registered[obj],
+        // Invariant preserved
+        controller_inv(reg.controller, *dep_state),
+{
+    unimplemented!()
+}
+
+/// Commit preserves the controller invariant.
+///
+/// Since `advance_head` only increments versions for written objects,
+/// and `registered[obj] >= head[obj]` before the commit, and the
+/// registered version for written objects was already bumped by
+/// `register_task`, the invariant is maintained.
+pub proof fn lemma_commit_preserves_controller_inv(
+    ctrl: DepController,
+    old_state: DepState,
+    new_state: DepState,
+    writes: Set<ObjId>,
+)
+    requires
+        controller_inv(ctrl, old_state),
+        new_state.head == advance_head(old_state.head, writes),
+        // Written objects that exist must have head < u64::MAX
+        forall|obj: ObjId|
+            writes.contains(obj) && old_state.head.contains_key(obj) ==> old_state.head[obj].value
+                < u64::MAX,
+        // Controller's registered versions for written objects are at least
+        // head_version + 1 (i.e., register_task already bumped them).
+        // Uses head_version to cover both existing and new objects.
+        forall|obj: ObjId|
+            writes.contains(obj) && ctrl.registered.contains_key(obj) ==> ctrl.registered[obj].value
+                >= head_version(old_state.head, obj).next_spec().value,
+    ensures
+        controller_inv(ctrl, new_state),
+{
+    assert forall|obj: ObjId|
+        ctrl.registered.contains_key(obj) && new_state.head.contains_key(
+            obj,
+        ) implies ctrl.registered[obj].value >= new_state.head[obj].value by {
+        if writes.contains(obj) {
+            // new_head[obj] = head_version(old, obj).next_spec()
+            // registered[obj] >= head_version(old, obj).next_spec().value (precondition)
+            // so registered[obj] >= new_head[obj]
+            assert(new_state.head[obj] == head_version(old_state.head, obj).next_spec());
+            assert(ctrl.registered[obj].value >= head_version(
+                old_state.head,
+                obj,
+            ).next_spec().value);
+        } else {
+            if old_state.head.contains_key(obj) {
+                // Non-written: new_head[obj] = old_head[obj], invariant preserved
+                assert(new_state.head[obj] == old_state.head[obj]);
+            }
+            // If obj not in old_state.head and not written, it's not in new_state.head either
+
+        }
+    }
+}
+
+} // verus!
