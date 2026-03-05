@@ -210,26 +210,6 @@ pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, 
     }
 }
 
-/// Sequential execution preserves well-formedness (helper for inductive step).
-///
-/// Requires that the log prefix is already well-formed.  New objects written
-/// by the last transaction default to INITIAL_VERSION and are safe to advance.
-pub proof fn lemma_sequential_execution_step_well_formed(log: Seq<Transaction>)
-    requires
-        log.len() > 0,
-        sequential_execution(log.drop_last()).well_formed(),
-        forall|o: ObjId| #[trigger]
-            log.last().write_set.contains(o) && sequential_execution(
-                log.drop_last(),
-            ).object_versions.contains_key(o) ==> sequential_execution(
-                log.drop_last(),
-            ).object_versions[o].value < u64::MAX,
-    ensures
-        sequential_execution(log).well_formed(),
-{
-    lemma_sequential_step_preserves_well_formed(sequential_execution(log.drop_last()), log.last());
-}
-
 // =============================================================================
 // LOG PROPERTIES
 // =============================================================================
