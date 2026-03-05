@@ -6,9 +6,10 @@
 //! and provides a `commit_effects` method that calls the state machine's
 //! `commit` transition.
 use super::sync_sm::CommitSM;
-use crate::framework::boundary::advance_head;
+use crate::framework::boundary::{advance_head, head_version};
 use crate::framework::ghost_state::Permit;
 use crate::framework::types::*;
+use crate::sync::pessimistic::protocol::{commit_proof_valid, CommitProof};
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;
@@ -69,6 +70,66 @@ impl TokenizedCommitCtx {
             &mut self.head_tok.borrow_mut(),
             &mut self.completed_tasks_tok.borrow_mut(),
         );
+    }
+
+    /// Commit effects and produce a linear `CommitProof`.
+    ///
+    /// Wraps `commit_effects` and packages the result into a `CommitProof`
+    /// token, mirroring `sync/pessimistic/protocol.rs::commit_and_prove`.
+    /// Possessing the returned `CommitProof` is structural evidence that
+    /// the commit has occurred, enforcing commit-before-signal ordering.
+    pub proof fn commit_and_prove(tracked &mut self, tracked permit: Permit) -> (tracked proof:
+        CommitProof)
+        requires
+            old(self).token_coherent(),
+            !old(self).completed_tasks_view().contains(permit.task_id),
+            forall|obj: ObjId|
+                permit.deps.contains_key(obj) ==> old(self).head_view().contains_key(obj)
+                    && permit.deps[obj].value <= old(self).head_view()[obj].value,
+            forall|obj: ObjId|
+                permit.writes.contains(obj) && old(self).head_view().contains_key(obj) ==> old(
+                    self,
+                ).head_view()[obj].value < u64::MAX,
+        ensures
+            self.token_coherent(),
+            self.head_view() == advance_head(old(self).head_view(), permit.writes),
+            self.completed_tasks_view() == old(self).completed_tasks_view().insert(permit.task_id),
+            proof.task_id == permit.task_id,
+            proof.writes == permit.writes,
+            forall|obj: ObjId|
+                permit.writes.contains(obj) ==> proof.new_versions.contains_key(obj)
+                    && proof.new_versions[obj] == head_version(
+                    old(self).head_view(),
+                    obj,
+                ).next_spec(),
+    {
+        let ghost old_head = self.head_view();
+        let ghost task_id = permit.task_id;
+        let ghost writes = permit.writes;
+
+        // Perform the tokenized commit
+        self.commit_effects(permit);
+
+        // Build the new_versions map
+        let ghost new_versions = Map::new(
+            |obj: ObjId| writes.contains(obj),
+            |obj: ObjId| head_version(old_head, obj).next_spec(),
+        );
+
+        // Prove new_versions matches head_view for written objects
+        assert forall|obj: ObjId| writes.contains(obj) implies new_versions.contains_key(obj)
+            && new_versions[obj] == head_version(old_head, obj).next_spec() by {}
+
+        assert forall|obj: ObjId| writes.contains(obj) implies self.head_view().contains_key(obj)
+            && self.head_view()[obj] == new_versions[obj] by {}
+
+        let tracked proof = CommitProof {
+            task_id: task_id,
+            writes: writes,
+            new_versions: new_versions,
+        };
+
+        proof
     }
 }
 

@@ -53,23 +53,14 @@ impl VersionedDependencyController {
         }
     }
 
-    /// Compute the next version number from a list of object versions.
-    #[inline]
-    fn calculate_next_version(obj_versions: &[(ObjId, SeqNum)]) -> SeqNum {
-        obj_versions
-            .iter()
-            .map(|(_, seq_num)| *seq_num)
-            .max()
-            .expect("obj_versions must not be empty")
-            .next()
-    }
-
     /// Get handles for prior dependencies (to await) and next dependencies (to signal).
     ///
     /// For each `(obj, seq_num)` in `obj_versions`:
     /// - If `seq_num > initial_version` and `!ignore_prior`: get/create Notify at
     ///   `(obj, seq_num)` → prior handle (to await).
-    /// - If `!ignore_next`: get/create Notify at `(obj, next_v)` → next handle (to signal).
+    /// - If `!ignore_next`: get/create Notify at `(obj, seq_num.next())` → next handle
+    ///   (to signal). Each object gets its own per-object `+1`, matching the ghost
+    ///   model's `register_task` which bumps `registered[obj]` independently.
     pub fn get_prior_dependency_and_update(
         &self,
         task_id: TaskID,
@@ -80,14 +71,12 @@ impl VersionedDependencyController {
         let mut current_handles = Vec::new();
         let mut next_handles = Vec::new();
 
-        let next_v = Self::calculate_next_version(&obj_versions);
-
         for (obj_id, seq_num) in obj_versions.iter() {
             if *seq_num > self.initial_version && !ignore_prior {
                 current_handles.push(self.entry_helper(*obj_id, *seq_num, task_id));
             }
             if !ignore_next {
-                next_handles.push(self.entry_helper(*obj_id, next_v, task_id));
+                next_handles.push(self.entry_helper(*obj_id, seq_num.next(), task_id));
             }
         }
 
@@ -95,6 +84,14 @@ impl VersionedDependencyController {
     }
 
     /// Removes dependencies for the given object versions.
+    ///
+    /// Called after a task has awaited all its prior dependencies. This is a
+    /// pure cleanup operation that has no ghost-model counterpart because:
+    ///   - The awaited `(obj, version)` slots are never read again — each
+    ///     subsequent task registers at a strictly higher version.
+    ///   - The ghost `DepController` tracks per-object high-water marks, not
+    ///     individual slots, so removal doesn't affect `controller_inv`.
+    ///   - See `sync/pessimistic/dep_controller.rs` for the full safety argument.
     #[inline]
     pub fn remove_dependency(&self, obj_versions: Vec<(ObjId, SeqNum)>) {
         for (obj_id, seq_num) in obj_versions {

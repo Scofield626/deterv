@@ -20,6 +20,19 @@ verus! {
 ///
 /// Tracks the highest registered version for each object.
 /// Invariant: `registered[obj] >= head[obj]` for all objects in `registered`.
+///
+/// **Why `remove_dependency` is not modeled here:**
+/// The runtime's `VersionedDependencyController::remove_dependency` removes
+/// `(obj, seq_num)` entries from the `DashMap` after a task has awaited its
+/// prior dependencies.  This cleanup is invisible to the ghost model because:
+///   1. The ghost `DepController` tracks the *highest registered version* per
+///      object (`registered[obj]`), not individual `(obj, version)` slots.
+///   2. Removal happens only *after* the await completes — the version has
+///      already been observed and does not affect `controller_inv`.
+///   3. Subsequent tasks create fresh entries at strictly higher versions
+///      (via `register_task`), so the removed slot is never read again.
+/// Therefore `controller_inv` is preserved across removals without any ghost
+/// state update.
 pub tracked struct DepController {
     pub ghost registered: Map<ObjId, SeqNum>,
 }

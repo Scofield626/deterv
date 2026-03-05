@@ -1,46 +1,62 @@
 # DeterV: Verified Deterministic Execution
 
 Formal verification of deterministic concurrent execution using
-[Verus](https://github.com/verus-lang/verus).
+[Verus](https://github.com/verus-lang/verus), paired with an executable
+Tokio runtime that implements the verified protocol.
 
 ## Overview
 
-A two-layer architecture proving that concurrent task execution refines
-sequential log execution:
+DeterV proves that concurrent task execution produces the same result as
+sequential execution, regardless of scheduling order. It combines:
 
-1. **Framework** (`framework/`, reusable, mechanism-agnostic) — ghost types,
-   boundary contract, sequential reference model, refinement theorem.
-1. **Concrete implementations** (`sync/`) — plain tracked ghost structs,
-   tokenized state machine, and pessimistic scheduling with trusted runtime
-   adapters.
+1. **Machine-checked proofs** (Verus) — 37 verified lemmas covering the
+   boundary contract, refinement, inductive generalization, and tokenized
+   commit protocol.
+1. **Executable runtime** (Tokio) — a `VersionedDependencyController` and
+   `spawn_task` that implement the same await→execute→signal protocol as
+   the ghost model, with documented structural correspondence.
 
 The central result is the **determinism theorem**: any complete concurrent
 execution that satisfies per-object version correctness produces the same
 final state as the sequential reference model.
 
-## Files
+## Architecture
 
-### Framework (`framework/`)
+```
+┌──────────────────────────────────────────────────────────────┐
+│  Verified Ghost Model (Verus, machine-checked)              │
+│                                                              │
+│  framework/         Mechanism-agnostic core                  │
+│    types.rs          ObjId, SeqNum, TaskId                   │
+│    ghost_state.rs    DepState, Permit, resolved              │
+│    boundary.rs       commit_effects + monotonicity lemmas    │
+│    sequential_model  Transaction, sequential_execution       │
+│    refinement.rs     Abstraction, determinism theorem,       │
+│                      inductive N-task generalization          │
+│                                                              │
+│  sync/              Concrete ghost implementations           │
+│    tracked/          Plain tracked ghost structs              │
+│    tokenized/        CommitSM state machine + CommitProof    │
+│    pessimistic/      Lifecycle, dep_controller, harnesses    │
+├──────────────────────────────────────────────────────────────┤
+│  Executable Runtime (Rust + Tokio, structurally verified)    │
+│                                                              │
+│  runtime/                                                    │
+│    versioned_dependency_controller.rs   DashMap-based VDC    │
+│    task.rs                              spawn_task protocol  │
+│    correspondence.rs                    Formal correspondence│
+│    types.rs                             Runtime ObjId/SeqNum │
+└──────────────────────────────────────────────────────────────┘
+```
 
-| File | Description |
-|------|-------------|
-| `framework/types.rs` | `ObjId`, `SeqNum`, `TaskId` |
-| `framework/ghost_state.rs` | `DepState`, `Permit`, `resolved`, `all_deps_resolved` |
-| `framework/boundary.rs` | `commit_effects` contract + monotonicity lemmas |
-| `framework/sequential_model.rs` | `Transaction`, `ExecutionState`, `sequential_execution` |
-| `framework/refinement.rs` | Abstraction (direct projection), lifting lemma, determinism theorem |
+## How Verification Works
 
-### Concrete Implementations (`sync/`)
+The verification is structured in four layers, each building on the one below:
 
-| Directory | Description |
-|-----------|-------------|
-| `sync/tracked/` | Plain `tracked` ghost struct implementation |
-| `sync/tokenized/` | `tokenized_state_machine` (`CommitSM`) |
-| `sync/pessimistic/` | Permit construction, lifecycle, runtime adapters, harness |
+### Layer 1: Boundary Contract (machine-checked)
 
-## Key Properties
-
-### Boundary Contract
+`commit_effects` is the single verified operation. It consumes a linear
+`Permit` token and advances the ghost `DepState`:
 
 ```rust
 pub proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Permit)
@@ -52,7 +68,13 @@ pub proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Pe
         dep_state.completed_tasks == old(dep_state).completed_tasks.insert(permit.task_id),
 ```
 
-### Determinism Theorem
+Both the ghost model and the sequential reference model use the same
+`advance_head` function, making the abstraction a direct projection — no
+simulation relation needed.
+
+### Layer 2: Refinement Theorem (machine-checked)
+
+The determinism theorem proves that ghost state equals sequential execution:
 
 ```rust
 pub proof fn theorem_deterministic_execution(dep_state: DepState, log: Seq<Transaction>)
@@ -64,17 +86,89 @@ pub proof fn theorem_deterministic_execution(dep_state: DepState, log: Seq<Trans
         abstraction(dep_state) == sequential_execution(log),
 ```
 
+The `per_object_version_correct` precondition is discharged by the inductive
+N-task lemma (see below), so the theorem applies to arbitrary executions.
+
+### Layer 3: Inductive Generalization (machine-checked)
+
+Rather than proving correctness only for fixed-size harnesses (1–3 tasks),
+`lemma_inductive_n_tasks` proves the property holds for arbitrary N:
+
+- **Base case**: empty `DepState` matches `sequential_execution([])`.
+- **Inductive step**: if the state matches after k transactions, then
+  applying `advance_head` for transaction k+1 preserves the correspondence
+  — because both sides apply the same `advance_head` with the same write set.
+
+This closes the gap between example harnesses and the general theorem.
+
+### Layer 4: Runtime Correspondence (structural)
+
+The Tokio runtime cannot be directly verified by Verus (it uses async,
+`DashMap`, `Arc<Notify>`), but it follows the same protocol:
+
+| Runtime step | Ghost step |
+|-----------------------------------|-----------------------------------|
+| `get_prior_dependency_and_update` | `register_task` (produces Permit) |
+| `prior_notify.notified().await` | `await_deps_proof` |
+| `body().await` | business logic (orthogonal) |
+| `notify.notify_one()` | `notify_successors` |
+
+Commit-before-signal ordering is structurally guaranteed: the task body
+completes before `notify_one()` runs because they are sequential statements
+in the same `async` block. In the ghost model, this is enforced by
+`CommitProof` linearity. See `runtime/correspondence.rs` for the full
+mapping.
+
+### Tokenized Path
+
+The tokenized implementation (`sync/tokenized/`) provides a second
+verified commit path using Verus's `tokenized_state_machine` macro.
+`TokenizedCommitCtx::commit_and_prove` wraps the tokenized transition and
+returns a `CommitProof`, matching the pessimistic protocol's API and
+enabling the same commit-before-signal enforcement.
+
+## Files
+
+### Framework (`framework/`)
+
+| File | Description |
+|------|-------------|
+| `types.rs` | `ObjId`, `SeqNum`, `TaskId`, `INITIAL_VERSION` |
+| `ghost_state.rs` | `DepState`, `Permit`, `resolved`, `all_deps_resolved` |
+| `boundary.rs` | `commit_effects` contract + monotonicity + inductive chain lemma |
+| `sequential_model.rs` | `Transaction`, `ExecutionState`, `sequential_execution` |
+| `refinement.rs` | Abstraction, lifting, determinism theorem, inductive N-task lemma |
+
+### Concrete Implementations (`sync/`)
+
+| Directory | Description |
+|-----------|-------------|
+| `sync/tracked/` | Plain `tracked` ghost struct implementation |
+| `sync/tokenized/` | `CommitSM` tokenized state machine + `commit_and_prove` |
+| `sync/pessimistic/` | Permit construction, lifecycle, dep_controller, runtime adapters, harness |
+
+### Runtime (`runtime/`)
+
+| File | Description |
+|------|-------------|
+| `versioned_dependency_controller.rs` | DashMap-based dependency tracking |
+| `task.rs` | `spawn_task` with ghost correspondence annotations |
+| `correspondence.rs` | Formal runtime↔ghost correspondence documentation |
+| `types.rs` | Runtime `ObjId`, `SeqNum`, `TaskID` |
+
 ## Trust Boundary
 
-| Verified (framework) | Trusted (concrete impl) |
-|-----------------------|-------------------------|
-| `DepState`, `Permit` types | Permit construction (`mint_permit`) |
-| `resolved`, `all_deps_resolved` | Runtime await/notify |
-| `commit_effects` pre/post | Schedule ordering discipline |
-| Monotonicity lemmas | |
-| Inductive chain lemma | |
-| Lifting lemma | |
+| Verified (machine-checked, 37 lemmas) | Trusted |
+|----------------------------------------|---------|
+| `commit_effects` pre/post | Permit construction (`mint_permit`) |
+| `commit_and_prove` (both paths) | `await_deps_proof` (models async await) |
+| `advance_head`, `head_version` | `register_task` (models DashMap mutation) |
+| Monotonicity lemmas | `init_controller` (models initial state) |
+| Inductive chain + N-task lemma | Runtime↔ghost correspondence (structural) |
+| Lifting lemma | `remove_dependency` safety (documented) |
 | Determinism theorem | |
+| Controller invariant preservation | |
+| Sequential model properties | |
 
 ## Running Verification
 
@@ -87,14 +181,22 @@ wget https://github.com/verus-lang/verus/releases/latest/download/verus-x86_64-l
 unzip verus-x86_64-linux.zip
 ```
 
-### Run
+### Verify (Verus)
 
 ```bash
 verus --crate-type lib mod.rs
 ```
 
-### Expected Output
+Expected output:
 
 ```text
-verification results:: 29 verified, 0 errors
+verification results:: 37 verified, 0 errors
 ```
+
+### Test (Runtime)
+
+```bash
+cargo test
+```
+
+Expected output: 10 tests passing (7 unit + 3 integration).
