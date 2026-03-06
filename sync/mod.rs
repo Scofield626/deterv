@@ -4,7 +4,7 @@
 //!
 //! - `tracked/`     — plain tracked ghost struct implementation
 //! - `tokenized/`   — tokenized_state_machine (CommitSM) implementation
-//! - `pessimistic/` — pessimistic scheduling: permit mint, lifecycle, runtime, harness
+//! - `pessimistic/` — pessimistic scheduling: lifecycle, runtime, harness
 pub mod pessimistic;
 pub mod tokenized;
 pub mod tracked;

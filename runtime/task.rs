@@ -13,7 +13,7 @@ use super::versioned_dependency_controller::VersionedDependencyController;
 ///
 /// # Ghost correspondence
 ///
-/// This function implements the same protocol as `pessimistic_lifecycle_v2`
+/// This function implements the same protocol as `lifecycle_with_controller`
 /// in `sync/pessimistic/lifecycle.rs`. The mapping is:
 ///
 /// | Runtime step                          | Ghost step                              |

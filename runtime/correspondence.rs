@@ -17,8 +17,8 @@
 //! │    .get_prior_dependency_and_update  ←→  register_task  │
 //! │    .remove_dependency           ←→  (no ghost op)       │
 //! │                                                         │
-//! │  spawn_task                     ←→  pessimistic_        │
-//! │                                     lifecycle_v2        │
+//! │  spawn_task                     ←→  lifecycle_with_     │
+//! │                                     controller          │
 //! │    1. await prior Notify        ←→  await_deps_proof    │
 //! │    2. execute body              ←→  (business logic)    │
 //! │    3. notify_one successors     ←→  notify_successors   │
@@ -30,7 +30,8 @@
 //! │  framework/boundary.rs    commit_effects, advance_head  │
 //! │  framework/ghost_state.rs DepState, Permit, resolved    │
 //! │  framework/refinement.rs  abstraction, determinism thm  │
-//! │  sync/pessimistic/        lifecycle, dep_controller      │
+//! │  sync/pessimistic/        lifecycle_with_controller,     │
+//! │                           dep_controller                 │
 //! │  sync/tokenized/          CommitSM, TokenizedCommitCtx  │
 //! └──────────────────────────────────────────────────────────┘
 //! ```
@@ -82,13 +83,12 @@
 //! - `theorem_deterministic_execution` (framework/refinement.rs)
 //!
 //! The following operations are **trusted** (modeled with `external_body`):
-//! - `mint_permit` — constructs ghost token from thin air
 //! - `register_task` — models DashMap registration
 //! - `await_deps_proof` — models async Notify await
 //! - `init_controller` — models initial controller state
 //!
 //! The runtime ↔ ghost correspondence itself is **structural** (this document):
 //! - The async block in `spawn_task` follows the same sequencing as
-//!   `pessimistic_lifecycle_v2`
+//!   `lifecycle_with_controller`
 //! - `remove_dependency` is safe (see dep_controller.rs)
 //! - Version arithmetic matches (`next()` ↔ `next_spec()`)

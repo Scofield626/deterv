@@ -9,7 +9,7 @@ Tokio runtime that implements the verified protocol.
 DeterV proves that concurrent task execution produces the same result as
 sequential execution, regardless of scheduling order. It combines:
 
-1. **Machine-checked proofs** (Verus) — 36 verified lemmas covering the
+1. **Machine-checked proofs** (Verus) — 35 verified lemmas covering the
    boundary contract, refinement, inductive generalization, and tokenized
    commit protocol.
 1. **Executable runtime** (Tokio) — a `VersionedDependencyController` and
@@ -178,7 +178,7 @@ enabling the same commit-before-signal enforcement.
 
 | Verified (machine-checked, 36 lemmas) | Trusted |
 |----------------------------------------|---------|
-| `commit_effects` pre/post | Permit construction (`mint_permit`) |
+| `commit_effects` pre/post | `register_task` (models DashMap registration) |
 | `commit_and_prove` (both paths) | `await_deps_proof` (models async await) |
 | `advance_head`, `head_version` | `register_task` (models DashMap mutation) |
 | Monotonicity lemmas | `init_controller` (models initial state) |
@@ -208,7 +208,7 @@ verus --crate-type lib mod.rs
 Expected output:
 
 ```text
-verification results:: 36 verified, 0 errors
+verification results:: 35 verified, 0 errors
 ```
 
 ### Test (Runtime)

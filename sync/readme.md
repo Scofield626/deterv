@@ -21,12 +21,14 @@ VerusSync `tokenized_state_machine` for token-based ghost management.
 
 ## `pessimistic/`
 
-Full pessimistic scheduling lifecycle: mint permit, await deps, execute,
-commit, notify successors.
+Full pessimistic scheduling lifecycle: register deps, await, execute,
+commit, notify successors. Corresponds step-for-step to `spawn_task`.
 
-- **`permit_mint.rs`** — trusted `mint_permit` (`#[verifier::external_body]`)
+- **`dep_controller.rs`** — ghost model of `VersionedDependencyController`;
+  `register_task` derives the `Permit` from the controller state
 - **`runtime.rs`** — trusted `TrustedNotifyAdapter` (await/notify)
-- **`lifecycle.rs`** — `pessimistic_lifecycle` proof composing the full flow
+- **`protocol.rs`** — `CommitProof` linear token + `commit_and_prove`
+- **`lifecycle.rs`** — `lifecycle_with_controller` composing the full flow
 - **`harness.rs`** — end-to-end proofs:
   1. Single task on one object
   1. Two tasks, same object (sequential chain)
