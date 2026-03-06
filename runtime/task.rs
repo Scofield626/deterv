@@ -1,10 +1,31 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::types::{ObjId, SeqNum, TaskID};
 use super::versioned_dependency_controller::VersionedDependencyController;
+
+/// RAII guard: calls `notify_one()` on all handles when dropped.
+///
+/// Used in `spawn_task` to guarantee that successor tasks are always
+/// unblocked, even when `body().await` panics.  Rust's drop guarantee
+/// (locals are dropped in reverse order, including on unwind) means this
+/// fires on both normal exit and panic.
+///
+/// Ghost correspondence: `notify_successors` in the ghost model is modeled
+/// here as a drop rather than an explicit loop so that the signal is
+/// delivered regardless of how the async block exits.
+struct NotifyOnDrop(Vec<Arc<Notify>>);
+
+impl Drop for NotifyOnDrop {
+    fn drop(&mut self) {
+        for notify in self.0.drain(..) {
+            notify.notify_one();
+        }
+    }
+}
 
 /// Spawn a task that awaits its prior dependencies, executes `body`, then
 /// signals its successors.
@@ -70,22 +91,17 @@ where
         // Cleanup only — no ghost counterpart (see dep_controller.rs)
         controller.remove_dependency(obj_versions);
 
+        // Ghost: `notify_successors` (consumes CommitProof).
+        // Using a drop guard instead of an explicit loop so that successors
+        // are notified even when `body().await` panics.  Rust's drop
+        // guarantee fires this before the panic propagates out of the task.
+        // Commit-before-signal ordering is still structurally enforced:
+        // `body().await` completes (or unwinds) before `_guard` drops,
+        // because locals are dropped after the expression they guard.
+        let _guard = NotifyOnDrop(next_handles);
+
         // Ghost: business logic runs (orthogonal to ghost state)
         // Ghost: `commit_and_prove(dep_state, permit)` → CommitProof
-        let result = body().await;
-
-        // Structural invariant: body has completed before we signal.
-        // In the ghost model, this is enforced by CommitProof linearity.
-        debug_assert!(
-            true,
-            "commit-before-signal: body completed, safe to notify successors"
-        );
-
-        // Ghost: `notify_successors` (consumes CommitProof)
-        for notify in next_handles {
-            notify.notify_one();
-        }
-
-        result
+        body().await
     })
 }

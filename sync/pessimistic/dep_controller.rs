@@ -16,6 +16,19 @@ use vstd::set::Set;
 
 verus! {
 
+/// The registered version for `obj` in `ctrl`, defaulting to `INITIAL_VERSION`
+/// for objects that have never been registered.
+///
+/// This mirrors `head_version` in `boundary.rs`: both treat absent entries as
+/// starting at `INITIAL_VERSION`, making first-write semantics uniform.
+pub open spec fn registered_version(ctrl: DepController, obj: ObjId) -> SeqNum {
+    if ctrl.registered.contains_key(obj) {
+        ctrl.registered[obj]
+    } else {
+        SeqNum { value: INITIAL_VERSION }
+    }
+}
+
 /// Ghost model of the production VersionedDependencyController.
 ///
 /// Tracks the highest registered version for each object.
@@ -66,12 +79,17 @@ pub proof fn init_controller(tracked dep_state: &DepState) -> (tracked ctrl: Dep
 }
 
 /// Model of `get_prior_dependency_and_update`: for each object in `key_set`,
-/// record `ver+1` as the new registered version and produce a permit whose
-/// deps contain the prior registered version.
+/// record `registered_version(ctrl, obj) + 1` as the new registered version
+/// and produce a permit whose deps contain the prior registered version.
 ///
 /// Per-object semantics (matching production):
-/// - `prior_dep[obj] = registered[obj]` (what the task must wait for)
-/// - `registered'[obj] = registered[obj] + 1` (next task will wait for this)
+/// - `prior_dep[obj] = registered_version(ctrl, obj)` (what the task must wait for)
+/// - `registered'[obj] = registered_version(ctrl, obj) + 1` (next task waits for this)
+///
+/// Objects not yet tracked by the controller (`!ctrl.registered.contains_key(obj)`)
+/// are treated as having version `INITIAL_VERSION`, matching the production
+/// runtime's initial-version guard (`seq_num > initial_version` skips the prior
+/// await).  This allows modeling first writes to brand-new objects.
 ///
 /// Trusted: models the production registration map mutation.
 #[verifier::external_body]
@@ -82,27 +100,28 @@ pub proof fn register_task(
     tracked dep_state: &DepState,
 ) -> (tracked reg: Registration)
     requires
-// All objects in key_set must be tracked by the controller
+// Overflow guard: registered versions must be below u64::MAX.
+// Unregistered objects default to INITIAL_VERSION=2, trivially below MAX.
 
-        forall|obj: ObjId| key_set.contains(obj) ==> ctrl.registered.contains_key(obj),
-        // Overflow guard: registered versions must be below u64::MAX
-        forall|obj: ObjId| key_set.contains(obj) ==> ctrl.registered[obj].value < u64::MAX,
+        forall|obj: ObjId|
+            key_set.contains(obj) && ctrl.registered.contains_key(obj)
+                ==> ctrl.registered[obj].value < u64::MAX,
         controller_inv(ctrl, *dep_state),
     ensures
 // Permit has correct task_id and write set
 
         reg.permit.task_id == task_id,
         reg.permit.writes == key_set,
-        // Permit deps are the prior registered versions
+        // Permit deps are the prior registered versions (INITIAL_VERSION for new objects)
         forall|obj: ObjId|
             key_set.contains(obj) ==> reg.permit.deps.contains_key(obj) && reg.permit.deps[obj]
-                == ctrl.registered[obj],
+                == registered_version(ctrl, obj),
         // Permit deps only contain objects in key_set
         forall|obj: ObjId| reg.permit.deps.contains_key(obj) ==> key_set.contains(obj),
-        // Controller registered versions advanced by 1
+        // Controller registered versions advanced by 1 (using registered_version for new objects)
         forall|obj: ObjId|
             key_set.contains(obj) ==> reg.controller.registered.contains_key(obj)
-                && reg.controller.registered[obj].value == ctrl.registered[obj].value + 1,
+                && reg.controller.registered[obj].value == registered_version(ctrl, obj).value + 1,
         // Non-key objects unchanged
         forall|obj: ObjId|
             !key_set.contains(obj) && ctrl.registered.contains_key(obj)

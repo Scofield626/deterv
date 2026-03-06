@@ -39,10 +39,11 @@ pub proof fn lifecycle_with_controller(
                 dep_state,
             ).head[obj].value < u64::MAX,
         controller_inv(ctrl, *old(dep_state)),
-        // All objects in write_set must be tracked by the controller
-        forall|obj: ObjId| write_set.contains(obj) ==> ctrl.registered.contains_key(obj),
-        // Overflow guard on registered versions
-        forall|obj: ObjId| write_set.contains(obj) ==> ctrl.registered[obj].value < u64::MAX,
+        // Overflow guard on registered versions (new objects default to INITIAL_VERSION=2,
+        // far from u64::MAX, so only previously-registered objects need the guard).
+        forall|obj: ObjId|
+            write_set.contains(obj) && ctrl.registered.contains_key(obj)
+                ==> ctrl.registered[obj].value < u64::MAX,
     ensures
         dep_state.completed_tasks == old(dep_state).completed_tasks.insert(task_id),
         forall|obj: ObjId|

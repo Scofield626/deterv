@@ -130,6 +130,92 @@ pub proof fn lemma_commit_preserves_resolved(
     }
 }
 
+/// `advance_head` commutes for disjoint write sets.
+///
+/// If tasks A and B touch non-overlapping objects, applying them in either
+/// order produces the same head state.  This is the key lemma for
+/// schedule-independence: two independent tasks can execute in any order
+/// and still arrive at the same ghost state.
+///
+/// Used to justify `valid_execution_trace`'s fixed-order log: any permutation
+/// of mutually-independent transactions is equivalent to the canonical order.
+pub proof fn lemma_advance_head_commutes(
+    head: Map<ObjId, SeqNum>,
+    writes_a: Set<ObjId>,
+    writes_b: Set<ObjId>,
+)
+    requires
+        writes_a.disjoint(writes_b),
+        forall|obj: ObjId|
+            writes_a.contains(obj) && head.contains_key(obj) ==> head[obj].value < u64::MAX,
+        forall|obj: ObjId|
+            writes_b.contains(obj) && head.contains_key(obj) ==> head[obj].value < u64::MAX,
+    ensures
+        advance_head(advance_head(head, writes_a), writes_b) == advance_head(
+            advance_head(head, writes_b),
+            writes_a,
+        ),
+{
+    let h_a = advance_head(head, writes_a);
+    let h_b = advance_head(head, writes_b);
+    let ab = advance_head(h_a, writes_b);
+    let ba = advance_head(h_b, writes_a);
+
+    assert(ab =~= ba) by {
+        // Domain equality: both equal head.contains_key(obj) || writes_a.contains(obj) || writes_b.contains(obj)
+        assert forall|obj: ObjId| ab.contains_key(obj) == ba.contains_key(obj) by {}
+
+        // Value equality: case-split on which write set (if any) contains obj
+        assert forall|obj: ObjId| ab.contains_key(obj) implies #[trigger] ab[obj] == ba[obj] by {
+            if writes_a.contains(obj) {
+                // Disjoint: obj ∉ writes_b
+                assert(!writes_b.contains(obj));
+                // ab[obj] = h_a[obj] = head_version(head, obj).next_spec()  (obj ∈ writes_a)
+                assert(h_a.contains_key(obj));
+                assert(h_a[obj] == head_version(head, obj).next_spec());
+                // ba[obj] = head_version(h_b, obj).next_spec()  (obj ∈ writes_a)
+                // Need: head_version(h_b, obj) == head_version(head, obj)
+                // Since obj ∉ writes_b: h_b contains obj iff head does, and h_b[obj] = head[obj]
+                if head.contains_key(obj) {
+                    assert(h_b.contains_key(obj));
+                    assert(h_b[obj] == head[obj]);
+                    assert(head_version(h_b, obj) == h_b[obj]);
+                    assert(head_version(head, obj) == head[obj]);
+                } else {
+                    assert(!h_b.contains_key(obj));
+                    assert(head_version(h_b, obj).value == INITIAL_VERSION);
+                    assert(head_version(head, obj).value == INITIAL_VERSION);
+                }
+            } else if writes_b.contains(obj) {
+                // Disjoint: obj ∉ writes_a
+                assert(!writes_a.contains(obj));
+                // ba[obj] = h_b[obj] = head_version(head, obj).next_spec()  (obj ∈ writes_b)
+                assert(h_b.contains_key(obj));
+                assert(h_b[obj] == head_version(head, obj).next_spec());
+                // ab[obj] = head_version(h_a, obj).next_spec()  (obj ∈ writes_b)
+                // Need: head_version(h_a, obj) == head_version(head, obj)
+                if head.contains_key(obj) {
+                    assert(h_a.contains_key(obj));
+                    assert(h_a[obj] == head[obj]);
+                    assert(head_version(h_a, obj) == h_a[obj]);
+                    assert(head_version(head, obj) == head[obj]);
+                } else {
+                    assert(!h_a.contains_key(obj));
+                    assert(head_version(h_a, obj).value == INITIAL_VERSION);
+                    assert(head_version(head, obj).value == INITIAL_VERSION);
+                }
+            } else {
+                // obj ∈ dom(head), not in either write set
+                assert(head.contains_key(obj));
+                // h_a[obj] = head[obj], h_b[obj] = head[obj]  (obj ∉ writes_a, obj ∉ writes_b)
+                assert(h_a[obj] == head[obj]);
+                assert(h_b[obj] == head[obj]);
+                // ab[obj] = h_a[obj] = head[obj], ba[obj] = h_b[obj] = head[obj]
+            }
+        }
+    }
+}
+
 /// Inductive chain: task k's postcondition establishes task k+1's precondition.
 ///
 /// If task k writes object O and advances head[O] to v+1,

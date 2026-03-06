@@ -7,7 +7,7 @@
 //!
 //! Uses the same `advance_head` operation as the ghost state boundary,
 //! making the abstraction a direct projection.
-use super::boundary::{advance_head, head_version};
+use super::boundary::{advance_head, head_version, lemma_advance_head_commutes};
 use super::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -267,6 +267,51 @@ pub proof fn lemma_sequential_execution_executed_tasks(log: Seq<Transaction>)
             }
         }
     }
+}
+
+// =============================================================================
+// COMMUTATIVITY
+// =============================================================================
+/// Two transactions are independent: their write sets are disjoint.
+///
+/// Independent transactions commute (see `lemma_transactions_commute`): they
+/// can execute in either order and reach the same state, which is the
+/// foundation for schedule-independence of the concurrent runtime.
+pub open spec fn transactions_independent(t1: Transaction, t2: Transaction) -> bool {
+    t1.write_set.disjoint(t2.write_set)
+}
+
+/// Two independent transactions commute in sequential execution.
+///
+/// Connects `lemma_advance_head_commutes` (boundary.rs) to the sequential
+/// reference model: if two transactions touch disjoint object sets, executing
+/// them in either order produces the same `ExecutionState`.
+///
+/// This is the core step used by `lemma_adjacent_swap_preserves_execution`
+/// (refinement.rs) to prove that any permutation of independent tasks yields
+/// the same `sequential_execution` result as the canonical log order.
+pub proof fn lemma_transactions_commute(state: ExecutionState, t1: Transaction, t2: Transaction)
+    requires
+        transactions_independent(t1, t2),
+        forall|obj: ObjId|
+            t1.write_set.contains(obj) && state.object_versions.contains_key(obj)
+                ==> state.object_versions[obj].value < u64::MAX,
+        forall|obj: ObjId|
+            t2.write_set.contains(obj) && state.object_versions.contains_key(obj)
+                ==> state.object_versions[obj].value < u64::MAX,
+    ensures
+        sequential_step(sequential_step(state, t1), t2) == sequential_step(
+            sequential_step(state, t2),
+            t1,
+        ),
+{
+    // object_versions: advance_head commutes for disjoint write sets
+    lemma_advance_head_commutes(state.object_versions, t1.write_set, t2.write_set);
+    let s12 = sequential_step(sequential_step(state, t1), t2);
+    let s21 = sequential_step(sequential_step(state, t2), t1);
+    assert(s12.object_versions == s21.object_versions);
+    // executed_tasks: Set::insert is order-independent
+    assert(s12.executed_tasks =~= s21.executed_tasks);
 }
 
 /// All transactions in log have unique task IDs.

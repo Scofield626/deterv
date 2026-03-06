@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -103,15 +104,27 @@ impl VersionedDependencyController {
             );
         }
 
-        let mut current_handles = Vec::new();
-        let mut next_handles = Vec::new();
+        // Deduplicate by ObjId: the same object must not appear twice in a
+        // write set.  Duplicate entries would register two prior-handles for
+        // the same Notify but only call notify_one() once, causing a permanent
+        // deadlock in the second notified().await.  Use a HashSet for O(1)
+        // lookup while filtering, preserving insertion order so that the
+        // returned handle vectors stay in a deterministic, caller-visible order.
+        let mut seen_objs: HashSet<ObjId> = HashSet::with_capacity(obj_versions.len());
+        let deduped: Vec<(ObjId, SeqNum)> = obj_versions
+            .into_iter()
+            .filter(|(obj, _)| seen_objs.insert(*obj))
+            .collect();
 
-        for (obj_id, seq_num) in obj_versions.iter() {
-            if *seq_num > self.initial_version && !ignore_prior {
-                current_handles.push(self.entry_helper(*obj_id, *seq_num, task_id));
+        let mut current_handles = Vec::with_capacity(deduped.len());
+        let mut next_handles = Vec::with_capacity(deduped.len());
+
+        for (obj_id, seq_num) in deduped {
+            if seq_num > self.initial_version && !ignore_prior {
+                current_handles.push(self.entry_helper(obj_id, seq_num, task_id));
             }
             if !ignore_next {
-                next_handles.push(self.entry_helper(*obj_id, seq_num.next(), task_id));
+                next_handles.push(self.entry_helper(obj_id, seq_num.next(), task_id));
             }
         }
 
