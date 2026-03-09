@@ -10,21 +10,24 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::pool::{PoolHandle, SyncPool};
-use super::signal::{notify_successors_for_signal_batch, wait_on_prior_handles, SyncNotify};
+use super::signal::{
+    notify_successors_for_signal_batch, notify_successors_untyped, wait_on_prior_handles,
+    wait_on_prior_handles_untyped, SyncNotify,
+};
 use super::vdc::{
+    lemma_next_slots_match_signal_batch, lemma_prior_slots_match_wait_batch,
     obj_versions_match_registered_view, obj_versions_write_set,
     register_task_model_from_registered_view_with_witnesses,
     registered_view_after_sync_rt_registration, signal_batch_from_registration,
-    signal_obligations_match_permit, unique_obj_ids, wait_batch_from_registration,
-    wait_witnesses_match_permit, SyncRtRegistrationWitness, SyncRtSignalWitnessBatch,
+    signal_obligations_match_permit, signal_slots_match_batch, unique_obj_ids,
+    wait_batch_from_registration, wait_slots_match_batch, wait_witnesses_match_permit,
+    SyncRtExecHandleBundle, SyncRtRegistrationWitness, SyncRtSignalWitnessBatch,
     SyncRtWaitWitnessBatch, SyncVdc, SyncVdcState,
 };
 use crate::framework::ghost_state::DepState;
 use crate::framework::types::*;
 use crate::sync::pessimistic::dep_controller::{controller_inv, DepController};
-use vstd::map::Map;
 use vstd::prelude::*;
-use vstd::set::Set;
 
 verus! {
 
@@ -36,50 +39,62 @@ fn invoke_task_body<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(body: 
 fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     vdc: Arc<SyncVdc>,
     obj_versions: Vec<(ObjId, SeqNum)>,
-    prior_handles: Vec<Arc<SyncNotify>>,
-    next_handles: Vec<Arc<SyncNotify>>,
+    exec_bundle: SyncRtExecHandleBundle,
     body: F,
 ) -> (value: T)
     requires
         vdc.well_formed(),
+        exec_bundle.prior_handles.len() == exec_bundle.prior_slots.len(),
+        exec_bundle.next_handles.len() == exec_bundle.next_slots.len(),
+        forall|i: int|
+            0 <= i < exec_bundle.prior_handles.len() ==> exec_bundle.prior_handles[i].slot()
+                == exec_bundle.prior_slots[i],
+        forall|i: int|
+            0 <= i < exec_bundle.next_handles.len() ==> exec_bundle.next_handles[i].slot()
+                == exec_bundle.next_slots[i],
 {
-    wait_on_prior_handles(
-        &prior_handles,
-        Tracked(SyncRtWaitWitnessBatch { wait_witnesses: Map::empty() }),
-    );
+    let SyncRtExecHandleBundle { prior_slots: _, next_slots: _, prior_handles, next_handles } =
+        exec_bundle;
+    wait_on_prior_handles_untyped(&prior_handles);
 
     vdc.remove_prior(&obj_versions);
 
     let value = invoke_task_body(body);
 
-    notify_successors_for_signal_batch(
-        &next_handles,
-        Tracked(
-            SyncRtSignalWitnessBatch { writes: Set::empty(), signal_obligations: Map::empty() },
-        ),
-    );
+    notify_successors_untyped(&next_handles);
     value
 }
 
 fn run_registered_task_with_witnesses<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     vdc: Arc<SyncVdc>,
     obj_versions: Vec<(ObjId, SeqNum)>,
-    prior_handles: Vec<Arc<SyncNotify>>,
-    next_handles: Vec<Arc<SyncNotify>>,
+    exec_bundle: SyncRtExecHandleBundle,
     Tracked(wait_batch): Tracked<SyncRtWaitWitnessBatch>,
     Tracked(signal_batch): Tracked<SyncRtSignalWitnessBatch>,
     body: F,
 ) -> (value: T)
     requires
         vdc.well_formed(),
+        exec_bundle.prior_handles.len() == exec_bundle.prior_slots.len(),
+        exec_bundle.next_handles.len() == exec_bundle.next_slots.len(),
+        forall|i: int|
+            0 <= i < exec_bundle.prior_handles.len() ==> exec_bundle.prior_handles[i].slot()
+                == exec_bundle.prior_slots[i],
+        forall|i: int|
+            0 <= i < exec_bundle.next_handles.len() ==> exec_bundle.next_handles[i].slot()
+                == exec_bundle.next_slots[i],
+        wait_slots_match_batch(exec_bundle.prior_slots@, wait_batch.wait_witnesses),
+        signal_slots_match_batch(exec_bundle.next_slots@, signal_batch.signal_obligations),
 {
-    wait_on_prior_handles(&prior_handles, Tracked(wait_batch));
+    let SyncRtExecHandleBundle { prior_slots, next_slots, prior_handles, next_handles } =
+        exec_bundle;
+    wait_on_prior_handles(&prior_slots, &prior_handles, Tracked(wait_batch));
 
     vdc.remove_prior(&obj_versions);
 
     let value = invoke_task_body(body);
 
-    notify_successors_for_signal_batch(&next_handles, Tracked(signal_batch));
+    notify_successors_for_signal_batch(&next_slots, &next_handles, Tracked(signal_batch));
     value
 }
 
@@ -130,12 +145,8 @@ pub fn spawn_task_sync<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
             obj_versions@,
         ),
 {
-    let (prior_handles, next_handles) = vdc.register_task_with_state(
-        task_id,
-        &obj_versions,
-        Tracked(state),
-    );
-    pool.submit(move || run_registered_task(vdc, obj_versions, prior_handles, next_handles, body))
+    let exec_bundle = vdc.register_task_bundle_with_state(task_id, &obj_versions, Tracked(state));
+    pool.submit(move || run_registered_task(vdc, obj_versions, exec_bundle, body))
 }
 
 /// Spawn a task while preserving the proof-side registration witness across the
@@ -197,19 +208,28 @@ pub fn spawn_task_sync_with_registration<F: FnOnce() -> T + Send + 'static, T: S
     );
     let tracked wait_batch = wait_batch_from_registration(&registration);
     let tracked signal_batch = signal_batch_from_registration(&registration);
-    let (prior_handles, next_handles) = vdc.register_task_with_state(
-        task_id,
-        &obj_versions,
-        Tracked(state),
-    );
+    let exec_bundle = vdc.register_task_bundle_with_state(task_id, &obj_versions, Tracked(state));
+    proof {
+        lemma_prior_slots_match_wait_batch(
+            obj_versions@,
+            exec_bundle.prior_slots@,
+            registration.registration.permit,
+            wait_batch.wait_witnesses,
+        );
+        lemma_next_slots_match_signal_batch(
+            obj_versions@,
+            exec_bundle.next_slots@,
+            registration.registration.permit,
+            signal_batch.signal_obligations,
+        );
+    }
     let handle = pool.submit(
         move ||
             {
                 run_registered_task_with_witnesses(
                     vdc,
                     obj_versions,
-                    prior_handles,
-                    next_handles,
+                    exec_bundle,
                     Tracked(wait_batch),
                     Tracked(signal_batch),
                     body,

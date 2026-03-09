@@ -12,7 +12,10 @@ use std::vec::Vec;
 use crate::framework::ghost_state::{all_deps_resolved, resolved, DepState, Permit};
 use crate::framework::types::*;
 use crate::sync::pessimistic::protocol::CommitProof;
-use crate::sync_rt::vdc::{SyncRtSignalWitnessBatch, SyncRtWaitWitnessBatch, WaitWitness};
+use crate::sync_rt::vdc::{
+    signal_slots_match_batch, wait_slots_match_batch, SyncRtSignalWitnessBatch,
+    SyncRtWaitWitnessBatch, WaitWitness,
+};
 use vstd::atomic_ghost::{atomic_with_ghost, AtomicBool, AtomicInvariantPredicate};
 use vstd::prelude::*;
 
@@ -21,11 +24,49 @@ verus! {
 pub assume_specification[ std::hint::spin_loop ]()
 ;
 
+/// Pure read-only view of a signaled slot.
+pub ghost struct SignaledSlotFact {
+    pub ghost obj: ObjId,
+    pub ghost ver: SeqNum,
+}
+
+/// Token stored inside the `SyncNotify` atomic invariant once the slot has
+/// been signaled.
+pub tracked struct SignaledSlotToken {
+    pub ghost obj: ObjId,
+    pub ghost ver: SeqNum,
+}
+
+pub open spec fn signal_token_view(token: SignaledSlotToken) -> SignaledSlotFact {
+    SignaledSlotFact { obj: token.obj, ver: token.ver }
+}
+
+pub open spec fn signal_fact_matches_slot(fact: SignaledSlotFact, slot: (ObjId, SeqNum)) -> bool {
+    &&& fact.obj == slot.0
+    &&& fact.ver == slot.1
+}
+
+pub open spec fn signal_token_matches_slot(
+    token: SignaledSlotToken,
+    slot: (ObjId, SeqNum),
+) -> bool {
+    signal_fact_matches_slot(signal_token_view(token), slot)
+}
+
 pub struct SyncNotifyFlagPred {}
 
-impl AtomicInvariantPredicate<(), bool, ()> for SyncNotifyFlagPred {
-    open spec fn atomic_inv(_c: (), _ready: bool, _g: ()) -> bool {
-        true
+impl AtomicInvariantPredicate<
+    (ObjId, SeqNum),
+    bool,
+    Option<SignaledSlotToken>,
+> for SyncNotifyFlagPred {
+    open spec fn atomic_inv(c: (ObjId, SeqNum), ready: bool, g: Option<SignaledSlotToken>) -> bool {
+        if ready {
+            &&& g is Some
+            &&& signal_token_matches_slot(g->Some_0, c)
+        } else {
+            g is None
+        }
     }
 }
 
@@ -33,7 +74,7 @@ impl AtomicInvariantPredicate<(), bool, ()> for SyncNotifyFlagPred {
 /// [`SyncNotify::notify_one`] after it commits; the successor task calls
 /// [`SyncNotify::wait`] to block until that signal arrives.
 pub struct SyncNotify {
-    flag: AtomicBool<(), (), SyncNotifyFlagPred>,
+    flag: AtomicBool<(ObjId, SeqNum), Option<SignaledSlotToken>, SyncNotifyFlagPred>,
 }
 
 impl SyncNotify {
@@ -44,17 +85,28 @@ impl SyncNotify {
 }
 
 impl SyncNotify {
-    /// Create a new, un-signaled notify.
-    pub fn new() -> (result: Self) {
-        SyncNotify { flag: AtomicBool::new(Ghost(()), false, Tracked(())) }
+    pub closed spec fn slot(&self) -> (ObjId, SeqNum) {
+        self.flag.constant()
     }
 
-    /// Signal the successor: stores `true`.
+    /// Create a new, un-signaled notify.
+    pub fn new(obj: ObjId, seq_num: SeqNum) -> (result: Self)
+        ensures
+            result.slot() == (obj, seq_num),
+    {
+        SyncNotify { flag: AtomicBool::new(Ghost((obj, seq_num)), false, Tracked(None)) }
+    }
+
+    /// Signal the successor: stores `true` and deposits the matching persistent
+    /// per-slot proof fact into the atomic invariant.
     pub fn notify_one(&self) {
         proof {
             use_type_invariant(self);
         }
-        atomic_with_ghost!(&self.flag => store(true); ghost _g => {});
+        let ghost slot = self.slot();
+        atomic_with_ghost!(&self.flag => store(true); ghost g => {
+            g = Some(SignaledSlotToken { obj: slot.0, ver: slot.1 });
+        });
     }
 
     /// Block until the predecessor calls `notify_one`.
@@ -67,12 +119,66 @@ impl SyncNotify {
             invariant
                 self.wf(),
         {
-            let ready = atomic_with_ghost!(&self.flag => load(); ghost _g => {});
+            let ghost slot = self.slot();
+            let ready =
+                atomic_with_ghost!(&self.flag => load(); ghost g => {
+                let tracked current_g = g;
+                match current_g {
+                    Option::Some(tok) => {
+                        assert(signal_token_matches_slot(tok, slot));
+                        g = Option::Some(tok);
+                    },
+                    Option::None => {
+                        g = Option::None;
+                    },
+                }
+            });
             if ready {
                 break ;
             }
             hint::spin_loop();
         }
+    }
+
+    /// Proof-side reader for the current persistent signal fact stored in the
+    /// atomic invariant. This is the local "guard-like" API that future P9
+    /// work can build on.
+    pub fn inspect_signal_state(&self) -> (res: (Ghost<bool>, Ghost<Option<SignaledSlotFact>>))
+        ensures
+            res.0@ ==> res.1@ is Some,
+            !res.0@ ==> res.1@ is None,
+            res.1@ is Some ==> signal_fact_matches_slot(res.1@->Some_0, self.slot()),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let ghost mut ready = false;
+        let ghost mut fact = Option::<SignaledSlotFact>::None;
+        let ghost slot = self.slot();
+        atomic_with_ghost!(
+            &self.flag => no_op();
+            update prev -> next;
+            returning ret;
+            ghost g => {
+                assert(prev == next);
+                assert(ret == prev);
+                ready = prev;
+                let tracked current_g = g;
+                match current_g {
+                    Option::Some(tok) => {
+                        let ghost current_fact = signal_token_view(tok);
+                        assert(signal_fact_matches_slot(current_fact, slot));
+                        fact = Some(current_fact);
+                        g = Option::Some(tok);
+                    },
+                    Option::None => {
+                        fact = None;
+                        g = Option::None;
+                    },
+                }
+            }
+        );
+        (Ghost(ready), Ghost(fact))
     }
 }
 
@@ -110,9 +216,15 @@ pub fn wait_on_prior_handles_untyped(handles: &Vec<Arc<SyncNotify>>) {
 
 /// Exec wait loop for the proof-carrying worker path.
 pub fn wait_on_prior_handles(
+    prior_slots: &Vec<(ObjId, SeqNum)>,
     handles: &Vec<Arc<SyncNotify>>,
     Tracked(wait_batch): Tracked<SyncRtWaitWitnessBatch>,
-) {
+)
+    requires
+        handles.len() == prior_slots.len(),
+        forall|i: int| 0 <= i < handles.len() ==> handles[i].slot() == prior_slots[i],
+        wait_slots_match_batch(prior_slots@, wait_batch.wait_witnesses),
+{
     let tracked _wait_batch = wait_batch;
     let mut i = 0usize;
     while i < handles.len()
@@ -151,9 +263,15 @@ pub fn notify_successors_untyped(handles: &Vec<Arc<SyncNotify>>) {
 
 /// Exec notify loop carrying the signal obligations fixed at registration time.
 pub fn notify_successors_for_signal_batch(
+    next_slots: &Vec<(ObjId, SeqNum)>,
     handles: &Vec<Arc<SyncNotify>>,
     Tracked(signal_batch): Tracked<SyncRtSignalWitnessBatch>,
-) {
+)
+    requires
+        handles.len() == next_slots.len(),
+        forall|i: int| 0 <= i < handles.len() ==> handles[i].slot() == next_slots[i],
+        signal_slots_match_batch(next_slots@, signal_batch.signal_obligations),
+{
     let tracked _signal_batch = signal_batch;
     let mut i = 0usize;
     while i < handles.len()

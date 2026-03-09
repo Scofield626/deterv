@@ -74,8 +74,9 @@ pub proof fn lemma_sync_rt_first_occurrence_resolved(
 }
 
 /// Derive `all_deps_resolved` for a sync-rt permit using the bundled local
-/// wait-witness map.
-pub proof fn lemma_sync_rt_waits_resolve_permit(
+/// wait-witness map, assuming those waited dependencies are already known
+/// resolved.
+pub proof fn lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked permit: &Permit,
     wait_witnesses: Map<ObjId, WaitWitness>,
@@ -86,6 +87,8 @@ pub proof fn lemma_sync_rt_waits_resolve_permit(
         wait_witnesses_match_permit(wait_witnesses, *permit),
         initial_obj_versions_resolved(*dep_state, obj_versions),
         obj_versions_at_or_above_initial(obj_versions),
+        forall|obj: ObjId|
+            wait_witnesses.contains_key(obj) ==> resolved(*dep_state, obj, wait_witnesses[obj].ver),
     ensures
         all_deps_resolved(*dep_state, *permit),
 {
@@ -105,12 +108,45 @@ pub proof fn lemma_sync_rt_waits_resolve_permit(
             assert(wait_witnesses.contains_key(obj));
             assert(wait_witnesses[obj].obj == obj);
             assert(wait_witnesses[obj].ver == permit.deps[obj]);
-            await_one_witness_proof(wait_witnesses[obj], dep_state);
+            assert(resolved(*dep_state, obj, wait_witnesses[obj].ver));
             lemma_sync_rt_first_occurrence_resolved(obj_versions, wait_witnesses, dep_state, obj);
         }
     }
 
     lemma_resolved_deps_imply_all_deps_resolved(permit, dep_state);
+}
+
+/// Derive `all_deps_resolved` for a sync-rt permit using the bundled local
+/// wait-witness map.
+pub proof fn lemma_sync_rt_waits_resolve_permit(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    tracked permit: &Permit,
+    wait_witnesses: Map<ObjId, WaitWitness>,
+    dep_state: &DepState,
+)
+    requires
+        permit_matches_first_occurrence(*permit, obj_versions),
+        wait_witnesses_match_permit(wait_witnesses, *permit),
+        initial_obj_versions_resolved(*dep_state, obj_versions),
+        obj_versions_at_or_above_initial(obj_versions),
+    ensures
+        all_deps_resolved(*dep_state, *permit),
+{
+    assert forall|obj: ObjId| wait_witnesses.contains_key(obj) implies resolved(
+        *dep_state,
+        obj,
+        wait_witnesses[obj].ver,
+    ) by {
+        assert(wait_witnesses[obj].obj == obj);
+        await_one_witness_proof(wait_witnesses[obj], dep_state);
+    }
+
+    lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
+        obj_versions,
+        permit,
+        wait_witnesses,
+        dep_state,
+    );
 }
 
 /// After the sync-rt wait phase, the eventual commit proof matches the exact
@@ -557,6 +593,13 @@ pub proof fn harness_sync_rt_two_task_chain_via_committed_tokens() {
         wait_batch2.wait_witnesses,
     );
     lemma_committed_batch_resolves_wait_batch(&committed_batch1, &wait_batch2, &dep_state);
+    assert(permit_matches_first_occurrence(reg2.registration.permit, obj_versions2));
+    lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
+        obj_versions2,
+        &reg2.registration.permit,
+        wait_batch2.wait_witnesses,
+        &dep_state,
+    );
     assert(resolved(dep_state, obj, v1));
 }
 

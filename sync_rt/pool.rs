@@ -65,6 +65,10 @@ type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
 #[verifier::external]
 impl SyncPool {
     pub fn new(num_threads: usize) -> Self {
+        assert!(
+            num_threads > 0,
+            "SyncPool requires at least one worker thread"
+        );
         let (sender, receiver) = mpsc::channel::<BoxedTask>();
         let receiver = Arc::new(Mutex::new(receiver));
 

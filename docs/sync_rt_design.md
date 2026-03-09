@@ -50,6 +50,29 @@ The framework and protocol layers are fully verified. The runtime layer bridges 
 code to the verified ghost protocol. The design goal is to minimize the amount of
 runtime code that must be trusted (marked `external_body`).
 
+### Additional design directions from `verus_wisdom.md`
+
+The synthesis in [verus_wisdom.md](verus_wisdom.md) suggests several concrete
+refinements that fit `sync_rt` well:
+
+- Treat the remaining wait/signal reasoning as a small transition system with
+  proof-carrying resources, not as ad hoc bridge lemmas.
+- Split worker state into **thread-local** data (registration bundle, witness
+  batches, body result) and **shared** data (`SyncNotify`, VDC slot table), so
+  most reasoning stays sequential and local.
+- Prefer a transactional/cursor-style worker API over a loose collection of
+  functions. A `RegisteredTaskCursor`-style interface would let us verify
+  concurrency control separately from task-body execution.
+- Prefer **persistent/read-many signal facts** over linear wait tokens for the
+  remaining wait bridge. A single committed predecessor may unblock multiple
+  successors, so the final handoff is structurally closer to a persistent guard
+  than to a one-shot withdrawal.
+- Use EPR only for isolated relational submodules if needed. The current
+  slot/version arithmetic and sequence-heavy proofs are not a good primary EPR
+  target.
+- Continue splitting large proof files for context pruning; `sync_rt/vdc.rs`
+  is now large enough that further modularization will likely pay for itself.
+
 ## 3. Core Types
 
 ### Framework types (fully verified)
@@ -109,8 +132,8 @@ Ghost model: `obj_versions_write_set()` (collapses to object set),
 ### Phase 2: Registration
 
 ```
-vdc.get_prior_and_update(task_id, obj_versions, false, false)
-  → (prior_handles: Vec<Arc<SyncNotify>>, next_handles: Vec<Arc<SyncNotify>>)
+vdc.register_task_bundle_with_state(task_id, obj_versions, state)
+  → { prior_slots, next_slots, prior_handles, next_handles }
 ```
 
 For each `(obj, seq)` in `obj_versions`:
@@ -121,6 +144,10 @@ For each `(obj, seq)` in `obj_versions`:
 - **Next handle**: Get-or-create the signal at slot `(obj, seq+1)`. The current task
   will signal this slot after its body completes.
 
+The concrete worker path now carries both the slots and the handles, so the
+wait/notify wrappers can require that each concrete handle matches the exact
+slot named by registration.
+
 Ghost model: `register_task(ctrl, task_id, write_set, dep_state) → Registration { permit, controller }`.
 The registration bumps `controller.registered[obj]` by 1 for each written object and
 produces a `Permit` whose `deps` map records the prior registered version (the version
@@ -129,7 +156,7 @@ the task must wait for).
 ### Phase 3: Await Dependencies (worker thread)
 
 ```
-wait_on_prior_handles(prior_handles, wait_batch)
+wait_on_prior_handles(prior_slots, prior_handles, wait_batch)
 ```
 
 Spin-waits on each prior `SyncNotify` handle. Each `handle.wait()` blocks until the
@@ -146,6 +173,9 @@ Clarification:
 - the missing ingredient is a proof-carrying committed-version token or
   dep-state invariant that can be deposited at notify time and consumed at
   wait-return time
+- because one signaled slot may be observed by multiple successor tasks, the
+  final exec-side handoff likely needs a persistent/read-many fact or guard,
+  not a linear token withdrawal
 
 ### Phase 4: Execute Body (worker thread)
 
@@ -173,7 +203,7 @@ Design note:
 ### Phase 5: Signal Successors (worker thread)
 
 ```
-notify_successors_for_signal_batch(next_handles, signal_batch)
+notify_successors_for_signal_batch(next_slots, next_handles, signal_batch)
 ```
 
 After the body returns normally, signal all successor handles. Each successor waiting
@@ -221,8 +251,11 @@ two `assume_specification` declarations for `submit` and `join`.
 **Exec (verified, with `spin_loop` specified via `assume_specification`):**
 
 - `SyncNotify::new()` — creates `atomic_ghost::AtomicBool(false)`
-- `SyncNotify::notify_one()` — verified `store(true)` on the ghost atomic
+- `SyncNotify::notify_one()` — verified `store(true)` on the ghost atomic and
+  deposits a matching per-slot signal token into the atomic invariant
 - `SyncNotify::wait()` — verified spin-loop on `load()` with `std::hint::spin_loop()`
+- `SyncNotify::inspect_signal_state()` — proof-side reader exposing the current
+  ready bit together with a pure read-only view of the stored per-slot signal fact
 
 **Ghost bridge (trusted):**
 
@@ -233,16 +266,20 @@ Clarification:
 
 - `atomic_ghost::AtomicBool` is already sufficient for the one-shot signal
   itself
+- `SyncNotify` no longer uses a trivial ghost invariant; it now stores a
+  persistent per-slot signal token and exposes a guard-like proof reader
 - the remaining trust is the commit-to-wait ghost handoff, not the atomic
   wrapper
 
 **Verified exec wrappers:**
 
-- `wait_on_prior_handles(handles, wait_batch)` — loop calling `handle.wait()`
+- `wait_on_prior_handles(slots, handles, wait_batch)` — loop calling
+  `handle.wait()`, with a precondition tying each handle to the slot/witness map
 - `notify_successors(handles, _proof: CommitProof)` — loop calling `handle.notify_one()`,
   requires `CommitProof` (structural commit-before-signal)
-- `notify_successors_for_signal_batch(handles, signal_batch)` — same loop,
-  uses registration-derived signal obligations instead of `CommitProof`
+- `notify_successors_for_signal_batch(slots, handles, signal_batch)` — same
+  loop, using slot-bearing registration bundles and registration-derived signal
+  obligations instead of `CommitProof`
 
 **Verified proof:**
 
@@ -266,9 +303,9 @@ Clarification:
 
 - this is the proof substrate for P9
 - the two-task chain harness now demonstrates the handoff entirely in verified code
+  and folds the resulting resolved wait witnesses through a verified core lifecycle lemma
 - the attempted exec wiring was reverted; the runtime still uses
-  `await_one_witness_proof` on the wait side, and the committed-token layer
-  remains proof-only for now
+  `await_one_witness_proof` on the wait side
 
 ### vdc.rs — Versioned Dependency Controller
 
@@ -372,7 +409,7 @@ ensures  task.registration@.registration.permit.task_id == task_id,
 | `std::hint::spin_loop` | assume_spec | signal.rs | Verus-visible spec for spin wait hint |
 | `await_one_witness_proof` | external_body | signal.rs | Ghost bridge: wait → resolved |
 | `SyncVdc` struct | external_body | vdc.rs | RwLock + HashMap |
-| `SyncVdc` trusted primitives (7) | external_body | vdc.rs | Lock/map operations |
+| `SyncVdc` trusted exec primitives (7) | external_body | vdc.rs | Lock/map operations |
 | `invoke_task_body` | external_body | task.rs | Opaque user closure |
 
 **Total:** 12 external_body + 2 external impls + 3 assume_specification
@@ -386,9 +423,12 @@ ensures  task.registration@.registration.permit.task_id == task_id,
 - `lemma_resolved_deps_imply_all_deps_resolved` (signal.rs)
 - `committed.rs` committed-version token API
 - All ghost registration model functions (vdc.rs: ~15 spec/proof fns)
+- `compute_slots` (vdc.rs)
 - `simulate_sync_rt_worker`, `lifecycle_with_sync_rt_controller`, and both harnesses (lifecycle.rs)
+- concrete slot identity is threaded through the proof-carrying worker path
+- `lemma_next_slots_match_signal_batch` (vdc.rs)
 
-**Verification status:** 88 verified, 0 errors
+**Verification status:** 100 verified, 0 errors
 
 ### Irreducible trust floor
 
@@ -399,8 +439,9 @@ The current likely floor is:
 - `std::hint::spin_loop` assume_spec
 - `invoke_task_body` (opaque closure call)
 
-The remaining trusted items are concentrated in the VDC lock/map substrate and in
-the single wait-side ghost bridge `await_one_witness_proof`.
+The remaining trusted items are concentrated in the VDC lock/map substrate and
+the single wait-side ghost bridge `await_one_witness_proof` on the runtime
+worker path.
 
 ## 7. CommitProof Closure
 
@@ -412,7 +453,7 @@ but `DepState` cannot cross the thread-pool boundary.
 
 - `notify_successors(handles, proof: CommitProof)` exists and is verified — it
   structurally enforces commit-before-signal by requiring the linear `CommitProof` token
-- But workers use `notify_successors_for_signal_batch(handles, signal_batch)` instead,
+- But workers use `notify_successors_for_signal_batch(slots, handles, signal_batch)` instead,
   which carries registration-derived signal obligations but not an exec-thread proof token
 - `simulate_sync_rt_worker` proves that the worker's register → wait → body → signal
   shape refines the ghost lifecycle and yields a `CommitProof` matching the same
@@ -433,9 +474,20 @@ P9 foundation remains landed:
 - `committed.rs` derives per-object committed-version tokens from `CommitProof`
 - `harness_sync_rt_two_task_chain_via_committed_tokens` proves that those tokens
   are sufficient to discharge the successor wait witness on the proof side
+- `lemma_sync_rt_resolved_wait_witnesses_resolve_permit` folds those resolved
+  wait witnesses into `all_deps_resolved` in verified code
 - an exec-wiring attempt was reverted after it broke verification, so the
   remaining step is still to thread that token batch through the exec
   `SyncNotify` notify/wait path without regressing the verified checkpoint
+
+Refined direction from `verus_wisdom.md`:
+
+- the linear tokens in `committed.rs` are still useful proof artifacts
+- but the exec handoff should likely deposit a **persistent per-slot signal
+  fact** into `SyncNotify`, then let waiters obtain read-only proof guards for
+  that fact
+- this matches the deposit/guard pattern used in other Verus systems better
+  than trying to physically move one linear token through a fan-out signal path
 
 ## 8. Usage Example
 

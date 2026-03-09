@@ -47,8 +47,12 @@
 //! so the weaker non-proof-carrying spawn overload is gone.
 //! `spawn_task_sync_with_registration` keeps the bundled registration
 //! witness attached to the spawned task handle across the `SyncPool::submit`
-//! boundary, and the submitted worker now consumes registration-derived
-//! wait/signal witness batches on its exec wait/notify path.
+//! boundary, and the submitted worker now consumes a slot-bearing registration
+//! bundle plus registration-derived wait/signal witness batches on its exec
+//! wait/notify path.
+//! `SyncNotify` now also carries a non-trivial per-slot signal token in its
+//! atomic invariant, together with a proof-side reader for that persistent
+//! signal state.
 //! The remaining hard gap is still the final commit-side bridge:
 //! successful signaling in the worker does not consume an exec-thread
 //! `CommitProof`, but that path is now justified by the proof-side simulation

@@ -89,6 +89,14 @@ pub tracked struct SyncVdcState {
     pub ghost allocated_task_ids: Set<TaskId>,
 }
 
+/// Concrete slot/handle artifacts returned by one sync-rt registration.
+pub struct SyncRtExecHandleBundle {
+    pub prior_slots: Vec<(ObjId, SeqNum)>,
+    pub next_slots: Vec<(ObjId, SeqNum)>,
+    pub prior_handles: Vec<Arc<SyncNotify>>,
+    pub next_handles: Vec<Arc<SyncNotify>>,
+}
+
 impl SyncVdc {
     /// Create a new, empty controller.
     #[verifier::external_body]
@@ -210,10 +218,13 @@ impl SyncVdc {
     /// Takes a write lock unconditionally.  This is simpler than
     /// read-then-upgrade and sufficient because registrations are short.
     #[verifier::external_body]
-    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<SyncNotify>) {
+    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<SyncNotify>)
+        ensures
+            result.slot() == (obj_id, seq_num),
+    {
         let mut guard = self.map.write().unwrap();
         guard.entry((obj_id.id, seq_num.value)).or_insert_with(
-            || Arc::new(SyncNotify::new()),
+            || Arc::new(SyncNotify::new(obj_id, seq_num)),
         ).clone()
     }
 
@@ -236,6 +247,11 @@ impl SyncVdc {
         requires
             unique_obj_ids(obj_versions@),
             forall|i: int| 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < u64::MAX,
+        ensures
+            !ignore_prior ==> prior_slots_match_obj_versions(result.0@, obj_versions@),
+            ignore_prior ==> result.0.len() == 0,
+            !ignore_next ==> next_slots_match_obj_versions(result.1@, obj_versions@),
+            ignore_next ==> result.1.len() == 0,
     {
         let mut prior_slots = Vec::with_capacity(obj_versions.len());
         let mut next_slots = Vec::with_capacity(obj_versions.len());
@@ -243,8 +259,16 @@ impl SyncVdc {
         while i < obj_versions.len()
             invariant
                 i <= obj_versions.len(),
-                prior_slots.len() <= i,
-                next_slots.len() <= i,
+                prior_slots@ == if ignore_prior {
+                    Seq::<(ObjId, SeqNum)>::empty()
+                } else {
+                    prior_slot_seq(obj_versions@.take(i as int))
+                },
+                next_slots@ == if ignore_next {
+                    Seq::<(ObjId, SeqNum)>::empty()
+                } else {
+                    next_slot_seq(obj_versions@.take(i as int))
+                },
                 forall|k: int| 0 <= k < obj_versions@.len() ==> obj_versions@[k].1.value < u64::MAX,
             decreases obj_versions.len() - i,
         {
@@ -256,7 +280,52 @@ impl SyncVdc {
             if !ignore_next {
                 next_slots.push((obj_id, seq_num.next_exec()));
             }
+            proof {
+                let prefix = obj_versions@.take(i as int);
+                let next_prefix = obj_versions@.take((i + 1) as int);
+                assert(next_prefix =~= prefix.push((obj_id, seq_num)));
+                if ignore_prior {
+                    assert(prior_slots@ == Seq::<(ObjId, SeqNum)>::empty());
+                } else {
+                    lemma_prior_slot_seq_push(prefix, (obj_id, seq_num));
+                    if seq_num.value > INITIAL_VERSION {
+                        assert(prior_slots@ == prior_slot_seq(prefix).push((obj_id, seq_num)));
+                    } else {
+                        assert(prior_slots@ == prior_slot_seq(prefix));
+                    }
+                    assert(prior_slots@ == prior_slot_seq(next_prefix));
+                }
+                if ignore_next {
+                    assert(next_slots@ == Seq::<(ObjId, SeqNum)>::empty());
+                } else {
+                    lemma_next_slot_seq_push(prefix, (obj_id, seq_num));
+                    assert(next_slots@ == next_slot_seq(prefix).push(
+                        (obj_id, seq_num.next_spec()),
+                    ));
+                    assert(next_slots@ == next_slot_seq(next_prefix));
+                }
+            }
             i += 1;
+        }
+        proof {
+            assert(i == obj_versions.len());
+            assert(obj_versions@.take(i as int) =~= obj_versions@);
+            if ignore_prior {
+                assert(prior_slots@ == Seq::<(ObjId, SeqNum)>::empty());
+                assert(prior_slots.len() == 0);
+            } else {
+                assert(prior_slots@ == prior_slot_seq(obj_versions@));
+                lemma_prior_slot_seq_matches_obj_versions(obj_versions@);
+                assert(prior_slots_match_obj_versions(prior_slots@, obj_versions@));
+            }
+            if ignore_next {
+                assert(next_slots@ == Seq::<(ObjId, SeqNum)>::empty());
+                assert(next_slots.len() == 0);
+            } else {
+                assert(next_slots@ == next_slot_seq(obj_versions@));
+                lemma_next_slot_seq_matches_obj_versions(obj_versions@);
+                assert(next_slots_match_obj_versions(next_slots@, obj_versions@));
+            }
         }
         (prior_slots, next_slots)
     }
@@ -283,6 +352,10 @@ impl SyncVdc {
                 obj_versions,
             ),
             self.allocated_task_ids() == allocated_before,
+            result.0.len() == prior_slots.len(),
+            result.1.len() == next_slots.len(),
+            forall|i: int| 0 <= i < result.0.len() ==> result.0[i].slot() == prior_slots[i],
+            forall|i: int| 0 <= i < result.1.len() ==> result.1[i].slot() == next_slots[i],
     {
         #[cfg(debug_assertions)]
         self.debug_assert_fresh_task_id(task_id);
@@ -312,7 +385,7 @@ impl SyncVdc {
     /// # Panics (debug builds)
     /// Panics if `task_id` was already registered, catching violations of
     /// the ghost `!completed_tasks.contains(task_id)` precondition.
-    pub fn get_prior_and_update(
+    pub(crate) fn get_prior_and_update(
         &self,
         task_id: u64,
         obj_versions: &Vec<(ObjId, SeqNum)>,
@@ -372,8 +445,51 @@ impl SyncVdc {
                 obj_versions@,
             ),
     {
+        let bundle = self.register_task_bundle_with_state(task_id, obj_versions, Tracked(state));
+        let SyncRtExecHandleBundle { prior_slots: _, next_slots: _, prior_handles, next_handles } =
+            bundle;
+        (prior_handles, next_handles)
+    }
+
+    /// Register a normal sync-rt task and return the concrete slot/handle
+    /// bundle used by the worker path.
+    pub fn register_task_bundle_with_state(
+        &self,
+        task_id: TaskId,
+        obj_versions: &Vec<(ObjId, SeqNum)>,
+        Tracked(state): Tracked<&mut SyncVdcState>,
+    ) -> (result: SyncRtExecHandleBundle)
+        requires
+            self.state_matches(*old(state)),
+            old(state).allocated_task_ids.contains(task_id),
+            unique_obj_ids(obj_versions@),
+            forall|i: int| 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < u64::MAX,
+            obj_versions_match_registered_view(old(state).registered, obj_versions@),
+            forall|obj: ObjId|
+                obj_versions_write_set(obj_versions@).contains(obj) && old(
+                    state,
+                ).registered.contains_key(obj) ==> old(state).registered[obj].value < u64::MAX,
+        ensures
+            self.state_matches(*state),
+            state.allocated_task_ids == old(state).allocated_task_ids,
+            registered_view_after_sync_rt_registration(
+                old(state).registered,
+                state.registered,
+                obj_versions@,
+            ),
+            prior_slots_match_obj_versions(result.prior_slots@, obj_versions@),
+            next_slots_match_obj_versions(result.next_slots@, obj_versions@),
+            result.prior_handles.len() == result.prior_slots.len(),
+            result.next_handles.len() == result.next_slots.len(),
+            forall|i: int|
+                0 <= i < result.prior_handles.len() ==> result.prior_handles[i].slot()
+                    == result.prior_slots[i],
+            forall|i: int|
+                0 <= i < result.next_handles.len() ==> result.next_handles[i].slot()
+                    == result.next_slots[i],
+    {
         let (prior_slots, next_slots) = Self::compute_slots(obj_versions, false, false);
-        let result = self.get_prior_and_update_primitive(
+        let (prior_handles, next_handles) = self.get_prior_and_update_primitive(
             task_id,
             &prior_slots,
             &next_slots,
@@ -388,7 +504,7 @@ impl SyncVdc {
                 allocated_task_ids: self.allocated_task_ids(),
             };
         }
-        result
+        SyncRtExecHandleBundle { prior_slots, next_slots, prior_handles, next_handles }
     }
 
     #[verifier::external_body]
@@ -535,6 +651,236 @@ pub open spec fn registered_view_after_sync_rt_registration(
             ==> new_registered.contains_key(obj) && new_registered[obj] == old_registered[obj]
 }
 
+/// The concrete prior-slot sequence contains exactly the non-initial
+/// `(obj, seq)` entries from `obj_versions`.
+pub open spec fn prior_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)>
+    decreases obj_versions.len(),
+{
+    if obj_versions.len() == 0 {
+        Seq::empty()
+    } else {
+        let prefix = obj_versions.take(obj_versions.len() - 1);
+        let last = obj_versions[obj_versions.len() - 1];
+        if last.1.value > INITIAL_VERSION {
+            prior_slot_seq(prefix).push(last)
+        } else {
+            prior_slot_seq(prefix)
+        }
+    }
+}
+
+/// The concrete successor-slot sequence for `obj_versions`.
+pub open spec fn next_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)>
+    decreases obj_versions.len(),
+{
+    if obj_versions.len() == 0 {
+        Seq::empty()
+    } else {
+        let prefix = obj_versions.take(obj_versions.len() - 1);
+        let last = obj_versions[obj_versions.len() - 1];
+        next_slot_seq(prefix).push((last.0, last.1.next_spec()))
+    }
+}
+
+pub open spec fn prior_slots_match_obj_versions(
+    prior_slots: Seq<(ObjId, SeqNum)>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+) -> bool {
+    &&& forall|i: int|
+        0 <= i < prior_slots.len() ==> exists|j: int|
+            0 <= j < obj_versions.len() && #[trigger] prior_slots[i] == obj_versions[j]
+                && prior_slots[i].1.value > INITIAL_VERSION
+    &&& forall|j: int|
+        0 <= j < obj_versions.len() && #[trigger] obj_versions[j].1.value > INITIAL_VERSION
+            ==> exists|i: int|
+            0 <= i < prior_slots.len() && #[trigger] prior_slots[i] == obj_versions[j]
+}
+
+/// The concrete next-slot sequence contains exactly the successor slot for
+/// each `(obj, seq)` entry in `obj_versions`.
+pub open spec fn next_slots_match_obj_versions(
+    next_slots: Seq<(ObjId, SeqNum)>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+) -> bool {
+    &&& forall|i: int|
+        0 <= i < next_slots.len() ==> exists|j: int|
+            0 <= j < obj_versions.len() && #[trigger] next_slots[i] == (
+                obj_versions[j].0,
+                obj_versions[j].1.next_spec(),
+            )
+    &&& forall|j: int|
+        0 <= j < obj_versions.len() && #[trigger] obj_versions[j].0 == obj_versions[j].0 ==> exists|
+            i: int,
+        |
+            0 <= i < next_slots.len() && #[trigger] next_slots[i] == (
+                obj_versions[j].0,
+                obj_versions[j].1.next_spec(),
+            )
+}
+
+pub proof fn lemma_prior_slot_seq_push(prefix: Seq<(ObjId, SeqNum)>, slot: (ObjId, SeqNum))
+    ensures
+        prior_slot_seq(prefix.push(slot)) == if slot.1.value > INITIAL_VERSION {
+            prior_slot_seq(prefix).push(slot)
+        } else {
+            prior_slot_seq(prefix)
+        },
+{
+    let extended = prefix.push(slot);
+    assert(extended.len() > 0);
+    assert(extended.take(extended.len() - 1) =~= prefix);
+    assert(extended[extended.len() - 1] == slot);
+}
+
+pub proof fn lemma_next_slot_seq_push(prefix: Seq<(ObjId, SeqNum)>, slot: (ObjId, SeqNum))
+    requires
+        slot.1.value < u64::MAX,
+    ensures
+        next_slot_seq(prefix.push(slot)) == next_slot_seq(prefix).push(
+            (slot.0, slot.1.next_spec()),
+        ),
+{
+    let extended = prefix.push(slot);
+    assert(extended.len() > 0);
+    assert(extended.take(extended.len() - 1) =~= prefix);
+    assert(extended[extended.len() - 1] == slot);
+}
+
+pub proof fn lemma_next_slot_seq_indexes(obj_versions: Seq<(ObjId, SeqNum)>)
+    requires
+        forall|i: int| 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX,
+    ensures
+        next_slot_seq(obj_versions).len() == obj_versions.len(),
+        forall|i: int|
+            0 <= i < obj_versions.len() ==> next_slot_seq(obj_versions)[i] == (
+                obj_versions[i].0,
+                obj_versions[i].1.next_spec(),
+            ),
+    decreases obj_versions.len(),
+{
+    if obj_versions.len() == 0 {
+    } else {
+        let prefix = obj_versions.take(obj_versions.len() - 1);
+        let last = obj_versions[obj_versions.len() - 1];
+        lemma_next_slot_seq_indexes(prefix);
+        lemma_next_slot_seq_push(prefix, last);
+        assert(obj_versions =~= prefix.push(last));
+        assert(next_slot_seq(obj_versions) == next_slot_seq(prefix).push(
+            (last.0, last.1.next_spec()),
+        ));
+        assert(next_slot_seq(obj_versions).len() == next_slot_seq(prefix).len() + 1);
+        assert(next_slot_seq(prefix).len() == prefix.len());
+        assert(prefix.len() + 1 == obj_versions.len());
+        assert forall|i: int| 0 <= i < obj_versions.len() implies next_slot_seq(obj_versions)[i]
+            == (obj_versions[i].0, obj_versions[i].1.next_spec()) by {
+            if i == obj_versions.len() - 1 {
+                assert(obj_versions[i] == last);
+                assert(next_slot_seq(obj_versions)[i] == (last.0, last.1.next_spec()));
+            } else {
+                assert(0 <= i < prefix.len());
+                assert(obj_versions[i] == prefix[i]);
+                assert(next_slot_seq(obj_versions)[i] == next_slot_seq(prefix)[i]);
+            }
+        }
+    }
+}
+
+pub proof fn lemma_prior_slot_seq_matches_obj_versions(obj_versions: Seq<(ObjId, SeqNum)>)
+    requires
+        unique_obj_ids(obj_versions),
+    ensures
+        prior_slots_match_obj_versions(prior_slot_seq(obj_versions), obj_versions),
+    decreases obj_versions.len(),
+{
+    if obj_versions.len() == 0 {
+    } else {
+        let prefix = obj_versions.take(obj_versions.len() - 1);
+        let last = obj_versions[obj_versions.len() - 1];
+        lemma_prior_slot_seq_matches_obj_versions(prefix);
+        lemma_prior_slot_seq_push(prefix, last);
+        assert(obj_versions =~= prefix.push(last));
+
+        assert forall|i: int|
+            #![trigger prior_slot_seq(obj_versions)[i]]
+            0 <= i < prior_slot_seq(obj_versions).len() implies exists|j: int|
+            0 <= j < obj_versions.len() && prior_slot_seq(obj_versions)[i] == obj_versions[j]
+                && prior_slot_seq(obj_versions)[i].1.value > INITIAL_VERSION by {
+            if last.1.value > INITIAL_VERSION && i == prior_slot_seq(prefix).len() {
+                assert(prior_slot_seq(obj_versions)[i] == last);
+                assert(obj_versions[obj_versions.len() - 1] == last);
+            } else {
+                assert(i < prior_slot_seq(prefix).len());
+                let j = choose|j: int|
+                    0 <= j < prefix.len() && prior_slot_seq(prefix)[i] == prefix[j]
+                        && prior_slot_seq(prefix)[i].1.value > INITIAL_VERSION;
+                assert(j < obj_versions.len());
+                assert(prefix[j] == obj_versions[j]);
+                assert(prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix)[i]);
+            }
+        }
+
+        assert forall|j: int|
+            #![trigger obj_versions[j]]
+            0 <= j < obj_versions.len() && obj_versions[j].1.value > INITIAL_VERSION implies exists|
+            i: int,
+        |
+            0 <= i < prior_slot_seq(obj_versions).len() && prior_slot_seq(obj_versions)[i]
+                == obj_versions[j] by {
+            if j == obj_versions.len() - 1 {
+                assert(last.1.value > INITIAL_VERSION);
+                let i = prior_slot_seq(prefix).len() as int;
+                assert(i < prior_slot_seq(obj_versions).len());
+                assert(prior_slot_seq(obj_versions)[i] == last);
+                assert(obj_versions[j] == last);
+            } else {
+                let i = choose|i: int|
+                    0 <= i < prior_slot_seq(prefix).len() && prior_slot_seq(prefix)[i] == prefix[j];
+                assert(i < prior_slot_seq(obj_versions).len());
+                assert(prefix[j] == obj_versions[j]);
+                assert(prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix)[i]);
+            }
+        }
+    }
+}
+
+pub proof fn lemma_next_slot_seq_matches_obj_versions(obj_versions: Seq<(ObjId, SeqNum)>)
+    requires
+        forall|i: int| 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX,
+    ensures
+        next_slots_match_obj_versions(next_slot_seq(obj_versions), obj_versions),
+{
+    lemma_next_slot_seq_indexes(obj_versions);
+    assert forall|i: int|
+        #![trigger next_slot_seq(obj_versions)[i]]
+        0 <= i < next_slot_seq(obj_versions).len() implies exists|j: int|
+        0 <= j < obj_versions.len() && next_slot_seq(obj_versions)[i] == (
+            obj_versions[j].0,
+            obj_versions[j].1.next_spec(),
+        ) by {
+        assert(0 <= i < obj_versions.len());
+        let j = i;
+        assert(next_slot_seq(obj_versions)[i] == (
+            obj_versions[j].0,
+            obj_versions[j].1.next_spec(),
+        ));
+    }
+
+    assert forall|j: int| #![trigger obj_versions[j]] 0 <= j < obj_versions.len() implies exists|
+        i: int,
+    |
+        0 <= i < next_slot_seq(obj_versions).len() && next_slot_seq(obj_versions)[i] == (
+            obj_versions[j].0,
+            obj_versions[j].1.next_spec(),
+        ) by {
+        let i = j;
+        assert(i < next_slot_seq(obj_versions).len());
+        assert(next_slot_seq(obj_versions)[i] == (
+            obj_versions[j].0,
+            obj_versions[j].1.next_spec(),
+        ));
+    }
+}
+
 /// A sync-rt specific wrapper around the ghost dep-controller registration.
 ///
 /// This is the first step toward a proof-carrying `SyncVdc` boundary: it makes
@@ -620,6 +966,37 @@ pub tracked struct SyncRtSignalWitnessBatch {
     pub ghost signal_obligations: Map<ObjId, SignalObligation>,
 }
 
+/// The prior slot list matches the local wait-witness map object-for-object.
+pub open spec fn wait_slots_match_batch(
+    prior_slots: Seq<(ObjId, SeqNum)>,
+    wait_witnesses: Map<ObjId, WaitWitness>,
+) -> bool {
+    &&& forall|i: int|
+        0 <= i < prior_slots.len() ==> wait_witnesses.contains_key(prior_slots[i].0)
+            && wait_witnesses[prior_slots[i].0].obj == prior_slots[i].0
+            && wait_witnesses[prior_slots[i].0].ver == prior_slots[i].1
+    &&& forall|obj: ObjId|
+        wait_witnesses.contains_key(obj) ==> exists|i: int|
+            0 <= i < prior_slots.len() && prior_slots[i].0 == obj && prior_slots[i].1
+                == wait_witnesses[obj].ver
+}
+
+/// The successor slot list matches the local signal-obligation map
+/// object-for-object.
+pub open spec fn signal_slots_match_batch(
+    next_slots: Seq<(ObjId, SeqNum)>,
+    signal_obligations: Map<ObjId, SignalObligation>,
+) -> bool {
+    &&& forall|i: int|
+        0 <= i < next_slots.len() ==> signal_obligations.contains_key(next_slots[i].0)
+            && signal_obligations[next_slots[i].0].obj == next_slots[i].0
+            && signal_obligations[next_slots[i].0].next_ver == next_slots[i].1
+    &&& forall|obj: ObjId|
+        signal_obligations.contains_key(obj) ==> exists|i: int|
+            0 <= i < next_slots.len() && next_slots[i].0 == obj && next_slots[i].1
+                == signal_obligations[obj].next_ver
+}
+
 /// The bundled wait-witness map exactly matches the permit dependencies whose
 /// versions are above `INITIAL_VERSION` and therefore require runtime waiting.
 pub open spec fn wait_witnesses_match_permit(
@@ -680,6 +1057,122 @@ pub proof fn signal_batch_from_registration(reg: &SyncRtRegistrationWitness) -> 
     };
     assert(signal_obligations_match_permit(batch.signal_obligations, reg.registration.permit));
     batch
+}
+
+/// Lift sync-rt's prior-slot sequence to the local wait batch produced by one
+/// registration.
+pub proof fn lemma_prior_slots_match_wait_batch(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    prior_slots: Seq<(ObjId, SeqNum)>,
+    permit: Permit,
+    wait_witnesses: Map<ObjId, WaitWitness>,
+)
+    requires
+        unique_obj_ids(obj_versions),
+        prior_slots_match_obj_versions(prior_slots, obj_versions),
+        permit_matches_first_occurrence(permit, obj_versions),
+        wait_witnesses_match_permit(wait_witnesses, permit),
+    ensures
+        wait_slots_match_batch(prior_slots, wait_witnesses),
+{
+    assert forall|i: int| 0 <= i < prior_slots.len() implies wait_witnesses.contains_key(
+        prior_slots[i].0,
+    ) && wait_witnesses[prior_slots[i].0].obj == prior_slots[i].0
+        && wait_witnesses[prior_slots[i].0].ver == prior_slots[i].1 by {
+        let slot = prior_slots[i];
+        let obj = slot.0;
+        let seq = slot.1;
+        let j = choose|j: int|
+            0 <= j < obj_versions.len() && slot == obj_versions[j] && seq.value > INITIAL_VERSION;
+        assert(obj_versions_write_set(obj_versions).contains(obj));
+        assert(first_occurrence_map(obj_versions).contains_key(obj));
+        assert(first_occurrence_map(obj_versions)[obj] == seq) by {
+            assert(obj_versions[j].0 == obj);
+            assert(obj_versions[j].1 == seq);
+            assert(first_occurrence_map(obj_versions)[obj] == first_seq_for_obj(obj_versions, obj));
+            assert(first_seq_for_obj(obj_versions, obj) == seq);
+        }
+        assert(permit.deps.contains_key(obj));
+        assert(permit.deps[obj] == seq);
+        assert(wait_witnesses.contains_key(obj));
+        assert(wait_witnesses[obj].obj == obj);
+        assert(wait_witnesses[obj].ver == permit.deps[obj]);
+    }
+    assert forall|obj: ObjId| wait_witnesses.contains_key(obj) implies exists|i: int|
+        0 <= i < prior_slots.len() && prior_slots[i].0 == obj && prior_slots[i].1
+            == wait_witnesses[obj].ver by {
+        assert(permit.deps.contains_key(obj));
+        assert(permit.deps[obj].value > INITIAL_VERSION);
+        assert(obj_versions_write_set(obj_versions).contains(obj));
+        let j = choose|j: int| 0 <= j < obj_versions.len() && obj_versions[j].0 == obj;
+        assert(first_occurrence_map(obj_versions)[obj] == obj_versions[j].1) by {
+            assert(first_occurrence_map(obj_versions)[obj] == first_seq_for_obj(obj_versions, obj));
+            assert(first_seq_for_obj(obj_versions, obj) == obj_versions[j].1);
+        }
+        assert(obj_versions[j].1.value > INITIAL_VERSION);
+        let i = choose|i: int| 0 <= i < prior_slots.len() && prior_slots[i] == obj_versions[j];
+        assert(prior_slots[i].0 == obj);
+        assert(prior_slots[i].1 == wait_witnesses[obj].ver);
+    }
+}
+
+/// Lift sync-rt's successor-slot sequence to the local signal batch produced by
+/// one registration.
+pub proof fn lemma_next_slots_match_signal_batch(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    next_slots: Seq<(ObjId, SeqNum)>,
+    permit: Permit,
+    signal_obligations: Map<ObjId, SignalObligation>,
+)
+    requires
+        unique_obj_ids(obj_versions),
+        forall|i: int| 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX,
+        next_slots_match_obj_versions(next_slots, obj_versions),
+        permit.writes == obj_versions_write_set(obj_versions),
+        permit_matches_first_occurrence(permit, obj_versions),
+        signal_obligations_match_permit(signal_obligations, permit),
+    ensures
+        signal_slots_match_batch(next_slots, signal_obligations),
+{
+    assert forall|i: int| 0 <= i < next_slots.len() implies signal_obligations.contains_key(
+        next_slots[i].0,
+    ) && signal_obligations[next_slots[i].0].obj == next_slots[i].0
+        && signal_obligations[next_slots[i].0].next_ver == next_slots[i].1 by {
+        let slot = next_slots[i];
+        let obj = slot.0;
+        let j = choose|j: int|
+            0 <= j < obj_versions.len() && slot == (
+                obj_versions[j].0,
+                obj_versions[j].1.next_spec(),
+            );
+        assert(obj_versions_write_set(obj_versions).contains(obj));
+        assert(first_occurrence_map(obj_versions).contains_key(obj));
+        assert(first_occurrence_map(obj_versions)[obj] == obj_versions[j].1);
+        assert(permit.deps.contains_key(obj));
+        assert(signal_obligations.contains_key(obj));
+        assert(signal_obligations[obj].obj == obj);
+        assert(signal_obligations[obj].next_ver == permit.deps[obj].next_spec());
+        assert(permit.deps[obj] == first_occurrence_map(obj_versions)[obj]);
+        assert(signal_obligations[obj].next_ver == slot.1);
+    }
+    assert forall|obj: ObjId| signal_obligations.contains_key(obj) implies exists|i: int|
+        0 <= i < next_slots.len() && next_slots[i].0 == obj && next_slots[i].1
+            == signal_obligations[obj].next_ver by {
+        assert(permit.writes.contains(obj));
+        assert(permit.deps.contains_key(obj));
+        assert(obj_versions_write_set(obj_versions).contains(obj));
+        let j = choose|j: int| 0 <= j < obj_versions.len() && obj_versions[j].0 == obj;
+        let i = choose|i: int|
+            0 <= i < next_slots.len() && next_slots[i] == (
+                obj_versions[j].0,
+                obj_versions[j].1.next_spec(),
+            );
+        assert(first_occurrence_map(obj_versions)[obj] == obj_versions[j].1);
+        assert(signal_obligations[obj].next_ver == permit.deps[obj].next_spec());
+        assert(permit.deps[obj] == first_occurrence_map(obj_versions)[obj]);
+        assert(next_slots[i].0 == obj);
+        assert(next_slots[i].1 == signal_obligations[obj].next_ver);
+    }
 }
 
 /// Bundle the local wait and signal evidence induced by one sync-rt permit.

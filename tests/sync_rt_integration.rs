@@ -121,6 +121,10 @@ struct PoolHandle<T> {
 
 impl SyncPool {
     fn new(num_threads: usize) -> Self {
+        assert!(
+            num_threads > 0,
+            "SyncPool requires at least one worker thread"
+        );
         let (sender, receiver) = std::sync::mpsc::channel::<BoxedTask>();
         let receiver = Arc::new(Mutex::new(receiver));
 
@@ -257,6 +261,12 @@ fn pool_multiple_tasks() {
     }
     assert_eq!(counter.load(Ordering::SeqCst), 20);
     pool.shutdown();
+}
+
+#[test]
+#[should_panic(expected = "SyncPool requires at least one worker thread")]
+fn pool_zero_threads_panics() {
+    let _pool = SyncPool::new(0);
 }
 
 #[test]
