@@ -1,0 +1,406 @@
+/// Integration tests for the synchronous runtime pattern (`sync_rt`).
+///
+/// The `sync_rt` module is verified by the Verus CLI and compiled into
+/// a separate artifact; Cargo tests cannot directly link against it.
+/// These tests validate the same synchronization pattern using the same
+/// underlying primitives (`AtomicBool` spin-wait, `RwLock<HashMap>`,
+/// thread pool + `mpsc`) to confirm the exec logic is correct.
+///
+/// Test coverage:
+///   - `SyncNotify` semantics: one-shot signal via `AtomicBool`
+///   - `SyncVdc` semantics: prior/next handle creation matching the async VDC
+///   - `SyncPool` semantics: fixed-size thread pool with MPSC work queue
+///   - Ordering guarantees: linear chain, diamond DAG, independent tasks
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+// ============================================================================
+// Mirrors of sync_rt exec types for Cargo-test use
+// ============================================================================
+
+/// Mirror of `sync_rt::signal::SyncNotify`.
+/// One-shot spin-wait signal backed by a single `AtomicBool`.
+struct SyncNotify {
+    flag: std::sync::atomic::AtomicBool,
+}
+
+impl SyncNotify {
+    fn new() -> Self {
+        SyncNotify {
+            flag: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    fn notify_one(&self) {
+        self.flag.store(true, Ordering::Release);
+    }
+
+    fn wait(&self) {
+        loop {
+            if self.flag.load(Ordering::Acquire) {
+                break;
+            }
+            std::hint::spin_loop();
+        }
+    }
+}
+
+/// Mirror of `sync_rt::vdc::SyncVdc`.
+/// Versioned dependency controller using `RwLock<HashMap>`.
+struct SyncVdc {
+    map: RwLock<HashMap<(u64, u64), Arc<SyncNotify>>>,
+    initial_version: u64,
+}
+
+const INITIAL_VERSION: u64 = 2;
+
+impl SyncVdc {
+    fn new() -> Self {
+        SyncVdc {
+            map: RwLock::new(HashMap::new()),
+            initial_version: INITIAL_VERSION,
+        }
+    }
+
+    fn get_or_create(&self, obj_id: u64, seq_num: u64) -> Arc<SyncNotify> {
+        let mut guard = self.map.write().unwrap();
+        guard
+            .entry((obj_id, seq_num))
+            .or_insert_with(|| Arc::new(SyncNotify::new()))
+            .clone()
+    }
+
+    fn get_prior_and_update(
+        &self,
+        obj_versions: &[(u64, u64)],
+    ) -> (Vec<Arc<SyncNotify>>, Vec<Arc<SyncNotify>>) {
+        let mut prior_handles = Vec::with_capacity(obj_versions.len());
+        let mut next_handles = Vec::with_capacity(obj_versions.len());
+
+        for (obj_id, seq_num) in obj_versions {
+            if *seq_num > self.initial_version {
+                prior_handles.push(self.get_or_create(*obj_id, *seq_num));
+            }
+            next_handles.push(self.get_or_create(*obj_id, *seq_num + 1));
+        }
+
+        (prior_handles, next_handles)
+    }
+
+    fn remove_prior(&self, obj_versions: &[(u64, u64)]) {
+        let mut guard = self.map.write().unwrap();
+        for (obj_id, seq_num) in obj_versions {
+            guard.remove(&(*obj_id, *seq_num));
+        }
+    }
+}
+
+fn notify_successors(handles: &[Arc<SyncNotify>]) {
+    for s in handles {
+        s.notify_one();
+    }
+}
+
+// ============================================================================
+// Mirror of sync_rt::pool — thread pool with MPSC work queue
+// ============================================================================
+
+type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
+
+/// Mirror of `sync_rt::pool::SyncPool`.
+struct SyncPool {
+    sender: std::sync::mpsc::Sender<BoxedTask>,
+    workers: Vec<std::thread::JoinHandle<()>>,
+}
+
+/// Mirror of `sync_rt::pool::PoolHandle`.
+struct PoolHandle<T> {
+    rx: std::sync::mpsc::Receiver<Result<T, String>>,
+}
+
+impl SyncPool {
+    fn new(num_threads: usize) -> Self {
+        let (sender, receiver) = std::sync::mpsc::channel::<BoxedTask>();
+        let receiver = Arc::new(Mutex::new(receiver));
+
+        let mut workers = Vec::with_capacity(num_threads);
+        for _ in 0..num_threads {
+            let rx = receiver.clone();
+            workers.push(std::thread::spawn(move || loop {
+                let task = {
+                    let guard = rx.lock().unwrap();
+                    guard.recv()
+                };
+                match task {
+                    Ok(f) => f(),
+                    Err(_) => break,
+                }
+            }));
+        }
+
+        SyncPool { sender, workers }
+    }
+
+    fn submit<F, T>(&self, f: F) -> PoolHandle<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+
+        let boxed: BoxedTask = Box::new(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            let _ = tx.send(result.map_err(|e| {
+                if let Some(s) = e.downcast_ref::<&str>() {
+                    s.to_string()
+                } else if let Some(s) = e.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "unknown panic".to_string()
+                }
+            }));
+        });
+
+        self.sender.send(boxed).expect("pool not shut down");
+        PoolHandle { rx }
+    }
+
+    fn shutdown(self) {
+        drop(self.sender);
+        for w in self.workers {
+            let _ = w.join();
+        }
+    }
+}
+
+impl<T> PoolHandle<T> {
+    fn join(self) -> Result<T, String> {
+        self.rx
+            .recv()
+            .expect("worker dropped sender without sending result")
+    }
+}
+
+// ============================================================================
+// Mirror of sync_rt::task::spawn_task_sync (now pool-based)
+// ============================================================================
+
+/// Mirror of `sync_rt::task::spawn_task_sync`.
+fn spawn_task_sync<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
+    pool: &SyncPool,
+    vdc: Arc<SyncVdc>,
+    obj_versions: Vec<(u64, u64)>,
+    body: F,
+) -> PoolHandle<T> {
+    let (prior_handles, next_handles) = vdc.get_prior_and_update(&obj_versions);
+
+    pool.submit(move || {
+        for handle in prior_handles.iter() {
+            handle.wait();
+        }
+        vdc.remove_prior(&obj_versions);
+        let value = body();
+        notify_successors(&next_handles);
+        value
+    })
+}
+
+// ============================================================================
+// SyncNotify unit tests
+// ============================================================================
+
+#[test]
+fn notify_wait_single_thread() {
+    let signal = SyncNotify::new();
+    signal.notify_one();
+    signal.wait(); // should return immediately
+}
+
+#[test]
+fn notify_wait_across_threads() {
+    let signal = Arc::new(SyncNotify::new());
+    let s = signal.clone();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        s.notify_one();
+    });
+    signal.wait();
+    t.join().unwrap();
+}
+
+// ============================================================================
+// SyncPool unit tests
+// ============================================================================
+
+#[test]
+fn pool_basic_submit_and_join() {
+    let pool = SyncPool::new(2);
+    let h = pool.submit(|| 42);
+    assert_eq!(h.join().unwrap(), 42);
+    pool.shutdown();
+}
+
+#[test]
+fn pool_multiple_tasks() {
+    let pool = SyncPool::new(4);
+    let counter = Arc::new(AtomicU64::new(0));
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let c = counter.clone();
+        handles.push(pool.submit(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(counter.load(Ordering::SeqCst), 20);
+    pool.shutdown();
+}
+
+#[test]
+fn pool_panic_captured() {
+    let pool = SyncPool::new(2);
+    let h = pool.submit(|| -> () {
+        panic!("test panic");
+    });
+    let result = h.join();
+    assert!(result.is_err());
+    assert!(result.unwrap_err().contains("test panic"));
+    // Pool should still be usable after a task panics
+    let h2 = pool.submit(|| 99);
+    assert_eq!(h2.join().unwrap(), 99);
+    pool.shutdown();
+}
+
+// ============================================================================
+// VDC + spawn_task_sync integration tests
+// ============================================================================
+
+/// Linear chain: T1 → T2 → T3 on a single object.
+/// Validates that prior dependencies enforce sequential ordering.
+#[test]
+fn sync_vdc_linear_chain() {
+    let pool = SyncPool::new(4);
+    let vdc = Arc::new(SyncVdc::new());
+    let obj = 42u64;
+    let counter = Arc::new(AtomicU64::new(0));
+    let order = Arc::new([const { AtomicU64::new(0) }; 3]);
+
+    let c = counter.clone();
+    let o = order.clone();
+    let t1 = spawn_task_sync(&pool, vdc.clone(), vec![(obj, 2)], move || {
+        o[0].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
+    });
+
+    let c = counter.clone();
+    let o = order.clone();
+    let t2 = spawn_task_sync(&pool, vdc.clone(), vec![(obj, 3)], move || {
+        o[1].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
+    });
+
+    let c = counter.clone();
+    let o = order.clone();
+    let t3 = spawn_task_sync(&pool, vdc.clone(), vec![(obj, 4)], move || {
+        o[2].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
+    });
+
+    t1.join().unwrap();
+    t2.join().unwrap();
+    t3.join().unwrap();
+
+    let p0 = order[0].load(Ordering::SeqCst);
+    let p1 = order[1].load(Ordering::SeqCst);
+    let p2 = order[2].load(Ordering::SeqCst);
+    assert!(p0 < p1, "T1 ({p0}) must run before T2 ({p1})");
+    assert!(p1 < p2, "T2 ({p1}) must run before T3 ({p2})");
+    pool.shutdown();
+}
+
+/// Diamond DAG: T1 → {T2, T3} → T4.
+/// T1 writes objects A and B at version 2.
+/// T2 writes A at version 3, T3 writes B at version 3.
+/// T4 writes both at version 4 — must wait for T2 and T3.
+#[test]
+fn sync_vdc_diamond_dag() {
+    let pool = SyncPool::new(4);
+    let vdc = Arc::new(SyncVdc::new());
+    let obj_a = 1u64;
+    let obj_b = 2u64;
+
+    let counter = Arc::new(AtomicU64::new(0));
+    let order = Arc::new([const { AtomicU64::new(0) }; 4]);
+
+    let c = counter.clone();
+    let o = order.clone();
+    let t1 = spawn_task_sync(
+        &pool,
+        vdc.clone(),
+        vec![(obj_a, 2), (obj_b, 2)],
+        move || {
+            o[0].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
+        },
+    );
+
+    let c = counter.clone();
+    let o = order.clone();
+    let t2 = spawn_task_sync(&pool, vdc.clone(), vec![(obj_a, 3)], move || {
+        o[1].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
+    });
+
+    let c = counter.clone();
+    let o = order.clone();
+    let t3 = spawn_task_sync(&pool, vdc.clone(), vec![(obj_b, 3)], move || {
+        o[2].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
+    });
+
+    let c = counter.clone();
+    let o = order.clone();
+    let t4 = spawn_task_sync(
+        &pool,
+        vdc.clone(),
+        vec![(obj_a, 4), (obj_b, 4)],
+        move || {
+            o[3].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
+        },
+    );
+
+    t1.join().unwrap();
+    t2.join().unwrap();
+    t3.join().unwrap();
+    t4.join().unwrap();
+
+    let p = |i: usize| order[i].load(Ordering::SeqCst);
+    assert!(p(0) < p(1), "T1 ({}) must run before T2 ({})", p(0), p(1));
+    assert!(p(0) < p(2), "T1 ({}) must run before T3 ({})", p(0), p(2));
+    assert!(p(1) < p(3), "T2 ({}) must run before T4 ({})", p(1), p(3));
+    assert!(p(2) < p(3), "T3 ({}) must run before T4 ({})", p(2), p(3));
+    pool.shutdown();
+}
+
+/// Independent tasks with disjoint objects should all complete without
+/// being blocked by each other.
+#[test]
+fn sync_vdc_independent_tasks() {
+    let pool = SyncPool::new(4);
+    let vdc = Arc::new(SyncVdc::new());
+    let completed = Arc::new(AtomicU64::new(0));
+    let mut handles = Vec::new();
+
+    for i in 0u64..10 {
+        let c = completed.clone();
+        // Each task writes a unique object at version 2 (initial) — no priors.
+        let h = spawn_task_sync(&pool, vdc.clone(), vec![(100 + i, 2)], move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        });
+        handles.push(h);
+    }
+
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    assert_eq!(completed.load(Ordering::SeqCst), 10);
+    pool.shutdown();
+}

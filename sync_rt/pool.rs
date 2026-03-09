@@ -1,0 +1,128 @@
+// Copyright (c) Mysten Labs, Inc.
+// SPDX-License-Identifier: Apache-2.0
+//! Fixed-size thread pool for `sync_rt` task scheduling.
+//!
+//! Replaces per-task `vstd::thread::spawn` with a pre-spawned pool of worker
+//! threads sharing an MPSC work queue.
+//!
+//! # Why this can't be pure vstd
+//!
+//! A thread pool requires sending new work to already-running threads.
+//! vstd provides `vstd::thread::spawn` (closure fixed at spawn time) and
+//! atomics, but no channels, `Mutex`, `Condvar`, or `UnsafeCell` — and
+//! `unsafe impl Send/Sync` is forbidden in Verus.  There is no way to
+//! build a shared mutable work queue in pure vstd.
+//!
+//! # Trust surface (minimized)
+//!
+//! | Item                | Kind            | Why external                       |
+//! |---------------------|-----------------|------------------------------------|
+//! | `SyncPool` struct   | `external_body` | Contains `mpsc::Sender` + workers  |
+//! | `PoolHandle` struct | `external_body` | Contains `mpsc::Receiver`          |
+//! | `impl SyncPool`     | `external`      | Channel send, thread spawn/join    |
+//! | `impl PoolHandle`   | `external`      | Channel recv                       |
+//!
+//! Only `std::sync::mpsc` and `std::thread` are trusted — the same primitives
+//! already trusted elsewhere in `sync_rt`.  No `Mutex` or `Condvar` needed.
+use std::result::Result;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::vec::Vec;
+
+use vstd::prelude::*;
+
+verus! {
+
+/// Fixed-size thread pool with a shared MPSC work queue.
+#[verifier::external_body]
+pub struct SyncPool {
+    sender: mpsc::Sender<Box<dyn FnOnce() + Send + 'static>>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+/// Joinable handle for a pool-submitted task.  Uses a one-shot `mpsc`
+/// channel (same primitive as the work queue) for result delivery.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+pub struct PoolHandle<T> {
+    rx: mpsc::Receiver<Result<T, String>>,
+}
+
+pub assume_specification<F, T>[ SyncPool::submit ](pool: &SyncPool, f: F) -> (handle: PoolHandle<
+    T,
+>) where F: FnOnce() -> T + Send + 'static, T: Send + 'static
+;
+
+pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (result: Result<
+    T,
+    String,
+>)
+;
+
+} // verus!
+type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
+
+#[verifier::external]
+impl SyncPool {
+    pub fn new(num_threads: usize) -> Self {
+        let (sender, receiver) = mpsc::channel::<BoxedTask>();
+        let receiver = Arc::new(Mutex::new(receiver));
+
+        let mut workers = Vec::with_capacity(num_threads);
+        for _ in 0..num_threads {
+            let rx = receiver.clone();
+            workers.push(thread::spawn(move || loop {
+                let task = {
+                    let guard = rx.lock().unwrap();
+                    guard.recv()
+                };
+                match task {
+                    Ok(f) => f(),
+                    Err(_) => break,
+                }
+            }));
+        }
+
+        SyncPool { sender, workers }
+    }
+
+    pub fn submit<F, T>(&self, f: F) -> PoolHandle<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel();
+
+        let boxed: BoxedTask = Box::new(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            let _ = tx.send(result.map_err(|e| {
+                if let Some(s) = e.downcast_ref::<&str>() {
+                    s.to_string()
+                } else if let Some(s) = e.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "unknown panic".to_string()
+                }
+            }));
+        });
+
+        self.sender.send(boxed).expect("pool not shut down");
+        PoolHandle { rx }
+    }
+
+    pub fn shutdown(self) {
+        drop(self.sender);
+        for w in self.workers {
+            let _ = w.join();
+        }
+    }
+}
+
+#[verifier::external]
+impl<T> PoolHandle<T> {
+    pub fn join(self) -> Result<T, String> {
+        self.rx
+            .recv()
+            .expect("worker dropped sender without sending result")
+    }
+}

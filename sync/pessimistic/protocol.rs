@@ -6,7 +6,7 @@
 //! which wraps the verified `commit_effects` operation.  Possessing a
 //! `CommitProof` is structural evidence that the commit has occurred,
 //! enforcing commit-before-signal ordering.
-use crate::framework::boundary::{commit_effects, head_version};
+use crate::framework::boundary::{advance_head, commit_effects, head_version};
 use crate::framework::ghost_state::*;
 use crate::framework::types::*;
 use vstd::map::Map;
@@ -54,6 +54,7 @@ pub proof fn commit_and_prove(
     ensures
         proof.task_id == permit.task_id,
         proof.writes == permit.writes,
+        dep_state.head == advance_head(old(dep_state).head, permit.writes),
         forall|obj: ObjId|
             permit.writes.contains(obj) ==> proof.new_versions.contains_key(obj)
                 && proof.new_versions[obj] == head_version(old(dep_state).head, obj).next_spec(),

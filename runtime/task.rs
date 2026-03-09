@@ -1,31 +1,11 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
-use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::types::{ObjId, SeqNum, TaskID};
 use super::versioned_dependency_controller::VersionedDependencyController;
-
-/// RAII guard: calls `notify_one()` on all handles when dropped.
-///
-/// Used in `spawn_task` to guarantee that successor tasks are always
-/// unblocked, even when `body().await` panics.  Rust's drop guarantee
-/// (locals are dropped in reverse order, including on unwind) means this
-/// fires on both normal exit and panic.
-///
-/// Ghost correspondence: `notify_successors` in the ghost model is modeled
-/// here as a drop rather than an explicit loop so that the signal is
-/// delivered regardless of how the async block exits.
-struct NotifyOnDrop(Vec<Arc<Notify>>);
-
-impl Drop for NotifyOnDrop {
-    fn drop(&mut self) {
-        for notify in self.0.drain(..) {
-            notify.notify_one();
-        }
-    }
-}
 
 /// Spawn a task that awaits its prior dependencies, executes `body`, then
 /// signals its successors.
@@ -54,6 +34,9 @@ impl Drop for NotifyOnDrop {
 /// statements in the same `async` block. In the ghost model this is enforced
 /// by `CommitProof` linearity — `notify_successors` consumes the proof.
 ///
+/// The modeled protocol covers normal completion only: successors are signaled
+/// only after `body().await` completes.
+///
 /// # Task ID uniqueness
 ///
 /// Each `task_id` must be unique across all `spawn_task` calls sharing
@@ -79,9 +62,21 @@ where
     Fut: Future<Output = T> + Send,
     T: Send + 'static,
 {
+    // Deduplicate obj_versions by ObjId up front so that remove_dependency
+    // only removes the same keys that get_prior_dependency_and_update
+    // registered.  Without this, duplicate ObjIds with different SeqNums
+    // (e.g. [(obj,2),(obj,3)]) would cause remove_dependency to delete
+    // slots it never awaited — including the task's own next slot —
+    // leading to successor deadlocks.
+    let mut seen_objs: HashSet<ObjId> = HashSet::with_capacity(obj_versions.len());
+    let deduped: Vec<(ObjId, SeqNum)> = obj_versions
+        .into_iter()
+        .filter(|(obj, _)| seen_objs.insert(*obj))
+        .collect();
+
     // Ghost: `register_task(ctrl, task_id, write_set, dep_state)` → Registration { permit, controller }
     let (prior_handles, next_handles) =
-        controller.get_prior_dependency_and_update(task_id, obj_versions.clone(), false, false);
+        controller.get_prior_dependency_and_update(task_id, deduped.clone(), false, false);
 
     tokio::spawn(async move {
         // Ghost: `await_deps_proof(&permit, dep_state)` — blocks until all_deps_resolved
@@ -89,19 +84,17 @@ where
             prior_notify.notified().await;
         }
         // Cleanup only — no ghost counterpart (see dep_controller.rs)
-        controller.remove_dependency(obj_versions);
-
-        // Ghost: `notify_successors` (consumes CommitProof).
-        // Using a drop guard instead of an explicit loop so that successors
-        // are notified even when `body().await` panics.  Rust's drop
-        // guarantee fires this before the panic propagates out of the task.
-        // Commit-before-signal ordering is still structurally enforced:
-        // `body().await` completes (or unwinds) before `_guard` drops,
-        // because locals are dropped after the expression they guard.
-        let _guard = NotifyOnDrop(next_handles);
+        controller.remove_dependency(deduped);
 
         // Ghost: business logic runs (orthogonal to ghost state)
         // Ghost: `commit_and_prove(dep_state, permit)` → CommitProof
-        body().await
+        let value = body().await;
+
+        // Ghost: `notify_successors` (consumes CommitProof)
+        for notify in next_handles {
+            notify.notify_one();
+        }
+
+        value
     })
 }
