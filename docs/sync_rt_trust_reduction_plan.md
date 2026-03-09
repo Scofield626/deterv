@@ -13,7 +13,7 @@ primitives remain the only trusted substrate.
 
 ## Status Snapshot (2026-03-09)
 
-**Verification:** 100 verified, 0 errors. **Tests:** 22 cargo tests passing.
+**Verification:** 102 verified, 0 errors. **Tests:** 22 cargo tests passing.
 
 ### Commit-gap decision
 
@@ -42,13 +42,13 @@ lemma proves insufficient for some call site, and Approach C (tokenized
 ### Partially completed phases
 
 - Phase 7 (vstd atomics for `SyncNotify`): atomic part complete; persistent signal-fact invariant landed; final wait bridge deferred
-- Phase 9 (committed-version fact / dep-state invariant): proof foundation done; verified lifecycle core landed; exec wiring reverted and remains pending
+- Phase 9 (committed-version fact / dep-state invariant): proof foundation done; verified lifecycle core landed; fact-batch lifecycle alignment done; exec wiring still pending
 
 ### Current external surface inventory
 
 | File | Item | Kind | Count |
 |------|------|------|-------|
-| signal.rs | `await_one_witness_proof` | external_body proof | 1 |
+| signal.rs | `await_one_signal_fact_proof` | external_body proof | 1 |
 | vdc.rs | `SyncVdc` struct + 7 trusted exec primitives | external_body | 8 |
 | pool.rs | `SyncPool` + `PoolHandle<T>` structs | external_body | 2 |
 | pool.rs | `impl SyncPool` + `impl PoolHandle<T>` | external | 2 impl blocks |
@@ -68,6 +68,10 @@ lemma proves insufficient for some call site, and Approach C (tokenized
 - `harness_sync_rt_two_task_chain_via_committed_tokens`
 - `lemma_sync_rt_resolved_wait_witnesses_resolve_permit` in `lifecycle.rs`,
   which lets the committed-token proof path avoid the trusted wait wrapper
+- `wait_with_signal_fact` / `wait_on_prior_handles` now materialize a
+  worker-local batch of per-slot signal facts on the proof-carrying wait path
+- raw VDC registration/cleanup helpers are now crate-only, leaving the public
+  VDC interface aligned with the stateful proof-carrying path
 - All spec/proof functions in `vdc.rs` (registration model, witnesses, etc.)
 - worker-side slot identity is threaded through concrete registration bundles,
   so the proof-carrying worker path now carries exact slots together with exact
@@ -75,7 +79,7 @@ lemma proves insufficient for some call site, and Approach C (tokenized
 
 ### Remaining gaps
 
-1. **Wait-side ghost bridge remains trusted:** `await_one_witness_proof`.
+1. **Wait-side ghost bridge remains trusted:** `await_one_signal_fact_proof`.
    This is no longer an atomic-wrapper limitation. The missing piece is a
    proof-carrying committed-version fact or dep-state invariant.
    The proof-side token substrate now exists, but the last exec-wiring attempt
@@ -90,14 +94,18 @@ lemma proves insufficient for some call site, and Approach C (tokenized
 
 ## Current Problems (ranked by severity)
 
-1. **Wait bridge still trusted in exec.** `await_one_witness_proof` remains the
-   one local ghost jump from a returned wait to `resolved(...)`. This is now a
-   committed-state handoff problem, not an atomic API problem. The proof-side
-   committed-token model exists; the proof side can already use it through a
-   verified lifecycle core, but it is not yet threaded through `SyncNotify`.
+1. **Wait bridge still trusted in exec.** `await_one_signal_fact_proof`
+   remains the one local ghost jump from observed signal facts to
+   `resolved(...)`. This is now a committed-state handoff problem, not an
+   atomic API problem. The proof-side committed-token model exists; the proof
+   side can already use it through a verified lifecycle core, and the worker
+   wait loop now materializes local signal facts, but that fact layer is not
+   yet threaded through `SyncNotify` into the final dep-state bridge.
 
 1. **VDC substrate still dominates the trust surface.** The remaining
    `external_body` items are concentrated in `SyncVdc` lock/map primitives.
+   The public VDC surface is now narrower, but the underlying substrate trust
+   count is unchanged.
 
 1. **Application callback stays opaque.** `invoke_task_body` is still a
    trusted wrapper around user code.
@@ -267,7 +275,7 @@ The model should track at least:
 
 ### 2. Turn registration into a proof-carrying API
 
-Replace the current `SyncVdc::get_prior_and_update` boundary with one that
+Replace the old raw registration boundary with one that
 returns exec handles plus tracked evidence.
 
 Sketch:
@@ -396,8 +404,8 @@ delegate + update ghost state.
 
 - Make `next_task_id_with_state` verified: call `next_task_id()` (stays
   external_body), then update `SyncVdcState` in a proof block.
-- Make `register_task_with_state` verified: call `get_prior_and_update()`
-  (stays external_body), then update `SyncVdcState` in a proof block.
+- Make `register_task_bundle_with_state` verified around the slot/handle
+  registration primitive, then update `SyncVdcState` in a proof block.
 - Make `remove_prior_with_state` verified: call `remove_prior()` (stays
   external_body), then prove ghost preservation.
 
@@ -414,7 +422,7 @@ pub fn foo_with_state(&self, ..., Tracked(state): Tracked<&mut SyncVdcState>)
 }
 ```
 
-**Prerequisite:** Strengthen `get_prior_and_update` ensures to describe the
+**Prerequisite:** Strengthen the registration primitive ensures to describe the
 registered-view update (add postcondition relating old/new `registered_view`).
 This is the only spec change needed.
 
@@ -424,13 +432,13 @@ This is the only spec change needed.
 
 ### Phase 5: Factor VDC slot logic out of external_body (MEDIUM effort, LOW risk)
 
-**Problem #3.** `get_prior_and_update` mixes verified-able logic with lock ops.
+**Problem #3.** The VDC registration primitive mixes verified-able slot logic with lock ops.
 
 **Deliverables:**
 
 - Extract a verified spec/exec function `compute_slots(obj_versions, initial_version) -> (prior_keys, next_keys)` that decides which (obj, seq)
   pairs need prior handles and which need next handles.
-- Reduce `get_prior_and_update` to: lock → for each slot call `get_or_create`
+- Reduce the registration primitive to: lock → for each slot call `get_or_create`
   → unlock. The slot decision is made by verified code.
 - `get_or_create` stays external_body (irreducible: lock + map insert).
 
@@ -494,8 +502,8 @@ verified lifecycle.
   predecessor-committed fact is stored in the atomic."
 - `notify_one` stores `true` + deposits the proof fact.
 - `wait` loads `true` + obtains the corresponding proof witness.
-- `await_one_witness_proof` may become unnecessary if that witness directly
-  proves `resolved`.
+- the old per-witness bridge should disappear once the fact-based path becomes
+  fully proof-carrying.
 
 **Prerequisites:**
 
@@ -518,8 +526,9 @@ later exposed to waiters in a proof-carrying way.
   for the current ready bit plus a pure read-only view of the stored signal
   fact.
 - The raw-atomic `external_body` cluster is gone.
-- `await_one_witness_proof` still remains; eliminating it now requires a
-  proof-carrying committed-version handoff, not additional atomic work.
+- the remaining trusted wait bridge is now directly fact-based; eliminating it
+  still requires a proof-carrying committed-version handoff, not additional
+  atomic work.
 
 **Exit criteria:** 4 fewer external_body are already gone. The last one is not
 reachable without introducing a committed-version fact or a global dep-state
@@ -558,10 +567,17 @@ means, but the exec wait path still has no proof-carrying artifact to consume.
 - the two-task harness proves that committed tokens are sufficient to discharge
   the successor wait on the proof side
 - `lifecycle.rs` now has a verified core lemma that folds such resolved wait
-  witnesses into `all_deps_resolved` without calling `await_one_witness_proof`
+  witnesses into `all_deps_resolved` without any per-witness trusted bridge
 - `sync_rt/signal.rs` now stores a persistent per-slot signal token in the
   `SyncNotify` atomic invariant and exposes `inspect_signal_state()` as the
   local proof reader for that state
+- `sync_rt/signal.rs` now also materializes a worker-local batch of per-slot
+  signal facts on the proof-carrying wait path
+- `sync_rt/signal.rs` now routes the remaining trusted bridge through those
+  signal facts at the batch level
+- `sync_rt/lifecycle.rs` now consumes that same signal-fact batch shape via a
+  verified batch adapter, instead of relying directly on the older per-witness
+  bridge in the lifecycle proof
 
 **Refined direction from `verus_wisdom.md`:**
 
@@ -576,11 +592,12 @@ means, but the exec wait path still has no proof-carrying artifact to consume.
 
 - connect `CommitProof` to a persistent per-slot signal fact at notify time
 - let `wait()` recover a proof guard for that fact on the success path
-- remove `await_one_witness_proof`
+- remove `await_one_signal_fact_proof`
 
 **Status:** proof foundation done; one exec-wiring attempt was reverted; the
-recommended next attempt is now the persistent-fact/guard design, not direct
-linear-token transport.
+lifecycle now matches the signal-fact batch bridge shape used by the worker
+wait path; the recommended next attempt is still the persistent-fact/guard
+design, not direct linear-token transport.
 
 **Files:** `sync_rt/committed.rs`, `sync_rt/lifecycle.rs`, `sync_rt/signal.rs`
 
@@ -607,7 +624,7 @@ ______________________________________________________________________
 | external_body | 12 | done | done | 12 | 11 if the final wait bridge is removed | 9\* |
 | external impls | 2 | 2 | 2 | 2 | 2 | 2 |
 | assume_spec | 3 | 3 | 3 | 3 | 3 | 3 |
-| Verified items | 100 | done | done | 100+ | 100+ | — |
+| Verified items | 104 | done | done | 104+ | 104+ | — |
 | CommitProof gap | Closed by P6A | Closed | Closed | Closed | Closed | Closed |
 
 \*Current floor estimate = pool structs (2) + pool impls (2) + assume_specs (3)

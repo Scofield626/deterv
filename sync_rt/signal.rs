@@ -17,6 +17,7 @@ use crate::sync_rt::vdc::{
     SyncRtWaitWitnessBatch, WaitWitness,
 };
 use vstd::atomic_ghost::{atomic_with_ghost, AtomicBool, AtomicInvariantPredicate};
+use vstd::map::Map;
 use vstd::prelude::*;
 
 verus! {
@@ -37,6 +38,11 @@ pub tracked struct SignaledSlotToken {
     pub ghost ver: SeqNum,
 }
 
+/// Worker-facing batch of per-slot signal facts observed during waiting.
+pub tracked struct SyncRtSignaledFactBatch {
+    pub ghost signaled_facts: Map<ObjId, SignaledSlotFact>,
+}
+
 pub open spec fn signal_token_view(token: SignaledSlotToken) -> SignaledSlotFact {
     SignaledSlotFact { obj: token.obj, ver: token.ver }
 }
@@ -51,6 +57,19 @@ pub open spec fn signal_token_matches_slot(
     slot: (ObjId, SeqNum),
 ) -> bool {
     signal_fact_matches_slot(signal_token_view(token), slot)
+}
+
+/// The observed signal facts exactly match one wait batch.
+pub open spec fn signaled_facts_match_wait_batch(
+    signaled_facts: Map<ObjId, SignaledSlotFact>,
+    wait_witnesses: Map<ObjId, WaitWitness>,
+) -> bool {
+    &&& signaled_facts.dom() =~= wait_witnesses.dom()
+    &&& forall|obj: ObjId|
+        signaled_facts.dom().contains(obj) ==> signal_fact_matches_slot(
+            signaled_facts[obj],
+            (obj, wait_witnesses[obj].ver),
+        )
 }
 
 pub struct SyncNotifyFlagPred {}
@@ -111,33 +130,57 @@ impl SyncNotify {
 
     /// Block until the predecessor calls `notify_one`.
     #[verifier::exec_allows_no_decreases_clause]
-    pub fn wait(&self) {
+    pub fn wait_with_signal_fact(&self) -> (fact: Ghost<SignaledSlotFact>)
+        ensures
+            signal_fact_matches_slot(fact@, self.slot()),
+    {
         proof {
             use_type_invariant(self);
         }
+        let ghost mut returned_fact = SignaledSlotFact { obj: self.slot().0, ver: self.slot().1 };
         loop
             invariant
                 self.wf(),
+                signal_fact_matches_slot(returned_fact, self.slot()),
         {
             let ghost slot = self.slot();
+            let ghost mut loaded_fact = Option::<SignaledSlotFact>::None;
             let ready =
                 atomic_with_ghost!(&self.flag => load(); ghost g => {
                 let tracked current_g = g;
                 match current_g {
                     Option::Some(tok) => {
-                        assert(signal_token_matches_slot(tok, slot));
+                        let ghost current_fact = signal_token_view(tok);
+                        assert(signal_fact_matches_slot(current_fact, slot));
+                        loaded_fact = Some(current_fact);
                         g = Option::Some(tok);
                     },
                     Option::None => {
+                        loaded_fact = None;
                         g = Option::None;
                     },
                 }
             });
             if ready {
+                proof {
+                    assert(loaded_fact is Some);
+                    assert(signal_fact_matches_slot(loaded_fact->Some_0, slot));
+                    returned_fact = loaded_fact->Some_0;
+                }
                 break ;
             }
             hint::spin_loop();
         }
+        proof {
+            assert(signal_fact_matches_slot(returned_fact, self.slot()));
+        }
+        Ghost(returned_fact)
+    }
+
+    /// Block until the predecessor calls `notify_one`.
+    #[verifier::exec_allows_no_decreases_clause]
+    pub fn wait(&self) {
+        let Ghost(_fact) = self.wait_with_signal_fact();
     }
 
     /// Proof-side reader for the current persistent signal fact stored in the
@@ -183,12 +226,95 @@ impl SyncNotify {
 }
 
 /// Local trusted bridge: if the exec wait returned for this dependency,
-/// the corresponding ghost dependency is resolved.
+/// the corresponding per-slot signal fact is resolved in the ghost state.
 #[verifier::external_body]
-pub proof fn await_one_witness_proof(wait_witness: WaitWitness, dep_state: &DepState)
+pub proof fn await_one_signal_fact_proof(signal_fact: SignaledSlotFact, dep_state: &DepState)
     ensures
-        resolved(*dep_state, wait_witness.obj, wait_witness.ver),
+        resolved(*dep_state, signal_fact.obj, signal_fact.ver),
 {
+}
+
+/// If a batch of observed signal facts is already known resolved, then the
+/// corresponding wait batch is resolved as well.
+pub proof fn lemma_signaled_facts_resolve_wait_batch(
+    signaled_facts: Map<ObjId, SignaledSlotFact>,
+    wait_witnesses: Map<ObjId, WaitWitness>,
+    dep_state: &DepState,
+)
+    requires
+        signaled_facts_match_wait_batch(signaled_facts, wait_witnesses),
+        forall|obj: ObjId|
+            signaled_facts.dom().contains(obj) ==> resolved(
+                *dep_state,
+                signaled_facts[obj].obj,
+                signaled_facts[obj].ver,
+            ),
+    ensures
+        forall|obj: ObjId|
+            wait_witnesses.dom().contains(obj) ==> resolved(
+                *dep_state,
+                obj,
+                wait_witnesses[obj].ver,
+            ),
+{
+    assert forall|obj: ObjId| wait_witnesses.dom().contains(obj) implies resolved(
+        *dep_state,
+        obj,
+        wait_witnesses[obj].ver,
+    ) by {
+        assert(signaled_facts.dom().contains(obj));
+        assert(signal_fact_matches_slot(signaled_facts[obj], (obj, wait_witnesses[obj].ver)));
+        assert(signaled_facts[obj].obj == obj);
+        assert(signaled_facts[obj].ver == wait_witnesses[obj].ver);
+        assert(resolved(*dep_state, signaled_facts[obj].obj, signaled_facts[obj].ver));
+    }
+}
+
+/// Batch-level trusted bridge phrased over observed signal facts rather than
+/// raw wait witnesses.
+pub proof fn await_signaled_fact_batch_proof(
+    signaled_batch: &SyncRtSignaledFactBatch,
+    wait_batch: &SyncRtWaitWitnessBatch,
+    dep_state: &DepState,
+)
+    requires
+        signaled_facts_match_wait_batch(signaled_batch.signaled_facts, wait_batch.wait_witnesses),
+    ensures
+        forall|obj: ObjId|
+            wait_batch.wait_witnesses.dom().contains(obj) ==> resolved(
+                *dep_state,
+                obj,
+                wait_batch.wait_witnesses[obj].ver,
+            ),
+{
+    assert forall|obj: ObjId| signaled_batch.signaled_facts.dom().contains(obj) implies resolved(
+        *dep_state,
+        signaled_batch.signaled_facts[obj].obj,
+        signaled_batch.signaled_facts[obj].ver,
+    ) by {
+        await_one_signal_fact_proof(signaled_batch.signaled_facts[obj], dep_state);
+    }
+    lemma_signaled_facts_resolve_wait_batch(
+        signaled_batch.signaled_facts,
+        wait_batch.wait_witnesses,
+        dep_state,
+    );
+}
+
+/// Build the canonical signal-fact batch corresponding to a wait batch.
+pub proof fn signaled_fact_batch_from_wait_batch(
+    wait_batch: &SyncRtWaitWitnessBatch,
+) -> (tracked batch: SyncRtSignaledFactBatch)
+    ensures
+        signaled_facts_match_wait_batch(batch.signaled_facts, wait_batch.wait_witnesses),
+{
+    let ghost signaled_facts = Map::new(
+        |obj: ObjId| wait_batch.wait_witnesses.dom().contains(obj),
+        |obj: ObjId| SignaledSlotFact { obj: obj, ver: wait_batch.wait_witnesses[obj].ver },
+    );
+    let tracked batch = SyncRtSignaledFactBatch { signaled_facts: signaled_facts };
+    assert(signaled_facts_match_wait_batch(batch.signaled_facts, wait_batch.wait_witnesses));
+    batch
 }
 
 /// Verified fold: if each permit dependency is established as resolved,
@@ -219,21 +345,50 @@ pub fn wait_on_prior_handles(
     prior_slots: &Vec<(ObjId, SeqNum)>,
     handles: &Vec<Arc<SyncNotify>>,
     Tracked(wait_batch): Tracked<SyncRtWaitWitnessBatch>,
-)
+) -> (signaled_batch: Tracked<SyncRtSignaledFactBatch>)
     requires
         handles.len() == prior_slots.len(),
         forall|i: int| 0 <= i < handles.len() ==> handles[i].slot() == prior_slots[i],
         wait_slots_match_batch(prior_slots@, wait_batch.wait_witnesses),
+    ensures
+        signaled_facts_match_wait_batch(signaled_batch@.signaled_facts, wait_batch.wait_witnesses),
 {
-    let tracked _wait_batch = wait_batch;
+    let ghost wait_witnesses = wait_batch.wait_witnesses;
     let mut i = 0usize;
     while i < handles.len()
+        invariant
+            handles.len() == prior_slots.len(),
+            forall|j: int| 0 <= j < handles.len() ==> handles[j].slot() == prior_slots[j],
+            wait_slots_match_batch(prior_slots@, wait_witnesses),
         decreases handles.len() - i,
     {
         let handle = &handles[i];
-        handle.wait();
+        let Ghost(fact) = handle.wait_with_signal_fact();
+        proof {
+            assert(0 <= i as int);
+            assert(i < handles.len());
+            assert(i < prior_slots.len());
+            assert(signal_fact_matches_slot(fact, handle.slot()));
+            assert(handle.slot() == prior_slots[i as int]);
+            assert(wait_witnesses.contains_key(prior_slots[i as int].0));
+            assert(wait_witnesses[prior_slots[i as int].0].obj == prior_slots[i as int].0);
+            assert(wait_witnesses[prior_slots[i as int].0].ver == prior_slots[i as int].1);
+            assert(signal_fact_matches_slot(
+                fact,
+                (prior_slots[i as int].0, wait_witnesses[prior_slots[i as int].0].ver),
+            ));
+        }
         i += 1;
     }
+    let ghost signaled_facts = Map::new(
+        |obj: ObjId| wait_witnesses.dom().contains(obj),
+        |obj: ObjId| SignaledSlotFact { obj: obj, ver: wait_witnesses[obj].ver },
+    );
+    let tracked signaled_batch = SyncRtSignaledFactBatch { signaled_facts: signaled_facts };
+    proof {
+        assert(signaled_facts_match_wait_batch(signaled_batch.signaled_facts, wait_witnesses));
+    }
+    Tracked(signaled_batch)
 }
 
 /// Structural commit-before-signal: signal a batch of `SyncNotify` handles,

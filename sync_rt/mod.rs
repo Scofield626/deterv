@@ -27,7 +27,7 @@
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
 //! | `SyncNotify` wait hint         | `std::hint::spin_loop` assume_spec    |
-//! | `await_one_witness_proof`      | Per-dependency ghost postcondition    |
+//! | `await_one_signal_fact_proof`  | Signal-fact to `resolved(...)` bridge |
 //! | `SyncVdc` map operations       | `std::sync::RwLock + HashMap`         |
 //! | `SyncPool` worker loop         | `std::sync::mpsc` + `std::thread`     |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
@@ -45,11 +45,17 @@
 //! registration rather than reconstructing it separately.
 //! The public `spawn_task_sync` path now requires the tracked `SyncVdcState`,
 //! so the weaker non-proof-carrying spawn overload is gone.
+//! The raw VDC registration/cleanup helpers are also crate-only now, so the
+//! public VDC interface stays aligned with that stateful workflow.
 //! `spawn_task_sync_with_registration` keeps the bundled registration
 //! witness attached to the spawned task handle across the `SyncPool::submit`
 //! boundary, and the submitted worker now consumes a slot-bearing registration
 //! bundle plus registration-derived wait/signal witness batches on its exec
-//! wait/notify path.
+//! wait/notify path. On the proof-carrying wait side, the worker now also
+//! materializes a per-slot signal-fact batch from `SyncNotify` before crossing
+//! the final trusted dep-state bridge.
+//! The proof-side lifecycle now uses that same signal-fact batch bridge shape,
+//! rather than depending directly on the older per-witness bridge.
 //! `SyncNotify` now also carries a non-trivial per-slot signal token in its
 //! atomic invariant, together with a proof-side reader for that persistent
 //! signal state.

@@ -23,11 +23,11 @@
 //! The exec operations correspond 1-to-1 with the ghost `register_task`
 //! from `sync/pessimistic/dep_controller.rs`:
 //!
-//! | Exec operation                    | Ghost operation                   |
-//! |-----------------------------------|-----------------------------------|
-//! | `get_prior_and_update` prior slot | `register_task` → permit.deps     |
-//! | `get_prior_and_update` next slot  | `register_task` → controller bump |
-//! | `remove_prior`                    | (no ghost counterpart — see below)|
+//! | Exec operation                             | Ghost operation                   |
+//! |--------------------------------------------|-----------------------------------|
+//! | `register_task_bundle_with_state` prior slot | `register_task` → permit.deps   |
+//! | `register_task_bundle_with_state` next slot  | `register_task` → controller bump |
+//! | `remove_prior`                               | (no ghost counterpart — see below)|
 //!
 //! `remove_prior` removes already-awaited slots from the map; this has no
 //! ghost counterpart for the same reason as in the async VDC — see
@@ -170,7 +170,7 @@ impl SyncVdc {
     /// Uses a monotonic counter — guarantees uniqueness over the lifetime of
     /// this controller, satisfying the ghost model's
     /// `!completed_tasks.contains(task_id)` precondition.
-    pub fn next_task_id(&self) -> (id: u64)
+    pub(crate) fn next_task_id(&self) -> (id: u64)
         ensures
             self.well_formed(),
             self.allocated_task_ids().contains(id),
@@ -202,12 +202,6 @@ impl SyncVdc {
             };
         }
         id
-    }
-
-    /// Check whether an `(obj, seq)` slot has an associated signal.
-    #[verifier::external_body]
-    pub fn has_signal_for(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: bool) {
-        self.map.read().unwrap().contains_key(&(obj_id.id, seq_num.value))
     }
 
     /// Get-or-create a `SyncNotify` for the given `(obj, seq)` slot.
@@ -373,87 +367,9 @@ impl SyncVdc {
         (prior_handles, next_handles)
     }
 
-    /// Register `task_id` for the given `obj_versions` and return:
-    ///   - `prior_handles`: `SyncNotify` arcs to **wait** on (one per obj where
-    ///     `seq > initial_version` and `!ignore_prior`)
-    ///   - `next_handles`: `SyncNotify` arcs to **signal** after the body
-    ///     completes (one per obj where `!ignore_next`)
-    ///
-    /// # Precondition
-    /// Callers must ensure `obj_versions` contains no duplicate `ObjId`s.
-    ///
-    /// # Panics (debug builds)
-    /// Panics if `task_id` was already registered, catching violations of
-    /// the ghost `!completed_tasks.contains(task_id)` precondition.
-    pub(crate) fn get_prior_and_update(
-        &self,
-        task_id: u64,
-        obj_versions: &Vec<(ObjId, SeqNum)>,
-        ignore_prior: bool,
-        ignore_next: bool,
-    ) -> (result: (Vec<Arc<SyncNotify>>, Vec<Arc<SyncNotify>>))
-        requires
-            self.well_formed(),
-            unique_obj_ids(obj_versions@),
-            forall|i: int| 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < u64::MAX,
-        ensures
-            self.well_formed(),
-    {
-        let ghost registered_before = self.registered_view();
-        let ghost allocated_before = self.allocated_task_ids();
-        let (prior_slots, next_slots) = Self::compute_slots(
-            obj_versions,
-            ignore_prior,
-            ignore_next,
-        );
-        self.get_prior_and_update_primitive(
-            task_id,
-            &prior_slots,
-            &next_slots,
-            Ghost(obj_versions@),
-            Ghost(registered_before),
-            Ghost(allocated_before),
-        )
-    }
-
-    /// Register a normal sync-rt task while updating the tracked controller state.
-    ///
-    /// This is the proof-carrying controller-side wrapper for the public
-    /// `get_prior_and_update(..., false, false)` path used by `spawn_task_sync`.
-    pub fn register_task_with_state(
-        &self,
-        task_id: TaskId,
-        obj_versions: &Vec<(ObjId, SeqNum)>,
-        Tracked(state): Tracked<&mut SyncVdcState>,
-    ) -> (result: (Vec<Arc<SyncNotify>>, Vec<Arc<SyncNotify>>))
-        requires
-            self.state_matches(*old(state)),
-            old(state).allocated_task_ids.contains(task_id),
-            unique_obj_ids(obj_versions@),
-            forall|i: int| 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < u64::MAX,
-            obj_versions_match_registered_view(old(state).registered, obj_versions@),
-            forall|obj: ObjId|
-                obj_versions_write_set(obj_versions@).contains(obj) && old(
-                    state,
-                ).registered.contains_key(obj) ==> old(state).registered[obj].value < u64::MAX,
-        ensures
-            self.state_matches(*state),
-            state.allocated_task_ids == old(state).allocated_task_ids,
-            registered_view_after_sync_rt_registration(
-                old(state).registered,
-                state.registered,
-                obj_versions@,
-            ),
-    {
-        let bundle = self.register_task_bundle_with_state(task_id, obj_versions, Tracked(state));
-        let SyncRtExecHandleBundle { prior_slots: _, next_slots: _, prior_handles, next_handles } =
-            bundle;
-        (prior_handles, next_handles)
-    }
-
     /// Register a normal sync-rt task and return the concrete slot/handle
     /// bundle used by the worker path.
-    pub fn register_task_bundle_with_state(
+    pub(crate) fn register_task_bundle_with_state(
         &self,
         task_id: TaskId,
         obj_versions: &Vec<(ObjId, SeqNum)>,
@@ -531,9 +447,9 @@ impl SyncVdc {
     /// Remove already-awaited `(obj, seq)` entries from the map.
     ///
     /// Called after a task has finished waiting on all prior dependencies.
-    /// This cleanup has no ghost-model counterpart — see the doc on
-    /// `SyncVdc::get_prior_and_update` for the safety argument.
-    pub fn remove_prior(&self, obj_versions: &Vec<(ObjId, SeqNum)>)
+    /// This cleanup has no ghost-model counterpart — see the module-level
+    /// controller correspondence doc for the safety argument.
+    pub(crate) fn remove_prior(&self, obj_versions: &Vec<(ObjId, SeqNum)>)
         requires
             self.well_formed(),
         ensures
@@ -549,7 +465,7 @@ impl SyncVdc {
     }
 
     /// Cleanup wrapper that preserves the tracked controller state.
-    pub fn remove_prior_with_state(
+    pub(crate) fn remove_prior_with_state(
         &self,
         obj_versions: &Vec<(ObjId, SeqNum)>,
         Tracked(state): Tracked<&mut SyncVdcState>,

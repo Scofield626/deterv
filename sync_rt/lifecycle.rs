@@ -11,12 +11,15 @@ use super::committed::{
     committed_batch_from_signal_batch, lemma_committed_batch_resolves_wait_batch,
     lemma_committed_tokens_signal_to_wait,
 };
-use super::signal::{await_one_witness_proof, lemma_resolved_deps_imply_all_deps_resolved};
+use super::signal::{
+    await_signaled_fact_batch_proof, lemma_resolved_deps_imply_all_deps_resolved,
+    signaled_fact_batch_from_wait_batch,
+};
 use super::vdc::{
     first_occurrence_map, obj_versions_match_registered, obj_versions_write_set,
     permit_matches_first_occurrence, register_task_model_with_witnesses,
     signal_batch_from_registration, signal_obligations_match_permit, wait_batch_from_registration,
-    wait_witnesses_match_permit, WaitWitness,
+    wait_witnesses_match_permit, SyncRtWaitWitnessBatch, WaitWitness,
 };
 use crate::framework::boundary::{advance_head, head_version};
 use crate::framework::ghost_state::*;
@@ -132,19 +135,14 @@ pub proof fn lemma_sync_rt_waits_resolve_permit(
     ensures
         all_deps_resolved(*dep_state, *permit),
 {
-    assert forall|obj: ObjId| wait_witnesses.contains_key(obj) implies resolved(
-        *dep_state,
-        obj,
-        wait_witnesses[obj].ver,
-    ) by {
-        assert(wait_witnesses[obj].obj == obj);
-        await_one_witness_proof(wait_witnesses[obj], dep_state);
-    }
+    let tracked wait_batch = SyncRtWaitWitnessBatch { wait_witnesses: wait_witnesses };
+    let tracked signaled_batch = signaled_fact_batch_from_wait_batch(&wait_batch);
+    await_signaled_fact_batch_proof(&signaled_batch, &wait_batch, dep_state);
 
     lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
         obj_versions,
         permit,
-        wait_witnesses,
+        wait_batch.wait_witnesses,
         dep_state,
     );
 }
