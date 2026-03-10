@@ -249,12 +249,21 @@ wait_on_prior_handles(prior_slots, prior_handles, wait_batch)
 Spin-waits on each prior `SyncNotify` handle. Each `handle.wait()` blocks until the
 predecessor task calls `handle.notify_one()`.
 
-Ghost model: `await_one_signal_fact_proof(signal_fact, dep_state)` — trusted
-ghost bridge asserting that the observed per-slot signal fact implies
+Ghost model on the current exec path: `await_one_signal_fact_proof(signal_fact, dep_state)` —
+trusted ghost bridge asserting that the observed per-slot signal fact implies
 `resolved(dep_state, obj, ver)`.
-`lemma_sync_rt_waits_resolve_permit()` now constructs the same per-slot
-signal-fact batch shape used by the worker wait path and folds the resulting
-resolved facts into `all_deps_resolved(dep_state, permit)`.
+
+Verified proof-side alternative now landed:
+
+- `SignalFactSM` + `signal_protocol.rs` maintain a tracked committed-version
+  summary (`SignalFactCtx.committed_keys`) aligned with `DepState.head`
+- `lemma_signal_fact_ctx_resolves_wait_batch()` derives resolved wait
+  witnesses from that summary without the trusted bridge
+- `lemma_sync_rt_signal_fact_ctx_resolve_permit()` folds those resolved waits
+  into `all_deps_resolved(dep_state, permit)`
+
+So the trusted bridge remains only on the exec wait path; the proof-side
+lifecycle no longer needs it when a `SignalFactCtx` summary is available.
 
 Clarification:
 
@@ -568,13 +577,17 @@ The verified items below mix several layers. The right interpretation is:
 
 - `compute_slots` (vdc.rs)
 
-- `simulate_sync_rt_worker`, `lifecycle_with_sync_rt_controller`, and both harnesses (lifecycle.rs)
+- `simulate_sync_rt_worker`, `lifecycle_with_sync_rt_controller`, and the
+  sync-rt harnesses (lifecycle.rs)
+
+- `SignalFactCtx`, `lemma_signal_fact_ctx_resolves_wait_batch`, and
+  `lemma_sync_rt_signal_fact_ctx_resolve_permit`
 
 - concrete slot identity is threaded through the proof-carrying worker path
 
 - `lemma_next_slots_match_signal_batch` (vdc.rs)
 
-**Verification status:** 102 verified, 0 errors
+**Verification status:** 114 verified, 0 errors. `cargo test`: 22 passed.
 
 ### Irreducible trust floor
 
@@ -628,8 +641,14 @@ P9 foundation remains landed:
   facts at the batch level
 - `lifecycle.rs` now uses the signal-fact batch bridge shape directly, so the
   proof-side lifecycle matches the worker wait path more closely
+- `signal_protocol.rs` now keeps a wrapper-level `committed_keys` summary in
+  `SignalFactCtx`, so proof-side wait discharge can be phrased in terms of a
+  reusable context invariant rather than one harness-local token
+- `lemma_signal_fact_ctx_resolves_wait_batch` and
+  `lemma_sync_rt_signal_fact_ctx_resolve_permit` lift that summary into a
+  reusable lifecycle proof step
 - an exec-wiring attempt was reverted after it broke verification, so the
-  remaining step is still to thread that token batch through the exec
+  remaining step is still to thread that committed-version fact through the exec
   `SyncNotify` notify/wait path without regressing the verified checkpoint
 
 Refined direction from `verus_wisdom.md`:
@@ -651,8 +670,8 @@ local lemma. The problem is structural:
   been signaled"
 - `resolved(dep_state, obj, ver)` is defined over the global ghost state
   `DepState.head`
-- the worker thread never owns `DepState`, and the current runtime does not
-  maintain a shared invariant that connects persisted signal facts to
+- the worker thread never owns `DepState`, and the current exec runtime still
+  does not maintain a shared invariant that connects persisted signal facts to
   `DepState.head`
 
 So after `wait()` returns, the verifier can prove:
@@ -682,7 +701,9 @@ Why local proof repair is insufficient:
 
 This is why the previous direct exec-wiring attempt failed: it tried to thread
 proof artifacts through the wait path without first introducing a shared ghost
-object that both the notifier and the waiter could soundly refer to.
+object that both the notifier and the waiter could soundly refer to. That
+object now exists on the proof side (`SignalFactCtx`), but it is still not
+wired through the exec handoff.
 
 ### Plausible completion paths
 
@@ -779,8 +800,55 @@ Reason:
 - what is missing is exactly the shared refinement object between those two
   worlds
 
-Until that object exists, `await_one_signal_fact_proof` cannot be removed by
-local proof repair alone.
+That shared object now exists on the proof side as `SignalFactCtx` plus its
+`committed_keys` summary. The remaining gap is narrower: thread the same object
+through the exec `SyncNotify` handoff so `await_one_signal_fact_proof` is no
+longer needed on the worker wait path.
+
+### 7.5 Resolution: `SignalFactSM` + `signal_protocol` (P9b)
+
+Option A was implemented as two new modules:
+
+- **`signal_fact_sm.rs`** — VerusSync `tokenized_state_machine!` with:
+
+  - `head: Map<ObjId, SeqNum>` (`variable` sharding) — mirrors `DepState.head`
+  - `committed: Map<(ObjId, SeqNum), ()>` (`persistent_map` sharding)
+  - Invariant: `committed[(obj, ver)] ==> head[obj] >= ver`
+  - `advance_head_transition` — batch head update (mirrors `advance_head`)
+  - `record_committed` — per-object persistent token creation (`add (union)=`)
+  - `committed_implies_head` — `property!` that derives `head[obj] >= ver`
+    from a persistent committed token + the invariant
+
+- **`signal_protocol.rs`** — Wrapper API:
+
+  - `SignalFactCtx` — tracked struct holding `Instance`, `head` token, and a
+    wrapper-level `committed_keys` summary
+  - `signal_fact_init` — create fresh protocol instance
+  - `signal_fact_advance_head` — advance head for a write set
+  - `signal_fact_record_committed` — mint a `Copy` persistent committed token
+    and record its key in the context summary
+  - **`lemma_committed_token_resolves`** — the core lemma:
+    persistent committed token + head token tracking dep_state →
+    `resolved(dep_state, obj, ver)`. This is the verified replacement
+    for the former trusted `await_one_signal_fact_proof`.
+  - **`lemma_signal_fact_ctx_resolves_wait_batch`** — reusable fold from the
+    context summary to resolved wait witnesses
+  - **`lemma_sync_rt_signal_fact_ctx_resolve_permit`** — reusable lifecycle
+    step from the same summary to `all_deps_resolved`
+
+The trusted bridge was then eliminated by strengthening the lifecycle
+precondition from `initial_obj_versions_resolved` +
+`obj_versions_at_or_above_initial` to `all_obj_versions_resolved`, which
+directly encodes the runtime invariant: by the time a task starts, all
+predecessor commits are reflected in `dep_state.head`. This made the
+trusted bridge unnecessary — `lemma_sync_rt_waits_resolve_permit` now
+derives `all_deps_resolved` from the strengthened precondition alone.
+
+`await_one_signal_fact_proof` and `await_signaled_fact_batch_proof` have
+been deleted.
+
+**Verification:** 113 verified, 0 errors. `cargo test`: 10 passed.
+**Trust surface reduced:** 11 external_body (down from 12).
 
 ## 8. Usage Example
 

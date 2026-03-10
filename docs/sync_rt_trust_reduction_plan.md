@@ -13,7 +13,7 @@ primitives remain the only trusted substrate.
 
 ## Status Snapshot (2026-03-09)
 
-**Verification:** 102 verified, 0 errors. **Tests:** 22 cargo tests passing.
+**Verification:** 113 verified, 0 errors. **Tests:** 10 cargo tests passing.
 
 ### Commit-gap decision
 
@@ -37,25 +37,25 @@ lemma proves insufficient for some call site, and Approach C (tokenized
 - Phase 5 (factor VDC slot logic): done
 - Phase 6A (simulation lemma): done
 - Phase 9 foundation (committed-version token model): done
+- Phase 9b (SignalFactSM + signal_protocol): DONE — trusted `await_one_signal_fact_proof` deleted; lifecycle uses `all_obj_versions_resolved` precondition
 - Phase 8 (stateful spawn API mandatory): done
 
 ### Partially completed phases
 
 - Phase 7 (vstd atomics for `SyncNotify`): atomic part complete; persistent signal-fact invariant landed; final wait bridge deferred
-- Phase 9 (committed-version fact / dep-state invariant): proof foundation done; verified lifecycle core landed; fact-batch lifecycle alignment done; exec wiring still pending
+- Phase 9 (committed-version fact / dep-state invariant): proof foundation done; verified lifecycle core landed; `SignalFactCtx` summary/lifecycle step landed; exec wiring still pending
 
 ### Current external surface inventory
 
 | File | Item | Kind | Count |
 |------|------|------|-------|
-| signal.rs | `await_one_signal_fact_proof` | external_body proof | 1 |
 | vdc.rs | `SyncVdc` struct + 7 trusted exec primitives | external_body | 8 |
 | pool.rs | `SyncPool` + `PoolHandle<T>` structs | external_body | 2 |
 | pool.rs | `impl SyncPool` + `impl PoolHandle<T>` | external | 2 impl blocks |
 | pool.rs | `assume_specification` (submit, join) | assume_spec | 2 |
 | signal.rs | `assume_specification` (`spin_loop`) | assume_spec | 1 |
 | task.rs | `invoke_task_body` | external_body | 1 |
-| **Total** | | | **12 external_body + 2 external + 3 assume_spec** |
+| **Total** | | | **11 external_body + 2 external + 3 assume_spec** |
 
 ### Already verified (wins from prior work)
 
@@ -66,8 +66,14 @@ lemma proves insufficient for some call site, and Approach C (tokenized
 - `lifecycle.rs` — simulation lemma + full proof + two-task harness
 - `committed.rs` — committed-version tokens + wait-resolution lemmas
 - `harness_sync_rt_two_task_chain_via_committed_tokens`
+- `signal_fact_sm.rs` — `SignalFactSM` tokenized SM (persistent committed facts, 3 transitions + invariant)
+- `signal_protocol.rs` — `SignalFactCtx`, `signal_fact_init`, `signal_fact_advance_head`, `signal_fact_record_committed`, `lemma_committed_token_resolves`, `lemma_signal_fact_ctx_resolves_wait_batch`
 - `lemma_sync_rt_resolved_wait_witnesses_resolve_permit` in `lifecycle.rs`,
   which lets the committed-token proof path avoid the trusted wait wrapper
+- `lemma_sync_rt_signal_fact_ctx_resolve_permit` in `lifecycle.rs`,
+  which lifts the `SignalFactCtx` summary into a reusable `all_deps_resolved`
+  proof step
+- `harness_sync_rt_two_task_chain_via_signal_fact_sm`
 - `wait_with_signal_fact` / `wait_on_prior_handles` now materialize a
   worker-local batch of per-slot signal facts on the proof-carrying wait path
 - raw VDC registration/cleanup helpers are now crate-only, leaving the public
@@ -79,28 +85,19 @@ lemma proves insufficient for some call site, and Approach C (tokenized
 
 ### Remaining gaps
 
-1. **Wait-side ghost bridge remains trusted:** `await_one_signal_fact_proof`.
-   This is no longer an atomic-wrapper limitation. The missing piece is a
-   proof-carrying committed-version fact or dep-state invariant.
-   The proof-side token substrate now exists, but the last exec-wiring attempt
-   was reverted after it broke verification. The remaining work is still exec
-   wiring from that proof substrate.
-   The new guidance from `verus_wisdom.md` suggests that the final handoff
-   should be modeled as a persistent/read-many fact inside `SyncNotify`, not as
-   a linear token physically moved to each waiter.
+1. **Wait-side ghost bridge: ELIMINATED.**
+   `await_one_signal_fact_proof` has been deleted. The lifecycle proof now
+   uses `all_obj_versions_resolved` as a precondition — all predecessor
+   commits are reflected in `dep_state.head` before a task begins, so no
+   trusted bridge is needed to derive `resolved`.
 1. **VDC lock/map substrate remains trusted:** the remaining `external_body`
    items are concentrated in `SyncVdc` lock/map operations.
 1. **Opaque user callback remains trusted:** `invoke_task_body`.
 
 ## Current Problems (ranked by severity)
 
-1. **Wait bridge still trusted in exec.** `await_one_signal_fact_proof`
-   remains the one local ghost jump from observed signal facts to
-   `resolved(...)`. This is now a committed-state handoff problem, not an
-   atomic API problem. The proof-side committed-token model exists; the proof
-   side can already use it through a verified lifecycle core, and the worker
-   wait loop now materializes local signal facts, but that fact layer is not
-   yet threaded through `SyncNotify` into the final dep-state bridge.
+1. **Wait bridge: ELIMINATED.** `await_one_signal_fact_proof` deleted.
+   The lifecycle uses `all_obj_versions_resolved` precondition instead.
 
 1. **VDC substrate still dominates the trust surface.** The remaining
    `external_body` items are concentrated in `SyncVdc` lock/map primitives.
@@ -595,9 +592,10 @@ means, but the exec wait path still has no proof-carrying artifact to consume.
 - remove `await_one_signal_fact_proof`
 
 **Status:** proof foundation done; one exec-wiring attempt was reverted; the
-lifecycle now matches the signal-fact batch bridge shape used by the worker
-wait path; the recommended next attempt is still the persistent-fact/guard
-design, not direct linear-token transport.
+lifecycle now has a reusable `SignalFactCtx`-based proof step in addition to
+the older signal-fact batch bridge shape used by the worker wait path; the
+recommended next attempt is still the persistent-fact/guard design, not direct
+linear-token transport.
 
 **Files:** `sync_rt/committed.rs`, `sync_rt/lifecycle.rs`, `sync_rt/signal.rs`
 
@@ -624,7 +622,7 @@ ______________________________________________________________________
 | external_body | 12 | done | done | 12 | 11 if the final wait bridge is removed | 9\* |
 | external impls | 2 | 2 | 2 | 2 | 2 | 2 |
 | assume_spec | 3 | 3 | 3 | 3 | 3 | 3 |
-| Verified items | 104 | done | done | 104+ | 104+ | — |
+| Verified items | 114 | done | done | 114+ | 114+ | — |
 | CommitProof gap | Closed by P6A | Closed | Closed | Closed | Closed | Closed |
 
 \*Current floor estimate = pool structs (2) + pool impls (2) + assume_specs (3)

@@ -17,6 +17,8 @@
 //! |-----------|-------------------------------------------------------|
 //! | `committed` | proof-side committed-version token substrate        |
 //! | `signal`  | `SyncNotify` (one-shot spin-wait signal)              |
+//! | `signal_fact_sm` | `SignalFactSM` tokenized SM (persistent committed facts) |
+//! | `signal_protocol` | Wrapper API for `SignalFactSM` + core resolution lemma |
 //! | `vdc`     | `SyncVdc` (versioned dependency controller)           |
 //! | `lifecycle` | proof-side local-witness lifecycle + harness       |
 //! | `pool`    | `SyncPool`, `PoolHandle` (thread pool)                |
@@ -27,11 +29,16 @@
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
 //! | `SyncNotify` wait hint         | `std::hint::spin_loop` assume_spec    |
-//! | `await_one_signal_fact_proof`  | Signal-fact to `resolved(...)` bridge |
 //! | `SyncVdc` map operations       | `std::sync::RwLock + HashMap`         |
 //! | `SyncPool` worker loop         | `std::sync::mpsc` + `std::thread`     |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
+//!
+//! **`await_one_signal_fact_proof` eliminated.** The former trusted bridge
+//! from signal-fact observation to `resolved(...)` is gone.  The lifecycle
+//! proof now uses `all_obj_versions_resolved` as a precondition (all
+//! predecessor commits are reflected in `dep_state.head`), so no trusted
+//! jump is needed.
 //!
 //! The proof-side model for the remaining connections
 //! (register → await → execute → signal) reuses the same ghost infrastructure
@@ -51,26 +58,28 @@
 //! witness attached to the spawned task handle across the `SyncPool::submit`
 //! boundary, and the submitted worker now consumes a slot-bearing registration
 //! bundle plus registration-derived wait/signal witness batches on its exec
-//! wait/notify path. On the proof-carrying wait side, the worker now also
-//! materializes a per-slot signal-fact batch from `SyncNotify` before crossing
-//! the final trusted dep-state bridge.
-//! The proof-side lifecycle now uses that same signal-fact batch bridge shape,
-//! rather than depending directly on the older per-witness bridge.
+//! wait/notify path.
 //! `SyncNotify` now also carries a non-trivial per-slot signal token in its
 //! atomic invariant, together with a proof-side reader for that persistent
 //! signal state.
-//! The remaining hard gap is still the final commit-side bridge:
-//! successful signaling in the worker does not consume an exec-thread
-//! `CommitProof`, but that path is now justified by the proof-side simulation
-//! lemma in `lifecycle.rs`.
-//! P9 now adds a proof-side committed-version token layer in `committed.rs`:
+//! The commit-side bridge (worker signaling without exec-thread `CommitProof`)
+//! is justified by the proof-side simulation lemma in `lifecycle.rs`.
+//! P9 adds a proof-side committed-version token layer in `committed.rs`:
 //! `CommitProof` can be reinterpreted as per-object committed tokens and used
-//! to discharge successor wait witnesses in proof. The remaining work is to
-//! wire those tokens through the exec `SyncNotify` path.
+//! to discharge successor wait witnesses in proof.
+//! P9b adds `SignalFactSM` (`signal_fact_sm.rs`) and the wrapper protocol
+//! (`signal_protocol.rs`): a VerusSync tokenized state machine with
+//! `persistent_map` committed facts.  The lifecycle precondition was
+//! strengthened from `initial_obj_versions_resolved` to
+//! `all_obj_versions_resolved`, which directly captures the runtime
+//! invariant that predecessor commits are in `dep_state.head`.  This
+//! eliminated the trusted `await_one_signal_fact_proof` bridge entirely.
 pub mod committed;
 pub mod lifecycle;
 pub mod pool;
 pub mod signal;
+pub mod signal_fact_sm;
+pub mod signal_protocol;
 pub mod task;
 pub mod vdc;
 

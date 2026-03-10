@@ -225,15 +225,6 @@ impl SyncNotify {
     }
 }
 
-/// Local trusted bridge: if the exec wait returned for this dependency,
-/// the corresponding per-slot signal fact is resolved in the ghost state.
-#[verifier::external_body]
-pub proof fn await_one_signal_fact_proof(signal_fact: SignaledSlotFact, dep_state: &DepState)
-    ensures
-        resolved(*dep_state, signal_fact.obj, signal_fact.ver),
-{
-}
-
 /// If a batch of observed signal facts is already known resolved, then the
 /// corresponding wait batch is resolved as well.
 pub proof fn lemma_signaled_facts_resolve_wait_batch(
@@ -268,37 +259,6 @@ pub proof fn lemma_signaled_facts_resolve_wait_batch(
         assert(signaled_facts[obj].ver == wait_witnesses[obj].ver);
         assert(resolved(*dep_state, signaled_facts[obj].obj, signaled_facts[obj].ver));
     }
-}
-
-/// Batch-level trusted bridge phrased over observed signal facts rather than
-/// raw wait witnesses.
-pub proof fn await_signaled_fact_batch_proof(
-    signaled_batch: &SyncRtSignaledFactBatch,
-    wait_batch: &SyncRtWaitWitnessBatch,
-    dep_state: &DepState,
-)
-    requires
-        signaled_facts_match_wait_batch(signaled_batch.signaled_facts, wait_batch.wait_witnesses),
-    ensures
-        forall|obj: ObjId|
-            wait_batch.wait_witnesses.dom().contains(obj) ==> resolved(
-                *dep_state,
-                obj,
-                wait_batch.wait_witnesses[obj].ver,
-            ),
-{
-    assert forall|obj: ObjId| signaled_batch.signaled_facts.dom().contains(obj) implies resolved(
-        *dep_state,
-        signaled_batch.signaled_facts[obj].obj,
-        signaled_batch.signaled_facts[obj].ver,
-    ) by {
-        await_one_signal_fact_proof(signaled_batch.signaled_facts[obj], dep_state);
-    }
-    lemma_signaled_facts_resolve_wait_batch(
-        signaled_batch.signaled_facts,
-        wait_batch.wait_witnesses,
-        dep_state,
-    );
 }
 
 /// Build the canonical signal-fact batch corresponding to a wait batch.
