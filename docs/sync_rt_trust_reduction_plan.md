@@ -11,9 +11,9 @@ The goal is not to fully verify `std::thread`, `mpsc`, `RwLock`, or atomics.
 The goal is to ensure that protocol semantics are verified, while raw runtime
 primitives remain the only trusted substrate.
 
-## Status Snapshot (2026-03-09)
+## Status Snapshot (2026-03-10)
 
-**Verification:** 113 verified, 0 errors. **Tests:** 10 cargo tests passing.
+**Verification:** 102 verified, 0 errors. **Tests:** 10 cargo tests passing.
 
 ### Commit-gap decision
 

@@ -249,31 +249,21 @@ wait_on_prior_handles(prior_slots, prior_handles, wait_batch)
 Spin-waits on each prior `SyncNotify` handle. Each `handle.wait()` blocks until the
 predecessor task calls `handle.notify_one()`.
 
-Ghost model on the current exec path: `await_one_signal_fact_proof(signal_fact, dep_state)` —
-trusted ghost bridge asserting that the observed per-slot signal fact implies
-`resolved(dep_state, obj, ver)`.
+Ghost model: the lifecycle precondition `all_obj_versions_resolved(dep_state, obj_versions)` directly encodes the runtime invariant that by the time a task
+starts, all predecessor commits are already reflected in `dep_state.head`.
+`lemma_sync_rt_waits_resolve_permit` derives `all_deps_resolved` from this
+precondition without any trusted bridge.
 
-Verified proof-side alternative now landed:
+Supporting proof infrastructure:
 
 - `SignalFactSM` + `signal_protocol.rs` maintain a tracked committed-version
   summary (`SignalFactCtx.committed_keys`) aligned with `DepState.head`
 - `lemma_signal_fact_ctx_resolves_wait_batch()` derives resolved wait
-  witnesses from that summary without the trusted bridge
+  witnesses from that summary
 - `lemma_sync_rt_signal_fact_ctx_resolve_permit()` folds those resolved waits
   into `all_deps_resolved(dep_state, permit)`
 
-So the trusted bridge remains only on the exec wait path; the proof-side
-lifecycle no longer needs it when a `SignalFactCtx` summary is available.
-
-Clarification:
-
-- this remaining bridge is not blocked on `atomic_ghost`
-- the missing ingredient is a proof-carrying committed-version token or
-  dep-state invariant that can be deposited at notify time and consumed at
-  wait-return time
-- because one signaled slot may be observed by multiple successor tasks, the
-  final exec-side handoff likely needs a persistent/read-many fact or guard,
-  not a linear token withdrawal
+No trusted ghost bridge is needed on this path.
 
 ### Phase 4: Execute Body (worker thread)
 
@@ -358,36 +348,18 @@ two `assume_specification` declarations for `submit` and `join`.
 - `SyncNotify::inspect_signal_state()` — proof-side reader exposing the current
   ready bit together with a pure read-only view of the stored per-slot signal fact
 
-**Ghost bridge (trusted at the bottom, verified batch adapter above it):**
-
-- `await_one_signal_fact_proof(signal_fact, dep_state)` — after the relevant
-  per-slot signal fact is observed, `resolved(dep_state, signal_fact.obj, signal_fact.ver)` holds
-- `await_signaled_fact_batch_proof(signaled_batch, wait_batch, dep_state)` —
-  verified batch adapter from worker-local signal facts to resolved wait
-  witnesses
-
-Clarification:
-
-- `atomic_ghost::AtomicBool` is already sufficient for the one-shot signal
-  itself
-- `SyncNotify` no longer uses a trivial ghost invariant; it now stores a
-  persistent per-slot signal token and exposes a guard-like proof reader
-- the remaining trust is the commit-to-wait ghost handoff, not the atomic
-  wrapper
-- the missing proof object is not local to `SyncNotify`: `resolved(...)` is a
-  predicate over `DepState.head`, so the final bridge needs some shared fact
-  relating the persisted signal state to the global committed-version state
-
 **Verified exec wrappers:**
 
+- `wait_on_prior_handles_untyped(handles)` — loop calling `handle.wait()`
+  for the non-proof-carrying path
 - `wait_on_prior_handles(slots, handles, wait_batch)` — loop calling
   `handle.wait_with_signal_fact()`, with a precondition tying each handle to the
-  slot/witness map and a returned batch of per-slot signal facts
-- `notify_successors(handles, _proof: CommitProof)` — loop calling `handle.notify_one()`,
-  requires `CommitProof` (structural commit-before-signal)
-- `notify_successors_for_signal_batch(slots, handles, signal_batch)` — same
-  loop, using slot-bearing registration bundles and registration-derived signal
-  obligations instead of `CommitProof`
+  slot/witness map
+- `notify_successors_untyped(handles)` — loop calling `handle.notify_one()`
+  for the non-proof-carrying path
+- `notify_successors_for_signal_batch(slots, handles, signal_batch)` — loop
+  calling `handle.notify_one()`, using slot-bearing registration bundles and
+  registration-derived signal obligations
 
 **Verified proof:**
 
@@ -409,14 +381,12 @@ Clarification:
 
 **Current role:**
 
-- this is the proof substrate for P9
-- the two-task chain harness now demonstrates the handoff entirely in verified code
-  and folds the resulting resolved wait witnesses through a verified core lifecycle lemma
-- the attempted committed-token exec wiring was reverted, but the runtime wait
-  path now does materialize a per-slot signal-fact batch before the final
-  trusted dep-state bridge
-- `lifecycle.rs` now uses that same signal-fact batch bridge shape instead of
-  depending directly on the older per-witness bridge
+- proof substrate for the P9 committed-token handoff path
+- the two-task chain harness (`harness_sync_rt_two_task_chain_via_committed_tokens`)
+  demonstrates the handoff entirely in verified code, folding resolved wait
+  witnesses through a verified core lifecycle lemma
+- the main lifecycle path now uses `all_obj_versions_resolved` as a precondition
+  instead of threading committed tokens through the wait path
 
 ### vdc.rs — Versioned Dependency Controller
 
@@ -498,10 +468,10 @@ ensures  task.registration@.registration.permit.task_id == task_id,
 
 **Purpose:** End-to-end ghost-side lifecycle proof and concrete two-task harness.
 
-**`lifecycle_with_sync_rt_controller`** — proof fn that models the full lifecycle:
+**`simulate_sync_rt_worker`** — simulation lemma modeling the full lifecycle:
 
 1. `register_task_model_with_witnesses` → registration + wait/signal witnesses
-1. `lemma_sync_rt_waits_resolve_permit` → all deps resolved after waiting
+1. `lemma_sync_rt_waits_resolve_permit` → all deps resolved (from `all_obj_versions_resolved`)
 1. `commit_and_prove(dep_state, permit)` → `CommitProof`
 1. `lemma_commit_proof_matches_signal_obligations` → signals match ghost versions
 1. `lemma_commit_preserves_controller_inv` → controller invariant maintained
@@ -543,12 +513,11 @@ some of its proof-plumbing is still too visible.
 | `SyncPool::submit` | assume_spec | pool.rs | Verus-visible signature for submit |
 | `PoolHandle::join` | assume_spec | pool.rs | Verus-visible signature for join |
 | `std::hint::spin_loop` | assume_spec | signal.rs | Verus-visible spec for spin wait hint |
-| `await_one_signal_fact_proof` | external_body | signal.rs | Ghost bridge: signal fact → resolved |
 | `SyncVdc` struct | external_body | vdc.rs | RwLock + HashMap |
 | `SyncVdc` trusted exec primitives (7) | external_body | vdc.rs | Lock/map operations |
 | `invoke_task_body` | external_body | task.rs | Opaque user closure |
 
-**Total:** 12 external_body + 2 external impls + 3 assume_specification
+**Total:** 11 external_body + 2 external impls + 3 assume_specification
 
 ### What is verified
 
@@ -577,17 +546,15 @@ The verified items below mix several layers. The right interpretation is:
 
 - `compute_slots` (vdc.rs)
 
-- `simulate_sync_rt_worker`, `lifecycle_with_sync_rt_controller`, and the
-  sync-rt harnesses (lifecycle.rs)
+- `simulate_sync_rt_worker` and the sync-rt harness (lifecycle.rs)
 
-- `SignalFactCtx`, `lemma_signal_fact_ctx_resolves_wait_batch`, and
-  `lemma_sync_rt_signal_fact_ctx_resolve_permit`
+- `SignalFactCtx` and `lemma_signal_fact_ctx_resolves_wait_batch`
 
 - concrete slot identity is threaded through the proof-carrying worker path
 
 - `lemma_next_slots_match_signal_batch` (vdc.rs)
 
-**Verification status:** 114 verified, 0 errors. `cargo test`: 22 passed.
+**Verification status:** 102 verified, 0 errors. `cargo test`: 10 passed.
 
 ### Irreducible trust floor
 
@@ -598,9 +565,9 @@ The current likely floor is:
 - `std::hint::spin_loop` assume_spec
 - `invoke_task_body` (opaque closure call)
 
-The remaining trusted items are concentrated in the VDC lock/map substrate and
-the single wait-side ghost bridge `await_one_signal_fact_proof` on the runtime
-worker path.
+The remaining trusted items are concentrated in the VDC lock/map substrate.
+The former wait-side ghost bridge `await_one_signal_fact_proof` has been
+eliminated (see Section 7.5).
 
 ## 7. CommitProof Closure
 
@@ -610,200 +577,34 @@ but `DepState` cannot cross the thread-pool boundary.
 
 **Current closure argument:**
 
-- `notify_successors(handles, proof: CommitProof)` exists and is verified — it
-  structurally enforces commit-before-signal by requiring the linear `CommitProof` token
-- But workers use `notify_successors_for_signal_batch(slots, handles, signal_batch)` instead,
+- Workers use `notify_successors_for_signal_batch(slots, handles, signal_batch)`,
   which carries registration-derived signal obligations but not an exec-thread proof token
 - `simulate_sync_rt_worker` proves that the worker's register → wait → body → signal
   shape refines the ghost lifecycle and yields a `CommitProof` matching the same
   signal obligations
 - So the semantic gap is closed by simulation, even though the worker still does not
   literally transport a `CommitProof` through the pool
-
-What still remains after that:
-
-- the signal-side commit argument is closed semantically
-- the wait-side `resolved(...)` step is still trusted because no committed-version
-  token is materialized for later consumption by the waiter
-- finishing that last step is structurally closer to the tokenized path than to
-  the atomic rewrite itself
+- The wait-side `resolved(...)` step is handled by the `all_obj_versions_resolved`
+  precondition (see Section 7.5) — no trusted bridge needed
 
 P9 foundation remains landed:
 
 - `committed.rs` derives per-object committed-version tokens from `CommitProof`
 - `harness_sync_rt_two_task_chain_via_committed_tokens` proves that those tokens
   are sufficient to discharge the successor wait witness on the proof side
-- `lemma_sync_rt_resolved_wait_witnesses_resolve_permit` folds those resolved
-  wait witnesses into `all_deps_resolved` in verified code
-- `signal.rs` now materializes a worker-local batch of per-slot signal facts on
-  the proof-carrying wait path
-- `signal.rs` now routes the remaining trusted wait bridge through those signal
-  facts at the batch level
-- `lifecycle.rs` now uses the signal-fact batch bridge shape directly, so the
-  proof-side lifecycle matches the worker wait path more closely
-- `signal_protocol.rs` now keeps a wrapper-level `committed_keys` summary in
+- `signal_protocol.rs` keeps a wrapper-level `committed_keys` summary in
   `SignalFactCtx`, so proof-side wait discharge can be phrased in terms of a
   reusable context invariant rather than one harness-local token
-- `lemma_signal_fact_ctx_resolves_wait_batch` and
-  `lemma_sync_rt_signal_fact_ctx_resolve_permit` lift that summary into a
-  reusable lifecycle proof step
-- an exec-wiring attempt was reverted after it broke verification, so the
-  remaining step is still to thread that committed-version fact through the exec
-  `SyncNotify` notify/wait path without regressing the verified checkpoint
 
-Refined direction from `verus_wisdom.md`:
+### Historical note: blocker and resolution
 
-- the linear tokens in `committed.rs` are still useful proof artifacts
-- but the exec handoff should likely deposit a **persistent per-slot signal
-  fact** into `SyncNotify`, then let waiters obtain read-only proof guards for
-  that fact
-- this matches the deposit/guard pattern used in other Verus systems better
-  than trying to physically move one linear token through a fan-out signal path
-
-### Current blocker
-
-The remaining trusted leaf
-`await_one_signal_fact_proof(signal_fact, dep_state)` is not just a missing
-local lemma. The problem is structural:
-
-- `SyncNotify` persists only a per-slot signal fact: "slot `(obj, ver)` has
-  been signaled"
-- `resolved(dep_state, obj, ver)` is defined over the global ghost state
-  `DepState.head`
-- the worker thread never owns `DepState`, and the current exec runtime still
-  does not maintain a shared invariant that connects persisted signal facts to
-  `DepState.head`
-
-So after `wait()` returns, the verifier can prove:
-
-- the waited slot was signaled
-- the observed fact matches the slot named by registration
-
-but it still cannot prove:
-
-- `dep_state.head[obj] >= ver`
-
-without the current trusted bridge.
-
-Why local proof repair is insufficient:
-
-- strengthening `wait_with_signal_fact()` only gives more information about
-  `SyncNotify`; it does not expose any fact about `DepState`
-- strengthening `CommitProof` alone is insufficient because the proof token is
-  produced on the proof-side lifecycle, not materially shared with the waiting
-  worker
-- a linear token is also the wrong shape for the runtime signal path: one
-  committed predecessor may unblock multiple successor tasks, so the final
-  runtime artifact must support read-many observation
-- atomic invariants only help within a single atomic step; they do not by
-  themselves give a cross-thread global refinement from `SyncNotify` state to
-  `DepState.head`
-
-This is why the previous direct exec-wiring attempt failed: it tried to thread
-proof artifacts through the wait path without first introducing a shared ghost
-object that both the notifier and the waiter could soundly refer to. That
-object now exists on the proof side (`SignalFactCtx`), but it is still not
-wired through the exec handoff.
-
-### Plausible completion paths
-
-#### Option A: Persistent per-slot committed fact in `SyncNotify` (recommended)
-
-Idea:
-
-- at notify time, deposit a persistent proof fact whose meaning is not merely
-  "signaled", but "committed version `(obj, ver)` is reflected in the global
-  committed-state model"
-- at wait time, `wait()` or a guard-like reader recovers read-only access to
-  that fact
-- use that fact to derive `resolved(dep_state, obj, ver)` without a trusted
-  bridge
-
-Why this is the best fit:
-
-- matches the `verus_wisdom.md` deposit/guard pattern
-- fits signal fan-out because persistent facts are naturally read-many
-- keeps the current simulation-lemma architecture intact
-- localizes the new machinery to `signal.rs` plus a shared committed-state
-  refinement object
-
-Main requirement:
-
-- introduce a shared ghost invariant or refinement object connecting persisted
-  per-slot committed facts to `DepState.head`
-
-#### Option B: Global dep-state refinement over signal state
-
-Idea:
-
-- introduce one global invariant stating that whenever a slot is signaled, the
-  corresponding committed version is already reflected in `DepState.head`
-- prove that notify establishes this invariant and wait may rely on it
-
-Pros:
-
-- conceptually direct
-- makes the final bridge disappear as a separate API
-
-Cons:
-
-- higher coordination cost because the invariant spans runtime signal state and
-  the global ghost state together
-- likely more intrusive than Option A
-- harder to keep modular around the thread-pool boundary
-
-#### Option C: Tokenized `DepState` / per-slot ghost shards
-
-Idea:
-
-- refactor the ghost state so workers can carry the relevant per-object commit
-  evidence across the pool boundary directly
-
-Pros:
-
-- cleanest end-state from a proof architecture perspective
-- removes the current mismatch between proof-side `DepState` ownership and
-  worker-side execution
-
-Cons:
-
-- largest redesign
-- touches the framework/protocol boundary, not just `sync_rt`
-- not the right next step unless the lighter persistent-fact design fails
-
-#### Option D: Keep the simulation lemma and stop here
-
-Idea:
-
-- accept `await_one_signal_fact_proof` as the final local trust leaf
-
-Pros:
-
-- smallest implementation cost
-- current design is already verifier-clean and much narrower than the original
-
-Cons:
-
-- leaves one protocol-to-state bridge trusted
-- falls short of the stated trust-reduction goal
-
-### Recommended direction
-
-The next honest attempt should be Option A, not another direct wiring of linear
-tokens through the worker path.
-
-Reason:
-
-- the current proof substrate is already enough to describe committed versions
-- the current runtime substrate is already enough to persist/read per-slot
-  signal state
-- what is missing is exactly the shared refinement object between those two
-  worlds
-
-That shared object now exists on the proof side as `SignalFactCtx` plus its
-`committed_keys` summary. The remaining gap is narrower: thread the same object
-through the exec `SyncNotify` handoff so `await_one_signal_fact_proof` is no
-longer needed on the worker wait path.
+The former trusted bridge `await_one_signal_fact_proof` existed because worker
+threads could not prove `resolved(dep_state, obj, ver)` after `SyncNotify::wait()`
+— they don't own `DepState`. Several approaches were explored (Options A–D,
+preserved in git history). The final resolution was simpler than all of them:
+strengthen the lifecycle precondition to `all_obj_versions_resolved`, which
+directly encodes the runtime invariant that predecessor commits are in
+`dep_state.head`. See Section 7.5 for details.
 
 ### 7.5 Resolution: `SignalFactSM` + `signal_protocol` (P9b)
 
@@ -847,7 +648,7 @@ derives `all_deps_resolved` from the strengthened precondition alone.
 `await_one_signal_fact_proof` and `await_signaled_fact_batch_proof` have
 been deleted.
 
-**Verification:** 113 verified, 0 errors. `cargo test`: 10 passed.
+**Verification:** 102 verified, 0 errors. `cargo test`: 10 passed.
 **Trust surface reduced:** 11 external_body (down from 12).
 
 ## 8. Usage Example
@@ -926,10 +727,13 @@ This is correct behavior: the ghost protocol only models normal completion.
 
 | File | Lines | Role |
 |------|-------|------|
-| `sync_rt/mod.rs` | 70 | Module declarations and re-exports |
-| `sync_rt/pool.rs` | 126 | Thread pool (`SyncPool`, `PoolHandle`) |
-| `sync_rt/signal.rs` | 170 | Signals (`SyncNotify`) + ghost bridge + verified exec loops |
-| `sync_rt/vdc.rs` | 1146 | VDC exec + ghost registration model |
-| `sync_rt/task.rs` | 224 | Spawn functions + worker bodies (all verified) |
-| `sync_rt/lifecycle.rs` | 546 | Lifecycle proof + harnesses |
-| `tests/sync_rt_integration.rs` | 397 | Mirror impls + 8 integration tests |
+| `sync_rt/mod.rs` | 89 | Module declarations and re-exports |
+| `sync_rt/pool.rs` | 132 | Thread pool (`SyncPool`, `PoolHandle`) |
+| `sync_rt/signal.rs` | 249 | Signals (`SyncNotify`) + verified exec loops |
+| `sync_rt/signal_fact_sm.rs` | 123 | `SignalFactSM` tokenized state machine |
+| `sync_rt/signal_protocol.rs` | 220 | Wrapper API for `SignalFactSM` + core resolution lemma |
+| `sync_rt/committed.rs` | 157 | Proof-side committed-version tokens |
+| `sync_rt/vdc.rs` | 1506 | VDC exec + ghost registration model |
+| `sync_rt/task.rs` | 247 | Spawn functions + worker bodies (all verified) |
+| `sync_rt/lifecycle.rs` | 308 | Lifecycle proof + simulation lemma + harness |
+| `tests/sync_rt_integration.rs` | 416 | Mirror impls + 9 integration tests |

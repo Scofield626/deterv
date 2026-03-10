@@ -88,11 +88,7 @@ fn run_registered_task_with_witnesses<F: FnOnce() -> T + Send + 'static, T: Send
 {
     let SyncRtExecHandleBundle { prior_slots, next_slots, prior_handles, next_handles } =
         exec_bundle;
-    let Tracked(_signaled_batch) = wait_on_prior_handles(
-        &prior_slots,
-        &prior_handles,
-        Tracked(wait_batch),
-    );
+    wait_on_prior_handles(&prior_slots, &prior_handles, Tracked(wait_batch));
 
     vdc.remove_prior(&obj_versions);
 
