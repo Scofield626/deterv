@@ -231,12 +231,14 @@ unsafe code explicitly. The substrate adapters remain outside that lint
 boundary because Verus `assume_specification` is linted as unsafe even when the
 underlying code is the intended trusted wrapper.
 
-### 2. Normalize task inputs earlier
+### 2. Keep task-input normalization at one boundary
 
-The runtime currently relies on callers satisfying `unique_obj_ids`.
-Introducing a normalized internal `TaskSpec`-style object at the `verified_rt`
-boundary could make the registration narrative simpler, as long as it does not
-reintroduce duplicated proof encodings.
+This is now done through `TaskSpec::try_new(...)` at the `verified_rt`
+boundary. The runtime no longer pushes `unique_obj_ids` and related shape
+assumptions directly onto every spawn caller.
+
+The remaining design constraint is to keep new APIs using that normalized
+boundary instead of reintroducing raw `Vec<(ObjId, SeqNum)>` proof obligations.
 
 ## Verification Gate for Future Changes
 

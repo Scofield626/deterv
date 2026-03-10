@@ -119,12 +119,15 @@ not to the verified one.
   separate batch wrapper.
 - `#![deny(unsafe_code)]` is now enforced in `framework/`, `sync/`, and the
   proof-heavy `verified_rt` modules.
+- `verified_rt::TaskSpec` now provides the normalized task-input boundary, so
+  `unique_obj_ids` and the `u64::MAX` sequence-number guard are discharged once
+  at construction time instead of on every `spawn_task_sync` caller.
 
 ## Priority Order
 
 1. Keep `verified_rt/` trust limited to platform substrate rather than protocol semantics.
-1. Consider earlier task-input normalization if it reduces proof duplication.
 1. Keep proof-side witness layering from growing again unless it buys clear solver wins.
+1. Keep `TaskSpec` as the only task-input normalization boundary for the verified implementation.
 
 ## Success Criteria
 

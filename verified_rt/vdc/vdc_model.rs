@@ -8,10 +8,147 @@ use vstd::set::Set;
 
 verus! {
 
+pub open spec fn task_spec_well_formed(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
+    &&& unique_obj_ids(obj_versions)
+    &&& forall|i: int| 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX
+}
+
+/// Normalized task input for the verified runtime.
+///
+/// This is the one place where the runtime checks that an `obj_versions` list
+/// has the shape the proof expects: one entry per object and no `u64::MAX`
+/// sequence numbers.
+pub struct TaskSpec {
+    obj_versions: Vec<(ObjId, SeqNum)>,
+}
+
+impl TaskSpec {
+    pub closed spec fn view(&self) -> Seq<(ObjId, SeqNum)> {
+        self.obj_versions@
+    }
+
+    pub open spec fn well_formed(&self) -> bool {
+        task_spec_well_formed(self.view())
+    }
+
+    fn validate_obj_versions(obj_versions: &Vec<(ObjId, SeqNum)>) -> (ok: bool)
+        ensures
+            ok == task_spec_well_formed(obj_versions@),
+    {
+        let mut i = 0usize;
+        while i < obj_versions.len()
+            invariant
+                i <= obj_versions.len(),
+                forall|k: int| 0 <= k < i ==> obj_versions@[k].1.value < u64::MAX,
+                forall|k: int, l: int|
+                    0 <= k < l < i ==> obj_versions@[k].0.id != obj_versions@[l].0.id,
+            decreases obj_versions.len() - i,
+        {
+            let seq_i = obj_versions[i].1;
+            if seq_i.value == u64::MAX {
+                assert(!task_spec_well_formed(obj_versions@)) by {
+                    assert(0 <= i < obj_versions@.len());
+                    assert(obj_versions@[i as int].1.value == u64::MAX);
+                }
+                return false;
+            }
+            let mut j = 0usize;
+            while j < i
+                invariant
+                    j <= i,
+                    i < obj_versions.len(),
+                    forall|k: int| 0 <= k < i ==> obj_versions@[k].1.value < u64::MAX,
+                    forall|k: int, l: int|
+                        0 <= k < l < i ==> obj_versions@[k].0.id != obj_versions@[l].0.id,
+                    forall|k: int|
+                        0 <= k < j ==> obj_versions@[k].0.id != obj_versions@[i as int].0.id,
+                decreases i - j,
+            {
+                let obj_j = obj_versions[j].0;
+                let obj_i_exec = obj_versions[i].0;
+                if obj_j.id == obj_i_exec.id {
+                    assert(!task_spec_well_formed(obj_versions@)) by {
+                        assert(0 <= j < i < obj_versions@.len());
+                        assert(obj_versions@[j as int].0.id == obj_j.id);
+                        assert(obj_versions@[i as int].0.id == obj_i_exec.id);
+                        assert(obj_versions@[j as int].0.id == obj_versions@[i as int].0.id);
+                    }
+                    return false;
+                }
+                proof {
+                    assert(obj_versions@[j as int].0.id == obj_j.id);
+                    assert(obj_versions@[i as int].0.id == obj_i_exec.id);
+                    assert(obj_j.id != obj_i_exec.id);
+                    assert(obj_versions@[j as int].0.id != obj_versions@[i as int].0.id);
+                }
+                j += 1;
+            }
+
+            proof {
+                assert(j == i);
+                assert forall|k: int| 0 <= k < (i + 1) as int implies obj_versions@[k].1.value
+                    < u64::MAX by {
+                    if k == i as int {
+                        assert(obj_versions@[k].1 == seq_i);
+                        assert(seq_i.value < u64::MAX);
+                    }
+                }
+                assert forall|k: int, l: int|
+                    0 <= k < l < (i + 1) as int implies obj_versions@[k].0.id
+                    != obj_versions@[l].0.id by {
+                    if l < i as int {
+                        assert(obj_versions@[k].0.id != obj_versions@[l].0.id);
+                    } else {
+                        assert(l == i as int);
+                        assert(k < j as int);
+                        assert(obj_versions@[k].0.id != obj_versions@[i as int].0.id);
+                        assert(obj_versions@[l].0.id == obj_versions@[i as int].0.id);
+                    }
+                }
+            }
+            i += 1;
+        }
+
+        proof {
+            assert(i == obj_versions.len());
+            assert(task_spec_well_formed(obj_versions@));
+        }
+        true
+    }
+
+    pub fn try_new(obj_versions: Vec<(ObjId, SeqNum)>) -> (result: Option<Self>)
+        ensures
+            match result {
+                Some(spec) => spec.view() == obj_versions@ && spec.well_formed(),
+                None => !task_spec_well_formed(obj_versions@),
+            },
+    {
+        if Self::validate_obj_versions(&obj_versions) {
+            Some(TaskSpec { obj_versions })
+        } else {
+            None
+        }
+    }
+
+    pub fn as_vec(&self) -> (result: &Vec<(ObjId, SeqNum)>)
+        ensures
+            result@ == self.view(),
+    {
+        &self.obj_versions
+    }
+
+    pub fn into_vec(self) -> (result: Vec<(ObjId, SeqNum)>)
+        ensures
+            result@ == self.view(),
+    {
+        self.obj_versions
+    }
+}
+
 /// No two entries in `obj_versions` share the same `ObjId`.
 pub open spec fn unique_obj_ids(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
     forall|i: int, j: int|
-        0 <= i < j < obj_versions.len() ==> obj_versions[i].0 != obj_versions[j].0
+        0 <= i < j < obj_versions.len() ==> obj_versions[i].0.id != obj_versions[j].0.id
 }
 
 /// The set of objects mentioned by one verified-runtime `obj_versions` list.

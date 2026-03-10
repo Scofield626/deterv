@@ -70,4 +70,4 @@ pub mod vdc;
 pub use pool::{PoolHandle, SyncPool};
 pub use signal::SyncNotify;
 pub use task::spawn_task_sync;
-pub use vdc::{SyncVdc, SyncVdcState};
+pub use vdc::{SyncVdc, SyncVdcState, TaskSpec};

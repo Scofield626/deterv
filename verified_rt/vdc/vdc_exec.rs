@@ -10,7 +10,7 @@ use super::vdc_model::{
     lemma_prior_slot_seq_matches_obj_versions, lemma_prior_slot_seq_push, next_slot_seq,
     next_slots_match_obj_versions, obj_versions_match_registered_view, obj_versions_write_set,
     prior_slot_seq, prior_slots_match_obj_versions, registered_view_after_sync_rt_registration,
-    unique_obj_ids,
+    unique_obj_ids, TaskSpec,
 };
 use crate::framework::types::*;
 use crate::verified_rt::signal::SyncNotify;
@@ -310,17 +310,16 @@ impl SyncVdc {
     pub(crate) fn register_task_bundle_with_state(
         &self,
         task_id: TaskId,
-        obj_versions: &Vec<(ObjId, SeqNum)>,
+        task_spec: &TaskSpec,
         Tracked(state): Tracked<&mut SyncVdcState>,
     ) -> (result: SyncRtExecHandleBundle)
         requires
             self.state_matches(*old(state)),
             old(state).allocated_task_ids.contains(task_id),
-            unique_obj_ids(obj_versions@),
-            forall|i: int| 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < u64::MAX,
-            obj_versions_match_registered_view(old(state).registered, obj_versions@),
+            task_spec.well_formed(),
+            obj_versions_match_registered_view(old(state).registered, task_spec.view()),
             forall|obj: ObjId|
-                obj_versions_write_set(obj_versions@).contains(obj) && old(
+                obj_versions_write_set(task_spec.view()).contains(obj) && old(
                     state,
                 ).registered.contains_key(obj) ==> old(state).registered[obj].value < u64::MAX,
         ensures
@@ -329,10 +328,10 @@ impl SyncVdc {
             registered_view_after_sync_rt_registration(
                 old(state).registered,
                 state.registered,
-                obj_versions@,
+                task_spec.view(),
             ),
-            prior_slots_match_obj_versions(result.prior_slots@, obj_versions@),
-            next_slots_match_obj_versions(result.next_slots@, obj_versions@),
+            prior_slots_match_obj_versions(result.prior_slots@, task_spec.view()),
+            next_slots_match_obj_versions(result.next_slots@, task_spec.view()),
             result.prior_handles.len() == result.prior_slots.len(),
             result.next_handles.len() == result.next_slots.len(),
             forall|i: int|
@@ -342,12 +341,13 @@ impl SyncVdc {
                 0 <= i < result.next_handles.len() ==> result.next_handles[i].slot()
                     == result.next_slots[i],
     {
+        let obj_versions = task_spec.as_vec();
         let (prior_slots, next_slots) = Self::compute_slots(obj_versions, false, false);
         let (prior_handles, next_handles) = self.get_prior_and_update_primitive(
             task_id,
             &prior_slots,
             &next_slots,
-            Ghost(obj_versions@),
+            Ghost(task_spec.view()),
             Ghost(old(state).registered),
             Ghost(old(state).allocated_task_ids),
         );

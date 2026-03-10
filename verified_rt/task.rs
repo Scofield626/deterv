@@ -14,8 +14,8 @@ use super::pool::{PoolHandle, SyncPool};
 use super::signal::{notify_successors_untyped, wait_on_prior_handles_untyped};
 use super::vdc::{
     obj_versions_match_registered_view, obj_versions_write_set,
-    registered_view_after_sync_rt_registration, unique_obj_ids, SyncRtExecHandleBundle, SyncVdc,
-    SyncVdcState,
+    registered_view_after_sync_rt_registration, SyncRtExecHandleBundle, SyncVdc, SyncVdcState,
+    TaskSpec,
 };
 use crate::framework::types::*;
 use vstd::prelude::*;
@@ -61,7 +61,7 @@ fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
 pub fn spawn_task_sync<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     pool: &SyncPool,
     vdc: Arc<SyncVdc>,
-    obj_versions: Vec<(ObjId, SeqNum)>,
+    task_spec: TaskSpec,
     task_id: TaskId,
     Tracked(state): Tracked<&mut SyncVdcState>,
     body: F,
@@ -69,11 +69,10 @@ pub fn spawn_task_sync<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     requires
         vdc.state_matches(*old(state)),
         old(state).allocated_task_ids.contains(task_id),
-        unique_obj_ids(obj_versions@),
-        forall|i: int| 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < u64::MAX,
-        obj_versions_match_registered_view(old(state).registered, obj_versions@),
+        task_spec.well_formed(),
+        obj_versions_match_registered_view(old(state).registered, task_spec.view()),
         forall|obj: ObjId|
-            obj_versions_write_set(obj_versions@).contains(obj) && old(
+            obj_versions_write_set(task_spec.view()).contains(obj) && old(
                 state,
             ).registered.contains_key(obj) ==> old(state).registered[obj].value < u64::MAX,
     ensures
@@ -82,10 +81,11 @@ pub fn spawn_task_sync<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
         registered_view_after_sync_rt_registration(
             old(state).registered,
             state.registered,
-            obj_versions@,
+            task_spec.view(),
         ),
 {
-    let exec_bundle = vdc.register_task_bundle_with_state(task_id, &obj_versions, Tracked(state));
+    let exec_bundle = vdc.register_task_bundle_with_state(task_id, &task_spec, Tracked(state));
+    let obj_versions = task_spec.into_vec();
     pool.submit(move || run_registered_task(vdc, obj_versions, exec_bundle, body))
 }
 

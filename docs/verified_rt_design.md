@@ -35,7 +35,7 @@ structural correspondence between:
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │                           User Code                          │
-│ spawn_task_sync(pool, vdc, obj_versions, task_id, state, f) │
+│ spawn_task_sync(pool, vdc, task_spec, task_id, state, f)    │
 └───────────────────────────────┬──────────────────────────────┘
                                 │
 ┌───────────────────────────────▼──────────────────────────────┐
@@ -75,7 +75,7 @@ The runtime surface is intentionally small:
 |------|------|-------|
 | `SyncPool`, `PoolHandle<T>` | `verified_rt/pool.rs` | external scheduler substrate |
 | `SyncNotify` | `verified_rt/signal.rs` | one-shot wait/notify primitive |
-| `SyncVdc`, `SyncVdcState` | `verified_rt/vdc.rs` | slot controller + tracked ghost state |
+| `SyncVdc`, `SyncVdcState`, `TaskSpec` | `verified_rt/vdc.rs` | slot controller, tracked ghost state, normalized task input |
 | `spawn_task_sync` | `verified_rt/task.rs` | only public spawn API |
 
 What is no longer public:
@@ -195,26 +195,33 @@ ghost lifecycle.
 
 ### Phase 1: Input discipline
 
-`spawn_task_sync` requires:
+`spawn_task_sync` requires a normalized `TaskSpec`:
 
 ```rust
-unique_obj_ids(obj_versions@)
+let task_spec = TaskSpec::try_new(obj_versions).unwrap();
 ```
 
-The runtime no longer deduplicates object IDs internally. Callers provide a
-normalized list up front, and the proof model uses:
+The normalization boundary checks:
+
+- one entry per object (`unique_obj_ids`)
+- no `u64::MAX` sequence numbers
+
+The runtime no longer deduplicates object IDs internally. Callers normalize
+once up front, and the proof model uses:
 
 - `obj_versions_write_set`
 - `first_occurrence_map`
 
-to connect that list to the ghost controller state.
+to connect `task_spec.view()` to the ghost controller state. This keeps
+`unique_obj_ids` and related shape constraints inside the constructor path
+instead of forcing them onto every spawn caller.
 
 ### Phase 2: Registration
 
 Concrete registration happens via:
 
 ```rust
-vdc.register_task_bundle_with_state(task_id, &obj_versions, Tracked(state))
+vdc.register_task_bundle_with_state(task_id, &task_spec, Tracked(state))
 ```
 
 which returns:
@@ -382,6 +389,8 @@ Internal exec-facing helpers:
 
 Proof-side contents:
 
+- `TaskSpec`
+- `task_spec_well_formed`
 - `unique_obj_ids`
 - `obj_versions_write_set`
 - `first_occurrence_map`
@@ -478,10 +487,11 @@ let obj = ObjId { id: 1 };
 let v0 = SeqNum { value: INITIAL_VERSION };
 let id1 = vdc.next_task_id_with_state(Tracked(&mut state));
 
+let task1 = TaskSpec::try_new(vec![(obj, v0)]).unwrap();
 let h1 = spawn_task_sync(
     &pool,
     vdc.clone(),
-    vec![(obj, v0)],
+    task1,
     id1,
     Tracked(&mut state),
     || { 42 },
@@ -490,10 +500,11 @@ let h1 = spawn_task_sync(
 let v1 = v0.next_exec();
 let id2 = vdc.next_task_id_with_state(Tracked(&mut state));
 
+let task2 = TaskSpec::try_new(vec![(obj, v1)]).unwrap();
 let h2 = spawn_task_sync(
     &pool,
     vdc.clone(),
-    vec![(obj, v1)],
+    task2,
     id2,
     Tracked(&mut state),
     || { 99 },
@@ -547,11 +558,10 @@ The biggest structural cleanup is now done: the VDC code is split into
 `verified_rt/vdc/vdc_exec.rs`, `verified_rt/vdc/vdc_model.rs`, and
 `verified_rt/vdc/vdc_linking.rs`.
 
-The main remaining simplification work is smaller and proof-local:
+The main remaining simplification work is now smaller and proof-local:
 
-- consider introducing a normalized internal task-input object so
-  `unique_obj_ids` and related normalization assumptions move to one boundary
-  point
+- keep the normalized `TaskSpec` boundary stable, so new APIs do not leak
+  `unique_obj_ids` and related shape assumptions back out to callers
 - keep the scoped `#![deny(unsafe_code)]` boundary intact: proof-heavy modules
   should remain under the lint, while substrate adapters like `pool.rs` and
   `signal.rs` stay outside because Verus `assume_specification` triggers the
