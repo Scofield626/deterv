@@ -1,6 +1,6 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-//! Fixed-size thread pool for `sync_rt` task scheduling.
+//! Fixed-size thread pool for `verified_rt` task scheduling.
 //!
 //! Replaces per-task `vstd::thread::spawn` with a pre-spawned pool of worker
 //! threads sharing an MPSC work queue.
@@ -23,7 +23,7 @@
 //! | `impl PoolHandle`   | `external`      | Channel recv                       |
 //!
 //! Only `std::sync::mpsc` and `std::thread` are trusted — the same primitives
-//! already trusted elsewhere in `sync_rt`.  No `Mutex` or `Condvar` needed.
+//! already trusted elsewhere in `verified_rt`.  No `Mutex` or `Condvar` needed.
 use std::result::Result;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};

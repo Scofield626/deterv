@@ -15,7 +15,7 @@
 //!      - tokenized/     — tokenized_state_machine (CommitSM)
 //!      - pessimistic/   — Permit construction, lifecycle, runtime adapters, harness
 //!
-//!   3. Synchronous runtime (sync_rt/)
+//!   3. Verified runtime (verified_rt/)
 //!      - signal         — SyncNotify (AtomicBool spin-wait, one-shot signal)
 //!      - vdc            — SyncVdc (RwLock<HashMap> dependency controller)
 //!      - pool           — SyncPool, PoolHandle (fixed-size thread pool)
@@ -26,5 +26,5 @@ pub mod framework;
 // Concrete implementations
 pub mod sync;
 
-// Synchronous runtime (Verus-world, vstd::thread-based)
-pub mod sync_rt;
+// Verified runtime (Verus-world, vstd::thread-based)
+pub mod verified_rt;

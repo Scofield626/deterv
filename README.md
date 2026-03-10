@@ -1,20 +1,24 @@
 # DeterV: Verified Deterministic Execution
 
 Formal verification of deterministic concurrent execution using
-[Verus](https://github.com/verus-lang/verus), paired with an executable
-Tokio runtime that implements the verified protocol.
+[Verus](https://github.com/verus-lang/verus), paired with:
+
+- a verified implementation in `verified_rt/`
+- an unverified Tokio implementation in `unverified_rt/`
 
 ## Overview
 
 DeterV proves that concurrent task execution produces the same result as
 sequential execution, regardless of scheduling order. It combines:
 
-1. **Machine-checked proofs** (Verus) — 35 verified lemmas covering the
-   boundary contract, refinement, inductive generalization, and tokenized
-   commit protocol.
-1. **Executable runtime** (Tokio) — a `VersionedDependencyController` and
-   `spawn_task` that implement the same await→execute→signal protocol as
-   the ghost model, with documented structural correspondence.
+1. **Machine-checked proofs** (Verus) — the determinism framework, protocol,
+   and `verified_rt/` runtime refinement are mechanically checked.
+1. **Verified implementation** (`verified_rt/`) — a synchronous thread-pool
+   runtime whose register→wait→commit→signal lifecycle is proven against the
+   ghost model, modulo a small standard-library substrate TCB.
+1. **Unverified implementation** (`unverified_rt/`) — a Tokio-based engineering
+   runtime that follows the same protocol, but is documented rather than
+   machine-checked.
 
 The central result is the **determinism theorem**: any complete concurrent
 execution that satisfies per-object version correctness produces the same
@@ -39,12 +43,19 @@ final state as the sequential reference model.
 │    tokenized/        CommitSM state machine + CommitProof    │
 │    pessimistic/      Lifecycle, dep_controller, harnesses    │
 ├──────────────────────────────────────────────────────────────┤
-│  Executable Runtime (Rust + Tokio, structurally verified)    │
+│  Implementations                                             │
 │                                                              │
-│  runtime/                                                    │
+│  verified_rt/             Verified implementation            │
+│    task.rs                spawn_task_sync worker lifecycle   │
+│    lifecycle.rs           runtime refinement proof           │
+│    signal_facts.rs        committed-fact wait justification  │
+│    vdc.rs                 slot-table shell + reg model       │
+│    pool.rs                trusted std thread-pool shell      │
+│                                                              │
+│  unverified_rt/           Unverified implementation          │
 │    versioned_dependency_controller.rs   DashMap-based VDC    │
-│    task.rs                              spawn_task protocol  │
-│    correspondence.rs                    Formal correspondence│
+│    task.rs                              Tokio spawn path     │
+│    correspondence.rs                    trust-boundary notes │
 │    types.rs                             Runtime ObjId/SeqNum │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -111,31 +122,21 @@ while the postcondition is the full-log correspondence. It genuinely
 discharges the `per_object_version_correct` precondition of
 `theorem_deterministic_execution`.
 
-### Layer 4: Runtime Correspondence (structural)
+### Layer 4: Implementations
 
-The Tokio runtime cannot be directly verified by Verus (it uses async,
-`DashMap`, `Arc<Notify>`), but it follows the same protocol:
+`verified_rt/` is the verified implementation. Its lifecycle proof checks the
+actual runtime shape:
 
-| Runtime step | Ghost step |
+| `verified_rt` step | Ghost step |
 |-----------------------------------|-----------------------------------|
-| `get_prior_dependency_and_update` | `register_task` (produces Permit) |
-| `prior_notify.notified().await` | `await_deps_proof` |
-| `body().await` | business logic (orthogonal) |
-| `notify.notify_one()` | `notify_successors` |
+| `register_task_bundle_with_state` | `register_task` (produces Permit) |
+| `wait_on_prior_handles_untyped` | `all_deps_resolved` justification |
+| task body | business logic (orthogonal) |
+| `signal_all_next_handles_untyped` | commit-before-signal successor wakeup |
 
-Commit-before-signal ordering is structurally guaranteed: the task body
-completes before `notify_one()` runs because they are sequential statements
-in the same `async` block. In the ghost model, this is enforced by
-`CommitProof` linearity. See `runtime/correspondence.rs` for the full
-mapping.
-
-**Task-ID uniqueness** is enforced at two levels:
-
-- `VersionedDependencyController::next_task_id()` returns monotonically
-  increasing IDs, guaranteeing uniqueness for callers that use it.
-- In debug builds, `get_prior_dependency_and_update` panics on duplicate
-  task IDs, catching violations of the ghost model's
-  `!completed_tasks.contains(task_id)` precondition early.
+`unverified_rt/` is the unverified Tokio implementation. It uses async tasks,
+`DashMap`, and `Arc<Notify>`, so it is documented rather than machine-checked.
+See `unverified_rt/correspondence.rs` for its structural correspondence note.
 
 ### Tokenized Path
 
@@ -165,28 +166,47 @@ enabling the same commit-before-signal enforcement.
 | `sync/tokenized/` | `CommitSM` tokenized state machine + `commit_and_prove` |
 | `sync/pessimistic/` | Permit construction, lifecycle, dep_controller, runtime adapters, harness |
 
-### Runtime (`runtime/`)
+### Verified Implementation (`verified_rt/`)
+
+| File | Description |
+|------|-------------|
+| `task.rs` | `spawn_task_sync` concrete worker path |
+| `lifecycle.rs` | end-to-end runtime refinement proof |
+| `signal_facts.rs` | committed-fact protocol for waited deps |
+| `signal.rs` | one-shot signal primitive |
+| `vdc.rs` | slot table plus verified-runtime registration model |
+| `pool.rs` | trusted thread-pool shell |
+
+### Unverified Implementation (`unverified_rt/`)
 
 | File | Description |
 |------|-------------|
 | `versioned_dependency_controller.rs` | DashMap-based dependency tracking |
-| `task.rs` | `spawn_task` with ghost correspondence annotations |
-| `correspondence.rs` | Formal runtime↔ghost correspondence documentation |
+| `task.rs` | Tokio `spawn_task` path |
+| `correspondence.rs` | Structural correspondence and trust-boundary notes |
 | `types.rs` | Runtime `ObjId`, `SeqNum`, `TaskID` |
 
 ## Trust Boundary
 
-| Verified (machine-checked, 36 lemmas) | Trusted |
-|----------------------------------------|---------|
-| `commit_effects` pre/post | `register_task` (models DashMap registration) |
-| `commit_and_prove` (both paths) | `await_deps_proof` (models async await) |
-| `advance_head`, `head_version` | `register_task` (models DashMap mutation) |
-| Monotonicity lemmas | `init_controller` (models initial state) |
-| Inductive chain + N-task lemma | Runtime↔ghost correspondence (structural) |
-| Lifting lemma | `remove_dependency` safety (documented) |
-| Determinism theorem | Task-ID uniqueness (allocator + debug assert) |
-| Controller invariant preservation | |
-| Sequential model properties | |
+Verified, machine-checked:
+
+- framework boundary and refinement theorems
+- protocol commit path (`commit_and_prove`)
+- `verified_rt` lifecycle refinement
+- `verified_rt` signal-fact wait proof
+- `verified_rt` one-shot notify proof
+
+Trusted but acceptable for the verified implementation:
+
+- `verified_rt` standard-library substrate: `thread`, `mpsc`, `RwLock`, `HashMap`
+- `verified_rt::task::invoke_task_body`
+- `std::hint::spin_loop`
+
+Out of scope for the verified-implementation claim:
+
+- the Tokio implementation in `unverified_rt/`
+- `unverified_rt/correspondence.rs`, which documents trust rather than proving it
+- the async-only `await_deps_proof` adapter in `sync/pessimistic/runtime.rs`
 
 ## Running Verification
 
@@ -208,7 +228,7 @@ verus --crate-type lib mod.rs
 Expected output:
 
 ```text
-verification results:: 35 verified, 0 errors
+verification results:: 83 verified, 0 errors
 ```
 
 ### Test (Runtime)

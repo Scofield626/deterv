@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use deterv::runtime::{spawn_task, ObjId, SeqNum, VersionedDependencyController};
+use deterv::unverified_rt::{spawn_task, ObjId, SeqNum, VersionedDependencyController};
 
 /// Diamond DAG test: T1 → {T2, T3} → T4
 ///

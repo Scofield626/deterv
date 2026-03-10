@@ -1,5 +1,6 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
+#![deny(unsafe_code)]
 //! Persistent committed-fact protocol for cross-task signal handoff.
 //!
 //! This module keeps the entire signal-fact story in one place:
@@ -9,7 +10,7 @@
 use crate::framework::boundary::advance_head;
 use crate::framework::ghost_state::{resolved, DepState};
 use crate::framework::types::*;
-use crate::sync_rt::vdc::{SyncRtWaitWitnessBatch, WaitWitness};
+use crate::verified_rt::vdc::WaitWitness;
 use verus_state_machines_macros::tokenized_state_machine;
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -210,28 +211,28 @@ pub open spec fn committed_keys_match_wait_witnesses(
 
 pub proof fn lemma_signal_fact_ctx_resolves_wait_batch(
     tracked ctx: &SignalFactCtx,
-    tracked wait_batch: &SyncRtWaitWitnessBatch,
+    wait_witnesses: Map<ObjId, WaitWitness>,
     dep_state: &DepState,
 )
     requires
         signal_fact_ctx_tracks(*ctx, *dep_state),
-        committed_keys_match_wait_witnesses(ctx.committed_keys, wait_batch.wait_witnesses),
+        committed_keys_match_wait_witnesses(ctx.committed_keys, wait_witnesses),
     ensures
         forall|obj: ObjId|
-            wait_batch.wait_witnesses.dom().contains(obj) ==> resolved(
+            wait_witnesses.dom().contains(obj) ==> resolved(
                 *dep_state,
                 obj,
-                wait_batch.wait_witnesses[obj].ver,
+                wait_witnesses[obj].ver,
             ),
 {
-    assert forall|obj: ObjId| wait_batch.wait_witnesses.dom().contains(obj) implies resolved(
+    assert forall|obj: ObjId| wait_witnesses.dom().contains(obj) implies resolved(
         *dep_state,
         obj,
-        wait_batch.wait_witnesses[obj].ver,
+        wait_witnesses[obj].ver,
     ) by {
-        assert(ctx.committed_keys.contains((obj, wait_batch.wait_witnesses[obj].ver)));
+        assert(ctx.committed_keys.contains((obj, wait_witnesses[obj].ver)));
         assert(ctx.head_tok.value().contains_key(obj));
-        assert(ctx.head_tok.value()[obj].value >= wait_batch.wait_witnesses[obj].ver.value);
+        assert(ctx.head_tok.value()[obj].value >= wait_witnesses[obj].ver.value);
     }
 }
 

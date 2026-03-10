@@ -1,8 +1,9 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
+#![deny(unsafe_code)]
 //! Task lifecycle using a thread pool with synchronous primitives.
 //!
-//! `spawn_task_sync` replaces `runtime::spawn_task` with a pool-based
+//! `spawn_task_sync` replaces `unverified_rt::spawn_task` with a pool-based
 //! implementation using synchronous primitives that lives entirely in the
 //! Verus world.
 use std::result::Result;

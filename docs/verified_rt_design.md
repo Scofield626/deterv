@@ -1,18 +1,27 @@
-# sync_rt Design Specification
+# verified_rt Design Specification
 
 Deterministic concurrent execution runtime verified in Verus.
 
+Within this repository:
+
+- `verified_rt/` is the verified implementation
+- `unverified_rt/` is the unverified implementation
+
 ## 1. Purpose
 
-`sync_rt` is the synchronous replacement for the async `runtime/` crate. It
-uses OS threads, a fixed-size thread pool, and one-shot spin-wait signals
-instead of tokio tasks and `tokio::sync::Notify`, which are opaque to the
-Verus verifier.
+`verified_rt` is the verified implementation of the deterministic-execution
+runtime. It uses OS threads, a fixed-size thread pool, and one-shot spin-wait
+signals instead of tokio tasks and `tokio::sync::Notify`, which are opaque to
+the Verus verifier.
+
+`unverified_rt/` still exists as an unverified implementation. It is useful as an
+engineering path and correspondence reference, but it is outside the
+machine-checked implementation claim.
 
 Tasks still run concurrently. "sync" refers to avoiding `async/await`, not to
 sequential execution.
 
-The point of `sync_rt` is not to prove `std::thread`, channels, or `RwLock`.
+The point of `verified_rt` is not to prove `std::thread`, channels, or `RwLock`.
 The point is to make the runtime shape visible enough that Verus can check the
 structural correspondence between:
 
@@ -30,7 +39,7 @@ structural correspondence between:
 └───────────────────────────────┬──────────────────────────────┘
                                 │
 ┌───────────────────────────────▼──────────────────────────────┐
-│                    sync_rt/task.rs (verified)               │
+│                  verified_rt/task.rs (verified)             │
 │ register task -> submit worker                              │
 │ worker: wait -> cleanup -> body -> signal                   │
 └───────┬────────────────┬─────────────────┬──────────────────┘
@@ -51,12 +60,12 @@ structural correspondence between:
 
 | Module | Role |
 |--------|------|
-| `sync_rt/task.rs` | only public spawn path and concrete worker orchestration |
-| `sync_rt/pool.rs` | trusted thread-pool shell |
-| `sync_rt/vdc.rs` | trusted slot-table substrate plus sync-rt registration model |
-| `sync_rt/signal.rs` | minimal verified one-shot signal primitive |
-| `sync_rt/signal_facts.rs` | persistent committed-fact protocol for waited deps |
-| `sync_rt/lifecycle.rs` | end-to-end simulation/refinement proof |
+| `verified_rt/task.rs` | only public spawn path and concrete worker orchestration |
+| `verified_rt/pool.rs` | trusted thread-pool shell |
+| `verified_rt/vdc.rs` + `verified_rt/vdc/*.rs` | module root plus split VDC exec/model/linking code |
+| `verified_rt/signal.rs` | minimal verified one-shot signal primitive |
+| `verified_rt/signal_facts.rs` | persistent committed-fact protocol for waited deps |
+| `verified_rt/lifecycle.rs` | end-to-end simulation/refinement proof |
 
 ### Public surface
 
@@ -64,10 +73,10 @@ The runtime surface is intentionally small:
 
 | Item | File | Notes |
 |------|------|-------|
-| `SyncPool`, `PoolHandle<T>` | `sync_rt/pool.rs` | external scheduler substrate |
-| `SyncNotify` | `sync_rt/signal.rs` | one-shot wait/notify primitive |
-| `SyncVdc`, `SyncVdcState` | `sync_rt/vdc.rs` | slot controller + tracked ghost state |
-| `spawn_task_sync` | `sync_rt/task.rs` | only public spawn API |
+| `SyncPool`, `PoolHandle<T>` | `verified_rt/pool.rs` | external scheduler substrate |
+| `SyncNotify` | `verified_rt/signal.rs` | one-shot wait/notify primitive |
+| `SyncVdc`, `SyncVdcState` | `verified_rt/vdc.rs` | slot controller + tracked ghost state |
+| `spawn_task_sync` | `verified_rt/task.rs` | only public spawn API |
 
 What is no longer public:
 
@@ -82,8 +91,10 @@ the public API story.
 ## 3. Verification Methodology and Layering
 
 The top-level project claim in `design.tex` is framework-oriented, not
-runtime-oriented. `sync_rt` should be read as one runtime refinement of the
-framework and protocol layers, not as the framework itself.
+runtime-oriented. `verified_rt` should be read as the verified implementation of
+that framework and protocol stack, not as the framework itself. `unverified_rt/` is
+the unverified implementation that follows the same protocol shape without a
+machine-checked runtime refinement proof.
 
 ### Layer map
 
@@ -91,15 +102,15 @@ framework and protocol layers, not as the framework itself.
 |-------|-------|------------|-------------------|-----------------------------|
 | **L0 Framework contract** | reusable across runtimes | `framework/` | `DepState`, `Permit`, `resolved`, `all_deps_resolved`, `commit_effects` | slots, handles, thread-pool concerns |
 | **L1 Protocol / concurrency control** | reusable within pessimistic control | `sync/pessimistic/` | `DepController`, `register_task`, `CommitProof`, controller invariants | runtime slot-table internals |
-| **L2 Runtime refinement** | specific to `sync_rt` | `sync_rt/{task,vdc,signal,lifecycle,signal_facts}.rs` | witness meanings, registration correspondence, simulation lemmas | `RwLock`, channel, thread internals |
-| **L3 Trusted substrate** | implementation shell | `sync_rt/{pool,vdc,task}.rs` plus `spin_loop` spec | `external_body`, `external`, `assume_specification` wrappers | protocol claims beyond wrapper postconditions |
-| **L4 Proof plumbing** | local solver support | mostly private lemmas in `sync_rt/*.rs` | sequence/index/domain bookkeeping | top-level design claims |
+| **L2 Runtime refinement** | specific to `verified_rt` | `verified_rt/{task,signal,lifecycle,signal_facts}.rs` plus `verified_rt/vdc/{vdc_model,vdc_linking}.rs` | witness meanings, registration correspondence, simulation lemmas | `RwLock`, channel, thread internals |
+| **L3 Trusted substrate** | implementation shell | `verified_rt/{pool,task}.rs`, `verified_rt/vdc/vdc_exec.rs`, plus `spin_loop` spec | `external_body`, `external`, `assume_specification` wrappers | protocol claims beyond wrapper postconditions |
+| **L4 Proof plumbing** | local solver support | mostly private lemmas in `verified_rt/*.rs` | sequence/index/domain bookkeeping | top-level design claims |
 
 ### Reading order
 
 1. L0 defines the reusable semantic contract.
 1. L1 instantiates one concurrency-control protocol.
-1. L2 proves that `sync_rt` refines L1.
+1. L2 proves that `verified_rt` refines L1.
 1. L3 isolates the irreducible trusted substrate.
 1. L4 exists only to make L2 verifiable.
 
@@ -123,7 +134,7 @@ The intended build-up is a stack:
 1. Protocol semantics:
    `register_task`, `controller_inv`, `commit_and_prove`
 1. Runtime correspondence:
-   sync-rt wait witnesses, signal obligations, signal facts, simulation lemmas
+   verified-runtime wait witnesses, signal obligations, signal facts, simulation lemmas
 1. Trusted substrate:
    pool, lock/map shell, opaque user callback
 
@@ -150,23 +161,20 @@ suspicion.
 
 | Type | File | Verified? | Description |
 |------|------|-----------|-------------|
-| `SyncPool` | `sync_rt/pool.rs` | trusted | fixed-size worker pool |
-| `PoolHandle<T>` | `sync_rt/pool.rs` | trusted | join handle for submitted work |
-| `SyncNotify` | `sync_rt/signal.rs` | verified | one-shot atomic signal |
-| `SyncVdc` | `sync_rt/vdc.rs` | mixed | versioned dependency controller |
-| `SyncVdcState` | `sync_rt/vdc.rs` | verified | tracked registered-view / task-id state |
+| `SyncPool` | `verified_rt/pool.rs` | trusted | fixed-size worker pool |
+| `PoolHandle<T>` | `verified_rt/pool.rs` | trusted | join handle for submitted work |
+| `SyncNotify` | `verified_rt/signal.rs` | verified | one-shot atomic signal |
+| `SyncVdc` | `verified_rt/vdc/vdc_exec.rs` | mixed | versioned dependency controller |
+| `SyncVdcState` | `verified_rt/vdc/vdc_exec.rs` | verified | tracked registered-view / task-id state |
 
 ### Proof-only runtime witness types
 
 | Type | File | Role |
 |------|------|------|
-| `SyncRtRegistration` | `sync_rt/vdc.rs` | permit + controller pair for sync-rt registration |
-| `WaitWitness` | `sync_rt/vdc.rs` | meaning of one predecessor slot |
-| `SignalObligation` | `sync_rt/vdc.rs` | meaning of one successor slot |
-| `SyncRtRegistrationWitness` | `sync_rt/vdc.rs` | registration + local wait/signal meanings |
-| `SyncRtWaitWitnessBatch` | `sync_rt/vdc.rs` | worker-facing copy of wait meanings |
-| `SyncRtSignalWitnessBatch` | `sync_rt/vdc.rs` | proof-side copy of signal meanings |
-| `SignalFactCtx` | `sync_rt/signal_facts.rs` | persistent committed-fact context aligned with `DepState.head` |
+| `WaitWitness` | `verified_rt/vdc/vdc_linking.rs` | meaning of one predecessor slot |
+| `SignalObligation` | `verified_rt/vdc/vdc_linking.rs` | meaning of one successor slot |
+| `SyncRtRegistrationWitness` | `verified_rt/vdc/vdc_linking.rs` | canonical registration result: permit, controller, and local wait/signal meanings |
+| `SignalFactCtx` | `verified_rt/signal_facts.rs` | persistent committed-fact context aligned with `DepState.head` |
 
 These witness types are still present because the lifecycle proof needs them,
 but they are intentionally internal. They no longer define the public runtime
@@ -224,12 +232,12 @@ Concrete meaning:
 
 Ghost meaning:
 
-- `register_task_model`
 - `register_task_model_with_witnesses`
 
-These are the canonical sync-rt proof entrypoints. The older
-`register_task_model_from_*` families were removed because they duplicated the
-same semantics from multiple starting points.
+This is the canonical verified-runtime proof entrypoint. The older
+`register_task_model_from_*` families and the extra `register_task_model`
+wrapper were removed because they duplicated the same semantics from multiple
+starting points.
 
 ### Phase 3: Wait for predecessors
 
@@ -288,7 +296,7 @@ notify_successors_untyped(&next_handles)
 Each successor slot is notified after the body returns.
 
 The proof does not push `DepState` or `CommitProof` through the pool boundary.
-Instead, `sync_rt/lifecycle.rs` proves a simulation lemma showing that the
+Instead, `verified_rt/lifecycle.rs` proves a simulation lemma showing that the
 concrete worker ordering refines the already-verified pessimistic lifecycle,
 which does produce the corresponding `CommitProof`.
 
@@ -347,12 +355,19 @@ Current contents:
 This module is the merged replacement for the old split between
 `signal_fact_sm.rs` and `signal_protocol.rs`.
 
-### `vdc.rs`
+### `vdc.rs` and `vdc/`
 
 Purpose:
 
 - concrete slot table for `(ObjId, SeqNum) -> Arc<SyncNotify>`
-- sync-rt registration model and witness construction
+- verified-runtime registration model and witness construction
+
+Current structure:
+
+- `verified_rt/vdc.rs`: module root and public re-exports
+- `verified_rt/vdc/vdc_exec.rs`: trusted exec shell and tracked `SyncVdcState`
+- `verified_rt/vdc/vdc_model.rs`: slot/list modeling and indexing lemmas
+- `verified_rt/vdc/vdc_linking.rs`: witness types and registration-to-permit linkage
 
 Public exec-facing surface:
 
@@ -370,12 +385,12 @@ Proof-side contents:
 - `unique_obj_ids`
 - `obj_versions_write_set`
 - `first_occurrence_map`
-- `register_task_model`
 - `register_task_model_with_witnesses`
-- wait/signal witness batch lemmas
+- wait-witness extraction and registration-to-permit linking helpers
 
-This file is still the main complexity sink because it mixes trusted exec
-logic, proof modeling, and linking lemmas in one place.
+The important simplification is that these roles are now physically split, so
+the trusted `RwLock<HashMap<...>>` shell is isolated in `vdc_exec.rs` instead
+of being interleaved with the proof-side model.
 
 ### `task.rs`
 
@@ -396,7 +411,7 @@ surface API.
 
 Purpose:
 
-- prove the end-to-end sync-rt worker simulation
+- prove the end-to-end verified-runtime worker simulation
 - provide a small concrete harness (`harness_sync_rt_two_task_chain`)
 
 Current proof story:
@@ -410,7 +425,7 @@ Current proof story:
 
 ### Current trusted footprint
 
-Current counts in `sync_rt/`:
+Current counts in `verified_rt/`:
 
 - `10` `external_body`
 - `2` `external`
@@ -420,10 +435,10 @@ Breakdown:
 
 | Area | Trusted pieces |
 |------|----------------|
-| `sync_rt/pool.rs` | 2 `external_body`, 2 `external`, 2 `assume_specification` |
-| `sync_rt/vdc.rs` | 7 `external_body` |
-| `sync_rt/task.rs` | 1 `external_body` (`invoke_task_body`) |
-| `sync_rt/signal.rs` | 1 `assume_specification` (`spin_loop`) |
+| `verified_rt/pool.rs` | 2 `external_body`, 2 `external`, 2 `assume_specification` |
+| `verified_rt/vdc/vdc_exec.rs` | 7 `external_body` |
+| `verified_rt/task.rs` | 1 `external_body` (`invoke_task_body`) |
+| `verified_rt/signal.rs` | 1 `assume_specification` (`spin_loop`) |
 
 ### What is trusted
 
@@ -436,7 +451,7 @@ Breakdown:
 
 - `spawn_task_sync`
 - concrete worker ordering
-- sync-rt registration model
+- verified-runtime registration model
 - wait witness meanings
 - signal obligation meanings
 - signal-fact protocol
@@ -452,7 +467,7 @@ Breakdown:
 
 ### Verified-style usage
 
-The normal sync-rt spawn flow is:
+The normal verified-runtime spawn flow is:
 
 ```rust
 let pool = SyncPool::new(4);
@@ -493,8 +508,8 @@ token through every spawn. There is no weaker stateless overload anymore.
 
 ### Cargo-test usage
 
-Cargo tests cannot directly link the Verus-verified `sync_rt` artifact, so
-`tests/sync_rt_integration.rs` uses mirror exec types over the same primitives:
+Cargo tests cannot directly link the Verus-verified `verified_rt` artifact, so
+`tests/verified_rt_integration.rs` uses mirror exec types over the same primitives:
 
 - `AtomicBool` spin-wait
 - `RwLock<HashMap>`
@@ -507,9 +522,9 @@ independent tasks.
 
 The recent simplification removed a large amount of historical proof structure:
 
-- `sync_rt/committed.rs`
-- `sync_rt/signal_fact_sm.rs`
-- `sync_rt/signal_protocol.rs`
+- `verified_rt/committed.rs`
+- `verified_rt/signal_fact_sm.rs`
+- `verified_rt/signal_protocol.rs`
 - `SpawnedTask<T>`
 - `spawn_task_sync_with_registration`
 - the witness-carrying worker exec path
@@ -528,19 +543,18 @@ while staying narrow about which code paths are still real.
 
 ## 10. What Still Needs Work
 
-The main remaining simplification target is `sync_rt/vdc.rs`.
+The biggest structural cleanup is now done: the VDC code is split into
+`verified_rt/vdc/vdc_exec.rs`, `verified_rt/vdc/vdc_model.rs`, and
+`verified_rt/vdc/vdc_linking.rs`.
 
-It still mixes:
+The main remaining simplification work is smaller and proof-local:
 
-- trusted exec slot-table operations
-- sync-rt registration modeling
-- witness construction
-- linking lemmas
+- consider introducing a normalized internal task-input object so
+  `unique_obj_ids` and related normalization assumptions move to one boundary
+  point
+- keep the scoped `#![deny(unsafe_code)]` boundary intact: proof-heavy modules
+  should remain under the lint, while substrate adapters like `pool.rs` and
+  `signal.rs` stay outside because Verus `assume_specification` triggers the
+  lint mechanically
 
-The next high-value cleanup would be to split it by role, for example into:
-
-- `vdc_exec.rs`
-- `vdc_model.rs`
-- `vdc_linking.rs`
-
-That would reduce context load without changing the proof story.
+Those are follow-up simplifications, not architectural blockers.

@@ -1,5 +1,6 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
+#![deny(unsafe_code)]
 //! Concrete implementations of the verification framework.
 //!
 //! - `tracked/`     — plain tracked ghost struct implementation

@@ -3,9 +3,18 @@
 //! Runtime ↔ Ghost Model Correspondence
 //!
 //! This module documents the structural correspondence between the executable
-//! Tokio runtime (`runtime/`) and the Verus ghost proofs (`framework/`, `sync/`).
+//! Tokio runtime (`unverified_rt/`) and the Verus ghost proofs (`framework/`, `sync/`).
 //! It is not machine-checked — the runtime is plain Rust while the proofs are
-//! Verus — but it makes the trust boundary explicit for code reviewers.
+//! Verus — and it should be read as documentation for the unverified
+//! implementation, not as part of the verified-implementation claim.
+//!
+//! In this repository's naming:
+//!
+//! - `verified_rt/` is the verified implementation
+//! - `unverified_rt/` is the unverified implementation
+//!
+//! This module therefore makes the trust boundary explicit for the unverified
+//! Tokio path.
 //!
 //! # Architecture
 //!

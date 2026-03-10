@@ -1,8 +1,8 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-//! Concurrent runtime using synchronous primitives for deterministic execution.
+//! Verified runtime using synchronous primitives for deterministic execution.
 //!
-//! A Verus-world replacement for the async `runtime/` crate.  Uses
+//! A Verus-world replacement for the async `unverified_rt/` crate.  Uses
 //! a fixed-size thread pool and spin-wait signals (`SyncNotify`)
 //! instead of tokio tasks and `Notify`.  Tasks run concurrently across
 //! threads; "sync" refers to the use of synchronous primitives (threads +

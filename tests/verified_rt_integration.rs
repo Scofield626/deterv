@@ -1,6 +1,6 @@
-/// Integration tests for the synchronous runtime pattern (`sync_rt`).
+/// Integration tests for the synchronous runtime pattern (`verified_rt`).
 ///
-/// The `sync_rt` module is verified by the Verus CLI and compiled into
+/// The `verified_rt` module is verified by the Verus CLI and compiled into
 /// a separate artifact; Cargo tests cannot directly link against it.
 /// These tests validate the same synchronization pattern using the same
 /// underlying primitives (`AtomicBool` spin-wait, `RwLock<HashMap>`,
@@ -16,10 +16,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 // ============================================================================
-// Mirrors of sync_rt exec types for Cargo-test use
+// Mirrors of verified_rt exec types for Cargo-test use
 // ============================================================================
 
-/// Mirror of `sync_rt::signal::SyncNotify`.
+/// Mirror of `verified_rt::signal::SyncNotify`.
 /// One-shot spin-wait signal backed by a single `AtomicBool`.
 struct SyncNotify {
     flag: std::sync::atomic::AtomicBool,
@@ -46,7 +46,7 @@ impl SyncNotify {
     }
 }
 
-/// Mirror of `sync_rt::vdc::SyncVdc`.
+/// Mirror of `verified_rt::vdc::SyncVdc`.
 /// Versioned dependency controller using `RwLock<HashMap>`.
 struct SyncVdc {
     map: RwLock<HashMap<(u64, u64), Arc<SyncNotify>>>,
@@ -103,18 +103,18 @@ fn notify_successors(handles: &[Arc<SyncNotify>]) {
 }
 
 // ============================================================================
-// Mirror of sync_rt::pool — thread pool with MPSC work queue
+// Mirror of verified_rt::pool — thread pool with MPSC work queue
 // ============================================================================
 
 type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
 
-/// Mirror of `sync_rt::pool::SyncPool`.
+/// Mirror of `verified_rt::pool::SyncPool`.
 struct SyncPool {
     sender: std::sync::mpsc::Sender<BoxedTask>,
     workers: Vec<std::thread::JoinHandle<()>>,
 }
 
-/// Mirror of `sync_rt::pool::PoolHandle`.
+/// Mirror of `verified_rt::pool::PoolHandle`.
 struct PoolHandle<T> {
     rx: std::sync::mpsc::Receiver<Result<T, String>>,
 }
@@ -187,10 +187,10 @@ impl<T> PoolHandle<T> {
 }
 
 // ============================================================================
-// Mirror of sync_rt::task::spawn_task_sync (now pool-based)
+// Mirror of verified_rt::task::spawn_task_sync (now pool-based)
 // ============================================================================
 
-/// Mirror of `sync_rt::task::spawn_task_sync`.
+/// Mirror of `verified_rt::task::spawn_task_sync`.
 fn spawn_task_sync<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     pool: &SyncPool,
     vdc: Arc<SyncVdc>,

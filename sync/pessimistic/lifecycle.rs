@@ -38,6 +38,11 @@ pub proof fn lifecycle_with_controller(
             write_set.contains(obj) && old(dep_state).head.contains_key(obj) ==> old(
                 dep_state,
             ).head[obj].value < u64::MAX,
+        forall|obj: ObjId|
+            write_set.contains(obj) ==> registered_version(ctrl, obj).value >= head_version(
+                old(dep_state).head,
+                obj,
+            ).value,
         controller_inv(ctrl, *old(dep_state)),
         // Overflow guard on registered versions (new objects default to INITIAL_VERSION=2,
         // far from u64::MAX, so only previously-registered objects need the guard).

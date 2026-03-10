@@ -1,8 +1,13 @@
-# sync_rt Trust Reduction and Simplification Plan
+# verified_rt Trust Reduction and Simplification Plan
 
 ## Purpose
 
-This document records the current trust-reduction strategy for `sync_rt/`.
+This document records the current trust-reduction strategy for `verified_rt/`.
+
+Within the repository naming:
+
+- `verified_rt/` is the verified implementation
+- `unverified_rt/` is the unverified implementation
 
 The goal is not to verify `std::thread`, channels, atomics, or `RwLock`
 internals. The goal is to ensure that:
@@ -19,14 +24,18 @@ landed, so this document now serves as:
 - a record of what was simplified
 - a guide for the next meaningful cleanup steps
 
+`unverified_rt/` is intentionally outside this document's implementation claim. The
+Tokio path remains useful, but it should be treated as an unverified
+implementation rather than as part of the machine-checked `verified_rt/` story.
+
 ## Status Snapshot (2026-03-10)
 
 Verification status from the current tree:
 
-- `verus --crate-type lib mod.rs`: `87 verified, 0 errors`
+- `verus --crate-type lib mod.rs`: `82 verified, 0 errors`
 - `cargo test --no-run`: passed
 
-Current trusted footprint in `sync_rt/`:
+Current trusted footprint in `verified_rt/`:
 
 - `10` `external_body`
 - `2` `external`
@@ -36,10 +45,10 @@ Breakdown:
 
 | File | Trusted surface |
 |------|-----------------|
-| `sync_rt/pool.rs` | 2 `external_body`, 2 `external`, 2 `assume_specification` |
-| `sync_rt/vdc.rs` | 7 `external_body` |
-| `sync_rt/task.rs` | 1 `external_body` |
-| `sync_rt/signal.rs` | 1 `assume_specification` |
+| `verified_rt/pool.rs` | 2 `external_body`, 2 `external`, 2 `assume_specification` |
+| `verified_rt/vdc/vdc_exec.rs` | 7 `external_body` |
+| `verified_rt/task.rs` | 1 `external_body` |
+| `verified_rt/signal.rs` | 1 `assume_specification` |
 
 ## What Was Completed
 
@@ -59,22 +68,22 @@ Result:
 
 Removed:
 
-- `sync_rt/signal_fact_sm.rs`
-- `sync_rt/signal_protocol.rs`
-- proof-carrying wait/notify exec wrappers in `sync_rt/signal.rs`
+- `verified_rt/signal_fact_sm.rs`
+- `verified_rt/signal_protocol.rs`
+- proof-carrying wait/notify exec wrappers in `verified_rt/signal.rs`
 - ghost payload in `SyncNotify` used only for proof transport
 
 Result:
 
-- `sync_rt/signal.rs` is now just the real one-shot primitive plus the actual
+- `verified_rt/signal.rs` is now just the real one-shot primitive plus the actual
   worker loops
-- `sync_rt/signal_facts.rs` contains the full committed-fact proof story
+- `verified_rt/signal_facts.rs` contains the full committed-fact proof story
 
 ### 3. Dead proof substrate removal
 
 Removed:
 
-- `sync_rt/committed.rs`
+- `verified_rt/committed.rs`
 
 Reason:
 
@@ -83,7 +92,7 @@ Reason:
 
 ### 4. Registration-path collapse
 
-Removed from `sync_rt/vdc.rs`:
+Removed from `verified_rt/vdc.rs`:
 
 - `register_task_model_from_registered_view`
 - `register_task_model_from_registered_view_with_witnesses`
@@ -93,7 +102,7 @@ Removed from `sync_rt/vdc.rs`:
 
 Result:
 
-- one canonical sync-rt registration proof path remains
+- one canonical verified-runtime registration proof path remains
 - the code no longer re-encodes the same registration semantics from multiple
   starting points
 
@@ -110,6 +119,34 @@ Current rule:
 
 This preserves the real runtime behavior where a successor can start before its
 predecessor finishes and must block on the predecessor signal.
+
+### 6. Ghost registration verification
+
+Completed outside `verified_rt/`, but directly relevant to the project TCB:
+
+- `sync/pessimistic/dep_controller.rs:init_controller`
+- `sync/pessimistic/dep_controller.rs:register_task`
+
+These were semantically loaded trusted ghost adapters. They are now verified,
+so the main remaining trust for the verified implementation is standard-library
+substrate rather than dependency semantics.
+
+### 7. Witness-stack reduction
+
+Removed from `verified_rt/vdc.rs` and `verified_rt/lifecycle.rs`:
+
+- `SyncRtRegistration`
+- `SyncRtSignalWitnessBatch`
+- `register_task_model`
+- the dead slot/batch proof helpers tied to the old proof-carrying exec path
+- the unused non-stateful `next_task_id`
+
+Result:
+
+- `register_task_model_with_witnesses` is now the one canonical internal
+  registration result
+- the lifecycle consumes signal obligations directly instead of routing them
+  through a second proof-side batch wrapper
 
 ## Current Design Principles
 
@@ -150,9 +187,9 @@ runtime refinement layer. Public API complexity is not proof quality.
 
 | Area | Why |
 |------|-----|
-| `sync_rt/pool.rs` | native threads and channels are outside Verus |
-| `sync_rt/vdc.rs` exec shell | lock/map mutation over `RwLock<HashMap<...>>` |
-| `sync_rt/task.rs:invoke_task_body` | user closure is opaque |
+| `verified_rt/pool.rs` | native threads and channels are outside Verus |
+| `verified_rt/vdc/vdc_exec.rs` exec shell | lock/map mutation over `RwLock<HashMap<...>>` |
+| `verified_rt/task.rs:invoke_task_body` | user closure is opaque |
 | `std::hint::spin_loop` spec | wait hint for the spin loop |
 
 ### No longer trusted
@@ -163,54 +200,41 @@ runtime refinement layer. Public API complexity is not proof quality.
 
 ## Remaining Complexity
 
-### `sync_rt/vdc.rs` is still the main complexity sink
+### The VDC code is split, but the proof story is still dense
 
-It mixes:
+The VDC module is no longer one 900-line file. It is now split into:
 
-- trusted exec slot-table operations
-- sync-rt registration modeling
-- witness construction
-- linking lemmas
+- `verified_rt/vdc/vdc_exec.rs`
+- `verified_rt/vdc/vdc_model.rs`
+- `verified_rt/vdc/vdc_linking.rs`
 
-This is the most valuable next simplification target.
+That isolates the trusted exec shell from the proof-side model, which was the
+main structural simplification target. The remaining complexity is now mostly
+inside the proof-side witness story rather than in file layout.
 
 ### Internal witness granularity is still higher than ideal
 
 The following internal proof objects remain:
 
 - `SyncRtRegistrationWitness`
-- `SyncRtWaitWitnessBatch`
-- `SyncRtSignalWitnessBatch`
 
-They are no longer part of the public story, which is already a major
-improvement. But they still create local complexity inside `vdc.rs` and
-`lifecycle.rs`.
+This witness is no longer part of the public story, which is already a major
+improvement. It still creates some local proof complexity, but less than the
+previous stacked registration-plus-batch structure.
 
 ## Recommended Next Steps
 
-### 1. Split `sync_rt/vdc.rs` by role
+### 1. Keep the scoped `#![deny(unsafe_code)]` boundary intact
 
-Recommended split:
+`framework/`, `sync/`, and the proof-heavy `verified_rt` modules now deny
+unsafe code explicitly. The substrate adapters remain outside that lint
+boundary because Verus `assume_specification` is linted as unsafe even when the
+underlying code is the intended trusted wrapper.
 
-- `vdc_exec.rs`
-- `vdc_model.rs`
-- `vdc_linking.rs`
-
-This would reduce context load and make the trust boundary easier to inspect.
-
-### 2. Consider one canonical internal registration result
-
-If the verifier tolerates it, the witness structures could be collapsed into a
-single internal registration object rather than separate registration / wait /
-signal batch layers.
-
-This should be done carefully. The current layering may still be helping solver
-performance.
-
-### 3. Normalize task inputs earlier
+### 2. Normalize task inputs earlier
 
 The runtime currently relies on callers satisfying `unique_obj_ids`.
-Introducing a normalized internal `TaskSpec`-style object at the `sync_rt`
+Introducing a normalized internal `TaskSpec`-style object at the `verified_rt`
 boundary could make the registration narrative simpler, as long as it does not
 reintroduce duplicated proof encodings.
 
@@ -227,8 +251,8 @@ Any further simplification should preserve these properties:
 
 ## Notes on Testing
 
-`tests/sync_rt_integration.rs` uses mirror exec types because Cargo tests do
-not directly link the Verus-verified `sync_rt` artifact. Those tests still
+`tests/verified_rt_integration.rs` uses mirror exec types because Cargo tests do
+not directly link the Verus-verified `verified_rt` artifact. Those tests still
 matter: they validate the same synchronization pattern over the same concrete
 primitives:
 

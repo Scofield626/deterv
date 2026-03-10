@@ -6,8 +6,10 @@
 |----------|-------------|
 | [design.tex](design.tex) | Formal design: ghost state, boundary contract, refinement proof |
 | [precondition-driven-determinism.md](precondition-driven-determinism.md) | Precondition-driven determinism approach notes |
+| [verified_impl_plan.md](verified_impl_plan.md) | Tracking plan for the verified implementation (`verified_rt/`), the unverified implementation (`unverified_rt/`), and the intended TCB scope |
+| [verified_rt_design.md](verified_rt_design.md) | Design and architecture notes for the verified implementation in `verified_rt/` |
 | [verus-resource.md](verus-resource.md) | Curated reference list of Verus-verified systems and common verification patterns |
-| [sync_rt_trust_reduction_plan.md](sync_rt_trust_reduction_plan.md) | Plan for shrinking the trusted boundary in `sync_rt/` using lessons from other Verus systems |
+| [verified_rt_trust_reduction_plan.md](verified_rt_trust_reduction_plan.md) | Plan for shrinking the trusted boundary in `verified_rt/` using lessons from other Verus systems |
 | [verus-listing-style.tex](verus-listing-style.tex) | LaTeX style for Verus code listings |
 
 ## Quick Start

@@ -66,8 +66,6 @@ pub open spec fn controller_inv(ctrl: DepController, dep_state: DepState) -> boo
 
 /// Bootstrap a controller with initial registrations matching head.
 ///
-/// Trusted: models the initial state of the production controller.
-#[verifier::external_body]
 pub proof fn init_controller(tracked dep_state: &DepState) -> (tracked ctrl: DepController)
     ensures
         controller_inv(ctrl, *dep_state),
@@ -75,7 +73,22 @@ pub proof fn init_controller(tracked dep_state: &DepState) -> (tracked ctrl: Dep
             dep_state.head.contains_key(obj) ==> ctrl.registered.contains_key(obj)
                 && ctrl.registered[obj] == dep_state.head[obj],
 {
-    unimplemented!()
+    let tracked ctrl = DepController { registered: dep_state.head };
+    assert(controller_inv(ctrl, *dep_state)) by {
+        assert forall|obj: ObjId|
+            ctrl.registered.contains_key(obj) && dep_state.head.contains_key(
+                obj,
+            ) implies ctrl.registered[obj].value >= dep_state.head[obj].value by {
+            assert(ctrl.registered[obj] == dep_state.head[obj]);
+        }
+    }
+    assert forall|obj: ObjId| dep_state.head.contains_key(obj) implies ctrl.registered.contains_key(
+        obj,
+    ) && ctrl.registered[obj] == dep_state.head[obj] by {
+        assert(ctrl.registered.contains_key(obj));
+        assert(ctrl.registered[obj] == dep_state.head[obj]);
+    }
+    ctrl
 }
 
 /// Model of `get_prior_dependency_and_update`: for each object in `key_set`,
@@ -91,8 +104,6 @@ pub proof fn init_controller(tracked dep_state: &DepState) -> (tracked ctrl: Dep
 /// runtime's initial-version guard (`seq_num > initial_version` skips the prior
 /// await).  This allows modeling first writes to brand-new objects.
 ///
-/// Trusted: models the production registration map mutation.
-#[verifier::external_body]
 pub proof fn register_task(
     tracked ctrl: DepController,
     task_id: TaskId,
@@ -106,6 +117,11 @@ pub proof fn register_task(
         forall|obj: ObjId|
             key_set.contains(obj) && ctrl.registered.contains_key(obj)
                 ==> ctrl.registered[obj].value < u64::MAX,
+        forall|obj: ObjId|
+            key_set.contains(obj) ==> registered_version(ctrl, obj).value >= head_version(
+                dep_state.head,
+                obj,
+            ).value,
         controller_inv(ctrl, *dep_state),
     ensures
 // Permit has correct task_id and write set
@@ -130,7 +146,56 @@ pub proof fn register_task(
         // Invariant preserved
         controller_inv(reg.controller, *dep_state),
 {
-    unimplemented!()
+    assert forall|obj: ObjId| key_set.contains(obj) implies registered_version(ctrl, obj).value
+        < u64::MAX by {
+        if ctrl.registered.contains_key(obj) {
+            assert(registered_version(ctrl, obj) == ctrl.registered[obj]);
+            assert(ctrl.registered[obj].value < u64::MAX);
+        } else {
+            assert(registered_version(ctrl, obj).value == INITIAL_VERSION);
+            assert(INITIAL_VERSION < u64::MAX);
+        }
+    }
+
+    let ghost deps = Map::new(
+        |obj: ObjId| key_set.contains(obj),
+        |obj: ObjId| registered_version(ctrl, obj),
+    );
+    let ghost registered = Map::new(
+        |obj: ObjId| ctrl.registered.contains_key(obj) || key_set.contains(obj),
+        |obj: ObjId|
+            if key_set.contains(obj) {
+                SeqNum { value: (registered_version(ctrl, obj).value + 1) as u64 }
+            } else {
+                registered_version(ctrl, obj)
+            },
+    );
+
+    let tracked reg = Registration {
+        permit: Permit { task_id: task_id, deps: deps, writes: key_set },
+        controller: DepController { registered: registered },
+    };
+
+    assert(controller_inv(reg.controller, *dep_state)) by {
+        assert forall|obj: ObjId|
+            reg.controller.registered.contains_key(obj) && dep_state.head.contains_key(
+                obj,
+            ) implies reg.controller.registered[obj].value >= dep_state.head[obj].value by {
+            if key_set.contains(obj) {
+                assert(head_version(dep_state.head, obj) == dep_state.head[obj]);
+                assert(reg.controller.registered[obj].value == registered_version(ctrl, obj).value
+                    + 1);
+                assert(registered_version(ctrl, obj).value >= dep_state.head[obj].value);
+            } else {
+                assert(ctrl.registered.contains_key(obj));
+                assert(reg.controller.registered[obj] == registered_version(ctrl, obj));
+                assert(registered_version(ctrl, obj) == ctrl.registered[obj]);
+                assert(ctrl.registered[obj].value >= dep_state.head[obj].value);
+            }
+        }
+    }
+
+    reg
 }
 
 /// Commit preserves the controller invariant.

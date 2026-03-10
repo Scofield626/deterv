@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use deterv::runtime::{spawn_task, ObjId, SeqNum, VersionedDependencyController};
+use deterv::unverified_rt::{spawn_task, ObjId, SeqNum, VersionedDependencyController};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn repro_duplicate_objid_different_seq() {
