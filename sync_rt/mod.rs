@@ -36,9 +36,9 @@
 //!
 //! **`await_one_signal_fact_proof` eliminated.** The former trusted bridge
 //! from signal-fact observation to `resolved(...)` is gone.  The lifecycle
-//! proof now uses `all_obj_versions_resolved` as a precondition (all
-//! predecessor commits are reflected in `dep_state.head`), so no trusted
-//! jump is needed.
+//! proof now discharges initial-version dependencies directly from
+//! `dep_state.head` and discharges waited dependencies from the persistent
+//! committed facts tracked in `SignalFactCtx`, so no trusted jump is needed.
 //!
 //! The proof-side model for the remaining connections
 //! (register → await → execute → signal) reuses the same ghost infrastructure
@@ -69,11 +69,12 @@
 //! to discharge successor wait witnesses in proof.
 //! P9b adds `SignalFactSM` (`signal_fact_sm.rs`) and the wrapper protocol
 //! (`signal_protocol.rs`): a VerusSync tokenized state machine with
-//! `persistent_map` committed facts.  The lifecycle precondition was
-//! strengthened from `initial_obj_versions_resolved` to
-//! `all_obj_versions_resolved`, which directly captures the runtime
-//! invariant that predecessor commits are in `dep_state.head`.  This
-//! eliminated the trusted `await_one_signal_fact_proof` bridge entirely.
+//! `persistent_map` committed facts.  The lifecycle keeps the weaker
+//! `initial_obj_versions_resolved` + `obj_versions_at_or_above_initial`
+//! shape and derives non-initial dependency resolution from the
+//! `SignalFactCtx` committed summary, eliminating the trusted
+//! `await_one_signal_fact_proof` bridge without assuming successor deps are
+//! pre-resolved before the wait.
 pub mod committed;
 pub mod lifecycle;
 pub mod pool;

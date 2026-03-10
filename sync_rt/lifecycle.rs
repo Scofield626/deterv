@@ -3,15 +3,21 @@
 //! Verified sync-rt lifecycle using local wait witnesses.
 //!
 //! This is the proof-side counterpart to `spawn_task_sync`: registration is
-//! modeled through `register_task_model_with_witnesses`, each waited
-//! dependency is discharged through the bundled local `WaitWitness` map, and
-//! the resulting resolved facts are folded into `all_deps_resolved` before
-//! commit.
+//! modeled through `register_task_model_with_witnesses`, initial-version
+//! dependencies are discharged directly from `dep_state.head`, and waited
+//! dependencies are discharged from the predecessor committed facts tracked in
+//! `SignalFactCtx`.
 use super::signal::lemma_resolved_deps_imply_all_deps_resolved;
+use super::signal_protocol::{
+    committed_keys_match_wait_witnesses, lemma_signal_fact_ctx_resolves_wait_batch,
+    signal_fact_advance_head, signal_fact_ctx_tracks, signal_fact_init,
+    signal_fact_record_committed, SignalFactCtx,
+};
 use super::vdc::{
     first_occurrence_map, obj_versions_match_registered, obj_versions_write_set,
     permit_matches_first_occurrence, register_task_model_with_witnesses,
-    signal_batch_from_registration, signal_obligations_match_permit,
+    signal_batch_from_registration, signal_obligations_match_permit, wait_batch_from_registration,
+    wait_witnesses_match_permit, SyncRtWaitWitnessBatch, WaitWitness,
 };
 use crate::framework::boundary::{advance_head, head_version};
 use crate::framework::ghost_state::*;
@@ -27,32 +33,77 @@ use vstd::set::Set;
 
 verus! {
 
-/// Every first-occurrence dependency version is already resolved in `dep_state`.
-/// This is the runtime invariant: by the time a task starts, all predecessor
-/// commits are reflected in `dep_state.head`.  Strictly stronger than
-/// `initial_obj_versions_resolved` + `obj_versions_at_or_above_initial`.
-pub open spec fn all_obj_versions_resolved(
+/// Initial-version entries in `obj_versions` that do not produce a runtime
+/// wait handle must already be present in the ghost head state.
+pub open spec fn initial_obj_versions_resolved(
     dep_state: DepState,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
     forall|obj: ObjId|
-        obj_versions_write_set(obj_versions).contains(obj) ==> resolved(
-            dep_state,
-            obj,
-            first_occurrence_map(obj_versions)[obj],
+        obj_versions_write_set(obj_versions).contains(obj) && first_occurrence_map(
+            obj_versions,
+        )[obj].value == INITIAL_VERSION ==> dep_state.head.contains_key(obj)
+            && dep_state.head[obj].value >= INITIAL_VERSION
+}
+
+/// Sync-rt expects first-occurrence versions to be at least `INITIAL_VERSION`.
+pub open spec fn obj_versions_at_or_above_initial(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
+    forall|obj: ObjId|
+        obj_versions_write_set(obj_versions).contains(obj) ==> first_occurrence_map(
+            obj_versions,
+        )[obj].value >= INITIAL_VERSION
+}
+
+/// Every non-initial first-occurrence dependency is present in the signal-fact
+/// context's committed summary.
+pub open spec fn signal_fact_ctx_covers_non_initial_obj_versions(
+    committed_keys: Set<(ObjId, SeqNum)>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+) -> bool {
+    forall|obj: ObjId|
+        obj_versions_write_set(obj_versions).contains(obj) && first_occurrence_map(
+            obj_versions,
+        )[obj].value > INITIAL_VERSION ==> committed_keys.contains(
+            (obj, first_occurrence_map(obj_versions)[obj]),
         )
 }
 
-/// Derive `all_deps_resolved` for a sync-rt permit directly from
-/// `all_obj_versions_resolved`, with no trusted bridge.
-pub proof fn lemma_sync_rt_waits_resolve_permit(
+/// Bookkeeping lemma: once a local wait witness is known resolved, that fact
+/// transfers to sync-rt's first-occurrence view for the same object.
+pub proof fn lemma_sync_rt_first_occurrence_resolved(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    wait_witnesses: Map<ObjId, WaitWitness>,
+    dep_state: &DepState,
+    obj: ObjId,
+)
+    requires
+        obj_versions_write_set(obj_versions).contains(obj),
+        first_occurrence_map(obj_versions).contains_key(obj),
+        wait_witnesses.contains_key(obj),
+        wait_witnesses[obj].obj == obj,
+        wait_witnesses[obj].ver == first_occurrence_map(obj_versions)[obj],
+        resolved(*dep_state, obj, wait_witnesses[obj].ver),
+    ensures
+        resolved(*dep_state, obj, first_occurrence_map(obj_versions)[obj]),
+{
+}
+
+/// Derive `all_deps_resolved` for a sync-rt permit using the bundled local
+/// wait-witness map, assuming those waited dependencies are already known
+/// resolved.
+pub proof fn lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked permit: &Permit,
+    wait_witnesses: Map<ObjId, WaitWitness>,
     dep_state: &DepState,
 )
     requires
         permit_matches_first_occurrence(*permit, obj_versions),
-        all_obj_versions_resolved(*dep_state, obj_versions),
+        wait_witnesses_match_permit(wait_witnesses, *permit),
+        initial_obj_versions_resolved(*dep_state, obj_versions),
+        obj_versions_at_or_above_initial(obj_versions),
+        forall|obj: ObjId|
+            wait_witnesses.contains_key(obj) ==> resolved(*dep_state, obj, wait_witnesses[obj].ver),
     ensures
         all_deps_resolved(*dep_state, *permit),
 {
@@ -62,10 +113,50 @@ pub proof fn lemma_sync_rt_waits_resolve_permit(
         permit.deps[obj],
     ) by {
         assert(obj_versions_write_set(obj_versions).contains(obj));
+        assert(first_occurrence_map(obj_versions).contains_key(obj));
         assert(permit.deps[obj] == first_occurrence_map(obj_versions)[obj]);
-        assert(resolved(*dep_state, obj, first_occurrence_map(obj_versions)[obj]));
+        if permit.deps[obj].value == INITIAL_VERSION {
+            assert(dep_state.head.contains_key(obj));
+            assert(dep_state.head[obj].value >= INITIAL_VERSION);
+            assert(permit.deps[obj].value <= dep_state.head[obj].value);
+        } else {
+            assert(wait_witnesses.contains_key(obj));
+            assert(wait_witnesses[obj].obj == obj);
+            assert(wait_witnesses[obj].ver == permit.deps[obj]);
+            assert(resolved(*dep_state, obj, wait_witnesses[obj].ver));
+            lemma_sync_rt_first_occurrence_resolved(obj_versions, wait_witnesses, dep_state, obj);
+        }
     }
+
     lemma_resolved_deps_imply_all_deps_resolved(permit, dep_state);
+}
+
+/// Derive `all_deps_resolved` for a sync-rt permit using the persistent
+/// committed-fact summary tracked by `SignalFactCtx`.
+pub proof fn lemma_sync_rt_signal_fact_ctx_resolve_permit(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    tracked permit: &Permit,
+    tracked ctx: &SignalFactCtx,
+    tracked wait_batch: &SyncRtWaitWitnessBatch,
+    dep_state: &DepState,
+)
+    requires
+        permit_matches_first_occurrence(*permit, obj_versions),
+        wait_witnesses_match_permit(wait_batch.wait_witnesses, *permit),
+        initial_obj_versions_resolved(*dep_state, obj_versions),
+        obj_versions_at_or_above_initial(obj_versions),
+        committed_keys_match_wait_witnesses(ctx.committed_keys, wait_batch.wait_witnesses),
+        signal_fact_ctx_tracks(*ctx, *dep_state),
+    ensures
+        all_deps_resolved(*dep_state, *permit),
+{
+    lemma_signal_fact_ctx_resolves_wait_batch(ctx, wait_batch, dep_state);
+    lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
+        obj_versions,
+        permit,
+        wait_batch.wait_witnesses,
+        dep_state,
+    );
 }
 
 /// After the sync-rt wait phase, the eventual commit proof matches the exact
@@ -139,6 +230,7 @@ pub proof fn simulate_sync_rt_worker(
     task_id: TaskId,
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked ctrl: DepController,
+    tracked fact_ctx: &SignalFactCtx,
     tracked dep_state: &mut DepState,
 ) -> (tracked result: (CommitProof, DepController))
     requires
@@ -157,8 +249,12 @@ pub proof fn simulate_sync_rt_worker(
                 obj,
             ).value >= head_version(old(dep_state).head, obj).value,
         obj_versions_match_registered(ctrl, obj_versions),
-        all_obj_versions_resolved(*old(dep_state), obj_versions),
+        initial_obj_versions_resolved(*old(dep_state), obj_versions),
+        obj_versions_at_or_above_initial(obj_versions),
+        signal_fact_ctx_tracks(*fact_ctx, *old(dep_state)),
+        signal_fact_ctx_covers_non_initial_obj_versions(fact_ctx.committed_keys, obj_versions),
     ensures
+        dep_state.head == advance_head(old(dep_state).head, obj_versions_write_set(obj_versions)),
         dep_state.completed_tasks == old(dep_state).completed_tasks.insert(task_id),
         forall|obj: ObjId|
             obj_versions_write_set(obj_versions).contains(obj) ==> dep_state.head.contains_key(obj)
@@ -180,6 +276,7 @@ pub proof fn simulate_sync_rt_worker(
 {
     let ghost old_state = *dep_state;
     let tracked reg = register_task_model_with_witnesses(task_id, obj_versions, ctrl, dep_state);
+    let tracked wait_batch = wait_batch_from_registration(&reg);
     let tracked signal_batch = signal_batch_from_registration(&reg);
     let tracked super::vdc::SyncRtRegistrationWitness {
         registration,
@@ -192,11 +289,38 @@ pub proof fn simulate_sync_rt_worker(
     let ghost permit_writes = permit.writes;
 
     assert(permit_matches_first_occurrence(permit, obj_versions));
+    assert(wait_batch.wait_witnesses == wait_witnesses);
     assert(signal_batch.signal_obligations == signal_obligations);
     assert(signal_batch.writes == permit.writes);
+    assert(wait_witnesses_match_permit(wait_batch.wait_witnesses, permit));
     assert(signal_obligations_match_permit(signal_batch.signal_obligations, permit));
 
-    lemma_sync_rt_waits_resolve_permit(obj_versions, &permit, dep_state);
+    assert(committed_keys_match_wait_witnesses(fact_ctx.committed_keys, wait_batch.wait_witnesses))
+        by {
+        assert forall|obj: ObjId|
+            wait_batch.wait_witnesses.dom().contains(obj) implies fact_ctx.committed_keys.contains(
+            (obj, wait_batch.wait_witnesses[obj].ver),
+        ) by {
+            assert(wait_witnesses.contains_key(obj));
+            assert(permit.deps.contains_key(obj));
+            assert(permit.deps[obj].value > INITIAL_VERSION);
+            assert(obj_versions_write_set(obj_versions).contains(obj));
+            assert(first_occurrence_map(obj_versions).contains_key(obj));
+            assert(permit.deps[obj] == first_occurrence_map(obj_versions)[obj]);
+            assert(fact_ctx.committed_keys.contains(
+                (obj, first_occurrence_map(obj_versions)[obj]),
+            ));
+            assert(wait_batch.wait_witnesses[obj].ver == permit.deps[obj]);
+        }
+    }
+
+    lemma_sync_rt_signal_fact_ctx_resolve_permit(
+        obj_versions,
+        &permit,
+        fact_ctx,
+        &wait_batch,
+        dep_state,
+    );
 
     let tracked proof = commit_and_prove(dep_state, permit);
     lemma_commit_proof_matches_signal_obligations(
@@ -227,6 +351,7 @@ pub proof fn harness_sync_rt_two_task_chain() {
         head: Map::empty().insert(obj, v0),
         completed_tasks: Set::empty(),
     };
+    let tracked mut fact_ctx = signal_fact_init(&dep_state);
 
     let tracked ctrl0 = init_controller(&dep_state);
     let obj_versions1 = Seq::empty().push((obj, v0));
@@ -240,18 +365,43 @@ pub proof fn harness_sync_rt_two_task_chain() {
         assert(first_occurrence_map(obj_versions1)[obj] == v0);
         assert(registered_version(ctrl0, obj) == v0);
     }
-    assert(all_obj_versions_resolved(dep_state, obj_versions1)) by {
+    assert(initial_obj_versions_resolved(dep_state, obj_versions1)) by {
         assert(obj_versions_write_set(obj_versions1).contains(obj)) by {
             assert(0 <= 0 < obj_versions1.len());
             assert(obj_versions1[0].0 == obj);
         }
         assert(first_occurrence_map(obj_versions1).contains_key(obj));
-        assert(first_occurrence_map(obj_versions1)[obj] == v0);
+        assert(first_occurrence_map(obj_versions1)[obj].value == INITIAL_VERSION);
         assert(dep_state.head.contains_key(obj));
-        assert(dep_state.head[obj].value >= v0.value);
+        assert(dep_state.head[obj].value >= INITIAL_VERSION);
+    }
+    assert(obj_versions_at_or_above_initial(obj_versions1)) by {
+        assert forall|o: ObjId|
+            obj_versions_write_set(obj_versions1).contains(o) implies first_occurrence_map(
+            obj_versions1,
+        )[o].value >= INITIAL_VERSION by {
+            assert(o == obj);
+            assert(first_occurrence_map(obj_versions1)[o] == v0);
+        }
+    }
+    assert(signal_fact_ctx_covers_non_initial_obj_versions(fact_ctx.committed_keys, obj_versions1))
+        by {
+        assert forall|o: ObjId|
+            obj_versions_write_set(obj_versions1).contains(o) && first_occurrence_map(
+                obj_versions1,
+            )[o].value > INITIAL_VERSION implies fact_ctx.committed_keys.contains(
+            (o, first_occurrence_map(obj_versions1)[o]),
+        ) by {}
     }
 
-    let tracked (proof1, ctrl1) = simulate_sync_rt_worker(t1, obj_versions1, ctrl0, &mut dep_state);
+    let ghost state_before_t1 = dep_state;
+    let tracked (proof1, ctrl1) = simulate_sync_rt_worker(
+        t1,
+        obj_versions1,
+        ctrl0,
+        &fact_ctx,
+        &mut dep_state,
+    );
     assert(proof1.task_id == t1);
     assert(dep_state.head.contains_key(obj)) by {
         assert(obj_versions_write_set(obj_versions1).contains(obj)) by {
@@ -266,6 +416,13 @@ pub proof fn harness_sync_rt_two_task_chain() {
         }
         assert(dep_state.head.contains_key(obj));
     }
+    signal_fact_advance_head(
+        &mut fact_ctx,
+        obj_versions_write_set(obj_versions1),
+        state_before_t1,
+        &dep_state,
+    );
+    let tracked _token1 = signal_fact_record_committed(&mut fact_ctx, obj, v1);
     assert(ctrl1.registered.contains_key(obj));
     assert(ctrl1.registered[obj] == v1);
 
@@ -279,21 +436,41 @@ pub proof fn harness_sync_rt_two_task_chain() {
         assert(first_occurrence_map(obj_versions2)[obj] == v1);
         assert(registered_version(ctrl1, obj) == v1);
     }
-    assert(all_obj_versions_resolved(dep_state, obj_versions2)) by {
-        assert(obj_versions_write_set(obj_versions2).contains(obj)) by {
-            assert(0 <= 0 < obj_versions2.len());
-            assert(obj_versions2[0].0 == obj);
+    assert(initial_obj_versions_resolved(dep_state, obj_versions2)) by {
+        assert forall|o: ObjId|
+            obj_versions_write_set(obj_versions2).contains(o) && first_occurrence_map(
+                obj_versions2,
+            )[o].value == INITIAL_VERSION implies dep_state.head.contains_key(o)
+            && dep_state.head[o].value >= INITIAL_VERSION by {}
+    }
+    assert(obj_versions_at_or_above_initial(obj_versions2)) by {
+        assert forall|o: ObjId|
+            obj_versions_write_set(obj_versions2).contains(o) implies first_occurrence_map(
+            obj_versions2,
+        )[o].value >= INITIAL_VERSION by {
+            assert(o == obj);
+            assert(first_occurrence_map(obj_versions2)[o] == v1);
         }
-        assert(first_occurrence_map(obj_versions2).contains_key(obj));
-        assert(first_occurrence_map(obj_versions2)[obj] == v1);
-        assert(dep_state.head.contains_key(obj));
-        assert(dep_state.head[obj].value >= v1.value);
+    }
+    assert(signal_fact_ctx_covers_non_initial_obj_versions(fact_ctx.committed_keys, obj_versions2))
+        by {
+        assert forall|o: ObjId|
+            obj_versions_write_set(obj_versions2).contains(o) && first_occurrence_map(
+                obj_versions2,
+            )[o].value > INITIAL_VERSION implies fact_ctx.committed_keys.contains(
+            (o, first_occurrence_map(obj_versions2)[o]),
+        ) by {
+            assert(o == obj);
+            assert(first_occurrence_map(obj_versions2)[o] == v1);
+            assert(fact_ctx.committed_keys.contains((obj, v1)));
+        }
     }
 
     let tracked (proof2, _ctrl2) = simulate_sync_rt_worker(
         t2,
         obj_versions2,
         ctrl1,
+        &fact_ctx,
         &mut dep_state,
     );
     assert(proof2.task_id == t2);
