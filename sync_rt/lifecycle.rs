@@ -8,7 +8,7 @@
 //! dependencies are discharged from the predecessor committed facts tracked in
 //! `SignalFactCtx`.
 use super::signal::lemma_resolved_deps_imply_all_deps_resolved;
-use super::signal_protocol::{
+use super::signal_facts::{
     committed_keys_match_wait_witnesses, lemma_signal_fact_ctx_resolves_wait_batch,
     signal_fact_advance_head, signal_fact_ctx_tracks, signal_fact_init,
     signal_fact_record_committed, SignalFactCtx,
