@@ -13,6 +13,30 @@ pub open spec fn task_spec_well_formed(obj_versions: Seq<(ObjId, SeqNum)>) -> bo
     &&& forall|i: int| 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX
 }
 
+proof fn lemma_seqnum_max_entry_violates_task_spec(obj_versions: Seq<(ObjId, SeqNum)>, i: int)
+    requires
+        0 <= i < obj_versions.len(),
+        obj_versions[i].1.value == u64::MAX,
+    ensures
+        !task_spec_well_formed(obj_versions),
+{
+    assert(!(forall|k: int| 0 <= k < obj_versions.len() ==> obj_versions[k].1.value < u64::MAX));
+}
+
+proof fn lemma_duplicate_obj_id_violates_task_spec(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    i: int,
+    j: int,
+)
+    requires
+        0 <= j < i < obj_versions.len(),
+        obj_versions[j].0.id == obj_versions[i].0.id,
+    ensures
+        !task_spec_well_formed(obj_versions),
+{
+    assert(!unique_obj_ids(obj_versions));
+}
+
 /// Normalized task input for the verified runtime.
 ///
 /// This is the one place where the runtime checks that an `obj_versions` list
@@ -46,9 +70,8 @@ impl TaskSpec {
         {
             let seq_i = obj_versions[i].1;
             if seq_i.value == u64::MAX {
-                assert(!task_spec_well_formed(obj_versions@)) by {
-                    assert(0 <= i < obj_versions@.len());
-                    assert(obj_versions@[i as int].1.value == u64::MAX);
+                proof {
+                    lemma_seqnum_max_entry_violates_task_spec(obj_versions@, i as int);
                 }
                 return false;
             }
@@ -67,11 +90,14 @@ impl TaskSpec {
                 let obj_j = obj_versions[j].0;
                 let obj_i_exec = obj_versions[i].0;
                 if obj_j.id == obj_i_exec.id {
-                    assert(!task_spec_well_formed(obj_versions@)) by {
-                        assert(0 <= j < i < obj_versions@.len());
+                    proof {
                         assert(obj_versions@[j as int].0.id == obj_j.id);
                         assert(obj_versions@[i as int].0.id == obj_i_exec.id);
-                        assert(obj_versions@[j as int].0.id == obj_versions@[i as int].0.id);
+                        lemma_duplicate_obj_id_violates_task_spec(
+                            obj_versions@,
+                            i as int,
+                            j as int,
+                        );
                     }
                     return false;
                 }
@@ -130,14 +156,14 @@ impl TaskSpec {
         }
     }
 
-    pub fn as_vec(&self) -> (result: &Vec<(ObjId, SeqNum)>)
+    pub(crate) fn as_vec(&self) -> (result: &Vec<(ObjId, SeqNum)>)
         ensures
             result@ == self.view(),
     {
         &self.obj_versions
     }
 
-    pub fn into_vec(self) -> (result: Vec<(ObjId, SeqNum)>)
+    pub(crate) fn into_vec(self) -> (result: Vec<(ObjId, SeqNum)>)
         ensures
             result@ == self.view(),
     {
@@ -145,7 +171,7 @@ impl TaskSpec {
     }
 }
 
-/// No two entries in `obj_versions` share the same `ObjId`.
+/// Internal uniqueness predicate for normalized task input.
 pub open spec fn unique_obj_ids(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
     forall|i: int, j: int|
         0 <= i < j < obj_versions.len() ==> obj_versions[i].0.id != obj_versions[j].0.id
@@ -161,8 +187,8 @@ pub open spec fn obj_versions_write_set(obj_versions: Seq<(ObjId, SeqNum)>) -> S
 
 /// The sequence number associated with `obj` in `obj_versions`.
 ///
-/// With the `unique_obj_ids` precondition on the API, each object appears
-/// at most once, so "first occurrence" is the only occurrence.
+/// With `TaskSpec` normalization, each object appears at most once, so
+/// "first occurrence" is the only occurrence.
 pub open spec fn first_seq_for_obj(obj_versions: Seq<(ObjId, SeqNum)>, obj: ObjId) -> SeqNum
     recommends
         obj_versions_write_set(obj_versions).contains(obj),
@@ -227,7 +253,7 @@ pub open spec fn first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>) -> Map
 
 /// The concrete prior-slot sequence contains exactly the non-initial
 /// `(obj, seq)` entries from `obj_versions`.
-pub open spec fn prior_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)>
+pub(crate) open spec fn prior_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)>
     decreases obj_versions.len(),
 {
     if obj_versions.len() == 0 {
@@ -244,7 +270,7 @@ pub open spec fn prior_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjI
 }
 
 /// The concrete successor-slot sequence for `obj_versions`.
-pub open spec fn next_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)>
+pub(crate) open spec fn next_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)>
     decreases obj_versions.len(),
 {
     if obj_versions.len() == 0 {
@@ -256,7 +282,7 @@ pub open spec fn next_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId
     }
 }
 
-pub open spec fn prior_slots_match_obj_versions(
+pub(crate) open spec fn prior_slots_match_obj_versions(
     prior_slots: Seq<(ObjId, SeqNum)>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
@@ -272,7 +298,7 @@ pub open spec fn prior_slots_match_obj_versions(
 
 /// The concrete next-slot sequence contains exactly the successor slot for
 /// each `(obj, seq)` entry in `obj_versions`.
-pub open spec fn next_slots_match_obj_versions(
+pub(crate) open spec fn next_slots_match_obj_versions(
     next_slots: Seq<(ObjId, SeqNum)>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
@@ -284,7 +310,7 @@ pub open spec fn next_slots_match_obj_versions(
         )
 }
 
-pub proof fn lemma_prior_slot_seq_push(prefix: Seq<(ObjId, SeqNum)>, slot: (ObjId, SeqNum))
+pub(crate) proof fn lemma_prior_slot_seq_push(prefix: Seq<(ObjId, SeqNum)>, slot: (ObjId, SeqNum))
     ensures
         prior_slot_seq(prefix.push(slot)) == if slot.1.value > INITIAL_VERSION {
             prior_slot_seq(prefix).push(slot)
@@ -298,7 +324,7 @@ pub proof fn lemma_prior_slot_seq_push(prefix: Seq<(ObjId, SeqNum)>, slot: (ObjI
     assert(extended[extended.len() - 1] == slot);
 }
 
-pub proof fn lemma_next_slot_seq_push(prefix: Seq<(ObjId, SeqNum)>, slot: (ObjId, SeqNum))
+pub(crate) proof fn lemma_next_slot_seq_push(prefix: Seq<(ObjId, SeqNum)>, slot: (ObjId, SeqNum))
     requires
         slot.1.value < u64::MAX,
     ensures
@@ -312,7 +338,7 @@ pub proof fn lemma_next_slot_seq_push(prefix: Seq<(ObjId, SeqNum)>, slot: (ObjId
     assert(extended[extended.len() - 1] == slot);
 }
 
-pub proof fn lemma_next_slot_seq_indexes(obj_versions: Seq<(ObjId, SeqNum)>)
+pub(crate) proof fn lemma_next_slot_seq_indexes(obj_versions: Seq<(ObjId, SeqNum)>)
     requires
         forall|i: int| 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX,
     ensures
@@ -351,7 +377,7 @@ pub proof fn lemma_next_slot_seq_indexes(obj_versions: Seq<(ObjId, SeqNum)>)
     }
 }
 
-pub proof fn lemma_prior_slot_seq_matches_obj_versions(obj_versions: Seq<(ObjId, SeqNum)>)
+pub(crate) proof fn lemma_prior_slot_seq_matches_obj_versions(obj_versions: Seq<(ObjId, SeqNum)>)
     requires
         unique_obj_ids(obj_versions),
     ensures
@@ -409,7 +435,7 @@ pub proof fn lemma_prior_slot_seq_matches_obj_versions(obj_versions: Seq<(ObjId,
     }
 }
 
-pub proof fn lemma_next_slot_seq_matches_obj_versions(obj_versions: Seq<(ObjId, SeqNum)>)
+pub(crate) proof fn lemma_next_slot_seq_matches_obj_versions(obj_versions: Seq<(ObjId, SeqNum)>)
     requires
         forall|i: int| 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX,
     ensures

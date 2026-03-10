@@ -167,7 +167,7 @@ suspicion.
 | `SyncVdc` | `verified_rt/vdc/vdc_exec.rs` | mixed | versioned dependency controller |
 | `SyncVdcState` | `verified_rt/vdc/vdc_exec.rs` | verified | tracked registered-view / task-id state |
 
-### Proof-only runtime witness types
+### Internal proof-only witness types
 
 | Type | File | Role |
 |------|------|------|
@@ -177,8 +177,8 @@ suspicion.
 | `SignalFactCtx` | `verified_rt/signal_facts.rs` | persistent committed-fact context aligned with `DepState.head` |
 
 These witness types are still present because the lifecycle proof needs them,
-but they are intentionally internal. They no longer define the public runtime
-API.
+but they are intentionally internal to `verified_rt`. They are not part of the
+supported runtime API surface.
 
 ## 5. Concrete Task Lifecycle
 
@@ -387,9 +387,8 @@ Internal exec-facing helpers:
 - `register_task_bundle_with_state`
 - `remove_prior`
 
-Proof-side contents:
+Internal proof-side contents:
 
-- `TaskSpec`
 - `task_spec_well_formed`
 - `unique_obj_ids`
 - `obj_versions_write_set`
@@ -421,7 +420,7 @@ surface API.
 Purpose:
 
 - prove the end-to-end verified-runtime worker simulation
-- provide a small concrete harness (`harness_sync_rt_two_task_chain`)
+- keep a small internal proof harness (`harness_sync_rt_two_task_chain`)
 
 Current proof story:
 

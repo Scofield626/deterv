@@ -17,7 +17,7 @@ verus! {
 
 impl SyncVdcState {
     /// The tracked controller view corresponding to this verified-runtime state token.
-    pub open spec fn controller(self) -> DepController {
+    pub(crate) open spec fn controller(self) -> DepController {
         DepController { registered: self.registered }
     }
 }
@@ -25,7 +25,7 @@ impl SyncVdcState {
 /// Verified-runtime-specific runtime consistency assumption:
 /// the first occurrence of each object in `obj_versions` matches the
 /// controller's registered prior version for that object.
-pub open spec fn obj_versions_match_registered(
+pub(crate) open spec fn obj_versions_match_registered(
     ctrl: DepController,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
@@ -36,7 +36,7 @@ pub open spec fn obj_versions_match_registered(
 }
 
 /// The permit deps exactly match the verified runtime's first-occurrence dedup view.
-pub open spec fn permit_matches_first_occurrence(
+pub(crate) open spec fn permit_matches_first_occurrence(
     permit: Permit,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
@@ -48,31 +48,31 @@ pub open spec fn permit_matches_first_occurrence(
 }
 
 /// The ghost meaning of one waited dependency slot.
-pub ghost struct WaitWitness {
-    pub ghost obj: ObjId,
-    pub ghost ver: SeqNum,
+pub(crate) ghost struct WaitWitness {
+    pub(crate) ghost obj: ObjId,
+    pub(crate) ghost ver: SeqNum,
 }
 
 /// The ghost meaning of one post-commit signal slot.
-pub ghost struct SignalObligation {
-    pub ghost obj: ObjId,
-    pub ghost next_ver: SeqNum,
+pub(crate) ghost struct SignalObligation {
+    pub(crate) ghost obj: ObjId,
+    pub(crate) ghost next_ver: SeqNum,
 }
 
 /// Proof-carrying verified-runtime registration result.
 ///
 /// The ghost maps bundle the local wait and post-commit signal meanings
 /// derived from the returned permit, keyed by object ID.
-pub tracked struct SyncRtRegistrationWitness {
-    pub tracked permit: Permit,
-    pub tracked controller: DepController,
-    pub ghost wait_witnesses: Map<ObjId, WaitWitness>,
-    pub ghost signal_obligations: Map<ObjId, SignalObligation>,
+pub(crate) tracked struct SyncRtRegistrationWitness {
+    pub(crate) tracked permit: Permit,
+    pub(crate) tracked controller: DepController,
+    pub(crate) ghost wait_witnesses: Map<ObjId, WaitWitness>,
+    pub(crate) ghost signal_obligations: Map<ObjId, SignalObligation>,
 }
 
 /// The bundled wait-witness map exactly matches the permit dependencies whose
 /// versions are above `INITIAL_VERSION` and therefore require runtime waiting.
-pub open spec fn wait_witnesses_match_permit(
+pub(crate) open spec fn wait_witnesses_match_permit(
     wait_witnesses: Map<ObjId, WaitWitness>,
     permit: Permit,
 ) -> bool {
@@ -86,7 +86,7 @@ pub open spec fn wait_witnesses_match_permit(
 
 /// The bundled signal-obligation map exactly matches the written objects and
 /// records the successor slot version implied by the permit deps.
-pub open spec fn signal_obligations_match_permit(
+pub(crate) open spec fn signal_obligations_match_permit(
     signal_obligations: Map<ObjId, SignalObligation>,
     permit: Permit,
 ) -> bool {
@@ -99,7 +99,7 @@ pub open spec fn signal_obligations_match_permit(
 
 /// Verified-runtime registration that immediately bundles the local wait and signal
 /// ghost evidence derived from the returned permit.
-pub proof fn register_task_model_with_witnesses(
+pub(crate) proof fn register_task_model_with_witnesses(
     task_id: TaskId,
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked ctrl: DepController,

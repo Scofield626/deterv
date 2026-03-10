@@ -43,7 +43,7 @@ pub tracked struct SyncVdcState {
 }
 
 /// Concrete slot/handle artifacts returned by one verified-runtime registration.
-pub struct SyncRtExecHandleBundle {
+pub(crate) struct SyncRtExecHandleBundle {
     pub prior_slots: Vec<(ObjId, SeqNum)>,
     pub next_slots: Vec<(ObjId, SeqNum)>,
     pub prior_handles: Vec<Arc<SyncNotify>>,

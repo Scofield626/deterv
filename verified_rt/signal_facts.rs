@@ -111,29 +111,29 @@ tokenized_state_machine!(
 
 /// Context for the signal-fact protocol. The lifecycle proof holds this
 /// alongside `DepState` and keeps `head` in sync.
-pub tracked struct SignalFactCtx {
+pub(super) tracked struct SignalFactCtx {
     pub tracked inst: SignalFactSM::Instance,
     pub tracked head_tok: SignalFactSM::head,
     pub ghost committed_keys: Set<(ObjId, SeqNum)>,
 }
 
-pub open spec fn signal_fact_ctx_coherent(ctx: SignalFactCtx) -> bool {
+pub(super) open spec fn signal_fact_ctx_coherent(ctx: SignalFactCtx) -> bool {
     ctx.head_tok.instance_id() == ctx.inst.id()
 }
 
-pub open spec fn signal_fact_ctx_sound(ctx: SignalFactCtx) -> bool {
+pub(super) open spec fn signal_fact_ctx_sound(ctx: SignalFactCtx) -> bool {
     &&& signal_fact_ctx_coherent(ctx)
     &&& forall|key: (ObjId, SeqNum)|
         ctx.committed_keys.contains(key) ==> ctx.head_tok.value().contains_key(key.0)
             && ctx.head_tok.value()[key.0].value >= key.1.value
 }
 
-pub open spec fn signal_fact_ctx_tracks(ctx: SignalFactCtx, dep_state: DepState) -> bool {
+pub(super) open spec fn signal_fact_ctx_tracks(ctx: SignalFactCtx, dep_state: DepState) -> bool {
     &&& signal_fact_ctx_sound(ctx)
     &&& ctx.head_tok.value() == dep_state.head
 }
 
-pub proof fn signal_fact_init(dep_state: &DepState) -> (tracked ctx: SignalFactCtx)
+pub(super) proof fn signal_fact_init(dep_state: &DepState) -> (tracked ctx: SignalFactCtx)
     ensures
         signal_fact_ctx_tracks(ctx, *dep_state),
 {
@@ -142,7 +142,7 @@ pub proof fn signal_fact_init(dep_state: &DepState) -> (tracked ctx: SignalFactC
     SignalFactCtx { inst, head_tok, committed_keys: Set::empty() }
 }
 
-pub proof fn signal_fact_advance_head(
+pub(super) proof fn signal_fact_advance_head(
     tracked ctx: &mut SignalFactCtx,
     writes: Set<ObjId>,
     dep_state_before: DepState,
@@ -162,7 +162,7 @@ pub proof fn signal_fact_advance_head(
     ctx.inst.advance_head_transition(writes, &mut ctx.head_tok);
 }
 
-pub proof fn signal_fact_record_committed(
+pub(super) proof fn signal_fact_record_committed(
     tracked ctx: &mut SignalFactCtx,
     obj: ObjId,
     ver: SeqNum,
@@ -185,7 +185,7 @@ pub proof fn signal_fact_record_committed(
     token
 }
 
-pub proof fn lemma_committed_token_resolves(
+proof fn lemma_committed_token_resolves(
     tracked ctx: &SignalFactCtx,
     tracked token: &SignalFactSM::committed,
     dep_state: &DepState,
@@ -199,7 +199,7 @@ pub proof fn lemma_committed_token_resolves(
     ctx.inst.committed_implies_head(token.key(), &ctx.head_tok, token);
 }
 
-pub open spec fn committed_keys_match_wait_witnesses(
+pub(super) open spec fn committed_keys_match_wait_witnesses(
     committed_keys: Set<(ObjId, SeqNum)>,
     wait_witnesses: Map<ObjId, WaitWitness>,
 ) -> bool {
@@ -209,7 +209,7 @@ pub open spec fn committed_keys_match_wait_witnesses(
         )
 }
 
-pub proof fn lemma_signal_fact_ctx_resolves_wait_batch(
+pub(super) proof fn lemma_signal_fact_ctx_resolves_wait_batch(
     tracked ctx: &SignalFactCtx,
     wait_witnesses: Map<ObjId, WaitWitness>,
     dep_state: &DepState,

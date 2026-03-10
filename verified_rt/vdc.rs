@@ -3,8 +3,9 @@
 #![deny(unsafe_code)]
 //! Versioned dependency controller module for the verified runtime.
 //!
-//! The public `verified_rt::vdc` surface stays stable, but the implementation
-//! is now split by role:
+//! The public `verified_rt::vdc` surface is intentionally small:
+//! `SyncVdc`, `SyncVdcState`, `TaskSpec`, and the spec helpers that appear in
+//! the public `spawn_task_sync` contract. The implementation is split by role:
 //!
 //! - `vdc_exec.rs`: trusted exec shell over `RwLock<HashMap<...>>`
 //! - `vdc_model.rs`: pure list/slot modeling for registrations
@@ -14,6 +15,20 @@ mod vdc_exec;
 mod vdc_linking;
 mod vdc_model;
 
-pub use vdc_exec::*;
-pub use vdc_linking::*;
-pub use vdc_model::*;
+pub use vdc_exec::{SyncVdc, SyncVdcState};
+pub use vdc_model::{
+    obj_versions_match_registered_view, obj_versions_write_set,
+    registered_view_after_sync_rt_registration, TaskSpec,
+};
+
+pub(crate) use vdc_exec::SyncRtExecHandleBundle;
+pub(crate) use vdc_linking::{
+    obj_versions_match_registered, permit_matches_first_occurrence,
+    register_task_model_with_witnesses, signal_obligations_match_permit,
+    wait_witnesses_match_permit, SignalObligation, SyncRtRegistrationWitness, WaitWitness,
+};
+pub(crate) use vdc_model::{
+    first_occurrence_map, lemma_next_slot_seq_matches_obj_versions, lemma_next_slot_seq_push,
+    lemma_prior_slot_seq_matches_obj_versions, lemma_prior_slot_seq_push,
+    next_slots_match_obj_versions, prior_slots_match_obj_versions, unique_obj_ids,
+};

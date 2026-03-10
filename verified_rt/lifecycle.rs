@@ -35,7 +35,7 @@ verus! {
 
 /// Initial-version entries in `obj_versions` that do not produce a runtime
 /// wait handle must already be present in the ghost head state.
-pub open spec fn initial_obj_versions_resolved(
+spec fn initial_obj_versions_resolved(
     dep_state: DepState,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
@@ -47,7 +47,7 @@ pub open spec fn initial_obj_versions_resolved(
 }
 
 /// Sync-rt expects first-occurrence versions to be at least `INITIAL_VERSION`.
-pub open spec fn obj_versions_at_or_above_initial(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
+spec fn obj_versions_at_or_above_initial(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
     forall|obj: ObjId|
         obj_versions_write_set(obj_versions).contains(obj) ==> first_occurrence_map(
             obj_versions,
@@ -56,7 +56,7 @@ pub open spec fn obj_versions_at_or_above_initial(obj_versions: Seq<(ObjId, SeqN
 
 /// Every non-initial first-occurrence dependency is present in the signal-fact
 /// context's committed summary.
-pub open spec fn signal_fact_ctx_covers_non_initial_obj_versions(
+spec fn signal_fact_ctx_covers_non_initial_obj_versions(
     committed_keys: Set<(ObjId, SeqNum)>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
@@ -70,7 +70,7 @@ pub open spec fn signal_fact_ctx_covers_non_initial_obj_versions(
 
 /// Bookkeeping lemma: once a local wait witness is known resolved, that fact
 /// transfers to the verified runtime's first-occurrence view for the same object.
-pub proof fn lemma_sync_rt_first_occurrence_resolved(
+proof fn lemma_sync_rt_first_occurrence_resolved(
     obj_versions: Seq<(ObjId, SeqNum)>,
     wait_witnesses: Map<ObjId, WaitWitness>,
     dep_state: &DepState,
@@ -91,7 +91,7 @@ pub proof fn lemma_sync_rt_first_occurrence_resolved(
 /// Derive `all_deps_resolved` for a verified-runtime permit using the bundled local
 /// wait-witness map, assuming those waited dependencies are already known
 /// resolved.
-pub proof fn lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
+proof fn lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked permit: &Permit,
     wait_witnesses: Map<ObjId, WaitWitness>,
@@ -133,7 +133,7 @@ pub proof fn lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
 
 /// Derive `all_deps_resolved` for a verified-runtime permit using the persistent
 /// committed-fact summary tracked by `SignalFactCtx`.
-pub proof fn lemma_sync_rt_signal_fact_ctx_resolve_permit(
+proof fn lemma_sync_rt_signal_fact_ctx_resolve_permit(
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked permit: &Permit,
     tracked ctx: &SignalFactCtx,
@@ -161,7 +161,7 @@ pub proof fn lemma_sync_rt_signal_fact_ctx_resolve_permit(
 
 /// After the verified-runtime wait phase, the eventual commit proof matches the exact
 /// successor slot version for each written object.
-pub proof fn lemma_commit_proof_matches_signal_obligations(
+proof fn lemma_commit_proof_matches_signal_obligations(
     signal_obligations: Map<ObjId, super::vdc::SignalObligation>,
     ctrl: DepController,
     old_state: DepState,
@@ -226,7 +226,7 @@ pub proof fn lemma_commit_proof_matches_signal_obligations(
 
 /// Simulation lemma for the verified-runtime worker shape:
 /// register -> wait -> commit -> signal.
-pub proof fn simulate_sync_rt_worker(
+proof fn simulate_sync_rt_worker(
     task_id: TaskId,
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked ctrl: DepController,
@@ -334,7 +334,7 @@ pub proof fn simulate_sync_rt_worker(
 // Harness
 // =========================================================================
 /// Two-task verified-runtime chain on one object.
-pub proof fn harness_sync_rt_two_task_chain() {
+proof fn harness_sync_rt_two_task_chain() {
     let obj = ObjId { id: 1 };
     let t1: TaskId = 1;
     let t2: TaskId = 2;

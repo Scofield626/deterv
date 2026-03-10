@@ -17,8 +17,8 @@
 //! |-----------|-------------------------------------------------------|
 //! | `signal`  | `SyncNotify` (one-shot spin-wait signal)              |
 //! | `signal_facts` | Persistent committed-fact context + resolution lemmas |
-//! | `vdc`     | `SyncVdc` (versioned dependency controller)           |
-//! | `lifecycle` | proof-side local-witness lifecycle + harness       |
+//! | `vdc`     | `SyncVdc` plus task-input proof contract             |
+//! | `lifecycle` | internal proof-side worker simulation             |
 //! | `pool`    | `SyncPool`, `PoolHandle` (thread pool)                |
 //! | `task`    | stateful `spawn_task_sync` orchestration              |
 //!
@@ -60,7 +60,7 @@
 //! `SignalFactCtx` committed summary, eliminating the trusted
 //! `await_one_signal_fact_proof` bridge without assuming successor deps are
 //! pre-resolved before the wait.
-pub mod lifecycle;
+mod lifecycle;
 pub mod pool;
 pub mod signal;
 mod signal_facts;
