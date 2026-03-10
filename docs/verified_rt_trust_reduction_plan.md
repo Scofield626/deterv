@@ -56,12 +56,12 @@ Breakdown:
 
 Removed:
 
-- `spawn_task_sync_with_registration`
+- `spawn_task_verified_with_registration`
 - `SpawnedTask<T>`
 
 Result:
 
-- `spawn_task_sync` is now the only public task entrypoint
+- `spawn_task_verified` is now the only public task entrypoint
 - proof-carrying worker witnesses no longer leak into the public runtime API
 
 ### 2. Signal subsystem reduction
@@ -71,7 +71,7 @@ Removed:
 - `verified_rt/signal_fact_sm.rs`
 - `verified_rt/signal_protocol.rs`
 - proof-carrying wait/notify exec wrappers in `verified_rt/signal.rs`
-- ghost payload in `SyncNotify` used only for proof transport
+- ghost payload in `VerifiedNotify` used only for proof transport
 
 Result:
 
@@ -135,8 +135,8 @@ substrate rather than dependency semantics.
 
 Removed from `verified_rt/vdc.rs` and `verified_rt/lifecycle.rs`:
 
-- `SyncRtRegistration`
-- `SyncRtSignalWitnessBatch`
+- `VerifiedRtRegistration`
+- `VerifiedRtSignalWitnessBatch`
 - `register_task_model`
 - the dead slot/batch proof helpers tied to the old proof-carrying exec path
 - the unused non-stateful `next_task_id`
@@ -216,7 +216,7 @@ inside the proof-side witness story rather than in file layout.
 
 The following internal proof objects remain:
 
-- `SyncRtRegistrationWitness`
+- `VerifiedRtRegistrationWitness`
 
 This witness is no longer part of the public story, which is already a major
 improvement. It still creates some local proof complexity, but less than the
@@ -244,7 +244,7 @@ boundary instead of reintroducing raw `Vec<(ObjId, SeqNum)>` proof obligations.
 
 Any further simplification should preserve these properties:
 
-1. `spawn_task_sync` remains the only public spawn API.
+1. `spawn_task_verified` remains the only public spawn API.
 1. Non-initial wait justification continues to come from `SignalFactCtx`, not
    from an upfront "already resolved" assumption.
 1. The concrete worker path being justified remains:

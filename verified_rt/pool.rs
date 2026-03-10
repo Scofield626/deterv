@@ -17,9 +17,9 @@
 //!
 //! | Item                | Kind            | Why external                       |
 //! |---------------------|-----------------|------------------------------------|
-//! | `SyncPool` struct   | `external_body` | Contains `mpsc::Sender` + workers  |
+//! | `VerifiedPool` struct | `external_body` | Contains `mpsc::Sender` + workers  |
 //! | `PoolHandle` struct | `external_body` | Contains `mpsc::Receiver`          |
-//! | `impl SyncPool`     | `external`      | Channel send, thread spawn/join    |
+//! | `impl VerifiedPool` | `external`      | Channel send, thread spawn/join    |
 //! | `impl PoolHandle`   | `external`      | Channel recv                       |
 //!
 //! Only `std::sync::mpsc` and `std::thread` are trusted — the same primitives
@@ -35,7 +35,7 @@ verus! {
 
 /// Fixed-size thread pool with a shared MPSC work queue.
 #[verifier::external_body]
-pub struct SyncPool {
+pub struct VerifiedPool {
     sender: mpsc::Sender<Box<dyn FnOnce() + Send + 'static>>,
     workers: Vec<JoinHandle<()>>,
 }
@@ -48,9 +48,8 @@ pub struct PoolHandle<T> {
     rx: mpsc::Receiver<Result<T, String>>,
 }
 
-pub assume_specification<F, T>[ SyncPool::submit ](pool: &SyncPool, f: F) -> (handle: PoolHandle<
-    T,
->) where F: FnOnce() -> T + Send + 'static, T: Send + 'static
+pub assume_specification<F, T>[ VerifiedPool::submit ](pool: &VerifiedPool, f: F) -> (handle:
+    PoolHandle<T>) where F: FnOnce() -> T + Send + 'static, T: Send + 'static
 ;
 
 pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (result: Result<
@@ -63,11 +62,11 @@ pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (
 type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
 
 #[verifier::external]
-impl SyncPool {
+impl VerifiedPool {
     pub fn new(num_threads: usize) -> Self {
         assert!(
             num_threads > 0,
-            "SyncPool requires at least one worker thread"
+            "VerifiedPool requires at least one worker thread"
         );
         let (sender, receiver) = mpsc::channel::<BoxedTask>();
         let receiver = Arc::new(Mutex::new(receiver));
@@ -87,7 +86,7 @@ impl SyncPool {
             }));
         }
 
-        SyncPool { sender, workers }
+        VerifiedPool { sender, workers }
     }
 
     pub fn submit<F, T>(&self, f: F) -> PoolHandle<T>

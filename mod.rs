@@ -16,10 +16,10 @@
 //!      - pessimistic/   — Permit construction, lifecycle, runtime adapters, harness
 //!
 //!   3. Verified runtime (verified_rt/)
-//!      - signal         — SyncNotify (AtomicBool spin-wait, one-shot signal)
-//!      - vdc            — SyncVdc (RwLock<HashMap> dependency controller)
-//!      - pool           — SyncPool, PoolHandle (fixed-size thread pool)
-//!      - task           — spawn_task_sync (pool-based lifecycle)
+//!      - signal         — VerifiedNotify (AtomicBool spin-wait, one-shot signal)
+//!      - vdc            — VerifiedVdc (RwLock<HashMap> dependency controller)
+//!      - pool           — VerifiedPool, PoolHandle (fixed-size thread pool)
+//!      - task           — spawn_task_verified (pool-based lifecycle)
 // Framework
 pub mod framework;
 

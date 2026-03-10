@@ -87,7 +87,7 @@ not to the verified one.
 
 - [x] Collapse the registration witness stack in `verified_rt/vdc.rs`.
   The target shape is one canonical internal registration result instead of
-  layered `SyncRtRegistration`, `SyncRtRegistrationWitness`, and extra batch
+  layered `VerifiedRtRegistration`, `VerifiedRtRegistrationWitness`, and extra batch
   wrappers where they are not needed.
 
 - [x] Simplify `verified_rt/lifecycle.rs` to consume the minimal witness data.
@@ -121,7 +121,7 @@ not to the verified one.
   proof-heavy `verified_rt` modules.
 - `verified_rt::TaskSpec` now provides the normalized task-input boundary, so
   `unique_obj_ids` and the `u64::MAX` sequence-number guard are discharged once
-  at construction time instead of on every `spawn_task_sync` caller.
+  at construction time instead of on every `spawn_task_verified` caller.
 
 ## Priority Order
 

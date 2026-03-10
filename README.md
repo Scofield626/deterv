@@ -46,7 +46,7 @@ final state as the sequential reference model.
 │  Implementations                                             │
 │                                                              │
 │  verified_rt/             Verified implementation            │
-│    task.rs                spawn_task_sync worker lifecycle   │
+│    task.rs                spawn_task_verified worker lifecycle │
 │    lifecycle.rs           runtime refinement proof           │
 │    signal_facts.rs        committed-fact wait justification  │
 │    vdc.rs                 slot-table shell + reg model       │
@@ -132,7 +132,7 @@ actual runtime shape:
 | `register_task_bundle_with_state` | `register_task` (produces Permit) |
 | `wait_on_prior_handles_untyped` | `all_deps_resolved` justification |
 | task body | business logic (orthogonal) |
-| `signal_all_next_handles_untyped` | commit-before-signal successor wakeup |
+| `notify_successors_untyped` | commit-before-signal successor wakeup |
 
 `unverified_rt/` is the unverified Tokio implementation. It uses async tasks,
 `DashMap`, and `Arc<Notify>`, so it is documented rather than machine-checked.
@@ -170,7 +170,7 @@ enabling the same commit-before-signal enforcement.
 
 | File | Description |
 |------|-------------|
-| `task.rs` | `spawn_task_sync` concrete worker path |
+| `task.rs` | `spawn_task_verified` concrete worker path |
 | `lifecycle.rs` | end-to-end runtime refinement proof |
 | `signal_facts.rs` | committed-fact protocol for waited deps |
 | `signal.rs` | one-shot signal primitive |

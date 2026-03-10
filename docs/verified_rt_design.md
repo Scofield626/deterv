@@ -35,7 +35,7 @@ structural correspondence between:
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │                           User Code                          │
-│ spawn_task_sync(pool, vdc, task_spec, task_id, state, f)    │
+│ spawn_task_verified(pool, vdc, task_spec, task_id, state, f)│
 └───────────────────────────────┬──────────────────────────────┘
                                 │
 ┌───────────────────────────────▼──────────────────────────────┐
@@ -73,15 +73,15 @@ The runtime surface is intentionally small:
 
 | Item | File | Notes |
 |------|------|-------|
-| `SyncPool`, `PoolHandle<T>` | `verified_rt/pool.rs` | external scheduler substrate |
-| `SyncNotify` | `verified_rt/signal.rs` | one-shot wait/notify primitive |
-| `SyncVdc`, `SyncVdcState`, `TaskSpec` | `verified_rt/vdc.rs` | slot controller, tracked ghost state, normalized task input |
-| `spawn_task_sync` | `verified_rt/task.rs` | only public spawn API |
+| `VerifiedPool`, `PoolHandle<T>` | `verified_rt/pool.rs` | external scheduler substrate |
+| `VerifiedNotify` | `verified_rt/signal.rs` | one-shot wait/notify primitive |
+| `VerifiedVdc`, `VerifiedVdcState`, `TaskSpec` | `verified_rt/vdc.rs` | slot controller, tracked ghost state, normalized task input |
+| `spawn_task_verified` | `verified_rt/task.rs` | only public spawn API |
 
 What is no longer public:
 
 - `SpawnedTask<T>`
-- `spawn_task_sync_with_registration`
+- `spawn_task_verified_with_registration`
 - any proof-carrying worker exec path
 
 That simplification is deliberate. The proof-only witness structures still
@@ -161,11 +161,11 @@ suspicion.
 
 | Type | File | Verified? | Description |
 |------|------|-----------|-------------|
-| `SyncPool` | `verified_rt/pool.rs` | trusted | fixed-size worker pool |
+| `VerifiedPool` | `verified_rt/pool.rs` | trusted | fixed-size worker pool |
 | `PoolHandle<T>` | `verified_rt/pool.rs` | trusted | join handle for submitted work |
-| `SyncNotify` | `verified_rt/signal.rs` | verified | one-shot atomic signal |
-| `SyncVdc` | `verified_rt/vdc/vdc_exec.rs` | mixed | versioned dependency controller |
-| `SyncVdcState` | `verified_rt/vdc/vdc_exec.rs` | verified | tracked registered-view / task-id state |
+| `VerifiedNotify` | `verified_rt/signal.rs` | verified | one-shot atomic signal |
+| `VerifiedVdc` | `verified_rt/vdc/vdc_exec.rs` | mixed | versioned dependency controller |
+| `VerifiedVdcState` | `verified_rt/vdc/vdc_exec.rs` | verified | tracked registered-view / task-id state |
 
 ### Internal proof-only witness types
 
@@ -173,7 +173,7 @@ suspicion.
 |------|------|------|
 | `WaitWitness` | `verified_rt/vdc/vdc_linking.rs` | meaning of one predecessor slot |
 | `SignalObligation` | `verified_rt/vdc/vdc_linking.rs` | meaning of one successor slot |
-| `SyncRtRegistrationWitness` | `verified_rt/vdc/vdc_linking.rs` | canonical registration result: permit, controller, and local wait/signal meanings |
+| `VerifiedRtRegistrationWitness` | `verified_rt/vdc/vdc_linking.rs` | canonical registration result: permit, controller, and local wait/signal meanings |
 | `SignalFactCtx` | `verified_rt/signal_facts.rs` | persistent committed-fact context aligned with `DepState.head` |
 
 These witness types are still present because the lifecycle proof needs them,
@@ -195,7 +195,7 @@ ghost lifecycle.
 
 ### Phase 1: Input discipline
 
-`spawn_task_sync` requires a normalized `TaskSpec`:
+`spawn_task_verified` requires a normalized `TaskSpec`:
 
 ```rust
 let task_spec = TaskSpec::try_new(obj_versions).unwrap();
@@ -273,7 +273,7 @@ Instead, the proof uses:
 - `obj_versions_at_or_above_initial`
 - `signal_fact_ctx_covers_non_initial_obj_versions`
 - `lemma_signal_fact_ctx_resolves_wait_batch`
-- `lemma_sync_rt_signal_fact_ctx_resolve_permit`
+- `lemma_verified_rt_signal_fact_ctx_resolve_permit`
 
 to justify the real register -> wait -> commit -> signal path.
 
@@ -318,7 +318,7 @@ Purpose:
 
 Trust model:
 
-- `SyncPool` and `PoolHandle<T>` are trusted substrate wrappers
+- `VerifiedPool` and `PoolHandle<T>` are trusted substrate wrappers
 - the semantics are surfaced to Verus through `assume_specification`
 
 ### `signal.rs`
@@ -337,7 +337,7 @@ Current design:
 
 What was removed:
 
-- ghost payload inside `SyncNotify` used only for proof transport
+- ghost payload inside `VerifiedNotify` used only for proof transport
 - proof-carrying wait/notify exec wrappers
 
 That proof transport now lives entirely in `signal_facts.rs`, which is a better
@@ -366,21 +366,21 @@ This module is the merged replacement for the old split between
 
 Purpose:
 
-- concrete slot table for `(ObjId, SeqNum) -> Arc<SyncNotify>`
+- concrete slot table for `(ObjId, SeqNum) -> Arc<VerifiedNotify>`
 - verified-runtime registration model and witness construction
 
 Current structure:
 
 - `verified_rt/vdc.rs`: module root and public re-exports
-- `verified_rt/vdc/vdc_exec.rs`: trusted exec shell and tracked `SyncVdcState`
+- `verified_rt/vdc/vdc_exec.rs`: trusted exec shell and tracked `VerifiedVdcState`
 - `verified_rt/vdc/vdc_model.rs`: slot/list modeling and indexing lemmas
 - `verified_rt/vdc/vdc_linking.rs`: witness types and registration-to-permit linkage
 
 Public exec-facing surface:
 
-- `SyncVdc::new`
-- `SyncVdc::init_state`
-- `SyncVdc::next_task_id_with_state`
+- `VerifiedVdc::new`
+- `VerifiedVdc::init_state`
+- `VerifiedVdc::next_task_id_with_state`
 
 Internal exec-facing helpers:
 
@@ -409,7 +409,7 @@ Purpose:
 Current shape:
 
 - internal `run_registered_task`
-- public `spawn_task_sync`
+- public `spawn_task_verified`
 
 There is only one spawn path now. The previous proof-carrying spawn overload
 was removed because it duplicated the same worker story in a more elaborate
@@ -420,7 +420,7 @@ surface API.
 Purpose:
 
 - prove the end-to-end verified-runtime worker simulation
-- keep a small internal proof harness (`harness_sync_rt_two_task_chain`)
+- keep a small internal proof harness (`harness_verified_rt_two_task_chain`)
 
 Current proof story:
 
@@ -451,13 +451,13 @@ Breakdown:
 ### What is trusted
 
 - pool/channel/thread internals
-- lock/map internals of `SyncVdc`
+- lock/map internals of `VerifiedVdc`
 - opaque user callback invocation
 - spin-loop hint specification
 
 ### What is verified
 
-- `spawn_task_sync`
+- `spawn_task_verified`
 - concrete worker ordering
 - verified-runtime registration model
 - wait witness meanings
@@ -478,8 +478,8 @@ Breakdown:
 The normal verified-runtime spawn flow is:
 
 ```rust
-let pool = SyncPool::new(4);
-let vdc = Arc::new(SyncVdc::new());
+let pool = VerifiedPool::new(4);
+let vdc = Arc::new(VerifiedVdc::new());
 let tracked mut state = vdc.init_state();
 
 let obj = ObjId { id: 1 };
@@ -487,7 +487,7 @@ let v0 = SeqNum { value: INITIAL_VERSION };
 let id1 = vdc.next_task_id_with_state(Tracked(&mut state));
 
 let task1 = TaskSpec::try_new(vec![(obj, v0)]).unwrap();
-let h1 = spawn_task_sync(
+let h1 = spawn_task_verified(
     &pool,
     vdc.clone(),
     task1,
@@ -500,7 +500,7 @@ let v1 = v0.next_exec();
 let id2 = vdc.next_task_id_with_state(Tracked(&mut state));
 
 let task2 = TaskSpec::try_new(vec![(obj, v1)]).unwrap();
-let h2 = spawn_task_sync(
+let h2 = spawn_task_verified(
     &pool,
     vdc.clone(),
     task2,
@@ -513,7 +513,7 @@ let _ = h1.join();
 let _ = h2.join();
 ```
 
-The important usage rule is that callers thread the tracked `SyncVdcState`
+The important usage rule is that callers thread the tracked `VerifiedVdcState`
 token through every spawn. There is no weaker stateless overload anymore.
 
 ### Cargo-test usage
@@ -536,7 +536,7 @@ The recent simplification removed a large amount of historical proof structure:
 - `verified_rt/signal_fact_sm.rs`
 - `verified_rt/signal_protocol.rs`
 - `SpawnedTask<T>`
-- `spawn_task_sync_with_registration`
+- `spawn_task_verified_with_registration`
 - the witness-carrying worker exec path
 - dead proof-carrying wait/notify exec loops
 - redundant `register_task_model_from_*` wrapper families

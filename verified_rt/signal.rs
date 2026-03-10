@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synchronous one-shot signal for inter-task dependency synchronization.
 //!
-//! `SyncNotify` is a spin-wait primitive replacing `tokio::sync::Notify`.
+//! `VerifiedNotify` is a spin-wait primitive replacing `tokio::sync::Notify`.
 //! Each instance is created once, signaled once by the predecessor task after
 //! commit, and waited on once by the successor task.
 use std::hint;
@@ -19,29 +19,29 @@ verus! {
 pub assume_specification[ std::hint::spin_loop ]()
 ;
 
-pub struct SyncNotifyFlagPred {}
+pub struct VerifiedNotifyFlagPred {}
 
-impl AtomicInvariantPredicate<(ObjId, SeqNum), bool, ()> for SyncNotifyFlagPred {
+impl AtomicInvariantPredicate<(ObjId, SeqNum), bool, ()> for VerifiedNotifyFlagPred {
     open spec fn atomic_inv(_c: (ObjId, SeqNum), _ready: bool, _g: ()) -> bool {
         true
     }
 }
 
 /// A one-shot synchronization primitive: the predecessor task calls
-/// [`SyncNotify::notify_one`] after it commits; the successor task calls
-/// [`SyncNotify::wait`] to block until that signal arrives.
-pub struct SyncNotify {
-    flag: AtomicBool<(ObjId, SeqNum), (), SyncNotifyFlagPred>,
+/// [`VerifiedNotify::notify_one`] after it commits; the successor task calls
+/// [`VerifiedNotify::wait`] to block until that signal arrives.
+pub struct VerifiedNotify {
+    flag: AtomicBool<(ObjId, SeqNum), (), VerifiedNotifyFlagPred>,
 }
 
-impl SyncNotify {
+impl VerifiedNotify {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
         self.flag.well_formed()
     }
 }
 
-impl SyncNotify {
+impl VerifiedNotify {
     pub closed spec fn slot(&self) -> (ObjId, SeqNum) {
         self.flag.constant()
     }
@@ -50,7 +50,7 @@ impl SyncNotify {
         ensures
             result.slot() == (obj, seq_num),
     {
-        SyncNotify { flag: AtomicBool::new(Ghost((obj, seq_num)), false, Tracked(())) }
+        VerifiedNotify { flag: AtomicBool::new(Ghost((obj, seq_num)), false, Tracked(())) }
     }
 
     pub fn notify_one(&self) {
@@ -95,7 +95,7 @@ pub proof fn lemma_resolved_deps_imply_all_deps_resolved(permit: &Permit, dep_st
 {
 }
 
-pub fn wait_on_prior_handles_untyped(handles: &Vec<Arc<SyncNotify>>) {
+pub fn wait_on_prior_handles_untyped(handles: &Vec<Arc<VerifiedNotify>>) {
     let mut i = 0usize;
     while i < handles.len()
         decreases handles.len() - i,
@@ -106,7 +106,7 @@ pub fn wait_on_prior_handles_untyped(handles: &Vec<Arc<SyncNotify>>) {
     }
 }
 
-pub fn notify_successors_untyped(handles: &Vec<Arc<SyncNotify>>) {
+pub fn notify_successors_untyped(handles: &Vec<Arc<VerifiedNotify>>) {
     let mut i = 0usize;
     while i < handles.len()
         decreases handles.len() - i,

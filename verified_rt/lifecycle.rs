@@ -3,7 +3,7 @@
 #![deny(unsafe_code)]
 //! Verified runtime lifecycle using local wait witnesses.
 //!
-//! This is the proof-side counterpart to `spawn_task_sync`: registration is
+//! This is the proof-side counterpart to `spawn_task_verified`: registration is
 //! modeled through `register_task_model_with_witnesses`, initial-version
 //! dependencies are discharged directly from `dep_state.head`, and waited
 //! dependencies are discharged from the predecessor committed facts tracked in
@@ -46,7 +46,7 @@ spec fn initial_obj_versions_resolved(
             && dep_state.head[obj].value >= INITIAL_VERSION
 }
 
-/// Sync-rt expects first-occurrence versions to be at least `INITIAL_VERSION`.
+/// Verified-rt expects first-occurrence versions to be at least `INITIAL_VERSION`.
 spec fn obj_versions_at_or_above_initial(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
     forall|obj: ObjId|
         obj_versions_write_set(obj_versions).contains(obj) ==> first_occurrence_map(
@@ -70,7 +70,7 @@ spec fn signal_fact_ctx_covers_non_initial_obj_versions(
 
 /// Bookkeeping lemma: once a local wait witness is known resolved, that fact
 /// transfers to the verified runtime's first-occurrence view for the same object.
-proof fn lemma_sync_rt_first_occurrence_resolved(
+proof fn lemma_verified_rt_first_occurrence_resolved(
     obj_versions: Seq<(ObjId, SeqNum)>,
     wait_witnesses: Map<ObjId, WaitWitness>,
     dep_state: &DepState,
@@ -91,7 +91,7 @@ proof fn lemma_sync_rt_first_occurrence_resolved(
 /// Derive `all_deps_resolved` for a verified-runtime permit using the bundled local
 /// wait-witness map, assuming those waited dependencies are already known
 /// resolved.
-proof fn lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
+proof fn lemma_verified_rt_resolved_wait_witnesses_resolve_permit(
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked permit: &Permit,
     wait_witnesses: Map<ObjId, WaitWitness>,
@@ -124,7 +124,12 @@ proof fn lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
             assert(wait_witnesses[obj].obj == obj);
             assert(wait_witnesses[obj].ver == permit.deps[obj]);
             assert(resolved(*dep_state, obj, wait_witnesses[obj].ver));
-            lemma_sync_rt_first_occurrence_resolved(obj_versions, wait_witnesses, dep_state, obj);
+            lemma_verified_rt_first_occurrence_resolved(
+                obj_versions,
+                wait_witnesses,
+                dep_state,
+                obj,
+            );
         }
     }
 
@@ -133,7 +138,7 @@ proof fn lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
 
 /// Derive `all_deps_resolved` for a verified-runtime permit using the persistent
 /// committed-fact summary tracked by `SignalFactCtx`.
-proof fn lemma_sync_rt_signal_fact_ctx_resolve_permit(
+proof fn lemma_verified_rt_signal_fact_ctx_resolve_permit(
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked permit: &Permit,
     tracked ctx: &SignalFactCtx,
@@ -151,7 +156,7 @@ proof fn lemma_sync_rt_signal_fact_ctx_resolve_permit(
         all_deps_resolved(*dep_state, *permit),
 {
     lemma_signal_fact_ctx_resolves_wait_batch(ctx, wait_witnesses, dep_state);
-    lemma_sync_rt_resolved_wait_witnesses_resolve_permit(
+    lemma_verified_rt_resolved_wait_witnesses_resolve_permit(
         obj_versions,
         permit,
         wait_witnesses,
@@ -226,7 +231,7 @@ proof fn lemma_commit_proof_matches_signal_obligations(
 
 /// Simulation lemma for the verified-runtime worker shape:
 /// register -> wait -> commit -> signal.
-proof fn simulate_sync_rt_worker(
+proof fn simulate_verified_rt_worker(
     task_id: TaskId,
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked ctrl: DepController,
@@ -276,7 +281,7 @@ proof fn simulate_sync_rt_worker(
 {
     let ghost old_state = *dep_state;
     let tracked reg = register_task_model_with_witnesses(task_id, obj_versions, ctrl, dep_state);
-    let tracked super::vdc::SyncRtRegistrationWitness {
+    let tracked super::vdc::VerifiedRtRegistrationWitness {
         permit,
         controller: new_ctrl,
         wait_witnesses,
@@ -308,7 +313,7 @@ proof fn simulate_sync_rt_worker(
         }
     }
 
-    lemma_sync_rt_signal_fact_ctx_resolve_permit(
+    lemma_verified_rt_signal_fact_ctx_resolve_permit(
         obj_versions,
         &permit,
         fact_ctx,
@@ -334,7 +339,7 @@ proof fn simulate_sync_rt_worker(
 // Harness
 // =========================================================================
 /// Two-task verified-runtime chain on one object.
-proof fn harness_sync_rt_two_task_chain() {
+proof fn harness_verified_rt_two_task_chain() {
     let obj = ObjId { id: 1 };
     let t1: TaskId = 1;
     let t2: TaskId = 2;
@@ -389,7 +394,7 @@ proof fn harness_sync_rt_two_task_chain() {
     }
 
     let ghost state_before_t1 = dep_state;
-    let tracked (proof1, ctrl1) = simulate_sync_rt_worker(
+    let tracked (proof1, ctrl1) = simulate_verified_rt_worker(
         t1,
         obj_versions1,
         ctrl0,
@@ -460,7 +465,7 @@ proof fn harness_sync_rt_two_task_chain() {
         }
     }
 
-    let tracked (proof2, _ctrl2) = simulate_sync_rt_worker(
+    let tracked (proof2, _ctrl2) = simulate_verified_rt_worker(
         t2,
         obj_versions2,
         ctrl1,

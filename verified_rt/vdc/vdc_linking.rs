@@ -1,6 +1,6 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-use super::vdc_exec::SyncVdcState;
+use super::vdc_exec::VerifiedVdcState;
 use super::vdc_model::{first_occurrence_map, obj_versions_write_set};
 use crate::framework::boundary::head_version;
 use crate::framework::ghost_state::{DepState, Permit};
@@ -15,7 +15,7 @@ use vstd::set::Set;
 
 verus! {
 
-impl SyncVdcState {
+impl VerifiedVdcState {
     /// The tracked controller view corresponding to this verified-runtime state token.
     pub(crate) open spec fn controller(self) -> DepController {
         DepController { registered: self.registered }
@@ -63,7 +63,7 @@ pub(crate) ghost struct SignalObligation {
 ///
 /// The ghost maps bundle the local wait and post-commit signal meanings
 /// derived from the returned permit, keyed by object ID.
-pub(crate) tracked struct SyncRtRegistrationWitness {
+pub(crate) tracked struct VerifiedRtRegistrationWitness {
     pub(crate) tracked permit: Permit,
     pub(crate) tracked controller: DepController,
     pub(crate) ghost wait_witnesses: Map<ObjId, WaitWitness>,
@@ -104,7 +104,7 @@ pub(crate) proof fn register_task_model_with_witnesses(
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked ctrl: DepController,
     tracked dep_state: &DepState,
-) -> (tracked witness: SyncRtRegistrationWitness)
+) -> (tracked witness: VerifiedRtRegistrationWitness)
     requires
         forall|obj: ObjId|
             obj_versions_write_set(obj_versions).contains(obj) && ctrl.registered.contains_key(obj)
@@ -186,7 +186,7 @@ pub(crate) proof fn register_task_model_with_witnesses(
         |obj: ObjId| SignalObligation { obj: obj, next_ver: permit.deps[obj].next_spec() },
     );
 
-    let tracked witness = SyncRtRegistrationWitness {
+    let tracked witness = VerifiedRtRegistrationWitness {
         permit: permit,
         controller: controller,
         wait_witnesses: wait_witnesses,

@@ -9,11 +9,11 @@ use super::vdc_model::{
     lemma_next_slot_seq_matches_obj_versions, lemma_next_slot_seq_push,
     lemma_prior_slot_seq_matches_obj_versions, lemma_prior_slot_seq_push, next_slot_seq,
     next_slots_match_obj_versions, obj_versions_match_registered_view, obj_versions_write_set,
-    prior_slot_seq, prior_slots_match_obj_versions, registered_view_after_sync_rt_registration,
+    prior_slot_seq, prior_slots_match_obj_versions, registered_view_after_verified_rt_registration,
     unique_obj_ids, TaskSpec,
 };
 use crate::framework::types::*;
-use crate::verified_rt::signal::SyncNotify;
+use crate::verified_rt::signal::VerifiedNotify;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::seq::Seq;
@@ -25,32 +25,32 @@ verus! {
 ///
 /// Thread-safe: all interior mutation is guarded by an `RwLock`.
 #[verifier::external_body]
-pub struct SyncVdc {
-    map: RwLock<HashMap<(u64, u64), Arc<SyncNotify>>>,
+pub struct VerifiedVdc {
+    map: RwLock<HashMap<(u64, u64), Arc<VerifiedNotify>>>,
     initial_version: u64,
     next_id: AtomicU64,
     #[cfg(debug_assertions)]
     seen_ids: RwLock<HashSet<u64>>,
 }
 
-/// Tracked ghost state for one `SyncVdc` instance.
+/// Tracked ghost state for one `VerifiedVdc` instance.
 ///
 /// This is the controller-side permission object that lets exec wrappers
 /// specify state evolution across interior mutation.
-pub tracked struct SyncVdcState {
+pub tracked struct VerifiedVdcState {
     pub ghost registered: Map<ObjId, SeqNum>,
     pub ghost allocated_task_ids: Set<TaskId>,
 }
 
 /// Concrete slot/handle artifacts returned by one verified-runtime registration.
-pub(crate) struct SyncRtExecHandleBundle {
+pub(crate) struct VerifiedRtExecHandleBundle {
     pub prior_slots: Vec<(ObjId, SeqNum)>,
     pub next_slots: Vec<(ObjId, SeqNum)>,
-    pub prior_handles: Vec<Arc<SyncNotify>>,
-    pub next_handles: Vec<Arc<SyncNotify>>,
+    pub prior_handles: Vec<Arc<VerifiedNotify>>,
+    pub next_handles: Vec<Arc<VerifiedNotify>>,
 }
 
-impl SyncVdc {
+impl VerifiedVdc {
     /// Create a new, empty controller.
     #[verifier::external_body]
     pub fn new() -> (result: Self)
@@ -59,7 +59,7 @@ impl SyncVdc {
             result.allocated_task_ids() == Set::<TaskId>::empty(),
             result.well_formed(),
     {
-        SyncVdc {
+        VerifiedVdc {
             map: RwLock::new(HashMap::new()),
             initial_version: INITIAL_VERSION,
             next_id: AtomicU64::new(0),
@@ -82,14 +82,14 @@ impl SyncVdc {
     }
 
     /// Relation between the exec controller and its tracked ghost state.
-    pub open spec fn state_matches(&self, state: SyncVdcState) -> bool {
+    pub open spec fn state_matches(&self, state: VerifiedVdcState) -> bool {
         &&& self.well_formed()
         &&& self.registered_view() == state.registered
         &&& self.allocated_task_ids() == state.allocated_task_ids
     }
 
     /// Build the initial tracked state for a freshly created controller.
-    pub proof fn init_state(&self) -> (tracked state: SyncVdcState)
+    pub proof fn init_state(&self) -> (tracked state: VerifiedVdcState)
         requires
             self.registered_view() == Map::<ObjId, SeqNum>::empty(),
             self.allocated_task_ids() == Set::<TaskId>::empty(),
@@ -97,7 +97,7 @@ impl SyncVdc {
         ensures
             self.state_matches(state),
     {
-        SyncVdcState { registered: Map::empty(), allocated_task_ids: Set::empty() }
+        VerifiedVdcState { registered: Map::empty(), allocated_task_ids: Set::empty() }
     }
 
     #[verifier::external_body]
@@ -119,7 +119,8 @@ impl SyncVdc {
     }
 
     /// Allocate a task ID while updating the tracked controller state.
-    pub fn next_task_id_with_state(&self, Tracked(state): Tracked<&mut SyncVdcState>) -> (id: u64)
+    pub fn next_task_id_with_state(&self, Tracked(state): Tracked<&mut VerifiedVdcState>) -> (id:
+        u64)
         requires
             self.state_matches(*old(state)),
         ensures
@@ -134,7 +135,7 @@ impl SyncVdc {
         );
         proof {
             *state =
-            SyncVdcState {
+            VerifiedVdcState {
                 registered: self.registered_view(),
                 allocated_task_ids: self.allocated_task_ids(),
             };
@@ -142,7 +143,7 @@ impl SyncVdc {
         id
     }
 
-    /// Get-or-create a `SyncNotify` for the given `(obj, seq)` slot.
+    /// Get-or-create a `VerifiedNotify` for the given `(obj, seq)` slot.
     ///
     /// If the slot already has a signal (created by a predecessor), returns it.
     /// Otherwise, creates a fresh signal and inserts it.
@@ -150,13 +151,13 @@ impl SyncVdc {
     /// Takes a write lock unconditionally. This is simpler than
     /// read-then-upgrade and sufficient because registrations are short.
     #[verifier::external_body]
-    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<SyncNotify>)
+    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<VerifiedNotify>)
         ensures
             result.slot() == (obj_id, seq_num),
     {
         let mut guard = self.map.write().unwrap();
         guard.entry((obj_id.id, seq_num.value)).or_insert_with(
-            || Arc::new(SyncNotify::new(obj_id, seq_num)),
+            || Arc::new(VerifiedNotify::new(obj_id, seq_num)),
         ).clone()
     }
 
@@ -271,14 +272,14 @@ impl SyncVdc {
         Ghost(obj_versions): Ghost<Seq<(ObjId, SeqNum)>>,
         Ghost(registered_before): Ghost<Map<ObjId, SeqNum>>,
         Ghost(allocated_before): Ghost<Set<TaskId>>,
-    ) -> (result: (Vec<Arc<SyncNotify>>, Vec<Arc<SyncNotify>>))
+    ) -> (result: (Vec<Arc<VerifiedNotify>>, Vec<Arc<VerifiedNotify>>))
         requires
             self.registered_view() == registered_before,
             self.allocated_task_ids() == allocated_before,
             unique_obj_ids(obj_versions),
         ensures
             self.well_formed(),
-            registered_view_after_sync_rt_registration(
+            registered_view_after_verified_rt_registration(
                 registered_before,
                 self.registered_view(),
                 obj_versions,
@@ -311,8 +312,8 @@ impl SyncVdc {
         &self,
         task_id: TaskId,
         task_spec: &TaskSpec,
-        Tracked(state): Tracked<&mut SyncVdcState>,
-    ) -> (result: SyncRtExecHandleBundle)
+        Tracked(state): Tracked<&mut VerifiedVdcState>,
+    ) -> (result: VerifiedRtExecHandleBundle)
         requires
             self.state_matches(*old(state)),
             old(state).allocated_task_ids.contains(task_id),
@@ -325,7 +326,7 @@ impl SyncVdc {
         ensures
             self.state_matches(*state),
             state.allocated_task_ids == old(state).allocated_task_ids,
-            registered_view_after_sync_rt_registration(
+            registered_view_after_verified_rt_registration(
                 old(state).registered,
                 state.registered,
                 task_spec.view(),
@@ -353,12 +354,12 @@ impl SyncVdc {
         );
         proof {
             *state =
-            SyncVdcState {
+            VerifiedVdcState {
                 registered: self.registered_view(),
                 allocated_task_ids: self.allocated_task_ids(),
             };
         }
-        SyncRtExecHandleBundle { prior_slots, next_slots, prior_handles, next_handles }
+        VerifiedRtExecHandleBundle { prior_slots, next_slots, prior_handles, next_handles }
     }
 
     #[verifier::external_body]

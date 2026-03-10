@@ -3,19 +3,19 @@
 #![deny(unsafe_code)]
 //! Task lifecycle using a thread pool with synchronous primitives.
 //!
-//! `spawn_task_sync` replaces `unverified_rt::spawn_task` with a pool-based
+//! `spawn_task_verified` replaces `unverified_rt::spawn_task` with a pool-based
 //! implementation using synchronous primitives that lives entirely in the
 //! Verus world.
 use std::result::Result;
 use std::sync::Arc;
 use std::vec::Vec;
 
-use super::pool::{PoolHandle, SyncPool};
+use super::pool::{PoolHandle, VerifiedPool};
 use super::signal::{notify_successors_untyped, wait_on_prior_handles_untyped};
 use super::vdc::{
     obj_versions_match_registered_view, obj_versions_write_set,
-    registered_view_after_sync_rt_registration, SyncRtExecHandleBundle, SyncVdc, SyncVdcState,
-    TaskSpec,
+    registered_view_after_verified_rt_registration, TaskSpec, VerifiedRtExecHandleBundle,
+    VerifiedVdc, VerifiedVdcState,
 };
 use crate::framework::types::*;
 use vstd::prelude::*;
@@ -28,9 +28,9 @@ fn invoke_task_body<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(body: 
 }
 
 fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
-    vdc: Arc<SyncVdc>,
+    vdc: Arc<VerifiedVdc>,
     obj_versions: Vec<(ObjId, SeqNum)>,
-    exec_bundle: SyncRtExecHandleBundle,
+    exec_bundle: VerifiedRtExecHandleBundle,
     body: F,
 ) -> (value: T)
     requires
@@ -44,7 +44,7 @@ fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
             0 <= i < exec_bundle.next_handles.len() ==> exec_bundle.next_handles[i].slot()
                 == exec_bundle.next_slots[i],
 {
-    let SyncRtExecHandleBundle { prior_slots: _, next_slots: _, prior_handles, next_handles } =
+    let VerifiedRtExecHandleBundle { prior_slots: _, next_slots: _, prior_handles, next_handles } =
         exec_bundle;
     wait_on_prior_handles_untyped(&prior_handles);
 
@@ -56,14 +56,14 @@ fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     value
 }
 
-/// Spawn a task while updating the tracked `SyncVdcState` token for the
+/// Spawn a task while updating the tracked `VerifiedVdcState` token for the
 /// registration step.
-pub fn spawn_task_sync<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
-    pool: &SyncPool,
-    vdc: Arc<SyncVdc>,
+pub fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
+    pool: &VerifiedPool,
+    vdc: Arc<VerifiedVdc>,
     task_spec: TaskSpec,
     task_id: TaskId,
-    Tracked(state): Tracked<&mut SyncVdcState>,
+    Tracked(state): Tracked<&mut VerifiedVdcState>,
     body: F,
 ) -> (handle: PoolHandle<T>)
     requires
@@ -78,7 +78,7 @@ pub fn spawn_task_sync<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     ensures
         vdc.state_matches(*state),
         state.allocated_task_ids == old(state).allocated_task_ids,
-        registered_view_after_sync_rt_registration(
+        registered_view_after_verified_rt_registration(
             old(state).registered,
             state.registered,
             task_spec.view(),

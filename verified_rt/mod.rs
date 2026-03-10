@@ -3,7 +3,7 @@
 //! Verified runtime using synchronous primitives for deterministic execution.
 //!
 //! A Verus-world replacement for the async `unverified_rt/` crate.  Uses
-//! a fixed-size thread pool and spin-wait signals (`SyncNotify`)
+//! a fixed-size thread pool and spin-wait signals (`VerifiedNotify`)
 //! instead of tokio tasks and `Notify`.  Tasks run concurrently across
 //! threads; "sync" refers to the use of synchronous primitives (threads +
 //! spin-waits) rather than async/await, which is incompatible with vstd.
@@ -15,20 +15,20 @@
 //!
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
-//! | `signal`  | `SyncNotify` (one-shot spin-wait signal)              |
+//! | `signal`  | `VerifiedNotify` (one-shot spin-wait signal)          |
 //! | `signal_facts` | Persistent committed-fact context + resolution lemmas |
-//! | `vdc`     | `SyncVdc` plus task-input proof contract             |
-//! | `lifecycle` | internal proof-side worker simulation             |
-//! | `pool`    | `SyncPool`, `PoolHandle` (thread pool)                |
-//! | `task`    | stateful `spawn_task_sync` orchestration              |
+//! | `vdc`     | `VerifiedVdc` plus task-input proof contract         |
+//! | `lifecycle` | internal proof-side worker simulation               |
+//! | `pool`    | `VerifiedPool`, `PoolHandle` (thread pool)          |
+//! | `task`    | stateful `spawn_task_verified` orchestration        |
 //!
 //! # Trust surface
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `SyncNotify` wait hint         | `std::hint::spin_loop` assume_spec    |
-//! | `SyncVdc` map operations       | `std::sync::RwLock + HashMap`         |
-//! | `SyncPool` worker loop         | `std::sync::mpsc` + `std::thread`     |
+//! | `VerifiedNotify` wait hint     | `std::hint::spin_loop` assume_spec    |
+//! | `VerifiedVdc` map operations   | `std::sync::RwLock + HashMap`         |
+//! | `VerifiedPool` worker loop     | `std::sync::mpsc` + `std::thread`     |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
@@ -41,11 +41,11 @@
 //! The proof-side model for the remaining connections
 //! (register → await → execute → signal) reuses the same ghost infrastructure
 //! as the pessimistic lifecycle path (`sync/pessimistic/lifecycle.rs`).
-//! `spawn_task_sync` and the submitted worker sequencing now verify directly.
-//! `SyncVdc` also exposes a ghost `registered_view` and `allocated_task_ids`
-//! interface, a tracked `SyncVdcState` token, and proof wrappers from that
+//! `spawn_task_verified` and the submitted worker sequencing now verify directly.
+//! `VerifiedVdc` also exposes a ghost `registered_view` and `allocated_task_ids`
+//! interface, a tracked `VerifiedVdcState` token, and proof wrappers from that
 //! state/view boundary into the existing `register_task` model.
-//! The public `spawn_task_sync` path now requires the tracked `SyncVdcState`,
+//! The public `spawn_task_verified` path now requires the tracked `VerifiedVdcState`,
 //! so the weaker non-proof-carrying spawn overload is gone.
 //! The raw VDC registration/cleanup helpers are also crate-only now, so the
 //! public VDC interface stays aligned with that stateful workflow.
@@ -67,7 +67,7 @@ mod signal_facts;
 pub mod task;
 pub mod vdc;
 
-pub use pool::{PoolHandle, SyncPool};
-pub use signal::SyncNotify;
-pub use task::spawn_task_sync;
-pub use vdc::{SyncVdc, SyncVdcState, TaskSpec};
+pub use pool::{PoolHandle, VerifiedPool};
+pub use signal::VerifiedNotify;
+pub use task::spawn_task_verified;
+pub use vdc::{TaskSpec, VerifiedVdc, VerifiedVdcState};
