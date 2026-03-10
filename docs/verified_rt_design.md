@@ -10,9 +10,9 @@ Within this repository:
 ## 1. Purpose
 
 `verified_rt` is the verified implementation of the deterministic-execution
-runtime. It uses OS threads, a fixed-size thread pool, and one-shot spin-wait
-signals instead of tokio tasks and `tokio::sync::Notify`, which are opaque to
-the Verus verifier.
+runtime. It uses OS threads, a fixed-size thread pool, and one-shot blocking
+signals (`Mutex<bool>` + `Condvar`) instead of tokio tasks and
+`tokio::sync::Notify`, which are opaque to the Verus verifier.
 
 `unverified_rt/` still exists as an unverified implementation. It is useful as an
 engineering path and correspondence reference, but it is outside the
@@ -63,7 +63,7 @@ structural correspondence between:
 | `verified_rt/task.rs` | only public spawn path and concrete worker orchestration |
 | `verified_rt/pool.rs` | trusted thread-pool shell |
 | `verified_rt/vdc.rs` + `verified_rt/vdc/*.rs` | module root plus split VDC exec/model/linking code |
-| `verified_rt/signal.rs` | minimal verified one-shot signal primitive |
+| `verified_rt/signal.rs` | trusted one-shot blocking signal (`Mutex` + `Condvar`) |
 | `verified_rt/signal_facts.rs` | persistent committed-fact protocol for waited deps |
 | `verified_rt/lifecycle.rs` | end-to-end simulation/refinement proof |
 
@@ -102,8 +102,8 @@ machine-checked runtime refinement proof.
 |-------|-------|------------|-------------------|-----------------------------|
 | **L0 Framework contract** | reusable across runtimes | `framework/` | `DepState`, `Permit`, `resolved`, `all_deps_resolved`, `commit_effects` | slots, handles, thread-pool concerns |
 | **L1 Protocol / concurrency control** | reusable within pessimistic control | `sync/pessimistic/` | `DepController`, `register_task`, `CommitProof`, controller invariants | runtime slot-table internals |
-| **L2 Runtime refinement** | specific to `verified_rt` | `verified_rt/{task,signal,lifecycle,signal_facts}.rs` plus `verified_rt/vdc/{vdc_model,vdc_linking}.rs` | witness meanings, registration correspondence, simulation lemmas | `RwLock`, channel, thread internals |
-| **L3 Trusted substrate** | implementation shell | `verified_rt/{pool,task}.rs`, `verified_rt/vdc/vdc_exec.rs`, plus `spin_loop` spec | `external_body`, `external`, `assume_specification` wrappers | protocol claims beyond wrapper postconditions |
+| **L2 Runtime refinement** | specific to `verified_rt` | `verified_rt/{task,lifecycle,signal_facts}.rs` plus `verified_rt/vdc/{vdc_model,vdc_linking}.rs` | witness meanings, registration correspondence, simulation lemmas | `RwLock`, channel, thread internals |
+| **L3 Trusted substrate** | implementation shell | `verified_rt/{pool,task,signal}.rs`, `verified_rt/vdc/vdc_exec.rs` | `external_body`, `external`, `assume_specification` wrappers | protocol claims beyond wrapper postconditions |
 | **L4 Proof plumbing** | local solver support | mostly private lemmas in `verified_rt/*.rs` | sequence/index/domain bookkeeping | top-level design claims |
 
 ### Reading order
@@ -163,7 +163,7 @@ suspicion.
 |------|------|-----------|-------------|
 | `VerifiedPool` | `verified_rt/pool.rs` | trusted | fixed-size worker pool |
 | `PoolHandle<T>` | `verified_rt/pool.rs` | trusted | join handle for submitted work |
-| `VerifiedNotify` | `verified_rt/signal.rs` | verified | one-shot atomic signal |
+| `VerifiedNotify` | `verified_rt/signal.rs` | trusted | one-shot blocking signal (`Mutex` + `Condvar`) |
 | `VerifiedVdc` | `verified_rt/vdc/vdc_exec.rs` | mixed | versioned dependency controller |
 | `VerifiedVdcState` | `verified_rt/vdc/vdc_exec.rs` | verified | tracked registered-view / task-id state |
 
@@ -435,25 +435,25 @@ Current proof story:
 
 Current counts in `verified_rt/`:
 
-- `10` `external_body`
+- `14` `external_body`
 - `2` `external`
-- `3` `assume_specification`
+- `2` `assume_specification`
 
 Breakdown:
 
 | Area | Trusted pieces |
 |------|----------------|
 | `verified_rt/pool.rs` | 2 `external_body`, 2 `external`, 2 `assume_specification` |
-| `verified_rt/vdc/vdc_exec.rs` | 7 `external_body` |
+| `verified_rt/vdc/vdc_exec.rs` | 6 `external_body` |
 | `verified_rt/task.rs` | 1 `external_body` (`invoke_task_body`) |
-| `verified_rt/signal.rs` | 1 `assume_specification` (`spin_loop`) |
+| `verified_rt/signal.rs` | 4 `external_body` (struct + `new` + `notify_one` + `wait`) |
 
 ### What is trusted
 
 - pool/channel/thread internals
 - lock/map internals of `VerifiedVdc`
 - opaque user callback invocation
-- spin-loop hint specification
+- `VerifiedNotify` blocking signal (`std::sync::Mutex` + `Condvar`)
 
 ### What is verified
 
@@ -521,7 +521,7 @@ token through every spawn. There is no weaker stateless overload anymore.
 Cargo tests cannot directly link the Verus-verified `verified_rt` artifact, so
 `tests/verified_rt_integration.rs` uses mirror exec types over the same primitives:
 
-- `AtomicBool` spin-wait
+- `Mutex<bool>` + `Condvar` blocking signal
 - `RwLock<HashMap>`
 - thread pool + `mpsc`
 
@@ -563,7 +563,7 @@ The main remaining simplification work is now smaller and proof-local:
   `unique_obj_ids` and related shape assumptions back out to callers
 - keep the scoped `#![deny(unsafe_code)]` boundary intact: proof-heavy modules
   should remain under the lint, while substrate adapters like `pool.rs` and
-  `signal.rs` stay outside because Verus `assume_specification` triggers the
+  `signal.rs` stay outside because Verus `external_body` triggers the
   lint mechanically
 
 Those are follow-up simplifications, not architectural blockers.

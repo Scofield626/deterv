@@ -35,17 +35,8 @@ fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
 ) -> (value: T)
     requires
         vdc.well_formed(),
-        exec_bundle.prior_handles.len() == exec_bundle.prior_slots.len(),
-        exec_bundle.next_handles.len() == exec_bundle.next_slots.len(),
-        forall|i: int|
-            0 <= i < exec_bundle.prior_handles.len() ==> exec_bundle.prior_handles[i].slot()
-                == exec_bundle.prior_slots[i],
-        forall|i: int|
-            0 <= i < exec_bundle.next_handles.len() ==> exec_bundle.next_handles[i].slot()
-                == exec_bundle.next_slots[i],
 {
-    let VerifiedRtExecHandleBundle { prior_slots: _, next_slots: _, prior_handles, next_handles } =
-        exec_bundle;
+    let VerifiedRtExecHandleBundle { prior_handles, next_handles } = exec_bundle;
     wait_on_prior_handles_untyped(&prior_handles);
 
     vdc.remove_prior(&obj_versions);

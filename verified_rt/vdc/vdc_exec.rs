@@ -42,10 +42,13 @@ pub tracked struct VerifiedVdcState {
     pub ghost allocated_task_ids: Set<TaskId>,
 }
 
-/// Concrete slot/handle artifacts returned by one verified-runtime registration.
+/// Concrete handle pair returned by one verified-runtime registration.
+///
+/// Contains only the `Arc<VerifiedNotify>` handles needed at runtime.
+/// Slot metadata (prior/next slot vectors) is erased; the ensures on
+/// `register_task_bundle_with_state` express handle-to-slot correspondence
+/// directly via `prior_slot_seq` / `next_slot_seq`.
 pub(crate) struct VerifiedRtExecHandleBundle {
-    pub prior_slots: Vec<(ObjId, SeqNum)>,
-    pub next_slots: Vec<(ObjId, SeqNum)>,
     pub prior_handles: Vec<Arc<VerifiedNotify>>,
     pub next_handles: Vec<Arc<VerifiedNotify>>,
 }
@@ -181,8 +184,10 @@ impl VerifiedVdc {
             unique_obj_ids(obj_versions@),
             forall|i: int| 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < u64::MAX,
         ensures
+            !ignore_prior ==> result.0@ == prior_slot_seq(obj_versions@),
             !ignore_prior ==> prior_slots_match_obj_versions(result.0@, obj_versions@),
             ignore_prior ==> result.0.len() == 0,
+            !ignore_next ==> result.1@ == next_slot_seq(obj_versions@),
             !ignore_next ==> next_slots_match_obj_versions(result.1@, obj_versions@),
             ignore_next ==> result.1.len() == 0,
     {
@@ -263,44 +268,61 @@ impl VerifiedVdc {
         (prior_slots, next_slots)
     }
 
+    /// Fused slot computation + handle lookup under a single lock.
+    ///
+    /// Iterates `obj_versions` once, computing prior/next slots inline and
+    /// looking up or creating the corresponding `VerifiedNotify` handles.
+    /// No intermediate slot vectors are allocated.
     #[verifier::external_body]
-    fn get_prior_and_update_primitive(
+    fn register_handles_primitive(
         &self,
         task_id: u64,
-        prior_slots: &Vec<(ObjId, SeqNum)>,
-        next_slots: &Vec<(ObjId, SeqNum)>,
-        Ghost(obj_versions): Ghost<Seq<(ObjId, SeqNum)>>,
+        obj_versions: &Vec<(ObjId, SeqNum)>,
         Ghost(registered_before): Ghost<Map<ObjId, SeqNum>>,
         Ghost(allocated_before): Ghost<Set<TaskId>>,
     ) -> (result: (Vec<Arc<VerifiedNotify>>, Vec<Arc<VerifiedNotify>>))
         requires
             self.registered_view() == registered_before,
             self.allocated_task_ids() == allocated_before,
-            unique_obj_ids(obj_versions),
+            unique_obj_ids(obj_versions@),
+            forall|i: int| 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < u64::MAX,
         ensures
             self.well_formed(),
             registered_view_after_verified_rt_registration(
                 registered_before,
                 self.registered_view(),
-                obj_versions,
+                obj_versions@,
             ),
             self.allocated_task_ids() == allocated_before,
-            result.0.len() == prior_slots.len(),
-            result.1.len() == next_slots.len(),
-            forall|i: int| 0 <= i < result.0.len() ==> result.0[i].slot() == prior_slots[i],
-            forall|i: int| 0 <= i < result.1.len() ==> result.1[i].slot() == next_slots[i],
+            result.0.len() == prior_slot_seq(obj_versions@).len(),
+            result.1.len() == next_slot_seq(obj_versions@).len(),
+            forall|i: int|
+                0 <= i < result.0.len() ==> result.0[i].slot() == prior_slot_seq(obj_versions@)[i],
+            forall|i: int|
+                0 <= i < result.1.len() ==> result.1[i].slot() == next_slot_seq(obj_versions@)[i],
     {
         #[cfg(debug_assertions)]
         self.debug_assert_fresh_task_id(task_id);
 
-        let mut prior_handles = Vec::with_capacity(prior_slots.len());
-        let mut next_handles = Vec::with_capacity(next_slots.len());
+        let mut prior_handles = Vec::new();
+        let mut next_handles = Vec::with_capacity(obj_versions.len());
 
-        for (obj_id, seq_num) in prior_slots {
-            prior_handles.push(self.get_or_create(*obj_id, *seq_num));
-        }
-        for (obj_id, seq_num) in next_slots {
-            next_handles.push(self.get_or_create(*obj_id, *seq_num));
+        let mut guard = self.map.write().unwrap();
+        for (obj_id, seq_num) in obj_versions {
+            // Prior slot: only for non-initial versions.
+            if seq_num.value > INITIAL_VERSION {
+                let handle = guard.entry((obj_id.id, seq_num.value)).or_insert_with(
+                    || Arc::new(VerifiedNotify::new(*obj_id, *seq_num)),
+                ).clone();
+                prior_handles.push(handle);
+            }
+            // Next slot: always (successor version).
+
+            let next_seq = SeqNum { value: seq_num.value + 1 };
+            let handle = guard.entry((obj_id.id, next_seq.value)).or_insert_with(
+                || Arc::new(VerifiedNotify::new(*obj_id, next_seq)),
+            ).clone();
+            next_handles.push(handle);
         }
 
         (prior_handles, next_handles)
@@ -331,24 +353,19 @@ impl VerifiedVdc {
                 state.registered,
                 task_spec.view(),
             ),
-            prior_slots_match_obj_versions(result.prior_slots@, task_spec.view()),
-            next_slots_match_obj_versions(result.next_slots@, task_spec.view()),
-            result.prior_handles.len() == result.prior_slots.len(),
-            result.next_handles.len() == result.next_slots.len(),
+            result.prior_handles.len() == prior_slot_seq(task_spec.view()).len(),
+            result.next_handles.len() == next_slot_seq(task_spec.view()).len(),
             forall|i: int|
                 0 <= i < result.prior_handles.len() ==> result.prior_handles[i].slot()
-                    == result.prior_slots[i],
+                    == prior_slot_seq(task_spec.view())[i],
             forall|i: int|
                 0 <= i < result.next_handles.len() ==> result.next_handles[i].slot()
-                    == result.next_slots[i],
+                    == next_slot_seq(task_spec.view())[i],
     {
         let obj_versions = task_spec.as_vec();
-        let (prior_slots, next_slots) = Self::compute_slots(obj_versions, false, false);
-        let (prior_handles, next_handles) = self.get_prior_and_update_primitive(
+        let (prior_handles, next_handles) = self.register_handles_primitive(
             task_id,
-            &prior_slots,
-            &next_slots,
-            Ghost(task_spec.view()),
+            obj_versions,
             Ghost(old(state).registered),
             Ghost(old(state).allocated_task_ids),
         );
@@ -359,7 +376,7 @@ impl VerifiedVdc {
                 allocated_task_ids: self.allocated_task_ids(),
             };
         }
-        VerifiedRtExecHandleBundle { prior_slots, next_slots, prior_handles, next_handles }
+        VerifiedRtExecHandleBundle { prior_handles, next_handles }
     }
 
     #[verifier::external_body]

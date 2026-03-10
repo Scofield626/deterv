@@ -3,10 +3,10 @@
 //! Verified runtime using synchronous primitives for deterministic execution.
 //!
 //! A Verus-world replacement for the async `unverified_rt/` crate.  Uses
-//! a fixed-size thread pool and spin-wait signals (`VerifiedNotify`)
+//! a fixed-size thread pool and blocking one-shot signals (`VerifiedNotify`)
 //! instead of tokio tasks and `Notify`.  Tasks run concurrently across
 //! threads; "sync" refers to the use of synchronous primitives (threads +
-//! spin-waits) rather than async/await, which is incompatible with vstd.
+//! Mutex/Condvar blocking) rather than async/await, which is incompatible with vstd.
 //! This puts the exec code directly in the Verus world, making the
 //! structural correspondence with the ghost lifecycle proofs inspectable
 //! by the verifier.
@@ -15,7 +15,7 @@
 //!
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
-//! | `signal`  | `VerifiedNotify` (one-shot spin-wait signal)          |
+//! | `signal`  | `VerifiedNotify` (one-shot blocking signal)            |
 //! | `signal_facts` | Persistent committed-fact context + resolution lemmas |
 //! | `vdc`     | `VerifiedVdc` plus task-input proof contract         |
 //! | `lifecycle` | internal proof-side worker simulation               |
@@ -26,7 +26,7 @@
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `VerifiedNotify` wait hint     | `std::hint::spin_loop` assume_spec    |
+//! | `VerifiedNotify` blocking      | `std::sync::Mutex` + `Condvar`        |
 //! | `VerifiedVdc` map operations   | `std::sync::RwLock + HashMap`         |
 //! | `VerifiedPool` worker loop     | `std::sync::mpsc` + `std::thread`     |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |

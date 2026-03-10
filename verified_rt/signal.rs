@@ -2,84 +2,62 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synchronous one-shot signal for inter-task dependency synchronization.
 //!
-//! `VerifiedNotify` is a spin-wait primitive replacing `tokio::sync::Notify`.
+//! `VerifiedNotify` is a blocking one-shot primitive replacing `tokio::sync::Notify`.
 //! Each instance is created once, signaled once by the predecessor task after
 //! commit, and waited on once by the successor task.
-use std::hint;
-use std::sync::Arc;
+//!
+//! The implementation uses `Mutex<bool>` + `Condvar` for parking instead of
+//! spin-waiting, so waiting threads do not burn CPU.
+use std::sync::{Arc, Condvar, Mutex};
 use std::vec::Vec;
 
 use crate::framework::ghost_state::{all_deps_resolved, resolved, DepState, Permit};
 use crate::framework::types::*;
-use vstd::atomic_ghost::{atomic_with_ghost, AtomicBool, AtomicInvariantPredicate};
 use vstd::prelude::*;
 
 verus! {
 
-pub assume_specification[ std::hint::spin_loop ]()
-;
-
-pub struct VerifiedNotifyFlagPred {}
-
-impl AtomicInvariantPredicate<(ObjId, SeqNum), bool, ()> for VerifiedNotifyFlagPred {
-    open spec fn atomic_inv(_c: (ObjId, SeqNum), _ready: bool, _g: ()) -> bool {
-        true
-    }
-}
-
 /// A one-shot synchronization primitive: the predecessor task calls
 /// [`VerifiedNotify::notify_one`] after it commits; the successor task calls
 /// [`VerifiedNotify::wait`] to block until that signal arrives.
+///
+/// Internally backed by a `Mutex<bool>` + `Condvar` pair (trusted substrate).
+#[verifier::external_body]
 pub struct VerifiedNotify {
-    flag: AtomicBool<(ObjId, SeqNum), (), VerifiedNotifyFlagPred>,
+    ready: Mutex<bool>,
+    cvar: Condvar,
+    slot_obj: ObjId,
+    slot_seq: SeqNum,
 }
 
 impl VerifiedNotify {
-    #[verifier::type_invariant]
-    spec fn wf(&self) -> bool {
-        self.flag.well_formed()
-    }
-}
+    pub uninterp spec fn slot(&self) -> (ObjId, SeqNum);
 
-impl VerifiedNotify {
-    pub closed spec fn slot(&self) -> (ObjId, SeqNum) {
-        self.flag.constant()
-    }
-
+    #[verifier::external_body]
     pub fn new(obj: ObjId, seq_num: SeqNum) -> (result: Self)
         ensures
             result.slot() == (obj, seq_num),
     {
-        VerifiedNotify { flag: AtomicBool::new(Ghost((obj, seq_num)), false, Tracked(())) }
+        VerifiedNotify {
+            ready: Mutex::new(false),
+            cvar: Condvar::new(),
+            slot_obj: obj,
+            slot_seq: seq_num,
+        }
     }
 
+    #[verifier::external_body]
     pub fn notify_one(&self) {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(&self.flag => store(true); ghost g => {
-            g = ();
-        });
+        let mut guard = self.ready.lock().unwrap();
+        *guard = true;
+        self.cvar.notify_one();
     }
 
-    #[verifier::exec_allows_no_decreases_clause]
+    #[verifier::external_body]
     pub fn wait(&self) {
-        proof {
-            use_type_invariant(self);
-        }
-        loop
-            invariant
-                self.wf(),
-        {
-            let ready =
-                atomic_with_ghost!(&self.flag => load(); ghost g => {
-                let tracked _current_g = g;
-                g = ();
-            });
-            if ready {
-                break ;
-            }
-            hint::spin_loop();
+        let mut guard = self.ready.lock().unwrap();
+        while !*guard {
+            guard = self.cvar.wait(guard).unwrap();
         }
     }
 }

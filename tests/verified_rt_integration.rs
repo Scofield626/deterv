@@ -3,45 +3,48 @@
 /// The `verified_rt` module is verified by the Verus CLI and compiled into
 /// a separate artifact; Cargo tests cannot directly link against it.
 /// These tests validate the same synchronization pattern using the same
-/// underlying primitives (`AtomicBool` spin-wait, `RwLock<HashMap>`,
-/// thread pool + `mpsc`) to confirm the exec logic is correct.
+/// underlying primitives (`Mutex<bool>` + `Condvar` blocking signal,
+/// `RwLock<HashMap>`, thread pool + `mpsc`) to confirm the exec logic is
+/// correct.
 ///
 /// Test coverage:
-///   - `VerifiedNotify` semantics: one-shot signal via `AtomicBool`
+///   - `VerifiedNotify` semantics: one-shot blocking signal via `Mutex` + `Condvar`
 ///   - `VerifiedVdc` semantics: prior/next handle creation matching the async VDC
 ///   - `VerifiedPool` semantics: fixed-size thread pool with MPSC work queue
 ///   - Ordering guarantees: linear chain, diamond DAG, independent tasks
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 // ============================================================================
 // Mirrors of verified_rt exec types for Cargo-test use
 // ============================================================================
 
 /// Mirror of `verified_rt::signal::VerifiedNotify`.
-/// One-shot spin-wait signal backed by a single `AtomicBool`.
+/// One-shot blocking signal backed by `Mutex<bool>` + `Condvar`.
 struct VerifiedNotify {
-    flag: std::sync::atomic::AtomicBool,
+    ready: Mutex<bool>,
+    cvar: Condvar,
 }
 
 impl VerifiedNotify {
     fn new() -> Self {
         VerifiedNotify {
-            flag: std::sync::atomic::AtomicBool::new(false),
+            ready: Mutex::new(false),
+            cvar: Condvar::new(),
         }
     }
 
     fn notify_one(&self) {
-        self.flag.store(true, Ordering::Release);
+        let mut guard = self.ready.lock().unwrap();
+        *guard = true;
+        self.cvar.notify_one();
     }
 
     fn wait(&self) {
-        loop {
-            if self.flag.load(Ordering::Acquire) {
-                break;
-            }
-            std::hint::spin_loop();
+        let mut guard = self.ready.lock().unwrap();
+        while !*guard {
+            guard = self.cvar.wait(guard).unwrap();
         }
     }
 }
@@ -63,6 +66,7 @@ impl VerifiedVdc {
         }
     }
 
+    #[allow(dead_code)]
     fn get_or_create(&self, obj_id: u64, seq_num: u64) -> Arc<VerifiedNotify> {
         let mut guard = self.map.write().unwrap();
         guard
@@ -75,14 +79,25 @@ impl VerifiedVdc {
         &self,
         obj_versions: &[(u64, u64)],
     ) -> (Vec<Arc<VerifiedNotify>>, Vec<Arc<VerifiedNotify>>) {
-        let mut prior_handles = Vec::with_capacity(obj_versions.len());
+        let mut prior_handles = Vec::new();
         let mut next_handles = Vec::with_capacity(obj_versions.len());
 
+        // Single lock acquisition for all slot lookups/insertions,
+        // mirroring the fused register_handles_primitive.
+        let mut guard = self.map.write().unwrap();
         for (obj_id, seq_num) in obj_versions {
             if *seq_num > self.initial_version {
-                prior_handles.push(self.get_or_create(*obj_id, *seq_num));
+                let handle = guard
+                    .entry((*obj_id, *seq_num))
+                    .or_insert_with(|| Arc::new(VerifiedNotify::new()))
+                    .clone();
+                prior_handles.push(handle);
             }
-            next_handles.push(self.get_or_create(*obj_id, *seq_num + 1));
+            let handle = guard
+                .entry((*obj_id, *seq_num + 1))
+                .or_insert_with(|| Arc::new(VerifiedNotify::new()))
+                .clone();
+            next_handles.push(handle);
         }
 
         (prior_handles, next_handles)
