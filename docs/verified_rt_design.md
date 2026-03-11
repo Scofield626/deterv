@@ -450,10 +450,19 @@ Breakdown:
 
 ### What is trusted
 
-- pool/channel/thread internals
-- lock/map internals of `VerifiedVdc`
+- pool work queue (`crossbeam-channel` MPMC) and thread internals
+- `VerifiedVdc` slot map (`dashmap::DashMap`, sharded concurrent map)
 - opaque user callback invocation
 - `VerifiedNotify` blocking signal (`std::sync::Mutex` + `Condvar`)
+
+### Trusted external crates
+
+- `dashmap` 6 — sharded concurrent hash map for VDC slot table
+- `crossbeam-channel` 0.5 — MPMC channel for pool work queue
+
+Verus verification requires these crates compiled with the Verus-compatible
+toolchain (rustc 1.91.0). Use `scripts/verus-check.sh` to run verification
+with the correct `--extern` flags.
 
 ### What is verified
 
@@ -519,11 +528,12 @@ token through every spawn. There is no weaker stateless overload anymore.
 ### Cargo-test usage
 
 Cargo tests cannot directly link the Verus-verified `verified_rt` artifact, so
-`tests/verified_rt_integration.rs` uses mirror exec types over the same primitives:
+`tests/verified_rt_integration.rs` uses mirror exec types over simplified
+primitives (not the optimized substrate):
 
-- `Mutex<bool>` + `Condvar` blocking signal
-- `RwLock<HashMap>`
-- thread pool + `mpsc`
+- `Mutex<bool>` + `Condvar` blocking signal (same as verified_rt)
+- `RwLock<HashMap>` (verified_rt uses `DashMap`)
+- thread pool + `mpsc` (verified_rt uses `crossbeam-channel`)
 
 That test file validates the runtime pattern with linear chains, diamonds, and
 independent tasks.

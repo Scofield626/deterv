@@ -1,8 +1,7 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 use core::sync::atomic::{AtomicU64, Ordering};
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::vec::Vec;
 
 use super::vdc_model::{
@@ -23,14 +22,16 @@ verus! {
 
 /// Synchronous versioned dependency controller.
 ///
-/// Thread-safe: all interior mutation is guarded by an `RwLock`.
+/// Thread-safe: the slot map uses `DashMap` (sharded concurrent map) for
+/// fine-grained locking. Tasks touching different objects contend on
+/// different shards.
 #[verifier::external_body]
 pub struct VerifiedVdc {
-    map: RwLock<HashMap<(u64, u64), Arc<VerifiedNotify>>>,
+    map: dashmap::DashMap<(u64, u64), Arc<VerifiedNotify>>,
     initial_version: u64,
     next_id: AtomicU64,
     #[cfg(debug_assertions)]
-    seen_ids: RwLock<HashSet<u64>>,
+    seen_ids: dashmap::DashMap<u64, ()>,
 }
 
 /// Tracked ghost state for one `VerifiedVdc` instance.
@@ -63,11 +64,11 @@ impl VerifiedVdc {
             result.well_formed(),
     {
         VerifiedVdc {
-            map: RwLock::new(HashMap::new()),
+            map: dashmap::DashMap::new(),
             initial_version: INITIAL_VERSION,
             next_id: AtomicU64::new(0),
             #[cfg(debug_assertions)]
-            seen_ids: RwLock::new(HashSet::new()),
+            seen_ids: dashmap::DashMap::new(),
         }
     }
 
@@ -150,16 +151,12 @@ impl VerifiedVdc {
     ///
     /// If the slot already has a signal (created by a predecessor), returns it.
     /// Otherwise, creates a fresh signal and inserts it.
-    ///
-    /// Takes a write lock unconditionally. This is simpler than
-    /// read-then-upgrade and sufficient because registrations are short.
     #[verifier::external_body]
     fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<VerifiedNotify>)
         ensures
             result.slot() == (obj_id, seq_num),
     {
-        let mut guard = self.map.write().unwrap();
-        guard.entry((obj_id.id, seq_num.value)).or_insert_with(
+        self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
             || Arc::new(VerifiedNotify::new(obj_id, seq_num)),
         ).clone()
     }
@@ -167,9 +164,9 @@ impl VerifiedVdc {
     #[cfg(debug_assertions)]
     #[verifier::external_body]
     fn debug_assert_fresh_task_id(&self, task_id: u64) {
-        let mut seen = self.seen_ids.write().unwrap();
+        let prev = self.seen_ids.insert(task_id, ());
         debug_assert!(
-            seen.insert(task_id),
+            prev.is_none(),
             "duplicate task_id {task_id}: violates !completed_tasks.contains(task_id)"
         );
     }
@@ -268,11 +265,12 @@ impl VerifiedVdc {
         (prior_slots, next_slots)
     }
 
-    /// Fused slot computation + handle lookup under a single lock.
+    /// Fused slot computation + handle lookup.
     ///
     /// Iterates `obj_versions` once, computing prior/next slots inline and
     /// looking up or creating the corresponding `VerifiedNotify` handles.
-    /// No intermediate slot vectors are allocated.
+    /// No intermediate slot vectors are allocated. Each entry access goes
+    /// through `dashmap::DashMap`'s per-shard locking.
     #[verifier::external_body]
     fn register_handles_primitive(
         &self,
@@ -307,11 +305,10 @@ impl VerifiedVdc {
         let mut prior_handles = Vec::new();
         let mut next_handles = Vec::with_capacity(obj_versions.len());
 
-        let mut guard = self.map.write().unwrap();
         for (obj_id, seq_num) in obj_versions {
             // Prior slot: only for non-initial versions.
             if seq_num.value > INITIAL_VERSION {
-                let handle = guard.entry((obj_id.id, seq_num.value)).or_insert_with(
+                let handle = self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
                     || Arc::new(VerifiedNotify::new(*obj_id, *seq_num)),
                 ).clone();
                 prior_handles.push(handle);
@@ -319,7 +316,7 @@ impl VerifiedVdc {
             // Next slot: always (successor version).
 
             let next_seq = SeqNum { value: seq_num.value + 1 };
-            let handle = guard.entry((obj_id.id, next_seq.value)).or_insert_with(
+            let handle = self.map.entry((obj_id.id, next_seq.value)).or_insert_with(
                 || Arc::new(VerifiedNotify::new(*obj_id, next_seq)),
             ).clone();
             next_handles.push(handle);
@@ -394,9 +391,8 @@ impl VerifiedVdc {
             self.registered_view() == registered_before,
             self.allocated_task_ids() == allocated_before,
     {
-        let mut guard = self.map.write().unwrap();
         for (obj_id, seq_num) in obj_versions {
-            guard.remove(&(obj_id.id, seq_num.value));
+            self.map.remove(&(obj_id.id, seq_num.value));
         }
     }
 

@@ -39,8 +39,12 @@ fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     let VerifiedRtExecHandleBundle { prior_handles, next_handles } = exec_bundle;
     wait_on_prior_handles_untyped(&prior_handles);
 
-    vdc.remove_prior(&obj_versions);
-
+    // Fast path: if all objects are at INITIAL_VERSION, no prior slots were
+    // inserted into the VDC map, so remove_prior would be n no-op DashMap
+    // lookups.  Skip the call entirely when prior_handles is empty.
+    if prior_handles.len() > 0 {
+        vdc.remove_prior(&obj_versions);
+    }
     let value = invoke_task_body(body);
 
     notify_successors_untyped(&next_handles);

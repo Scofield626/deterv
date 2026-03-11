@@ -17,8 +17,8 @@
 //!
 //!   3. Verified runtime (verified_rt/)
 //!      - signal         — VerifiedNotify (Mutex+Condvar blocking, one-shot signal)
-//!      - vdc            — VerifiedVdc (RwLock<HashMap> dependency controller)
-//!      - pool           — VerifiedPool, PoolHandle (fixed-size thread pool)
+//!      - vdc            — VerifiedVdc (DashMap sharded dependency controller)
+//!      - pool           — VerifiedPool, PoolHandle (crossbeam-channel thread pool)
 //!      - task           — spawn_task_verified (pool-based lifecycle)
 // Framework
 pub mod framework;

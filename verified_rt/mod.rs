@@ -17,7 +17,7 @@
 //! |-----------|-------------------------------------------------------|
 //! | `signal`  | `VerifiedNotify` (one-shot blocking signal)            |
 //! | `signal_facts` | Persistent committed-fact context + resolution lemmas |
-//! | `vdc`     | `VerifiedVdc` plus task-input proof contract         |
+//! | `vdc`     | `VerifiedVdc` (`DashMap`-backed) + proof contract    |
 //! | `lifecycle` | internal proof-side worker simulation               |
 //! | `pool`    | `VerifiedPool`, `PoolHandle` (thread pool)          |
 //! | `task`    | stateful `spawn_task_verified` orchestration        |
@@ -27,8 +27,8 @@
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
 //! | `VerifiedNotify` blocking      | `std::sync::Mutex` + `Condvar`        |
-//! | `VerifiedVdc` map operations   | `std::sync::RwLock + HashMap`         |
-//! | `VerifiedPool` worker loop     | `std::sync::mpsc` + `std::thread`     |
+//! | `VerifiedVdc` map operations   | `dashmap::DashMap` (sharded)          |
+//! | `VerifiedPool` worker loop     | `crossbeam-channel` + `std::thread`   |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!

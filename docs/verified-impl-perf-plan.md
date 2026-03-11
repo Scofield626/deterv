@@ -28,9 +28,9 @@ The main performance gap between `verified_rt/` and `unverified_rt/` is not
 choices:
 
 - synchronous blocking workers instead of async tasks
-- spin waiting instead of parking
 - a globally locked slot table instead of a concurrent map
-- some proof-alignment data still carried as real exec data
+- pool work queue serialized behind a shared Mutex
+- per-task result channel allocation even when not needed
 
 By contrast, most of the visible proof machinery in:
 
@@ -41,137 +41,116 @@ By contrast, most of the visible proof machinery in:
 
 is erased and should not be treated as runtime cost.
 
-## Static Findings
+## Completed Optimizations
 
-### 1. Busy-wait dependency waiting is the biggest likely CPU cost
+### C1. Blocking signal instead of spin-wait (done)
+
+`VerifiedNotify` now uses `Mutex<bool>` + `Condvar` instead of `AtomicBool`
+spin-loop. Waiting threads park instead of burning CPU.
+
+### C2. Batched + fused VDC registration (done)
+
+`register_handles_primitive` computes slots and looks up handles in a single
+pass under one lock acquisition. Previously, `compute_slots` allocated two
+intermediate `Vec`s, then `get_prior_and_update_primitive` iterated them under
+a second lock acquisition.
+
+### C3. Slot metadata eliminated from exec bundle (done)
+
+`VerifiedRtExecHandleBundle` now carries only `prior_handles` and
+`next_handles`. The intermediate `prior_slots` / `next_slots` vectors are gone.
+Ensures clauses use `prior_slot_seq` / `next_slot_seq` spec functions directly.
+
+### C4. DashMap replaces RwLock<HashMap> in VDC (done)
+
+`VerifiedVdc` now uses `dashmap::DashMap<(u64, u64), Arc<VerifiedNotify>>`
+instead of `RwLock<HashMap<...>>`. Tasks touching different objects contend on
+different shards (typically 64), matching `unverified_rt`'s `DashMap` usage.
+`remove_prior_primitive` now calls `self.map.remove()` (per-shard lock) instead
+of acquiring a global write lock. Verus resolves the `dashmap` crate via
+`--extern` flags with rlibs compiled by the Verus-compatible rustc 1.91.0
+toolchain (automated in `scripts/verus-check.sh`).
+
+### C5. crossbeam-channel replaces std::sync::mpsc in pool (done)
+
+`VerifiedPool` now uses `crossbeam_channel::unbounded()` for the work queue
+and `crossbeam_channel::bounded(1)` for per-task result delivery. Since
+`crossbeam_channel::Receiver` is `Clone`, workers call `rx.recv()` directly
+without a `Mutex` wrapper. This eliminates the shared-mutex bottleneck on the
+receive side. Verus resolves the `crossbeam_channel` crate via the same
+`--extern` mechanism as `dashmap`.
+
+### C6. `remove_prior` contention resolved by DashMap (done)
+
+With DashMap, `remove_prior_primitive` no longer acquires a global write lock.
+Each removal is a per-shard operation, so cleanup no longer serializes with
+concurrent registrations on different objects.
+
+### C7. Initial-version fast path in `run_registered_task` (done)
+
+`run_registered_task` now checks `prior_handles.len() > 0` before calling
+`remove_prior`. When all objects are at `INITIAL_VERSION`, no prior slots are
+inserted into the VDC map by `register_handles_primitive`, so `prior_handles`
+is empty and `remove_prior` would perform `n` no-op DashMap lookups. The fast
+path skips the call entirely. The wait loop in `wait_on_prior_handles_untyped`
+is already a no-op for empty `prior_handles`; this change eliminates the
+cleanup overhead as well.
+
+## Remaining Findings
+
+### 1. `TaskSpec` validation is quadratic
 
 Current `verified_rt` behavior:
 
-- `VerifiedNotify::wait()` spin-loops on an atomic flag
-- pool workers remain occupied while waiting
+- `TaskSpec::try_new(...)` checks uniqueness with a nested scan (`O(n^2)`)
 
 Current `unverified_rt` behavior:
 
-- waits use `tokio::sync::Notify::notified().await`
-- the waiting task does not burn CPU while stalled
+- duplicate objects are filtered with a `HashSet` (`O(n)`)
 
 Implication:
 
-- under real dependency stalls, `verified_rt` will likely waste CPU and reduce
-  throughput significantly
+- large write sets will pay quadratic cost at the verified-runtime boundary
 
-First optimization target:
+Status:
 
-- replace the spin-wait signal with a blocking one-shot signal
+- an `O(n)` path using a trusted `HashSet` `external_body` was attempted
+  but reverted because it introduces a trusted semantic adapter for a proof
+  predicate (`unique_obj_ids`), which conflicts with the TCB boundary
+- write sets are typically small (single digits) in practice, so the
+  quadratic cost is unlikely to be a bottleneck
+- a fully verified `O(n log n)` path (e.g., verified sort + scan) would be
+  ideal but requires Verus-verified sort infrastructure that does not exist
 
-Reasonable options:
-
-- `std::sync::Condvar`
-- `std::thread::park` / `unpark`
-
-### 2. VDC registration currently takes the global write lock too often
+### 2. `VerifiedNotify` is heavier than `tokio::sync::Notify`
 
 Current `verified_rt` behavior:
 
-- `VerifiedVdc` uses `RwLock<HashMap<...>>`
-- `get_or_create(...)` acquires a write lock
-- registration calls `get_or_create(...)` once per prior slot and once per next
-  slot
+- `VerifiedNotify` contains `Mutex<bool>` (40 bytes) + `Condvar` (48 bytes)
+  - `ObjId` + `SeqNum` — total ~100+ bytes behind an `Arc`
 
 Current `unverified_rt` behavior:
 
-- `VersionedDependencyController` uses `DashMap`
-- registration uses per-entry access rather than a single global map lock
+- `tokio::sync::Notify` is ~32 bytes (atomic + waker)
 
 Implication:
 
-- the verified implementation likely pays unnecessary lock contention during
-  registration, especially under high task concurrency or wide write sets
+- each signal slot allocates more memory in verified_rt
+- for workloads with many objects and deep version chains, this adds up
 
-First optimization target:
+Status:
 
-- batch a whole registration under one write lock, even if the implementation
-  stays `RwLock<HashMap<...>>`
-
-Second optimization target:
-
-- if needed after measurement, move the exec shell to a sharded map or
-  concurrent map
-
-### 3. Some proof-alignment data still exists as concrete runtime data
-
-Current `verified_rt` behavior:
-
-- `VerifiedRtExecHandleBundle` carries `prior_slots` and `next_slots`
-- the worker uses only `prior_handles` and `next_handles`
-
-Implication:
-
-- two extra vectors are allocated, populated, moved, and dropped per task even
-  though the worker does not need them to run
-
-Optimization target:
-
-- keep slot/handle alignment as tracked or ghost-side witness data
-- reduce the runtime exec bundle to only the handles needed by the worker
-
-This is the clearest current example of proof structure leaking into runtime
-cost.
-
-### 4. `TaskSpec` validation is quadratic today
-
-Current `verified_rt` behavior:
-
-- `TaskSpec::try_new(...)` checks uniqueness with a nested scan
-
-Current `unverified_rt` behavior:
-
-- duplicate objects are filtered with a `HashSet`
-
-Implication:
-
-- large write sets will pay `O(n^2)` construction cost at the verified-runtime
-  boundary
-
-Optimization target:
-
-- validate uniqueness with an exec `HashSet`
-- prove that successful validation implies `TaskSpec::well_formed()`
-
-This should preserve the current clean public contract while reducing runtime
-cost.
-
-### 5. The current thread pool is correct but intentionally simple
-
-Current `verified_rt` behavior:
-
-- fixed-size worker pool
-- single `mpsc::Receiver` behind a `Mutex`
-- one boxed closure per task
-- one result channel per task
-- `catch_unwind` around every submitted task
-
-Implication:
-
-- the pool almost certainly loses to Tokio for small tasks or queue-heavy
-  workloads
-
-Optimization targets:
-
-- improve the queue implementation
-- optionally provide a cheaper detached task path if some callers do not need
-  `PoolHandle<T>`
-- consider making panic capture configurable if that cost matters in practice
+- not directly actionable without changing the blocking primitive
+- `parking_lot::Condvar` is smaller and faster but adds a dependency
+- revisit only after benchmarking confirms this is a bottleneck
 
 ## Priority Order
 
-Recommended implementation order:
+Recommended implementation order for remaining items:
 
-1. Replace spin waiting with a blocking one-shot signal.
-1. Batch VDC registration under one lock.
-1. Remove concrete `prior_slots` / `next_slots` from the exec bundle.
-1. Make `TaskSpec` validation `O(n)`.
-1. Revisit the pool queue only after the first four changes are measured.
+1. Build benchmarks to measure the current gap.
+1. Revisit `TaskSpec` validation and `VerifiedNotify` size only if
+   benchmarks show them as bottlenecks.
 
 ## TCB Guidance for Pool and Map Changes
 
@@ -258,17 +237,16 @@ So the stronger argument is:
 
 Examples:
 
-- blocking one-shot signal instead of spin-wait
-- better queue inside the pool
-- better concurrent map inside the VDC exec shell
+- blocking one-shot signal instead of spin-wait (done)
+- crossbeam-channel MPMC queue inside the pool (done)
+- DashMap concurrent map inside the VDC exec shell (done)
 
 ### Claim Language If We Upgrade the Substrate
 
 If `verified_rt/` switches from:
 
 - `RwLock<HashMap<...>>` to `DashMap` or sharded locks
-- `std::sync::mpsc` to a faster queue
-- spin-wait notify to `Condvar` or parking
+- `std::sync::mpsc` to `crossbeam-channel`
 
 the project can still make the same essential claim:
 
@@ -278,10 +256,11 @@ the project can still make the same essential claim:
 What changes is only the membership of that substrate TCB, not the shape of the
 verified argument.
 
-The docs should then say explicitly which libraries are trusted:
+The docs now say explicitly which libraries are trusted:
 
-- standard library only, or
-- standard library plus named concurrency crates
+- standard library (`std::sync::Mutex`, `std::sync::Condvar`, `std::thread`)
+- `dashmap` (sharded concurrent hash map)
+- `crossbeam-channel` (MPMC channel)
 
 ## Benchmarking Questions for the Next Phase
 
@@ -302,15 +281,9 @@ Those measurements should tell us whether the first bottleneck is:
 
 ## Current Recommendation
 
-The best current argument is:
+The major substrate upgrades (DashMap, crossbeam-channel, Condvar blocking)
+are now complete. The remaining performance work should focus on:
 
-- yes, it is reasonable to trust a faster threadpool or concurrent hashmap in
-  `verified_rt/`
-- no, it is not reasonable to move `verified_rt/` back onto Tokio-style opaque
-  async waiting
-
-So the next performance work should focus on:
-
-- improving the existing synchronous trusted substrate
+- reducing per-task allocation overhead (result channel, initial-version fast path)
+- benchmarking to identify whether further optimization is worthwhile
 - keeping the protocol and lifecycle reasoning verified
-- documenting any added library trust explicitly

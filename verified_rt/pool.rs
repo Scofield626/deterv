@@ -17,15 +17,15 @@
 //!
 //! | Item                | Kind            | Why external                       |
 //! |---------------------|-----------------|------------------------------------|
-//! | `VerifiedPool` struct | `external_body` | Contains `mpsc::Sender` + workers  |
-//! | `PoolHandle` struct | `external_body` | Contains `mpsc::Receiver`          |
+//! | `VerifiedPool` struct | `external_body` | Contains `crossbeam` sender + workers |
+//! | `PoolHandle` struct | `external_body` | Contains `crossbeam` receiver      |
 //! | `impl VerifiedPool` | `external`      | Channel send, thread spawn/join    |
 //! | `impl PoolHandle`   | `external`      | Channel recv                       |
 //!
-//! Only `std::sync::mpsc` and `std::thread` are trusted — the same primitives
-//! already trusted elsewhere in `verified_rt`.  No `Mutex` or `Condvar` needed.
+//! `crossbeam-channel` (MPMC) and `std::thread` are trusted. The MPMC channel
+//! eliminates the `Mutex` wrapper that `std::sync::mpsc` required for shared
+//! receive access among worker threads.
 use std::result::Result;
-use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::vec::Vec;
 
@@ -33,19 +33,19 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Fixed-size thread pool with a shared MPSC work queue.
+/// Fixed-size thread pool with a shared MPMC work queue (`crossbeam-channel`).
 #[verifier::external_body]
 pub struct VerifiedPool {
-    sender: mpsc::Sender<Box<dyn FnOnce() + Send + 'static>>,
+    sender: crossbeam_channel::Sender<Box<dyn FnOnce() + Send + 'static>>,
     workers: Vec<JoinHandle<()>>,
 }
 
-/// Joinable handle for a pool-submitted task.  Uses a one-shot `mpsc`
-/// channel (same primitive as the work queue) for result delivery.
+/// Joinable handle for a pool-submitted task.  Uses a one-shot `crossbeam`
+/// bounded(1) channel for result delivery.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(T)]
 pub struct PoolHandle<T> {
-    rx: mpsc::Receiver<Result<T, String>>,
+    rx: crossbeam_channel::Receiver<Result<T, String>>,
 }
 
 pub assume_specification<F, T>[ VerifiedPool::submit ](pool: &VerifiedPool, f: F) -> (handle:
@@ -68,18 +68,13 @@ impl VerifiedPool {
             num_threads > 0,
             "VerifiedPool requires at least one worker thread"
         );
-        let (sender, receiver) = mpsc::channel::<BoxedTask>();
-        let receiver = Arc::new(Mutex::new(receiver));
+        let (sender, receiver) = crossbeam_channel::unbounded::<BoxedTask>();
 
         let mut workers = Vec::with_capacity(num_threads);
         for _ in 0..num_threads {
             let rx = receiver.clone();
             workers.push(thread::spawn(move || loop {
-                let task = {
-                    let guard = rx.lock().unwrap();
-                    guard.recv()
-                };
-                match task {
+                match rx.recv() {
                     Ok(f) => f(),
                     Err(_) => break,
                 }
@@ -94,7 +89,7 @@ impl VerifiedPool {
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = crossbeam_channel::bounded(1);
 
         let boxed: BoxedTask = Box::new(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
