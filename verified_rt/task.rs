@@ -6,7 +6,6 @@
 //! `spawn_task_verified` replaces `unverified_rt::spawn_task` with a pool-based
 //! implementation using synchronous primitives that lives entirely in the
 //! Verus world.
-use std::result::Result;
 use std::sync::Arc;
 use std::vec::Vec;
 
@@ -27,6 +26,7 @@ fn invoke_task_body<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(body: 
     body()
 }
 
+/// Worker function executed on the thread pool.
 fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     vdc: Arc<VerifiedVdc>,
     obj_versions: Vec<(ObjId, SeqNum)>,
@@ -51,37 +51,47 @@ fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     value
 }
 
-/// Spawn a task while updating the tracked `VerifiedVdcState` token for the
-/// registration step.
+/// Spawn a task onto the verified thread pool.
+///
+/// The coordinator calls this sequentially for each task.
+///
+/// Returns the pool handle.
 pub fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     pool: &VerifiedPool,
     vdc: Arc<VerifiedVdc>,
     task_spec: TaskSpec,
     task_id: TaskId,
-    Tracked(state): Tracked<&mut VerifiedVdcState>,
+    Tracked(vdc_state): Tracked<&mut VerifiedVdcState>,
     body: F,
-) -> (handle: PoolHandle<T>)
+) -> (result: PoolHandle<T>)
     requires
-        vdc.state_matches(*old(state)),
-        old(state).allocated_task_ids.contains(task_id),
+// --- VDC state ---
+
+        vdc.state_matches(*old(vdc_state)),
+        old(vdc_state).allocated_task_ids.contains(task_id),
         task_spec.well_formed(),
-        obj_versions_match_registered_view(old(state).registered, task_spec.view()),
+        obj_versions_match_registered_view(old(vdc_state).registered, task_spec.view()),
         forall|obj: ObjId|
             obj_versions_write_set(task_spec.view()).contains(obj) && old(
-                state,
-            ).registered.contains_key(obj) ==> old(state).registered[obj].value < u64::MAX,
+                vdc_state,
+            ).registered.contains_key(obj) ==> old(vdc_state).registered[obj].value < u64::MAX,
     ensures
-        vdc.state_matches(*state),
-        state.allocated_task_ids == old(state).allocated_task_ids,
+// --- VDC state post ---
+
+        vdc.state_matches(*vdc_state),
+        vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
         registered_view_after_verified_rt_registration(
-            old(state).registered,
-            state.registered,
+            old(vdc_state).registered,
+            vdc_state.registered,
             task_spec.view(),
         ),
 {
-    let exec_bundle = vdc.register_task_bundle_with_state(task_id, &task_spec, Tracked(state));
+    // VDC exec registration (creates DashMap slots + handles)
+    let exec_bundle = vdc.register_task_bundle_with_state(task_id, &task_spec, Tracked(vdc_state));
+
     let obj_versions = task_spec.into_vec();
-    pool.submit(move || run_registered_task(vdc, obj_versions, exec_bundle, body))
+    let handle = pool.submit(move || run_registered_task(vdc, obj_versions, exec_bundle, body));
+    handle
 }
 
 } // verus!
