@@ -1,0 +1,372 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 860" width="860" height="860">
+  <defs>
+    <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#333"/>
+    </marker>
+    <marker id="arr-trust" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#999"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="860" height="860" fill="#ffffff"/>
+
+  <!-- TITLE -->
+  <text x="430" y="28" text-anchor="middle" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="14.5" font-weight="bold" fill="#111">
+    Refinement Hierarchy of verified_rt
+  </text>
+
+  <!-- DETERMINISM THEOREM (crown) -->
+  <rect x="180" y="42" width="500" height="54" rx="5"
+        fill="#1a3a6b" stroke="#1a3a6b" stroke-width="1.5"/>
+  <text x="430" y="64" text-anchor="middle" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="11.5" font-weight="bold" fill="white">Determinism Theorem</text>
+  <text x="430" y="82" text-anchor="middle" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="10" font-style="italic" fill="#b8ccee">
+    concurrent ghost state = sequential reference execution
+  </text>
+
+  <!-- Arrow: L0 to Theorem -->
+  <line x1="430" y1="140" x2="430" y2="96" stroke="#333" stroke-width="1.4"
+        marker-end="url(#arr)"/>
+  <text x="444" y="122" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="8.5" fill="#333" font-style="italic">lifting lemma</text>
+
+  <!-- L0 FRAMEWORK CONTRACT -->
+  <rect x="30" y="140" width="800" height="168" rx="4"
+        fill="#dce8f8" stroke="#2c5fa8" stroke-width="1.6"/>
+  <rect x="30" y="140" width="800" height="26" rx="4" fill="#2c5fa8"/>
+  <rect x="30" y="154" width="800" height="12" fill="#2c5fa8"/>
+  <text x="430" y="158" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="11.5" font-weight="bold" fill="white">
+    L0 — Framework Contract  (reusable, runtime-independent)
+  </text>
+
+  <!-- DepState box -->
+  <rect x="48" y="174" width="172" height="120" rx="3"
+        fill="white" stroke="#2c5fa8" stroke-width="1.1"/>
+  <rect x="48" y="174" width="172" height="22" rx="3" fill="#6a9fd8"/>
+  <rect x="48" y="188" width="172" height="8" fill="#6a9fd8"/>
+  <text x="134" y="190" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="10.5" font-weight="bold" fill="white">DepState</text>
+  <text x="134" y="210" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="9.5" fill="#222">head: Map&lt;ObjId, Version&gt;</text>
+  <text x="134" y="226" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#555">monotonically increasing</text>
+  <text x="134" y="240" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#555">per-object version counter</text>
+  <text x="134" y="258" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#777">O(objects) ghost space</text>
+  <text x="134" y="272" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#777">erased at runtime</text>
+
+  <!-- Permit box -->
+  <rect x="238" y="174" width="172" height="120" rx="3"
+        fill="white" stroke="#2c5fa8" stroke-width="1.1"/>
+  <rect x="238" y="174" width="172" height="22" rx="3" fill="#6a9fd8"/>
+  <rect x="238" y="188" width="172" height="8" fill="#6a9fd8"/>
+  <text x="324" y="190" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="10.5" font-weight="bold" fill="white">Permit  (linear token)</text>
+  <text x="324" y="210" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="9.5" fill="#222">deps: Map&lt;ObjId, Version&gt;</text>
+  <text x="324" y="226" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="9.5" fill="#222">writes: Set&lt;ObjId&gt;</text>
+  <text x="324" y="244" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#555">consumed once at commit</text>
+  <text x="324" y="258" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#555">prevents double-advance</text>
+
+  <!-- commit_effects box -->
+  <rect x="430" y="174" width="220" height="120" rx="3"
+        fill="white" stroke="#1a7a4a" stroke-width="1.4"/>
+  <rect x="430" y="174" width="220" height="22" rx="3" fill="#1a7a4a"/>
+  <rect x="430" y="188" width="220" height="8" fill="#1a7a4a"/>
+  <text x="540" y="190" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="10.5" font-weight="bold" fill="white">commit_effects</text>
+  <text x="540" y="207" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">pre: all(obj,v) in deps. v &lt;= head[obj]</text>
+  <text x="540" y="221" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">post: obj in writes =&gt;</text>
+  <text x="540" y="235" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">head[obj] = old(head[obj]) + 1</text>
+  <text x="540" y="253" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">proof fn — ghost only</text>
+  <text x="540" y="267" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">per-obj monotonic advance</text>
+  <text x="540" y="281" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">global determinism</text>
+
+  <!-- Lifting Lemma box -->
+  <rect x="668" y="174" width="144" height="120" rx="3"
+        fill="white" stroke="#2c5fa8" stroke-width="1.1"/>
+  <rect x="668" y="174" width="144" height="22" rx="3" fill="#6a9fd8"/>
+  <rect x="668" y="188" width="144" height="8" fill="#6a9fd8"/>
+  <text x="740" y="190" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="10" font-weight="bold" fill="white">Lifting Lemma</text>
+  <text x="740" y="208" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#222">lifting_lemma</text>
+  <text x="740" y="222" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#222">determinism_theorem</text>
+  <text x="740" y="241" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">per-object correct =&gt;</text>
+  <text x="740" y="255" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">abstraction(ghost) =</text>
+  <text x="740" y="269" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">sequential(log)</text>
+
+  <!-- Arrow: L0 to L1 -->
+  <line x1="430" y1="354" x2="430" y2="320" stroke="#333" stroke-width="1.4"
+        marker-end="url(#arr)"/>
+  <text x="444" y="342" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="8.5" fill="#333" font-style="italic">instantiates</text>
+
+  <!-- L1 PESSIMISTIC PROTOCOL -->
+  <rect x="30" y="320" width="800" height="146" rx="4"
+        fill="#e6f0e6" stroke="#2d7a3a" stroke-width="1.6"/>
+  <rect x="30" y="320" width="800" height="26" rx="4" fill="#2d7a3a"/>
+  <rect x="30" y="334" width="800" height="12" fill="#2d7a3a"/>
+  <text x="430" y="338" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="11.5" font-weight="bold" fill="white">
+    L1 — Pessimistic Protocol  (reusable within pessimistic scheduling)
+  </text>
+
+  <!-- DepController -->
+  <rect x="48" y="354" width="210" height="98" rx="3"
+        fill="white" stroke="#2d7a3a" stroke-width="1.1"/>
+  <rect x="48" y="354" width="210" height="20" rx="3" fill="#6ab87a"/>
+  <rect x="48" y="366" width="210" height="8" fill="#6ab87a"/>
+  <text x="153" y="369" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="10" font-weight="bold" fill="white">DepController</text>
+  <text x="153" y="388" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#444">tracks registered versions per object</text>
+  <text x="153" y="402" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="9" fill="#333">controller_inv(ctrl, dep_state)</text>
+  <text x="153" y="416" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">registered &gt;= head  (all objects)</text>
+  <text x="153" y="430" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">invariant preserved across ops</text>
+  <text x="153" y="444" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified</text>
+
+  <!-- register_task -->
+  <rect x="278" y="354" width="210" height="98" rx="3"
+        fill="white" stroke="#2d7a3a" stroke-width="1.1"/>
+  <rect x="278" y="354" width="210" height="20" rx="3" fill="#6ab87a"/>
+  <rect x="278" y="366" width="210" height="8" fill="#6ab87a"/>
+  <text x="383" y="369" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="10" font-weight="bold" fill="white">register_task</text>
+  <text x="383" y="388" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="9" fill="#333">fn register_task(ctrl, deps, writes)</text>
+  <text x="383" y="404" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">constructs Permit with correct</text>
+  <text x="383" y="418" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">predecessor versions</text>
+  <text x="383" y="432" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">preserves controller_inv</text>
+  <text x="383" y="444" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified</text>
+
+  <!-- commit_and_prove -->
+  <rect x="508" y="354" width="294" height="98" rx="3"
+        fill="white" stroke="#2d7a3a" stroke-width="1.1"/>
+  <rect x="508" y="354" width="294" height="20" rx="3" fill="#6ab87a"/>
+  <rect x="508" y="366" width="294" height="8" fill="#6ab87a"/>
+  <text x="655" y="369" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="10" font-weight="bold" fill="white">commit_and_prove</text>
+  <text x="655" y="388" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="9" fill="#333">fn commit_and_prove(dep_state, permit)</text>
+  <text x="655" y="403" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">wraps commit_effects + CommitProof token</text>
+  <text x="655" y="418" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#333">lemma_commit_preserves_controller_inv</text>
+  <text x="655" y="432" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">after commit: registered &gt;= new head</text>
+  <text x="655" y="444" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified</text>
+
+  <!-- Arrow: L1 to L2 -->
+  <line x1="430" y1="526" x2="430" y2="494" stroke="#333" stroke-width="1.4"
+        marker-end="url(#arr)"/>
+  <text x="444" y="515" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="8.5" fill="#333" font-style="italic">refines via simulation</text>
+
+  <!-- L2 RUNTIME REFINEMENT -->
+  <rect x="30" y="494" width="800" height="196" rx="4"
+        fill="#f5ecd8" stroke="#a0620a" stroke-width="1.6"/>
+  <rect x="30" y="494" width="800" height="26" rx="4" fill="#a0620a"/>
+  <rect x="30" y="508" width="800" height="12" fill="#a0620a"/>
+  <text x="430" y="512" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="11.5" font-weight="bold" fill="white">
+    L2 — Runtime Refinement  (specific to verified_rt)
+  </text>
+
+  <!-- simulate_verified_rt_worker -->
+  <rect x="48" y="528" width="228" height="146" rx="3"
+        fill="white" stroke="#a0620a" stroke-width="1.1"/>
+  <rect x="48" y="528" width="228" height="20" rx="3" fill="#d4892a"/>
+  <rect x="48" y="540" width="228" height="8" fill="#d4892a"/>
+  <text x="162" y="543" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="9.5" font-weight="bold" fill="white">simulate_verified_rt_worker</text>
+  <text x="162" y="562" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">ghost lifecycle satisfies L1:</text>
+  <text x="162" y="576" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#333">register,wait,commit,signal</text>
+  <text x="162" y="594" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">two-case dep resolution:</text>
+  <text x="162" y="608" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8" fill="#555">v=INIT  from dep_state.head</text>
+  <text x="162" y="622" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8" fill="#555">v&gt;INIT from SignalFactCtx</text>
+  <text x="162" y="640" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">all preconditions verified</text>
+  <text x="162" y="656" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified  (key innovation)</text>
+  <text x="162" y="668" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="7.5" fill="#999">eliminates trusted bridge</text>
+
+  <!-- SignalFactSM -->
+  <rect x="294" y="528" width="210" height="146" rx="3"
+        fill="white" stroke="#a0620a" stroke-width="1.1"/>
+  <rect x="294" y="528" width="210" height="20" rx="3" fill="#d4892a"/>
+  <rect x="294" y="540" width="210" height="8" fill="#d4892a"/>
+  <text x="399" y="543" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="9.5" font-weight="bold" fill="white">Signal-Fact Protocol</text>
+  <text x="399" y="562" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="9" fill="#333">SignalFactSM</text>
+  <text x="399" y="576" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="9" fill="#333">SignalFactCtx</text>
+  <text x="399" y="594" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">persistent committed facts</text>
+  <text x="399" y="608" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">for waited-dep resolution</text>
+  <text x="399" y="624" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">tokenized state machine</text>
+  <text x="399" y="638" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">invariant preservation checked</text>
+  <text x="399" y="656" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified</text>
+
+  <!-- Registration Model -->
+  <rect x="522" y="528" width="290" height="146" rx="3"
+        fill="white" stroke="#a0620a" stroke-width="1.1"/>
+  <rect x="522" y="528" width="290" height="20" rx="3" fill="#d4892a"/>
+  <rect x="522" y="540" width="290" height="8" fill="#d4892a"/>
+  <text x="667" y="543" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="9.5" font-weight="bold" fill="white">Registration Model + Signal Obligations</text>
+  <text x="667" y="562" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#333">register_task_model_with_witnesses</text>
+  <text x="667" y="577" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">exec slot table  ghost Permit + DepCtrl</text>
+  <text x="667" y="591" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">produces WaitWitness + SignalObligation</text>
+  <text x="667" y="609" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8" fill="#333">lemma_commit_proof_matches_signal_obligations</text>
+  <text x="667" y="624" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">successor ver = registered ver + 1</text>
+  <text x="667" y="640" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">86 verified, 0 errors  (Verus)</text>
+  <text x="667" y="656" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified</text>
+
+  <!-- Arrow: L2 to L3 (trusted, dashed) -->
+  <line x1="430" y1="710" x2="430" y2="740" stroke="#999" stroke-width="1.4"
+        stroke-dasharray="5,3" marker-end="url(#arr-trust)"/>
+  <text x="444" y="729" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="8.5" fill="#888" font-style="italic">structural correspondence (trusted)</text>
+
+  <!-- L3 TRUSTED EXEC SUBSTRATE -->
+  <rect x="30" y="740" width="800" height="96" rx="4"
+        fill="#f2f2f2" stroke="#888" stroke-width="1.4" stroke-dasharray="6,3"/>
+  <rect x="30" y="740" width="800" height="26" rx="4" fill="#888"/>
+  <rect x="30" y="754" width="800" height="12" fill="#888"/>
+  <text x="430" y="758" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="11.5" font-weight="bold" fill="white">
+    L3 — Trusted Exec Substrate  (structurally auditable, 5-line worker body)
+  </text>
+
+  <!-- spawn_task_verified -->
+  <rect x="48" y="774" width="162" height="52" rx="3"
+        fill="white" stroke="#aaa" stroke-width="1"/>
+  <text x="129" y="790" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="9.5" font-weight="bold" fill="#555">spawn_task_verified</text>
+  <text x="129" y="805" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#777">register  submit</text>
+  <text x="129" y="818" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted</text>
+
+  <!-- run_registered_task -->
+  <rect x="224" y="774" width="190" height="52" rx="3"
+        fill="white" stroke="#aaa" stroke-width="1"/>
+  <text x="319" y="790" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="9.5" font-weight="bold" fill="#555">run_registered_task</text>
+  <text x="319" y="805" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#777">wait  body()  signal</text>
+  <text x="319" y="818" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted (5 lines)</text>
+
+  <!-- VerifiedPool -->
+  <rect x="428" y="774" width="130" height="52" rx="3"
+        fill="white" stroke="#aaa" stroke-width="1"/>
+  <text x="493" y="790" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="9.5" font-weight="bold" fill="#555">VerifiedPool</text>
+  <text x="493" y="805" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#777">crossbeam-channel</text>
+  <text x="493" y="818" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted</text>
+
+  <!-- VerifiedVdc -->
+  <rect x="572" y="774" width="118" height="52" rx="3"
+        fill="white" stroke="#aaa" stroke-width="1"/>
+  <text x="631" y="790" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="9.5" font-weight="bold" fill="#555">VerifiedVdc</text>
+  <text x="631" y="805" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#777">DashMap slots</text>
+  <text x="631" y="818" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted</text>
+
+  <!-- VerifiedNotify -->
+  <rect x="704" y="774" width="118" height="52" rx="3"
+        fill="white" stroke="#aaa" stroke-width="1"/>
+  <text x="763" y="790" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="9.5" font-weight="bold" fill="#555">VerifiedNotify</text>
+  <text x="763" y="805" text-anchor="middle"
+        font-family="'Courier New',monospace" font-size="8.5" fill="#777">Mutex+Condvar</text>
+  <text x="763" y="818" text-anchor="middle"
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted</text>
+
+  <!-- LEGEND -->
+  <line x1="30" y1="843" x2="830" y2="843" stroke="#ddd" stroke-width="1"/>
+  <rect x="38" y="849" width="12" height="8" rx="1" fill="#2c5fa8"/>
+  <text x="56" y="857" font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#333">Verified spec</text>
+  <rect x="148" y="849" width="12" height="8" rx="1" fill="#2d7a3a"/>
+  <text x="166" y="857" font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#333">Verified protocol</text>
+  <rect x="278" y="849" width="12" height="8" rx="1" fill="#a0620a"/>
+  <text x="296" y="857" font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#333">Verified refinement</text>
+  <rect x="408" y="849" width="12" height="8" rx="1" fill="#888"/>
+  <text x="426" y="857" font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#333">Trusted substrate</text>
+  <line x1="536" y1="853" x2="562" y2="853" stroke="#333" stroke-width="1.4" marker-end="url(#arr)"/>
+  <text x="570" y="857" font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#333">Verified refinement step</text>
+  <line x1="700" y1="853" x2="726" y2="853" stroke="#999" stroke-width="1.4"
+        stroke-dasharray="4,2" marker-end="url(#arr-trust)"/>
+  <text x="734" y="857" font-family="'Helvetica Neue',Arial,sans-serif" font-size="9" fill="#888">Trusted correspondence</text>
+</svg>
