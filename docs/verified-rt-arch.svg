@@ -89,11 +89,11 @@
         font-family="'Helvetica Neue',Arial,sans-serif"
         font-size="10.5" font-weight="bold" fill="white">commit_effects</text>
   <text x="540" y="207" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">pre: all(obj,v) in deps. v &lt;= head[obj]</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">pre: all deps resolved(dep_state, obj, ver)</text>
   <text x="540" y="221" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">post: obj in writes =&gt;</text>
   <text x="540" y="235" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">head[obj] = old(head[obj]) + 1</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">head[obj] = head_version(old_head,obj) + 1</text>
   <text x="540" y="253" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">proof fn — ghost only</text>
   <text x="540" y="267" text-anchor="middle"
@@ -266,19 +266,19 @@
   <rect x="522" y="540" width="290" height="8" fill="#d4892a"/>
   <text x="667" y="543" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif"
-        font-size="9.5" font-weight="bold" fill="white">Registration Model + Signal Obligations</text>
+        font-size="9.5" font-weight="bold" fill="white">Registration Model</text>
   <text x="667" y="562" text-anchor="middle"
-        font-family="'Courier New',monospace" font-size="8.5" fill="#333">register_task_model_with_witnesses</text>
+        font-family="'Courier New',monospace" font-size="8.5" fill="#333">register_task_model</text>
   <text x="667" y="577" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">exec slot table  ghost Permit + DepCtrl</text>
   <text x="667" y="591" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">produces WaitWitness + SignalObligation</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">Permit directly carries waited deps</text>
   <text x="667" y="609" text-anchor="middle"
-        font-family="'Courier New',monospace" font-size="8" fill="#333">lemma_commit_proof_matches_signal_obligations</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">and successor versions for written objects</text>
   <text x="667" y="624" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">successor ver = registered ver + 1</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">commit proof consumed directly by lifecycle</text>
   <text x="667" y="640" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">86 verified, 0 errors  (Verus)</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">79 verified, 0 errors  (Verus)</text>
   <text x="667" y="656" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified</text>
 
@@ -296,7 +296,7 @@
   <text x="430" y="758" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif"
         font-size="11.5" font-weight="bold" fill="white">
-    L3 — Trusted Exec Substrate  (structurally auditable, 5-line worker body)
+    L3 — Trusted Exec Substrate  (structurally auditable worker path)
   </text>
 
   <!-- spawn_task_verified -->
@@ -306,7 +306,7 @@
         font-family="'Helvetica Neue',Arial,sans-serif"
         font-size="9.5" font-weight="bold" fill="#555">spawn_task_verified</text>
   <text x="129" y="805" text-anchor="middle"
-        font-family="'Courier New',monospace" font-size="8.5" fill="#777">register  submit</text>
+        font-family="'Courier New',monospace" font-size="8.5" fill="#777">register  submit(_detached)</text>
   <text x="129" y="818" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted</text>
 
@@ -317,9 +317,9 @@
         font-family="'Helvetica Neue',Arial,sans-serif"
         font-size="9.5" font-weight="bold" fill="#555">run_registered_task</text>
   <text x="319" y="805" text-anchor="middle"
-        font-family="'Courier New',monospace" font-size="8.5" fill="#777">wait  body()  signal</text>
+        font-family="'Courier New',monospace" font-size="8.5" fill="#777">wait  cleanup  body()  signal</text>
   <text x="319" y="818" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted (5 lines)</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted (small worker body)</text>
 
   <!-- VerifiedPool -->
   <rect x="428" y="774" width="130" height="52" rx="3"
