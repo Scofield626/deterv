@@ -57,9 +57,9 @@ between:
 │  │    — persistent committed facts for waited-dep resolution     │  │
 │  │    — eliminates trusted await-to-resolved bridge              │  │
 │  │                                                               │  │
-│  │  Registration model: register_task_model_with_witnesses       │  │
+│  │  Registration model: register_task_model                      │  │
 │  │    — links exec slot table to ghost Permit + DepController    │  │
-│  │    — produces WaitWitness (dep meaning) + SignalObligation    │  │
+│  │    — uses Permit directly for waited deps and successor slots │  │
 │  │                                                               │  │
 │  │  Dep resolution path (two cases):                             │  │
 │  │    initial ver:     directly from dep_state.head              │  │
@@ -172,8 +172,8 @@ verify the ghost protocol end-to-end, trust the OS/concurrency substrate.
 | Per-object monotonic head advancement | L0 `commit_effects` | Linear `Permit` consumed; head bumped by +1 per written object |
 | No double-commit | L0 `commit_effects` | `Permit` is linear (consumed once) |
 | Dependencies resolved before commit | L2 simulation lemma | Two-case split: initial from `dep_state.head`, non-initial from `SignalFactCtx` |
-| Registration matches protocol model | L2 `register_task_model_with_witnesses` | Links exec slot indices to ghost `Permit.deps` and `Permit.writes` |
-| Signal obligations match commit proof | L2 `lemma_commit_proof_matches_signal_obligations` | Successor version from commit = registered version + 1 |
+| Registration matches protocol model | L2 `register_task_model` | Links exec slot indices to ghost `Permit.deps` and `Permit.writes` |
+| Commit proof advances written versions | L1 `commit_and_prove` | `CommitProof.new_versions[obj] = head_version(old_head, obj).next_spec()` |
 | Controller invariant preserved | L1 `lemma_commit_preserves_controller_inv` | After commit, registered ≥ new head for all objects |
 | Global determinism | L0 `determinism_theorem` | Lifting lemma: per-object correctness → `abstraction(ghost) = sequential(log)` |
 
@@ -228,12 +228,12 @@ protocol. The exec version follows the same structure with ghost state erased.
 | `spawn_task_verified` | Joinable spawn entrypoint |
 | `spawn_task_verified_detached` | Fire-and-forget spawn entrypoint |
 
-Internal proof machinery (`WaitWitness`, `SignalObligation`, `SignalFactCtx`,
-`DepController`, `CommitProof`, simulation lemma) is not part of the public API.
+Internal proof machinery (`SignalFactCtx`, `DepController`, `CommitProof`,
+simulation lemmas) is not part of the public API.
 
 ## 5. Verification Status
 
-- **87 verified, 0 errors** (Verus)
+- **79 verified, 0 errors** (Verus)
 - **9 tests passing** (cargo test)
 
 ### Verification effort by layer

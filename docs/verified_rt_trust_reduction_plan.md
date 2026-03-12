@@ -144,7 +144,7 @@ Removed from `verified_rt/vdc.rs` and `verified_rt/lifecycle.rs`:
 
 Result:
 
-- `register_task_model_with_witnesses` is now the one canonical internal
+- `register_task_model` is now the one canonical internal
   registration result
 - the lifecycle consumes signal obligations directly instead of routing them
   through a second proof-side batch wrapper

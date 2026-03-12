@@ -8,9 +8,8 @@
 //! - `SignalFactCtx` mirrors `DepState.head` and summarizes committed keys
 //! - the lifecycle uses that summary to discharge waited dependencies
 use crate::framework::boundary::advance_head;
-use crate::framework::ghost_state::{resolved, DepState};
+use crate::framework::ghost_state::{resolved, DepState, Permit};
 use crate::framework::types::*;
-use crate::verified_rt::vdc::WaitWitness;
 use verus_state_machines_macros::tokenized_state_machine;
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -185,40 +184,40 @@ pub(super) proof fn signal_fact_record_committed(
     token
 }
 
-pub(super) open spec fn committed_keys_match_wait_witnesses(
+pub(crate) open spec fn committed_keys_cover_permit_deps(
     committed_keys: Set<(ObjId, SeqNum)>,
-    wait_witnesses: Map<ObjId, WaitWitness>,
+    permit: Permit,
 ) -> bool {
     forall|obj: ObjId|
-        wait_witnesses.dom().contains(obj) ==> committed_keys.contains(
-            (obj, wait_witnesses[obj].ver),
-        )
+        permit.deps.contains_key(obj) && permit.deps[obj].value > INITIAL_VERSION
+            ==> committed_keys.contains((obj, permit.deps[obj]))
 }
 
-pub(super) proof fn lemma_signal_fact_ctx_resolves_wait_batch(
+pub(super) proof fn lemma_signal_fact_ctx_resolves_non_initial_permit_deps(
     tracked ctx: &SignalFactCtx,
-    wait_witnesses: Map<ObjId, WaitWitness>,
+    tracked permit: &Permit,
     dep_state: &DepState,
 )
     requires
         signal_fact_ctx_tracks(*ctx, *dep_state),
-        committed_keys_match_wait_witnesses(ctx.committed_keys, wait_witnesses),
+        committed_keys_cover_permit_deps(ctx.committed_keys, *permit),
     ensures
         forall|obj: ObjId|
-            wait_witnesses.dom().contains(obj) ==> resolved(
+            permit.deps.contains_key(obj) && permit.deps[obj].value > INITIAL_VERSION ==> resolved(
                 *dep_state,
                 obj,
-                wait_witnesses[obj].ver,
+                permit.deps[obj],
             ),
 {
-    assert forall|obj: ObjId| wait_witnesses.dom().contains(obj) implies resolved(
+    assert forall|obj: ObjId|
+        permit.deps.contains_key(obj) && permit.deps[obj].value > INITIAL_VERSION implies resolved(
         *dep_state,
         obj,
-        wait_witnesses[obj].ver,
+        permit.deps[obj],
     ) by {
-        assert(ctx.committed_keys.contains((obj, wait_witnesses[obj].ver)));
+        assert(ctx.committed_keys.contains((obj, permit.deps[obj])));
         assert(ctx.head_tok.value().contains_key(obj));
-        assert(ctx.head_tok.value()[obj].value >= wait_witnesses[obj].ver.value);
+        assert(ctx.head_tok.value()[obj].value >= permit.deps[obj].value);
     }
 }
 

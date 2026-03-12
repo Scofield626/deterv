@@ -23,12 +23,7 @@ pub use vdc_model::{
 
 pub(crate) use vdc_exec::VerifiedRtExecHandleBundle;
 pub(crate) use vdc_linking::{
-    obj_versions_match_registered, permit_matches_first_occurrence,
-    register_task_model_with_witnesses, signal_obligations_match_permit,
-    wait_witnesses_match_permit, SignalObligation, VerifiedRtRegistrationWitness, WaitWitness,
+    lemma_registered_versions_below_max, obj_versions_match_registered,
+    permit_matches_first_occurrence, register_task_model, VerifiedRtRegistrationWitness,
 };
-pub(crate) use vdc_model::{
-    first_occurrence_map, lemma_next_slot_seq_indexes, lemma_next_slot_seq_push,
-    lemma_prior_slot_seq_matches_obj_versions, lemma_prior_slot_seq_push,
-    next_slots_match_obj_versions, prior_slots_match_obj_versions, unique_obj_ids,
-};
+pub(crate) use vdc_model::{first_occurrence_map, unique_obj_ids};
