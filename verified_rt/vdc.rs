@@ -28,7 +28,7 @@ pub(crate) use vdc_linking::{
     wait_witnesses_match_permit, SignalObligation, VerifiedRtRegistrationWitness, WaitWitness,
 };
 pub(crate) use vdc_model::{
-    first_occurrence_map, lemma_next_slot_seq_matches_obj_versions, lemma_next_slot_seq_push,
+    first_occurrence_map, lemma_next_slot_seq_indexes, lemma_next_slot_seq_push,
     lemma_prior_slot_seq_matches_obj_versions, lemma_prior_slot_seq_push,
     next_slots_match_obj_versions, prior_slots_match_obj_versions, unique_obj_ids,
 };

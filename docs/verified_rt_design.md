@@ -232,9 +232,29 @@ Internal proof machinery (`WaitWitness`, `SignalObligation`, `SignalFactCtx`,
 
 ## 5. Verification Status
 
-- **86 verified, 0 errors** (Verus)
-- **22 tests passing** (cargo test)
-- **14 `external_body`**, 2 `external`, 2 `assume_specification` in `verified_rt/`
+- **87 verified, 0 errors** (Verus)
+- **9 tests passing** (cargo test)
+
+### Verification effort by layer
+
+| Layer | Spec | Proof | Exec | Total | Trusted annotations |
+|-------|-----:|------:|-----:|------:|---------------------|
+| L0 Framework | 265 | 672 | 18 | 955 | 0 |
+| L1 Protocol | 83 | 647 | 0 | 730 | 0 |
+| L2 Refinement | 364 | 882 | 21 | 1267 | 0 |
+| L3 Exec substrate | 57 | 117 | 419 | 593 | 14 `external_body`, 2 `external`, 2 `assume_specification` |
+| **Total** | **769** | **2318** | **458** | **3545** | |
+
+Line counts exclude blanks and comments. "Spec" = spec functions, invariants,
+requires/ensures. "Proof" = proof functions, inductive lemmas, assert-by
+blocks. "Exec" = runtime functions including `external_body` wrappers.
+
+**Key ratios:**
+
+- Proof-to-exec: **5.1 : 1** (2318 proof / 458 exec)
+- Verified (spec + proof) share: **87%** of non-blank lines
+- Trusted exec share: **12%** (419 exec lines in L3, of which ~150 are
+  `external_body` stubs wrapping OS/crate primitives)
 
 ### Trusted footprint breakdown
 
@@ -244,6 +264,10 @@ Internal proof machinery (`WaitWitness`, `SignalObligation`, `SignalFactCtx`,
 | `vdc/vdc_exec.rs` | 6 `external_body` | `DashMap` slot table |
 | `task.rs` | 1 `external_body` | Opaque user closure |
 | `signal.rs` | 4 `external_body` | `Mutex` + `Condvar` blocking |
+
+Trusted external crates: `dashmap` 6 (VDC map), `crossbeam-channel` 0.5
+(pool queue), `std::sync::{Mutex, Condvar}` (signal), `std::thread` (pool
+workers).
 
 ### Running verification
 

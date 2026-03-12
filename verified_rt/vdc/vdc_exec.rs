@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::vdc_model::{
-    lemma_next_slot_seq_matches_obj_versions, lemma_next_slot_seq_push,
+    lemma_next_slot_seq_indexes, lemma_next_slot_seq_push,
     lemma_prior_slot_seq_matches_obj_versions, lemma_prior_slot_seq_push, next_slot_seq,
     next_slots_match_obj_versions, obj_versions_match_registered_view, obj_versions_write_set,
     prior_slot_seq, prior_slots_match_obj_versions, registered_view_after_verified_rt_registration,
@@ -258,7 +258,7 @@ impl VerifiedVdc {
                 assert(next_slots.len() == 0);
             } else {
                 assert(next_slots@ == next_slot_seq(obj_versions@));
-                lemma_next_slot_seq_matches_obj_versions(obj_versions@);
+                lemma_next_slot_seq_indexes(obj_versions@);
                 assert(next_slots_match_obj_versions(next_slots@, obj_versions@));
             }
         }

@@ -185,20 +185,6 @@ pub(super) proof fn signal_fact_record_committed(
     token
 }
 
-proof fn lemma_committed_token_resolves(
-    tracked ctx: &SignalFactCtx,
-    tracked token: &SignalFactSM::committed,
-    dep_state: &DepState,
-)
-    requires
-        signal_fact_ctx_tracks(*ctx, *dep_state),
-        token.instance_id() == ctx.inst.id(),
-    ensures
-        resolved(*dep_state, token.key().0, token.key().1),
-{
-    ctx.inst.committed_implies_head(token.key(), &ctx.head_tok, token);
-}
-
 pub(super) open spec fn committed_keys_match_wait_witnesses(
     committed_keys: Set<(ObjId, SeqNum)>,
     wait_witnesses: Map<ObjId, WaitWitness>,

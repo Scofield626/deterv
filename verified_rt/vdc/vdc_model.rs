@@ -435,13 +435,4 @@ pub(crate) proof fn lemma_prior_slot_seq_matches_obj_versions(obj_versions: Seq<
     }
 }
 
-pub(crate) proof fn lemma_next_slot_seq_matches_obj_versions(obj_versions: Seq<(ObjId, SeqNum)>)
-    requires
-        forall|i: int| 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX,
-    ensures
-        next_slots_match_obj_versions(next_slot_seq(obj_versions), obj_versions),
-{
-    lemma_next_slot_seq_indexes(obj_versions);
-}
-
 } // verus!

@@ -68,26 +68,6 @@ spec fn signal_fact_ctx_covers_non_initial_obj_versions(
         )
 }
 
-/// Bookkeeping lemma: once a local wait witness is known resolved, that fact
-/// transfers to the verified runtime's first-occurrence view for the same object.
-proof fn lemma_verified_rt_first_occurrence_resolved(
-    obj_versions: Seq<(ObjId, SeqNum)>,
-    wait_witnesses: Map<ObjId, WaitWitness>,
-    dep_state: &DepState,
-    obj: ObjId,
-)
-    requires
-        obj_versions_write_set(obj_versions).contains(obj),
-        first_occurrence_map(obj_versions).contains_key(obj),
-        wait_witnesses.contains_key(obj),
-        wait_witnesses[obj].obj == obj,
-        wait_witnesses[obj].ver == first_occurrence_map(obj_versions)[obj],
-        resolved(*dep_state, obj, wait_witnesses[obj].ver),
-    ensures
-        resolved(*dep_state, obj, first_occurrence_map(obj_versions)[obj]),
-{
-}
-
 /// Derive `all_deps_resolved` for a verified-runtime permit using the bundled local
 /// wait-witness map, assuming those waited dependencies are already known
 /// resolved.
@@ -124,12 +104,7 @@ proof fn lemma_verified_rt_resolved_wait_witnesses_resolve_permit(
             assert(wait_witnesses[obj].obj == obj);
             assert(wait_witnesses[obj].ver == permit.deps[obj]);
             assert(resolved(*dep_state, obj, wait_witnesses[obj].ver));
-            lemma_verified_rt_first_occurrence_resolved(
-                obj_versions,
-                wait_witnesses,
-                dep_state,
-                obj,
-            );
+            assert(resolved(*dep_state, obj, first_occurrence_map(obj_versions)[obj]));
         }
     }
 
