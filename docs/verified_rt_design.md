@@ -23,8 +23,9 @@ between:
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │                     DETERMINISM THEOREM                             │
-│  "concurrent ghost state = sequential reference execution"          │
-│  refinement.rs: lifting_lemma, determinism_theorem                  │
+│  α(dep_state) = sequential_execution(log)                          │
+│  where α(s) = ExecutionState { s.head, s.completed_tasks }          │
+│  refinement.rs: lemma_per_object_lifting, theorem_deterministic_... │
 ├─────────────────────────────────────────────────────────────────────┤
 │                                                                     │
 │  L0  FRAMEWORK CONTRACT (reusable, runtime-independent)             │
@@ -98,6 +99,54 @@ between:
 1. **L3** is the exec shell. Ghost state is erased at runtime (`Tracked<T>`
    = `PhantomData<T>`). The five-line worker body (`wait → cleanup → body → signal`) structurally mirrors the simulation lemma. This correspondence
    is trusted but trivially auditable.
+
+### Formal theorem statements
+
+**Abstraction function** (`refinement.rs`):
+
+```
+α(dep_state) = ExecutionState {
+    object_versions: dep_state.head,
+    executed_tasks:  dep_state.completed_tasks
+}
+```
+
+**Lifting lemma** (`lemma_per_object_lifting`):
+
+```
+∀ obj. α(dep_state).get_version(obj) = sequential_execution(log).get_version(obj)
+∧ dep_state.completed_tasks = log_task_ids(log)
+⟹ α(dep_state) = sequential_execution(log)
+```
+
+**Determinism theorem** (`theorem_deterministic_execution`):
+Same preconditions as lifting lemma; same conclusion. Any ghost state
+satisfying per-object version correctness abstracts to the sequential
+execution.
+
+**Determinism corollary** (`corollary_execution_determinism`):
+
+```
+∀ dep_state₁, dep_state₂.
+  (both satisfy per_object_version_correct for same log)
+  ⟹ α(dep_state₁) = α(dep_state₂)
+```
+
+**Inductive discharge** (`lemma_inductive_n_tasks`):
+For any valid execution trace (each step applies `advance_head` with the
+transaction's write set), `per_object_version_correct` holds for the final
+state. This genuinely discharges the determinism theorem's precondition for
+N-task executions via induction over the trace.
+
+**Schedule independence** (`lemma_adjacent_swap_preserves_execution`):
+Swapping adjacent independent transactions (disjoint write sets) in the log
+preserves `sequential_execution`. By transitivity, any permutation reachable
+by independent adjacent swaps yields the same result.
+
+The abstraction function is a direct projection — no hidden computation. The
+lifting lemma is pointwise: per-object equality implies global equality. The
+inductive lemma closes the loop by showing that `commit_effects` at each step
+produces exactly the sequential execution's version.
 
 ### Trust model
 
@@ -204,16 +253,68 @@ scripts/verus-check.sh
 
 ## 6. What the Paper Claims vs. What Is Verified
 
-`design.tex` presents `commit_effects` as the central boundary contract.
-Since `commit_effects` is a `proof fn` (ghost state is erased at runtime),
-the connection between the ghost commit and the concrete worker execution
-is established by the simulation lemma. The structural correspondence
-between the simulation and the exec worker is trusted but trivially
-auditable — the worker body is five lines that visibly follow the same
-register → wait → body → signal order.
+`design.tex` presents `commit_effects` as the central boundary contract and
+the lifting lemma / determinism theorem as the top-level result. It
+deliberately omits implementation-level mechanisms. This section documents
+where the implementation goes beyond the paper's story and where the paper's
+claims require qualification.
 
-This is the standard Verus verification pattern: the ghost protocol is
-verified end-to-end, and the trusted gap is the correspondence between
-the ghost model and the exec substrate. `design.tex` line 58 already
-acknowledges this: "the runtime resolution mechanism (blocking or
-validation) is trusted but unverified."
+### Signal-fact protocol: beyond the paper
+
+`design.tex` treats dependency resolution as a precondition of
+`commit_effects` and says "the runtime resolution mechanism (blocking or
+validation) is trusted but unverified" (line 58). The paper does not describe
+*how* the simulation lemma's `all_deps_resolved` precondition is discharged.
+
+In the implementation, this is the signal-fact protocol's job.
+`SignalFactSM` is a tokenized state machine with `#[sharding(persistent_map)]`
+on its `committed` field, so once a fact `(obj, ver)` is recorded it can never
+be revoked. After each ghost commit, the coordinator records successor
+versions as persistent committed facts. The simulation lemma then derives
+`all_deps_resolved` via the two-case split (section 2, "Dependency resolution:
+the two-case split") without trusting the runtime's blocking mechanism.
+
+**Why `committed` is `Map<(ObjId, SeqNum), ()>` and not a `Set`.**
+Verus's `tokenized_state_machine!` macro offers `#[sharding(persistent_map)]`
+but has no `#[sharding(persistent_set)]` strategy. Persistent tokens must be
+map entries. The `()` value is a dummy — only key membership matters, so the
+field is logically a set of `(ObjId, SeqNum)` pairs encoded as a map.
+
+An alternative encoding `Map<ObjId, SeqNum>` (value = committed version) would
+simplify some lookups, but `persistent_map` union semantics require that new
+and existing values for the same key agree. Because a single object can be
+committed at multiple versions across successive tasks, the union would
+conflict on the second commit for the same `ObjId`. The tuple-keyed map avoids
+this by giving each `(obj, ver)` pair its own independent entry.
+
+This is a genuine contribution beyond the paper: it shrinks the trusted
+boundary by replacing a trusted await-to-resolved bridge with machine-checked
+persistent tokens. The paper's claim that resolution is "trusted but
+unverified" is conservative — the implementation actually verifies the
+resolution path for the pessimistic case.
+
+### `commit_effects` is `proof fn`, not `exec fn`
+
+`design.tex` presents `commit_effects` with `exec fn` syntax. The actual
+implementation is `proof fn` — ghost state is erased at runtime. The
+connection between the ghost commit and the concrete worker is established by
+the simulation lemma; the structural correspondence between the simulation
+and the five-line exec worker body is trusted but trivially auditable.
+
+### Lifting lemma simplicity
+
+`design.tex` claims the abstraction function is "a direct projection, since
+the committed version map is the ghost state itself, requiring no extra
+computation." This is accurate — see the explicit theorem statements in
+section 2 ("Formal theorem statements"). The abstraction is:
+
+```
+α(s) = ExecutionState { object_versions: s.head, executed_tasks: s.completed_tasks }
+```
+
+The lifting lemma is pointwise: per-object version equality plus
+`completed_tasks` match implies global state equality. The inductive lemma
+(`lemma_inductive_n_tasks`) closes the loop by showing that applying
+`advance_head` at each step produces the sequential execution's version,
+so `per_object_version_correct` holds for N-task traces. No hidden
+complexity.
