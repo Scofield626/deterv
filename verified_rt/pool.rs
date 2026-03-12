@@ -52,6 +52,11 @@ pub assume_specification<F, T>[ VerifiedPool::submit ](pool: &VerifiedPool, f: F
     PoolHandle<T>) where F: FnOnce() -> T + Send + 'static, T: Send + 'static
 ;
 
+pub assume_specification<F>[ VerifiedPool::submit_detached ](pool: &VerifiedPool, f: F) where
+    F: FnOnce() + Send + 'static,
+
+;
+
 pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (result: Result<
     T,
     String,
@@ -106,6 +111,14 @@ impl VerifiedPool {
 
         self.sender.send(boxed).expect("pool not shut down");
         PoolHandle { rx }
+    }
+
+    pub fn submit_detached<F>(&self, f: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let boxed: BoxedTask = Box::new(f);
+        self.sender.send(boxed).expect("pool not shut down");
     }
 
     pub fn shutdown(self) {

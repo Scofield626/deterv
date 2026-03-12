@@ -225,7 +225,8 @@ protocol. The exec version follows the same structure with ghost state erased.
 | `VerifiedPool`, `PoolHandle<T>` | Thread pool + join handle |
 | `VerifiedNotify` | One-shot blocking signal |
 | `VerifiedVdc`, `VerifiedVdcState`, `TaskSpec` | Slot controller, tracked ghost state, normalized task input |
-| `spawn_task_verified` | Single public spawn entrypoint |
+| `spawn_task_verified` | Joinable spawn entrypoint |
+| `spawn_task_verified_detached` | Fire-and-forget spawn entrypoint |
 
 Internal proof machinery (`WaitWitness`, `SignalObligation`, `SignalFactCtx`,
 `DepController`, `CommitProof`, simulation lemma) is not part of the public API.
@@ -242,7 +243,7 @@ Internal proof machinery (`WaitWitness`, `SignalObligation`, `SignalFactCtx`,
 | L0 Framework | 265 | 672 | 18 | 955 | 0 |
 | L1 Protocol | 83 | 647 | 0 | 730 | 0 |
 | L2 Refinement | 364 | 882 | 21 | 1267 | 0 |
-| L3 Exec substrate | 57 | 117 | 419 | 593 | 14 `external_body`, 2 `external`, 2 `assume_specification` |
+| L3 Exec substrate | 57 | 117 | 419 | 593 | 14 `external_body`, 2 `external`, 3 `assume_specification` |
 | **Total** | **769** | **2318** | **458** | **3545** | |
 
 Line counts exclude blanks and comments. "Spec" = spec functions, invariants,
@@ -260,7 +261,7 @@ blocks. "Exec" = runtime functions including `external_body` wrappers.
 
 | Component | Trusted pieces | Reason |
 |-----------|---------------|--------|
-| `pool.rs` | 2 `external_body`, 2 `external`, 2 `assume_specification` | `crossbeam-channel` + `std::thread` |
+| `pool.rs` | 2 `external_body`, 2 `external`, 3 `assume_specification` | `crossbeam-channel` + `std::thread` |
 | `vdc/vdc_exec.rs` | 6 `external_body` | `DashMap` slot table |
 | `task.rs` | 1 `external_body` | Opaque user closure |
 | `signal.rs` | 4 `external_body` | `Mutex` + `Condvar` blocking |

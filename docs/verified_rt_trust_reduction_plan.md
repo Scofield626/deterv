@@ -45,10 +45,10 @@ Breakdown:
 
 | File | Trusted surface |
 |------|-----------------|
-| `verified_rt/pool.rs` | 2 `external_body`, 2 `external`, 2 `assume_specification` |
+| `verified_rt/pool.rs` | 2 `external_body`, 2 `external`, 3 `assume_specification` |
 | `verified_rt/vdc/vdc_exec.rs` | 7 `external_body` |
 | `verified_rt/task.rs` | 1 `external_body` |
-| `verified_rt/signal.rs` | 1 `assume_specification` |
+| `verified_rt/signal.rs` | 0 trusted wrappers; blocking substrate lives in `external_body` methods |
 
 ## What Was Completed
 
@@ -61,7 +61,8 @@ Removed:
 
 Result:
 
-- `spawn_task_verified` is now the only public task entrypoint
+- `spawn_task_verified` is the main joinable public task entrypoint
+- `spawn_task_verified_detached` is the fire-and-forget fast path
 - proof-carrying worker witnesses no longer leak into the public runtime API
 
 ### 2. Signal subsystem reduction
@@ -244,7 +245,8 @@ boundary instead of reintroducing raw `Vec<(ObjId, SeqNum)>` proof obligations.
 
 Any further simplification should preserve these properties:
 
-1. `spawn_task_verified` remains the only public spawn API.
+1. Public spawn APIs should stay on the normalized `TaskSpec` boundary and
+   should not reintroduce raw `Vec<(ObjId, SeqNum)>` proof obligations.
 1. Non-initial wait justification continues to come from `SignalFactCtx`, not
    from an upfront "already resolved" assumption.
 1. The concrete worker path being justified remains:

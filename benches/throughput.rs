@@ -18,6 +18,7 @@
 use deterv::unverified_rt::{spawn_task, ObjId, SeqNum, VersionedDependencyController};
 use rand::Rng;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -64,6 +65,65 @@ fn task_work() {
     }
 }
 
+struct AsyncCompletionLatch {
+    remaining: AtomicUsize,
+    done: tokio::sync::Notify,
+}
+
+impl AsyncCompletionLatch {
+    fn new(count: usize) -> Self {
+        Self {
+            remaining: AtomicUsize::new(count),
+            done: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn task_done(&self) {
+        if self.remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.done.notify_one();
+        }
+    }
+
+    async fn wait_all(&self) {
+        while self.remaining.load(Ordering::Acquire) != 0 {
+            self.done.notified().await;
+        }
+    }
+}
+
+struct SyncCompletionLatch {
+    remaining: AtomicUsize,
+    mu: std::sync::Mutex<()>,
+    cv: std::sync::Condvar,
+}
+
+impl SyncCompletionLatch {
+    fn new(count: usize) -> Self {
+        Self {
+            remaining: AtomicUsize::new(count),
+            mu: std::sync::Mutex::new(()),
+            cv: std::sync::Condvar::new(),
+        }
+    }
+
+    fn task_done(&self) {
+        if self.remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+            let _guard = self.mu.lock().unwrap();
+            self.cv.notify_one();
+        }
+    }
+
+    fn wait_all(&self) {
+        if self.remaining.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let mut guard = self.mu.lock().unwrap();
+        while self.remaining.load(Ordering::Acquire) != 0 {
+            guard = self.cv.wait(guard).unwrap();
+        }
+    }
+}
+
 // ============================================================================
 // unverified_rt harness
 // ============================================================================
@@ -77,7 +137,7 @@ fn bench_unverified(requests: &[RequestPattern]) -> f64 {
     rt.block_on(async {
         let controller = Arc::new(VersionedDependencyController::new());
         let mut current_seq: HashMap<u64, u64> = HashMap::new();
-        let mut handles = Vec::with_capacity(REQUEST_NUM);
+        let completion = Arc::new(AsyncCompletionLatch::new(REQUEST_NUM));
 
         let start = Instant::now();
 
@@ -93,15 +153,19 @@ fn bench_unverified(requests: &[RequestPattern]) -> f64 {
                 .collect();
 
             let task_id = controller.next_task_id();
-            let h = spawn_task(controller.clone(), obj_versions, task_id, || async {
-                task_work();
-            });
-            handles.push(h);
+            let completion = completion.clone();
+            let _task = spawn_task(
+                controller.clone(),
+                obj_versions,
+                task_id,
+                move || async move {
+                    task_work();
+                    completion.task_done();
+                },
+            );
         }
 
-        for h in handles {
-            h.await.unwrap();
-        }
+        completion.wait_all().await;
 
         REQUEST_NUM as f64 / start.elapsed().as_secs_f64()
     })
@@ -116,6 +180,7 @@ fn bench_unverified(requests: &[RequestPattern]) -> f64 {
 //   - VerifiedNotify:  Mutex<bool> + Condvar   (same as verified_rt/signal.rs)
 //   - VerifiedVdc:     DashMap                 (same as verified_rt/vdc/vdc_exec.rs)
 //   - VerifiedPool:    crossbeam-channel MPMC  (same as verified_rt/pool.rs)
+//   - Detached submit path: no per-task result channel in the hot path
 //
 // The fast path (skip remove_prior when prior_handles is empty) is also mirrored.
 // ============================================================================
@@ -220,10 +285,6 @@ mod verified_rt_mirror {
         workers: Vec<thread::JoinHandle<()>>,
     }
 
-    pub struct PoolHandle<T> {
-        rx: crossbeam_channel::Receiver<Result<T, String>>,
-    }
-
     impl VerifiedPool {
         pub fn new(n: usize) -> Self {
             let (sender, receiver) = crossbeam_channel::unbounded::<BoxedTask>();
@@ -240,25 +301,9 @@ mod verified_rt_mirror {
             VerifiedPool { sender, workers }
         }
 
-        pub fn submit<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
-            &self,
-            f: F,
-        ) -> PoolHandle<T> {
-            let (tx, rx) = crossbeam_channel::bounded(1);
-            let boxed: BoxedTask = Box::new(move || {
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-                let _ = tx.send(r.map_err(|e| {
-                    if let Some(s) = e.downcast_ref::<&str>() {
-                        s.to_string()
-                    } else if let Some(s) = e.downcast_ref::<String>() {
-                        s.clone()
-                    } else {
-                        "unknown panic".to_string()
-                    }
-                }));
-            });
+        pub fn submit_detached<F: FnOnce() + Send + 'static>(&self, f: F) {
+            let boxed: BoxedTask = Box::new(f);
             self.sender.send(boxed).expect("pool not shut down");
-            PoolHandle { rx }
         }
 
         pub fn shutdown(self) {
@@ -269,27 +314,19 @@ mod verified_rt_mirror {
         }
     }
 
-    impl<T> PoolHandle<T> {
-        pub fn join(self) -> Result<T, String> {
-            self.rx
-                .recv()
-                .expect("worker dropped sender without sending result")
-        }
-    }
-
     // -------------------------------------------------------------------------
-    // spawn_task_verified mirror — register → wait → work → signal
+    // spawn_task_verified_detached mirror — register → wait → work → signal
     // -------------------------------------------------------------------------
 
-    pub fn spawn_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
+    pub fn spawn_task_detached<F: FnOnce() + Send + 'static>(
         pool: &VerifiedPool,
         vdc: Arc<VerifiedVdc>,
         obj_versions: Vec<(u64, u64)>,
         body: F,
-    ) -> PoolHandle<T> {
+    ) {
         let (prior_handles, next_handles) = vdc.register_handles(&obj_versions);
 
-        pool.submit(move || {
+        pool.submit_detached(move || {
             for h in &prior_handles {
                 h.wait();
             }
@@ -297,11 +334,10 @@ mod verified_rt_mirror {
             if !prior_handles.is_empty() {
                 vdc.remove_prior(&obj_versions);
             }
-            let value = body();
+            body();
             for h in &next_handles {
                 h.notify_one();
             }
-            value
         })
     }
 }
@@ -316,7 +352,7 @@ fn bench_verified(requests: &[RequestPattern]) -> f64 {
     let pool = VerifiedPool::new(WORKER_THREADS);
     let vdc = Arc::new(VerifiedVdc::new());
     let mut current_seq: HashMap<u64, u64> = HashMap::new();
-    let mut handles = Vec::with_capacity(REQUEST_NUM);
+    let completion = Arc::new(SyncCompletionLatch::new(REQUEST_NUM));
 
     let start = Instant::now();
 
@@ -331,14 +367,14 @@ fn bench_verified(requests: &[RequestPattern]) -> f64 {
             })
             .collect();
 
-        handles.push(spawn_task(&pool, vdc.clone(), obj_versions, || {
+        let completion = completion.clone();
+        spawn_task_detached(&pool, vdc.clone(), obj_versions, move || {
             task_work();
-        }));
+            completion.task_done();
+        });
     }
 
-    for h in handles {
-        h.join().unwrap();
-    }
+    completion.wait_all();
 
     let elapsed = start.elapsed().as_secs_f64();
     pool.shutdown();

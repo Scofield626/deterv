@@ -3,9 +3,9 @@
 #![deny(unsafe_code)]
 //! Task lifecycle using a thread pool with synchronous primitives.
 //!
-//! `spawn_task_verified` replaces `unverified_rt::spawn_task` with a pool-based
-//! implementation using synchronous primitives that lives entirely in the
-//! Verus world.
+//! `spawn_task_verified` and `spawn_task_verified_detached` replace
+//! `unverified_rt::spawn_task` with pool-based implementations using
+//! synchronous primitives that live entirely in the Verus world.
 use std::sync::Arc;
 use std::vec::Vec;
 
@@ -23,6 +23,11 @@ verus! {
 
 #[verifier::external_body]
 fn invoke_task_body<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(body: F) -> (value: T) {
+    body()
+}
+
+#[verifier::external_body]
+fn invoke_task_body_detached<F: FnOnce() + Send + 'static>(body: F) {
     body()
 }
 
@@ -55,7 +60,7 @@ fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
 ///
 /// The coordinator calls this sequentially for each task.
 ///
-/// Returns the pool handle.
+/// Returns the pool handle for callers that need to join on the task result.
 pub fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     pool: &VerifiedPool,
     vdc: Arc<VerifiedVdc>,
@@ -92,6 +97,51 @@ pub fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>
     let obj_versions = task_spec.into_vec();
     let handle = pool.submit(move || run_registered_task(vdc, obj_versions, exec_bundle, body));
     handle
+}
+
+/// Spawn a fire-and-forget task onto the verified thread pool.
+///
+/// This is the lower-overhead path for batch scheduling when the caller does
+/// not need a per-task join handle or result channel.
+pub fn spawn_task_verified_detached<F: FnOnce() + Send + 'static>(
+    pool: &VerifiedPool,
+    vdc: Arc<VerifiedVdc>,
+    task_spec: TaskSpec,
+    task_id: TaskId,
+    Tracked(vdc_state): Tracked<&mut VerifiedVdcState>,
+    body: F,
+)
+    requires
+        vdc.state_matches(*old(vdc_state)),
+        old(vdc_state).allocated_task_ids.contains(task_id),
+        task_spec.well_formed(),
+        obj_versions_match_registered_view(old(vdc_state).registered, task_spec.view()),
+        forall|obj: ObjId|
+            obj_versions_write_set(task_spec.view()).contains(obj) && old(
+                vdc_state,
+            ).registered.contains_key(obj) ==> old(vdc_state).registered[obj].value < u64::MAX,
+    ensures
+        vdc.state_matches(*vdc_state),
+        vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
+        registered_view_after_verified_rt_registration(
+            old(vdc_state).registered,
+            vdc_state.registered,
+            task_spec.view(),
+        ),
+{
+    let exec_bundle = vdc.register_task_bundle_with_state(task_id, &task_spec, Tracked(vdc_state));
+    let obj_versions = task_spec.into_vec();
+    pool.submit_detached(
+        move ||
+            {
+                run_registered_task(
+                    vdc,
+                    obj_versions,
+                    exec_bundle,
+                    move || invoke_task_body_detached(body),
+                )
+            },
+    );
 }
 
 } // verus!

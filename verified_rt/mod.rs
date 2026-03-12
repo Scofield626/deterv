@@ -20,7 +20,7 @@
 //! | `vdc`     | `VerifiedVdc` (`DashMap`-backed) + proof contract    |
 //! | `lifecycle` | internal proof-side worker simulation               |
 //! | `pool`    | `VerifiedPool`, `PoolHandle` (thread pool)          |
-//! | `task`    | stateful `spawn_task_verified` orchestration        |
+//! | `task`    | joinable + detached spawn orchestration            |
 //!
 //! # Trust surface
 //!
@@ -41,7 +41,8 @@
 //! The proof-side model for the remaining connections
 //! (register → await → execute → signal) reuses the same ghost infrastructure
 //! as the pessimistic lifecycle path (`sync/pessimistic/lifecycle.rs`).
-//! `spawn_task_verified` and the submitted worker sequencing now verify directly.
+//! `spawn_task_verified`, `spawn_task_verified_detached`, and the submitted
+//! worker sequencing now verify directly.
 //! `VerifiedVdc` also exposes a ghost `registered_view` and `allocated_task_ids`
 //! interface, a tracked `VerifiedVdcState` token, and proof wrappers from that
 //! state/view boundary into the existing `register_task` model.
@@ -69,5 +70,5 @@ pub mod vdc;
 
 pub use pool::{PoolHandle, VerifiedPool};
 pub use signal::VerifiedNotify;
-pub use task::spawn_task_verified;
+pub use task::{spawn_task_verified, spawn_task_verified_detached};
 pub use vdc::{TaskSpec, VerifiedVdc, VerifiedVdcState};

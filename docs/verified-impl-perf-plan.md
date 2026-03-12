@@ -28,9 +28,9 @@ The main performance gap between `verified_rt/` and `unverified_rt/` is not
 choices:
 
 - synchronous blocking workers instead of async tasks
-- a globally locked slot table instead of a concurrent map
-- pool work queue serialized behind a shared Mutex
-- per-task result channel allocation even when not needed
+- heavier blocking signal objects than `tokio::sync::Notify`
+- joinable-path result channels and panic capture in the pool hot path
+- quadratic `TaskSpec` validation for large write sets
 
 By contrast, most of the visible proof machinery in:
 
@@ -96,6 +96,25 @@ path skips the call entirely. The wait loop in `wait_on_prior_handles_untyped`
 is already a no-op for empty `prior_handles`; this change eliminates the
 cleanup overhead as well.
 
+### C8. Detached pool submission path (done)
+
+`VerifiedPool` now has a detached submission path with no per-task result
+channel. The joinable `submit` API remains for callers that need `PoolHandle<T>`,
+but batch scheduling can now use `submit_detached` and avoid one bounded
+channel allocation per task.
+
+### C9. Detached verified-runtime spawn path (done)
+
+`verified_rt::task` now exposes `spawn_task_verified_detached`, which keeps the
+same registration and worker lifecycle but submits onto the pool without a join
+handle.
+
+### C10. `VerifiedNotify` slot metadata removed from runtime layout (done)
+
+`VerifiedNotify` no longer stores `(ObjId, SeqNum)` as runtime fields. Those
+values remain part of the spec contract via the uninterpreted `slot()` function
+and the constructor postcondition, but they no longer occupy runtime space.
+
 ## Remaining Findings
 
 ### 1. `TaskSpec` validation is quadratic
@@ -126,8 +145,9 @@ Status:
 
 Current `verified_rt` behavior:
 
-- `VerifiedNotify` contains `Mutex<bool>` (40 bytes) + `Condvar` (48 bytes)
-  - `ObjId` + `SeqNum` — total ~100+ bytes behind an `Arc`
+- `VerifiedNotify` contains `Mutex<bool>` + `Condvar`
+- slot identity is now spec-only, so runtime size no longer includes
+  `ObjId` + `SeqNum`
 
 Current `unverified_rt` behavior:
 

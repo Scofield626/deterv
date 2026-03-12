@@ -26,8 +26,6 @@ verus! {
 pub struct VerifiedNotify {
     ready: Mutex<bool>,
     cvar: Condvar,
-    slot_obj: ObjId,
-    slot_seq: SeqNum,
 }
 
 impl VerifiedNotify {
@@ -38,12 +36,7 @@ impl VerifiedNotify {
         ensures
             result.slot() == (obj, seq_num),
     {
-        VerifiedNotify {
-            ready: Mutex::new(false),
-            cvar: Condvar::new(),
-            slot_obj: obj,
-            slot_seq: seq_num,
-        }
+        VerifiedNotify { ready: Mutex::new(false), cvar: Condvar::new() }
     }
 
     #[verifier::external_body]

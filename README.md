@@ -170,7 +170,7 @@ enabling the same commit-before-signal enforcement.
 
 | File | Description |
 |------|-------------|
-| `task.rs` | `spawn_task_verified` concrete worker path |
+| `task.rs` | joinable + detached verified worker paths |
 | `lifecycle.rs` | end-to-end runtime refinement proof |
 | `signal_facts.rs` | committed-fact protocol for waited deps |
 | `signal.rs` | one-shot signal primitive |
