@@ -47,29 +47,29 @@ between:
 │  │          — registered versions ≥ head versions                │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                              ▲                                      │
-│                              │ refines via simulation               │
+│                              │ direct spawn proof                   │
 │  L2  RUNTIME REFINEMENT (specific to verified_rt)                   │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  Simulation lemma: simulate_verified_rt_worker                │  │
-│  │    "register → wait → commit → signal refines L1 protocol"   │  │
+│  │  Direct spawn proof: VerifiedRtState::advance_for_spawn       │  │
+│  │    "register → advance_head → record facts → restore inv"    │  │
 │  │                                                               │  │
 │  │  Signal-fact protocol: SignalFactSM + SignalFactCtx           │  │
 │  │    — persistent committed facts for waited-dep resolution     │  │
-│  │    — eliminates trusted await-to-resolved bridge              │  │
+│  │    — justifies non-initial dependency coverage                │  │
 │  │                                                               │  │
-│  │  Registration model: register_task_model                      │  │
-│  │    — links exec slot table to ghost Permit + DepController    │  │
-│  │    — uses Permit directly for waited deps and successor slots │  │
+│  │  Unified state: VerifiedRtState                               │  │
+│  │    — registered / allocated_task_ids / head / completed_tasks │  │
+│  │    — concrete registration + direct ghost state update        │  │
 │  │                                                               │  │
-│  │  Dep resolution path (two cases):                             │  │
-│  │    initial ver:     directly from dep_state.head              │  │
-│  │    non-initial ver: from SignalFactCtx committed summary      │  │
+│  │  Spawn proof constructs dep_after directly:                   │  │
+│  │    head' = advance_head(head, writes)                         │  │
+│  │    completed' = completed_tasks.insert(task_id)               │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                              ▲                                      │
 │                              │ structural correspondence (trusted)  │
 │  L3  TRUSTED EXEC SUBSTRATE                                        │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  spawn_task_verified:  register → submit to pool              │  │
+│  │  spawn_task_verified:  register → advance ghost state → submit│  │
 │  │  run_registered_task:  wait → cleanup → body() → signal      │  │
 │  │  TrustedPool:          crossbeam-channel thread pool          │  │
 │  │  TrustedVdc:           DashMap-backed slot table              │  │
@@ -89,16 +89,16 @@ between:
    tracks registered versions, `register_task` constructs the right `Permit`,
    and `commit_and_prove` wraps `commit_effects` with a `CommitProof` token.
 
-1. **L2** proves that `verified_rt`'s concrete worker lifecycle refines L1.
-   The simulation lemma (`simulate_verified_rt_worker`) performs the ghost
-   lifecycle steps in the same order as the exec worker and shows all
-   preconditions hold. The signal-fact protocol provides persistent
-   committed facts so that waited dependencies can be resolved without a
-   trusted bridge.
+1. **L2** proves the spawn-boundary ghost transition directly.
+   `VerifiedRtState::advance_for_spawn` constructs the post-`commit_effects`
+   state without reconstructing the old `DepController -> Permit -> simulate_verified_rt_worker` bridge. The signal-fact protocol provides the
+   persistent committed facts needed to justify non-initial dependency
+   coverage and restore the runtime invariant after the direct update.
 
 1. **L3** is the exec shell. Ghost state is erased at runtime (`Tracked<T>`
-   = `PhantomData<T>`). The five-line worker body (`wait → cleanup → body → signal`) structurally mirrors the simulation lemma. This correspondence
-   is trusted but trivially auditable.
+   = `PhantomData<T>`). The worker body (`wait → cleanup → body → signal`)
+   is still a small, structurally auditable trusted shell around the now
+   explicit spawn-boundary ghost transition.
 
 ### Formal theorem statements
 
@@ -156,9 +156,9 @@ The boundary between verified and trusted is deliberate:
 |------|-------------|---------------|
 | L0 framework contract | **verified** | Verus checks all specs, pre/postconditions, and the refinement theorem |
 | L1 protocol invariants | **verified** | Verus checks `controller_inv` preservation across register + commit |
-| L2 simulation lemma | **verified** | Verus checks that the ghost worker lifecycle satisfies L1 |
+| L2 direct spawn proof | **verified** | Verus checks `advance_for_spawn` restores `VerifiedRtState::inv` with the public `advance_head`/completion poststate |
 | L2 signal-fact protocol | **verified** | Tokenized state machine with machine-checked invariant preservation |
-| L3 exec↔simulation correspondence | **trusted** | 5-line worker body visibly follows same order as simulation |
+| L3 exec↔ghost correspondence | **trusted** | Spawn does concrete registration before submit; worker remains the small `wait → cleanup → body → signal` shell |
 | L3 blocking primitives | **trusted** | `std::sync::Mutex`, `Condvar`, `crossbeam-channel`, `DashMap` |
 | User-supplied task body | **orthogonal** | Opaque to the protocol; determinism is about ordering, not content |
 
@@ -171,8 +171,9 @@ verify the ghost protocol end-to-end, trust the OS/concurrency substrate.
 |-----------|-----------------|--------|
 | Per-object monotonic head advancement | L0 `commit_effects` | Linear `Permit` consumed; head bumped by +1 per written object |
 | No double-commit | L0 `commit_effects` | `Permit` is linear (consumed once) |
-| Dependencies resolved before commit | L2 simulation lemma | Two-case split: initial from `dep_state.head`, non-initial from `SignalFactCtx` |
-| Registration matches protocol model | L2 `register_task_model` | Links exec slot indices to ghost `Permit.deps` and `Permit.writes` |
+| Spawn poststate matches `commit_effects` | L2 `advance_for_spawn` | Directly constructs `advance_head(head, writes)` and inserts `task_id` into `completed_tasks` |
+| Non-initial dependency coverage is justified | L2 signal-fact protocol | `SignalFactCtx` persistent facts cover versions up to `head[obj]` |
+| Registration matches unified runtime state | L2 VDC registration helper | Concrete VDC registration facts are lifted into the new `registered` map for written objects |
 | Commit proof advances written versions | L1 `commit_and_prove` | `CommitProof.new_versions[obj] = head_version(old_head, obj).next_spec()` |
 | Controller invariant preserved | L1 `lemma_commit_preserves_controller_inv` | After commit, registered ≥ new head for all objects |
 | Global determinism | L0 `determinism_theorem` | Lifting lemma: per-object correctness → `abstraction(ghost) = sequential(log)` |
@@ -208,15 +209,18 @@ Coordinator (sequential)          Worker (concurrent, on pool thread)
 ─────────────────────────         ──────────────────────────────────
 spawn_task_verified:
   1. register in VDC slot table
-  2. submit closure to pool  ───→  run_registered_task:
-                                     3. wait on predecessor signals
-                                     4. cleanup spent slots
-                                     5. execute body()
-                                     6. signal successor slots
+  2. advance ghost state (`advance_for_spawn`)
+  3. submit closure to pool  ───→  run_registered_task:
+                                     4. wait on predecessor signals
+                                     5. cleanup spent slots
+                                     6. execute body()
+                                     7. signal successor slots
 ```
 
-The simulation lemma proves the ghost version of steps 1–6 satisfies the L1
-protocol. The exec version follows the same structure with ghost state erased.
+The ghost transition for steps 1–2 is discharged directly at the spawn
+boundary through `VerifiedRtState::advance_for_spawn`. The exec worker still
+follows the same concrete structure with ghost state erased: wait, cleanup,
+run the user body, then signal successors.
 
 ## 4. Public API Surface
 
@@ -224,16 +228,27 @@ protocol. The exec version follows the same structure with ghost state erased.
 |------|-------------|
 | `TrustedPool`, `PoolHandle<T>` | Thread pool + join handle |
 | `TrustedNotify` | One-shot blocking signal |
-| `TrustedVdc`, `TrustedVdcState`, `TaskSpec` | Slot controller, tracked ghost state, normalized task input |
+| `TrustedVdc`, `VerifiedRtState`, `TaskSpec` | Slot controller, unified tracked ghost state, normalized task input |
 | `spawn_task_verified` | Joinable spawn entrypoint |
 | `spawn_task_verified_detached` | Fire-and-forget spawn entrypoint |
 
-Internal proof machinery (`SignalFactCtx`, `DepController`, `CommitProof`,
-simulation lemmas) is not part of the public API.
+The public tracked token is now `VerifiedRtState`, which exposes:
+
+- `registered`
+- `allocated_task_ids`
+- `head`
+- `completed_tasks`
+
+Internal proof machinery remains non-API detail. `SignalFactCtx` is carried
+inside the tracked state only so the spawn proof can justify the direct ghost
+transition and re-establish the invariant.
+
+Implementation details and rationale are documented in
+[`verified-rt-unified-state-design.md`](verified-rt-unified-state-design.md).
 
 ## 5. Verification Status
 
-- **79 verified, 0 errors** (Verus)
+- **86 verified, 0 errors** (Verus)
 - **9 tests passing** (cargo test)
 
 ### Verification effort by layer
@@ -289,15 +304,16 @@ claims require qualification.
 `design.tex` treats dependency resolution as a precondition of
 `commit_effects` and says "the runtime resolution mechanism (blocking or
 validation) is trusted but unverified" (line 58). The paper does not describe
-*how* the simulation lemma's `all_deps_resolved` precondition is discharged.
+*how* the verified spawn path justifies non-initial dependency coverage.
 
 In the implementation, this is the signal-fact protocol's job.
 `SignalFactSM` is a tokenized state machine with `#[sharding(persistent_map)]`
 on its `committed` field, so once a fact `(obj, ver)` is recorded it can never
 be revoked. After each ghost commit, the coordinator records successor
-versions as persistent committed facts. The simulation lemma then derives
-`all_deps_resolved` via the two-case split (section 2, "Dependency resolution:
-the two-case split") without trusting the runtime's blocking mechanism.
+versions as persistent committed facts. The direct spawn proof then uses those
+facts, together with the public `head` preconditions, to justify the required
+coverage for non-initial dependencies without trusting the runtime's blocking
+mechanism.
 
 **Why `committed` is `Map<(ObjId, SeqNum), ()>` and not a `Set`.**
 Verus's `tokenized_state_machine!` macro offers `#[sharding(persistent_map)]`
@@ -322,9 +338,10 @@ resolution path for the pessimistic case.
 
 `design.tex` presents `commit_effects` with `exec fn` syntax. The actual
 implementation is `proof fn` — ghost state is erased at runtime. The
-connection between the ghost commit and the concrete worker is established by
-the simulation lemma; the structural correspondence between the simulation
-and the five-line exec worker body is trusted but trivially auditable.
+connection between the ghost commit and the concrete runtime now appears at
+the spawn boundary through `advance_for_spawn`; the worker path remains a
+small trusted exec shell that waits, runs the user body, and signals
+successors.
 
 ### Lifting lemma simplicity
 

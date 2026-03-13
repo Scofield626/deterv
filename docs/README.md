@@ -10,8 +10,10 @@
 | [verified-impl-perf-plan.md](verified-impl-perf-plan.md) | Static performance plan for `verified_rt/`, including TCB guidance for pool/map substrate upgrades |
 | [verified-impl-perf-detached-pass.md](verified-impl-perf-detached-pass.md) | Detached execution perf pass for `verified_rt/`: no per-task result channel, detached benchmark mode, and `TrustedNotify` layout cleanup |
 | [verified-rt-proof-ratio-plan.md](verified-rt-proof-ratio-plan.md) | Conservative proof-LOC reduction plan for `verified_rt/`, prioritizing low-risk local cleanup over architectural flattening |
+| [verified-rt-unified-state-design.md](verified-rt-unified-state-design.md) | Planned `VerifiedRtState` API refactor to surface `commit_effects` ghost-state evolution at the public spawn boundary |
 | [verified_rt_design.md](verified_rt_design.md) | Proof architecture: layered refinement diagram, trust model, and verification status for `verified_rt/` |
 | [verus-resource.md](verus-resource.md) | Curated reference list of Verus-verified systems and common verification patterns |
+| [verus-style.md](verus-style.md) | Style guide for agents writing Verus/Rust here, with a strict simplicity-first rule |
 | [verified_rt_trust_reduction_plan.md](verified_rt_trust_reduction_plan.md) | Plan for shrinking the trusted boundary in `verified_rt/` using lessons from other Verus systems |
 | [verus-listing-style.tex](verus-listing-style.tex) | LaTeX style for Verus code listings |
 

@@ -34,7 +34,7 @@ verus! {
 
 /// Initial-version entries in `obj_versions` that do not produce a runtime
 /// wait handle must already be present in the ghost head state.
-spec fn initial_obj_versions_resolved(
+pub(crate) open spec fn initial_obj_versions_resolved(
     dep_state: DepState,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
@@ -46,7 +46,9 @@ spec fn initial_obj_versions_resolved(
 }
 
 /// Verified-rt expects first-occurrence versions to be at least `INITIAL_VERSION`.
-spec fn obj_versions_at_or_above_initial(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
+pub(crate) open spec fn obj_versions_at_or_above_initial(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+) -> bool {
     forall|obj: ObjId|
         obj_versions_write_set(obj_versions).contains(obj) ==> first_occurrence_map(
             obj_versions,
@@ -55,7 +57,7 @@ spec fn obj_versions_at_or_above_initial(obj_versions: Seq<(ObjId, SeqNum)>) -> 
 
 /// Every non-initial first-occurrence dependency is present in the signal-fact
 /// context's committed summary.
-spec fn signal_fact_ctx_covers_non_initial_obj_versions(
+pub(crate) open spec fn signal_fact_ctx_covers_non_initial_obj_versions(
     committed_keys: Set<(ObjId, SeqNum)>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
@@ -219,7 +221,7 @@ proof fn lemma_verified_rt_signal_fact_ctx_resolve_permit(
 
 /// Simulation lemma for the verified-runtime worker shape:
 /// register -> wait -> commit -> signal.
-proof fn simulate_verified_rt_worker(
+pub(crate) proof fn simulate_verified_rt_worker(
     task_id: TaskId,
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked ctrl: DepController,

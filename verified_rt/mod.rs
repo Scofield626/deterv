@@ -65,10 +65,12 @@ mod lifecycle;
 pub mod pool;
 pub mod signal;
 mod signal_facts;
+mod state;
 pub mod task;
 pub mod vdc;
 
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
+pub use state::VerifiedRtState;
 pub use task::{spawn_task_verified, spawn_task_verified_detached};
 pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState};

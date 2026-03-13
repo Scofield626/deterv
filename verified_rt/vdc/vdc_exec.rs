@@ -175,7 +175,7 @@ impl TrustedVdc {
     /// No intermediate slot vectors are allocated. Each entry access goes
     /// through `dashmap::DashMap`'s per-shard locking.
     #[verifier::external_body]
-    fn register_handles_primitive(
+    pub(crate) fn register_handles_primitive(
         &self,
         task_id: u64,
         obj_versions: &Vec<(ObjId, SeqNum)>,

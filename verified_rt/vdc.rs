@@ -17,7 +17,7 @@ mod vdc_model;
 
 pub use vdc_exec::{TrustedVdc, TrustedVdcState};
 pub use vdc_model::{
-    obj_versions_match_registered_view, obj_versions_write_set,
+    obj_versions_match_registered_view, obj_versions_write_set, registered_version_from_view,
     registered_view_after_verified_rt_registration, TaskSpec,
 };
 
@@ -26,4 +26,7 @@ pub(crate) use vdc_linking::{
     lemma_registered_versions_below_max, obj_versions_match_registered,
     permit_matches_first_occurrence, register_task_model, VerifiedRtRegistrationWitness,
 };
-pub(crate) use vdc_model::{first_occurrence_map, unique_obj_ids};
+pub(crate) use vdc_model::{
+    first_occurrence_map, lemma_registered_view_after_written_obj,
+    lemma_task_spec_entry_matches_first_occurrence, task_spec_well_formed, unique_obj_ids,
+};

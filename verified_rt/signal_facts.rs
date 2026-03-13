@@ -110,29 +110,29 @@ tokenized_state_machine!(
 
 /// Context for the signal-fact protocol. The lifecycle proof holds this
 /// alongside `DepState` and keeps `head` in sync.
-pub(super) tracked struct SignalFactCtx {
+pub tracked struct SignalFactCtx {
     pub tracked inst: SignalFactSM::Instance,
     pub tracked head_tok: SignalFactSM::head,
     pub ghost committed_keys: Set<(ObjId, SeqNum)>,
 }
 
-pub(super) open spec fn signal_fact_ctx_coherent(ctx: SignalFactCtx) -> bool {
+pub(crate) open spec fn signal_fact_ctx_coherent(ctx: SignalFactCtx) -> bool {
     ctx.head_tok.instance_id() == ctx.inst.id()
 }
 
-pub(super) open spec fn signal_fact_ctx_sound(ctx: SignalFactCtx) -> bool {
+pub(crate) open spec fn signal_fact_ctx_sound(ctx: SignalFactCtx) -> bool {
     &&& signal_fact_ctx_coherent(ctx)
     &&& forall|key: (ObjId, SeqNum)|
         ctx.committed_keys.contains(key) ==> ctx.head_tok.value().contains_key(key.0)
             && ctx.head_tok.value()[key.0].value >= key.1.value
 }
 
-pub(super) open spec fn signal_fact_ctx_tracks(ctx: SignalFactCtx, dep_state: DepState) -> bool {
+pub(crate) open spec fn signal_fact_ctx_tracks(ctx: SignalFactCtx, dep_state: DepState) -> bool {
     &&& signal_fact_ctx_sound(ctx)
     &&& ctx.head_tok.value() == dep_state.head
 }
 
-pub(super) proof fn signal_fact_init(dep_state: &DepState) -> (tracked ctx: SignalFactCtx)
+pub(crate) proof fn signal_fact_init(dep_state: &DepState) -> (tracked ctx: SignalFactCtx)
     ensures
         signal_fact_ctx_tracks(ctx, *dep_state),
 {
@@ -141,7 +141,7 @@ pub(super) proof fn signal_fact_init(dep_state: &DepState) -> (tracked ctx: Sign
     SignalFactCtx { inst, head_tok, committed_keys: Set::empty() }
 }
 
-pub(super) proof fn signal_fact_advance_head(
+pub(crate) proof fn signal_fact_advance_head(
     tracked ctx: &mut SignalFactCtx,
     writes: Set<ObjId>,
     dep_state_before: DepState,
@@ -161,7 +161,7 @@ pub(super) proof fn signal_fact_advance_head(
     ctx.inst.advance_head_transition(writes, &mut ctx.head_tok);
 }
 
-pub(super) proof fn signal_fact_record_committed(
+pub(crate) proof fn signal_fact_record_committed(
     tracked ctx: &mut SignalFactCtx,
     obj: ObjId,
     ver: SeqNum,
@@ -184,6 +184,54 @@ pub(super) proof fn signal_fact_record_committed(
     token
 }
 
+pub(crate) proof fn signal_fact_record_committed_obj_versions(
+    tracked ctx: &mut SignalFactCtx,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    idx: int,
+)
+    requires
+        0 <= idx <= obj_versions.len(),
+        signal_fact_ctx_sound(*old(ctx)),
+        forall|i: int|
+            idx <= i < obj_versions.len() ==> old(ctx).head_tok.value().contains_key(
+                obj_versions[i].0,
+            ) && old(ctx).head_tok.value()[obj_versions[i].0].value
+                >= obj_versions[i].1.next_spec().value,
+    ensures
+        signal_fact_ctx_sound(*ctx),
+        ctx.inst.id() == old(ctx).inst.id(),
+        ctx.head_tok.value() == old(ctx).head_tok.value(),
+        old(ctx).committed_keys.subset_of(ctx.committed_keys),
+        forall|i: int|
+            idx <= i < obj_versions.len() ==> ctx.committed_keys.contains(
+                (obj_versions[i].0, obj_versions[i].1.next_spec()),
+            ),
+    decreases obj_versions.len() - idx,
+{
+    if idx < obj_versions.len() {
+        let ghost keys_before = old(ctx).committed_keys;
+        let tracked _token = signal_fact_record_committed(
+            ctx,
+            obj_versions[idx].0,
+            obj_versions[idx].1.next_spec(),
+        );
+        signal_fact_record_committed_obj_versions(ctx, obj_versions, idx + 1);
+        assert(keys_before.subset_of(ctx.committed_keys));
+        assert(ctx.committed_keys.contains((obj_versions[idx].0, obj_versions[idx].1.next_spec())));
+        assert forall|i: int| idx <= i < obj_versions.len() implies ctx.committed_keys.contains(
+            (obj_versions[i].0, obj_versions[i].1.next_spec()),
+        ) by {
+            if i == idx {
+                assert(ctx.committed_keys.contains(
+                    (obj_versions[idx].0, obj_versions[idx].1.next_spec()),
+                ));
+            } else {
+                assert(i >= idx + 1);
+            }
+        }
+    }
+}
+
 pub(crate) open spec fn committed_keys_cover_permit_deps(
     committed_keys: Set<(ObjId, SeqNum)>,
     permit: Permit,
@@ -193,7 +241,7 @@ pub(crate) open spec fn committed_keys_cover_permit_deps(
             ==> committed_keys.contains((obj, permit.deps[obj]))
 }
 
-pub(super) proof fn lemma_signal_fact_ctx_resolves_non_initial_permit_deps(
+pub(crate) proof fn lemma_signal_fact_ctx_resolves_non_initial_permit_deps(
     tracked ctx: &SignalFactCtx,
     tracked permit: &Permit,
     dep_state: &DepState,

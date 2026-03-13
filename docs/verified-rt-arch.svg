@@ -198,7 +198,7 @@
   <line x1="430" y1="526" x2="430" y2="494" stroke="#333" stroke-width="1.4"
         marker-end="url(#arr)"/>
   <text x="444" y="515" font-family="'Helvetica Neue',Arial,sans-serif"
-        font-size="8.5" fill="#333" font-style="italic">refines via simulation</text>
+        font-size="8.5" fill="#333" font-style="italic">direct spawn proof</text>
 
   <!-- L2 RUNTIME REFINEMENT -->
   <rect x="30" y="494" width="800" height="196" rx="4"
@@ -211,30 +211,30 @@
     L2 — Runtime Refinement  (specific to verified_rt)
   </text>
 
-  <!-- simulate_verified_rt_worker -->
+  <!-- advance_for_spawn -->
   <rect x="48" y="528" width="228" height="146" rx="3"
         fill="white" stroke="#a0620a" stroke-width="1.1"/>
   <rect x="48" y="528" width="228" height="20" rx="3" fill="#d4892a"/>
   <rect x="48" y="540" width="228" height="8" fill="#d4892a"/>
   <text x="162" y="543" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif"
-        font-size="9.5" font-weight="bold" fill="white">simulate_verified_rt_worker</text>
+        font-size="9.5" font-weight="bold" fill="white">advance_for_spawn</text>
   <text x="162" y="562" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">ghost lifecycle satisfies L1:</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">direct ghost transition:</text>
   <text x="162" y="576" text-anchor="middle"
-        font-family="'Courier New',monospace" font-size="8.5" fill="#333">register,wait,commit,signal</text>
+        font-family="'Courier New',monospace" font-size="8.5" fill="#333">dep_after = advance_head(...)</text>
   <text x="162" y="594" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">two-case dep resolution:</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">signal-fact updates:</text>
   <text x="162" y="608" text-anchor="middle"
-        font-family="'Courier New',monospace" font-size="8" fill="#555">v=INIT  from dep_state.head</text>
+        font-family="'Courier New',monospace" font-size="8" fill="#555">signal_fact_advance_head</text>
   <text x="162" y="622" text-anchor="middle"
-        font-family="'Courier New',monospace" font-size="8" fill="#555">v&gt;INIT from SignalFactCtx</text>
+        font-family="'Courier New',monospace" font-size="8" fill="#555">record committed successors</text>
   <text x="162" y="640" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">all preconditions verified</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">restores VerifiedRtState::inv</text>
   <text x="162" y="656" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified  (key innovation)</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified</text>
   <text x="162" y="668" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="7.5" fill="#999">eliminates trusted bridge</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="7.5" fill="#999">no Permit/simulation bridge on spawn path</text>
 
   <!-- SignalFactSM -->
   <rect x="294" y="528" width="210" height="146" rx="3"
@@ -259,26 +259,26 @@
   <text x="399" y="656" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified</text>
 
-  <!-- Registration Model -->
+  <!-- Unified Runtime State -->
   <rect x="522" y="528" width="290" height="146" rx="3"
         fill="white" stroke="#a0620a" stroke-width="1.1"/>
   <rect x="522" y="528" width="290" height="20" rx="3" fill="#d4892a"/>
   <rect x="522" y="540" width="290" height="8" fill="#d4892a"/>
   <text x="667" y="543" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif"
-        font-size="9.5" font-weight="bold" fill="white">Registration Model</text>
+        font-size="9.5" font-weight="bold" fill="white">Unified Runtime State</text>
   <text x="667" y="562" text-anchor="middle"
-        font-family="'Courier New',monospace" font-size="8.5" fill="#333">register_task_model</text>
+        font-family="'Courier New',monospace" font-size="8.5" fill="#333">VerifiedRtState</text>
   <text x="667" y="577" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">exec slot table  ghost Permit + DepCtrl</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">registered / allocated / head / completed</text>
   <text x="667" y="591" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">Permit directly carries waited deps</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">SignalFactCtx tracked inside unified token</text>
   <text x="667" y="609" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">and successor versions for written objects</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#444">concrete registration + direct ghost update</text>
   <text x="667" y="624" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">commit proof consumed directly by lifecycle</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">registered-view helper for written objects</text>
   <text x="667" y="640" text-anchor="middle"
-        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">79 verified, 0 errors  (Verus)</text>
+        font-family="'Helvetica Neue',Arial,sans-serif" font-size="8.5" fill="#555">86 verified, 0 errors  (Verus)</text>
   <text x="667" y="656" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#777">verified</text>
 
@@ -306,7 +306,7 @@
         font-family="'Helvetica Neue',Arial,sans-serif"
         font-size="9.5" font-weight="bold" fill="#555">spawn_task_verified</text>
   <text x="129" y="805" text-anchor="middle"
-        font-family="'Courier New',monospace" font-size="8.5" fill="#777">register  submit(_detached)</text>
+        font-family="'Courier New',monospace" font-size="8.5" fill="#777">register  advance-state  submit(_detached)</text>
   <text x="129" y="818" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted</text>
 
