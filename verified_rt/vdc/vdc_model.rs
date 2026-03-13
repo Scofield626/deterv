@@ -191,7 +191,7 @@ pub open spec fn first_seq_for_obj(obj_versions: Seq<(ObjId, SeqNum)>, obj: ObjI
     obj_versions[i].1
 }
 
-/// The defaulting registered-version view used by `VerifiedVdc`.
+/// The defaulting registered-version view used by `TrustedVdc`.
 pub open spec fn registered_version_from_view(
     registered: Map<ObjId, SeqNum>,
     obj: ObjId,
@@ -203,7 +203,7 @@ pub open spec fn registered_version_from_view(
     }
 }
 
-/// Runtime version-consistency phrased directly over a `VerifiedVdc` registered view.
+/// Runtime version-consistency phrased directly over a `TrustedVdc` registered view.
 pub open spec fn obj_versions_match_registered_view(
     registered: Map<ObjId, SeqNum>,
     obj_versions: Seq<(ObjId, SeqNum)>,

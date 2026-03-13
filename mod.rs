@@ -16,9 +16,9 @@
 //!      - pessimistic/   — Permit construction, lifecycle, runtime adapters, harness
 //!
 //!   3. Verified runtime (verified_rt/)
-//!      - signal         — VerifiedNotify (Mutex+Condvar blocking, one-shot signal)
-//!      - vdc            — VerifiedVdc (DashMap sharded dependency controller)
-//!      - pool           — VerifiedPool, PoolHandle (crossbeam-channel thread pool)
+//!      - signal         — TrustedNotify (Mutex+Condvar blocking, one-shot signal)
+//!      - vdc            — TrustedVdc (DashMap sharded dependency controller)
+//!      - pool           — TrustedPool, PoolHandle (crossbeam-channel thread pool)
 //!      - task           — spawn_task_verified (pool-based lifecycle)
 // Framework
 pub mod framework;

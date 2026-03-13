@@ -1,6 +1,6 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-use super::vdc_exec::VerifiedVdcState;
+use super::vdc_exec::TrustedVdcState;
 use super::vdc_model::{first_occurrence_map, obj_versions_write_set};
 use crate::framework::boundary::head_version;
 use crate::framework::ghost_state::{DepState, Permit};
@@ -14,7 +14,7 @@ use vstd::set::Set;
 
 verus! {
 
-impl VerifiedVdcState {
+impl TrustedVdcState {
     /// The tracked controller view corresponding to this verified-runtime state token.
     pub(crate) open spec fn controller(self) -> DepController {
         DepController { registered: self.registered }

@@ -9,7 +9,7 @@ use super::vdc_model::{
     registered_view_after_verified_rt_registration, unique_obj_ids, TaskSpec,
 };
 use crate::framework::types::*;
-use crate::verified_rt::signal::VerifiedNotify;
+use crate::verified_rt::signal::TrustedNotify;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::seq::Seq;
@@ -23,35 +23,35 @@ verus! {
 /// fine-grained locking. Tasks touching different objects contend on
 /// different shards.
 #[verifier::external_body]
-pub struct VerifiedVdc {
-    map: dashmap::DashMap<(u64, u64), Arc<VerifiedNotify>>,
+pub struct TrustedVdc {
+    map: dashmap::DashMap<(u64, u64), Arc<TrustedNotify>>,
     initial_version: u64,
     next_id: AtomicU64,
     #[cfg(debug_assertions)]
     seen_ids: dashmap::DashMap<u64, ()>,
 }
 
-/// Tracked ghost state for one `VerifiedVdc` instance.
+/// Tracked ghost state for one `TrustedVdc` instance.
 ///
 /// This is the controller-side permission object that lets exec wrappers
 /// specify state evolution across interior mutation.
-pub tracked struct VerifiedVdcState {
+pub tracked struct TrustedVdcState {
     pub ghost registered: Map<ObjId, SeqNum>,
     pub ghost allocated_task_ids: Set<TaskId>,
 }
 
 /// Concrete handle pair returned by one verified-runtime registration.
 ///
-/// Contains only the `Arc<VerifiedNotify>` handles needed at runtime.
+/// Contains only the `Arc<TrustedNotify>` handles needed at runtime.
 /// Slot metadata (prior/next slot vectors) is erased; the ensures on
 /// `register_task_bundle_with_state` express handle-to-slot correspondence
 /// directly via `prior_slot_seq` / `next_slot_seq`.
 pub(crate) struct VerifiedRtExecHandleBundle {
-    pub prior_handles: Vec<Arc<VerifiedNotify>>,
-    pub next_handles: Vec<Arc<VerifiedNotify>>,
+    pub prior_handles: Vec<Arc<TrustedNotify>>,
+    pub next_handles: Vec<Arc<TrustedNotify>>,
 }
 
-impl VerifiedVdc {
+impl TrustedVdc {
     /// Create a new, empty controller.
     #[verifier::external_body]
     pub fn new() -> (result: Self)
@@ -60,7 +60,7 @@ impl VerifiedVdc {
             result.allocated_task_ids() == Set::<TaskId>::empty(),
             result.well_formed(),
     {
-        VerifiedVdc {
+        TrustedVdc {
             map: dashmap::DashMap::new(),
             initial_version: INITIAL_VERSION,
             next_id: AtomicU64::new(0),
@@ -83,14 +83,14 @@ impl VerifiedVdc {
     }
 
     /// Relation between the exec controller and its tracked ghost state.
-    pub open spec fn state_matches(&self, state: VerifiedVdcState) -> bool {
+    pub open spec fn state_matches(&self, state: TrustedVdcState) -> bool {
         &&& self.well_formed()
         &&& self.registered_view() == state.registered
         &&& self.allocated_task_ids() == state.allocated_task_ids
     }
 
     /// Build the initial tracked state for a freshly created controller.
-    pub proof fn init_state(&self) -> (tracked state: VerifiedVdcState)
+    pub proof fn init_state(&self) -> (tracked state: TrustedVdcState)
         requires
             self.registered_view() == Map::<ObjId, SeqNum>::empty(),
             self.allocated_task_ids() == Set::<TaskId>::empty(),
@@ -98,7 +98,7 @@ impl VerifiedVdc {
         ensures
             self.state_matches(state),
     {
-        VerifiedVdcState { registered: Map::empty(), allocated_task_ids: Set::empty() }
+        TrustedVdcState { registered: Map::empty(), allocated_task_ids: Set::empty() }
     }
 
     #[verifier::external_body]
@@ -120,7 +120,7 @@ impl VerifiedVdc {
     }
 
     /// Allocate a task ID while updating the tracked controller state.
-    pub fn next_task_id_with_state(&self, Tracked(state): Tracked<&mut VerifiedVdcState>) -> (id:
+    pub fn next_task_id_with_state(&self, Tracked(state): Tracked<&mut TrustedVdcState>) -> (id:
         u64)
         requires
             self.state_matches(*old(state)),
@@ -136,7 +136,7 @@ impl VerifiedVdc {
         );
         proof {
             *state =
-            VerifiedVdcState {
+            TrustedVdcState {
                 registered: self.registered_view(),
                 allocated_task_ids: self.allocated_task_ids(),
             };
@@ -144,17 +144,17 @@ impl VerifiedVdc {
         id
     }
 
-    /// Get-or-create a `VerifiedNotify` for the given `(obj, seq)` slot.
+    /// Get-or-create a `TrustedNotify` for the given `(obj, seq)` slot.
     ///
     /// If the slot already has a signal (created by a predecessor), returns it.
     /// Otherwise, creates a fresh signal and inserts it.
     #[verifier::external_body]
-    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<VerifiedNotify>)
+    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<TrustedNotify>)
         ensures
             result.slot() == (obj_id, seq_num),
     {
         self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
-            || Arc::new(VerifiedNotify::new(obj_id, seq_num)),
+            || Arc::new(TrustedNotify::new(obj_id, seq_num)),
         ).clone()
     }
 
@@ -171,7 +171,7 @@ impl VerifiedVdc {
     /// Fused slot computation + handle lookup.
     ///
     /// Iterates `obj_versions` once, computing prior/next slots inline and
-    /// looking up or creating the corresponding `VerifiedNotify` handles.
+    /// looking up or creating the corresponding `TrustedNotify` handles.
     /// No intermediate slot vectors are allocated. Each entry access goes
     /// through `dashmap::DashMap`'s per-shard locking.
     #[verifier::external_body]
@@ -181,7 +181,7 @@ impl VerifiedVdc {
         obj_versions: &Vec<(ObjId, SeqNum)>,
         Ghost(registered_before): Ghost<Map<ObjId, SeqNum>>,
         Ghost(allocated_before): Ghost<Set<TaskId>>,
-    ) -> (result: (Vec<Arc<VerifiedNotify>>, Vec<Arc<VerifiedNotify>>))
+    ) -> (result: (Vec<Arc<TrustedNotify>>, Vec<Arc<TrustedNotify>>))
         requires
             self.registered_view() == registered_before,
             self.allocated_task_ids() == allocated_before,
@@ -212,7 +212,7 @@ impl VerifiedVdc {
             // Prior slot: only for non-initial versions.
             if seq_num.value > INITIAL_VERSION {
                 let handle = self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
-                    || Arc::new(VerifiedNotify::new(*obj_id, *seq_num)),
+                    || Arc::new(TrustedNotify::new(*obj_id, *seq_num)),
                 ).clone();
                 prior_handles.push(handle);
             }
@@ -220,7 +220,7 @@ impl VerifiedVdc {
 
             let next_seq = SeqNum { value: seq_num.value + 1 };
             let handle = self.map.entry((obj_id.id, next_seq.value)).or_insert_with(
-                || Arc::new(VerifiedNotify::new(*obj_id, next_seq)),
+                || Arc::new(TrustedNotify::new(*obj_id, next_seq)),
             ).clone();
             next_handles.push(handle);
         }
@@ -234,7 +234,7 @@ impl VerifiedVdc {
         &self,
         task_id: TaskId,
         task_spec: &TaskSpec,
-        Tracked(state): Tracked<&mut VerifiedVdcState>,
+        Tracked(state): Tracked<&mut TrustedVdcState>,
     ) -> (result: VerifiedRtExecHandleBundle)
         requires
             self.state_matches(*old(state)),
@@ -271,7 +271,7 @@ impl VerifiedVdc {
         );
         proof {
             *state =
-            VerifiedVdcState {
+            TrustedVdcState {
                 registered: self.registered_view(),
                 allocated_task_ids: self.allocated_task_ids(),
             };

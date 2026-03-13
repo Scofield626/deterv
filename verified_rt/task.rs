@@ -9,12 +9,12 @@
 use std::sync::Arc;
 use std::vec::Vec;
 
-use super::pool::{PoolHandle, VerifiedPool};
+use super::pool::{PoolHandle, TrustedPool};
 use super::signal::{notify_successors_untyped, wait_on_prior_handles_untyped};
 use super::vdc::{
     obj_versions_match_registered_view, obj_versions_write_set,
-    registered_view_after_verified_rt_registration, TaskSpec, VerifiedRtExecHandleBundle,
-    VerifiedVdc, VerifiedVdcState,
+    registered_view_after_verified_rt_registration, TaskSpec, TrustedVdc, TrustedVdcState,
+    VerifiedRtExecHandleBundle,
 };
 use crate::framework::types::*;
 use vstd::prelude::*;
@@ -33,7 +33,7 @@ fn invoke_task_body_detached<F: FnOnce() + Send + 'static>(body: F) {
 
 /// Worker function executed on the thread pool.
 fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
-    vdc: Arc<VerifiedVdc>,
+    vdc: Arc<TrustedVdc>,
     obj_versions: Vec<(ObjId, SeqNum)>,
     exec_bundle: VerifiedRtExecHandleBundle,
     body: F,
@@ -62,11 +62,11 @@ fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
 ///
 /// Returns the pool handle for callers that need to join on the task result.
 pub fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
-    pool: &VerifiedPool,
-    vdc: Arc<VerifiedVdc>,
+    pool: &TrustedPool,
+    vdc: Arc<TrustedVdc>,
     task_spec: TaskSpec,
     task_id: TaskId,
-    Tracked(vdc_state): Tracked<&mut VerifiedVdcState>,
+    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
     body: F,
 ) -> (result: PoolHandle<T>)
     requires
@@ -104,11 +104,11 @@ pub fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>
 /// This is the lower-overhead path for batch scheduling when the caller does
 /// not need a per-task join handle or result channel.
 pub fn spawn_task_verified_detached<F: FnOnce() + Send + 'static>(
-    pool: &VerifiedPool,
-    vdc: Arc<VerifiedVdc>,
+    pool: &TrustedPool,
+    vdc: Arc<TrustedVdc>,
     task_spec: TaskSpec,
     task_id: TaskId,
-    Tracked(vdc_state): Tracked<&mut VerifiedVdcState>,
+    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
     body: F,
 )
     requires

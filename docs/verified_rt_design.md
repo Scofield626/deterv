@@ -71,9 +71,9 @@ between:
 │  ┌───────────────────────────────────────────────────────────────┐  │
 │  │  spawn_task_verified:  register → submit to pool              │  │
 │  │  run_registered_task:  wait → cleanup → body() → signal      │  │
-│  │  VerifiedPool:         crossbeam-channel thread pool          │  │
-│  │  VerifiedVdc:          DashMap-backed slot table              │  │
-│  │  VerifiedNotify:       Mutex+Condvar one-shot signal          │  │
+│  │  TrustedPool:          crossbeam-channel thread pool          │  │
+│  │  TrustedVdc:           DashMap-backed slot table              │  │
+│  │  TrustedNotify:        Mutex+Condvar one-shot signal          │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                                                                     │
 └─────────────────────────────────────────────────────────────────────┘
@@ -222,9 +222,9 @@ protocol. The exec version follows the same structure with ghost state erased.
 
 | Item | Description |
 |------|-------------|
-| `VerifiedPool`, `PoolHandle<T>` | Thread pool + join handle |
-| `VerifiedNotify` | One-shot blocking signal |
-| `VerifiedVdc`, `VerifiedVdcState`, `TaskSpec` | Slot controller, tracked ghost state, normalized task input |
+| `TrustedPool`, `PoolHandle<T>` | Thread pool + join handle |
+| `TrustedNotify` | One-shot blocking signal |
+| `TrustedVdc`, `TrustedVdcState`, `TaskSpec` | Slot controller, tracked ghost state, normalized task input |
 | `spawn_task_verified` | Joinable spawn entrypoint |
 | `spawn_task_verified_detached` | Fire-and-forget spawn entrypoint |
 

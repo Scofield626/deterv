@@ -321,34 +321,34 @@
   <text x="319" y="818" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted (small worker body)</text>
 
-  <!-- VerifiedPool -->
+  <!-- TrustedPool -->
   <rect x="428" y="774" width="130" height="52" rx="3"
         fill="white" stroke="#aaa" stroke-width="1"/>
   <text x="493" y="790" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif"
-        font-size="9.5" font-weight="bold" fill="#555">VerifiedPool</text>
+        font-size="9.5" font-weight="bold" fill="#555">TrustedPool</text>
   <text x="493" y="805" text-anchor="middle"
         font-family="'Courier New',monospace" font-size="8.5" fill="#777">crossbeam-channel</text>
   <text x="493" y="818" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted</text>
 
-  <!-- VerifiedVdc -->
+  <!-- TrustedVdc -->
   <rect x="572" y="774" width="118" height="52" rx="3"
         fill="white" stroke="#aaa" stroke-width="1"/>
   <text x="631" y="790" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif"
-        font-size="9.5" font-weight="bold" fill="#555">VerifiedVdc</text>
+        font-size="9.5" font-weight="bold" fill="#555">TrustedVdc</text>
   <text x="631" y="805" text-anchor="middle"
         font-family="'Courier New',monospace" font-size="8.5" fill="#777">DashMap slots</text>
   <text x="631" y="818" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif" font-size="8" fill="#aaa">trusted</text>
 
-  <!-- VerifiedNotify -->
+  <!-- TrustedNotify -->
   <rect x="704" y="774" width="118" height="52" rx="3"
         fill="white" stroke="#aaa" stroke-width="1"/>
   <text x="763" y="790" text-anchor="middle"
         font-family="'Helvetica Neue',Arial,sans-serif"
-        font-size="9.5" font-weight="bold" fill="#555">VerifiedNotify</text>
+        font-size="9.5" font-weight="bold" fill="#555">TrustedNotify</text>
   <text x="763" y="805" text-anchor="middle"
         font-family="'Courier New',monospace" font-size="8.5" fill="#777">Mutex+Condvar</text>
   <text x="763" y="818" text-anchor="middle"

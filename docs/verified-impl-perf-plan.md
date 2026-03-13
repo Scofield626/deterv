@@ -45,7 +45,7 @@ is erased and should not be treated as runtime cost.
 
 ### C1. Blocking signal instead of spin-wait (done)
 
-`VerifiedNotify` now uses `Mutex<bool>` + `Condvar` instead of `AtomicBool`
+`TrustedNotify` now uses `Mutex<bool>` + `Condvar` instead of `AtomicBool`
 spin-loop. Waiting threads park instead of burning CPU.
 
 ### C2. Batched + fused VDC registration (done)
@@ -63,7 +63,7 @@ Ensures clauses use `prior_slot_seq` / `next_slot_seq` spec functions directly.
 
 ### C4. DashMap replaces RwLock<HashMap> in VDC (done)
 
-`VerifiedVdc` now uses `dashmap::DashMap<(u64, u64), Arc<VerifiedNotify>>`
+`TrustedVdc` now uses `dashmap::DashMap<(u64, u64), Arc<TrustedNotify>>`
 instead of `RwLock<HashMap<...>>`. Tasks touching different objects contend on
 different shards (typically 64), matching `unverified_rt`'s `DashMap` usage.
 `remove_prior_primitive` now calls `self.map.remove()` (per-shard lock) instead
@@ -73,7 +73,7 @@ toolchain (automated in `scripts/verus-check.sh`).
 
 ### C5. crossbeam-channel replaces std::sync::mpsc in pool (done)
 
-`VerifiedPool` now uses `crossbeam_channel::unbounded()` for the work queue
+`TrustedPool` now uses `crossbeam_channel::unbounded()` for the work queue
 and `crossbeam_channel::bounded(1)` for per-task result delivery. Since
 `crossbeam_channel::Receiver` is `Clone`, workers call `rx.recv()` directly
 without a `Mutex` wrapper. This eliminates the shared-mutex bottleneck on the
@@ -98,7 +98,7 @@ cleanup overhead as well.
 
 ### C8. Detached pool submission path (done)
 
-`VerifiedPool` now has a detached submission path with no per-task result
+`TrustedPool` now has a detached submission path with no per-task result
 channel. The joinable `submit` API remains for callers that need `PoolHandle<T>`,
 but batch scheduling can now use `submit_detached` and avoid one bounded
 channel allocation per task.
@@ -109,9 +109,9 @@ channel allocation per task.
 same registration and worker lifecycle but submits onto the pool without a join
 handle.
 
-### C10. `VerifiedNotify` slot metadata removed from runtime layout (done)
+### C10. `TrustedNotify` slot metadata removed from runtime layout (done)
 
-`VerifiedNotify` no longer stores `(ObjId, SeqNum)` as runtime fields. Those
+`TrustedNotify` no longer stores `(ObjId, SeqNum)` as runtime fields. Those
 values remain part of the spec contract via the uninterpreted `slot()` function
 and the constructor postcondition, but they no longer occupy runtime space.
 
@@ -141,11 +141,11 @@ Status:
 - a fully verified `O(n log n)` path (e.g., verified sort + scan) would be
   ideal but requires Verus-verified sort infrastructure that does not exist
 
-### 2. `VerifiedNotify` is heavier than `tokio::sync::Notify`
+### 2. `TrustedNotify` is heavier than `tokio::sync::Notify`
 
 Current `verified_rt` behavior:
 
-- `VerifiedNotify` contains `Mutex<bool>` + `Condvar`
+- `TrustedNotify` contains `Mutex<bool>` + `Condvar`
 - slot identity is now spec-only, so runtime size no longer includes
   `ObjId` + `SeqNum`
 
@@ -169,7 +169,7 @@ Status:
 Recommended implementation order for remaining items:
 
 1. Build benchmarks to measure the current gap.
-1. Revisit `TaskSpec` validation and `VerifiedNotify` size only if
+1. Revisit `TaskSpec` validation and `TrustedNotify` size only if
    benchmarks show them as bottlenecks.
 
 ## TCB Guidance for Pool and Map Changes

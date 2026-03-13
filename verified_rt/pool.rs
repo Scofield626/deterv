@@ -17,9 +17,9 @@
 //!
 //! | Item                | Kind            | Why external                       |
 //! |---------------------|-----------------|------------------------------------|
-//! | `VerifiedPool` struct | `external_body` | Contains `crossbeam` sender + workers |
+//! | `TrustedPool` struct | `external_body` | Contains `crossbeam` sender + workers |
 //! | `PoolHandle` struct | `external_body` | Contains `crossbeam` receiver      |
-//! | `impl VerifiedPool` | `external`      | Channel send, thread spawn/join    |
+//! | `impl TrustedPool`  | `external`      | Channel send, thread spawn/join    |
 //! | `impl PoolHandle`   | `external`      | Channel recv                       |
 //!
 //! `crossbeam-channel` (MPMC) and `std::thread` are trusted. The MPMC channel
@@ -35,7 +35,7 @@ verus! {
 
 /// Fixed-size thread pool with a shared MPMC work queue (`crossbeam-channel`).
 #[verifier::external_body]
-pub struct VerifiedPool {
+pub struct TrustedPool {
     sender: crossbeam_channel::Sender<Box<dyn FnOnce() + Send + 'static>>,
     workers: Vec<JoinHandle<()>>,
 }
@@ -48,11 +48,11 @@ pub struct PoolHandle<T> {
     rx: crossbeam_channel::Receiver<Result<T, String>>,
 }
 
-pub assume_specification<F, T>[ VerifiedPool::submit ](pool: &VerifiedPool, f: F) -> (handle:
+pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, f: F) -> (handle:
     PoolHandle<T>) where F: FnOnce() -> T + Send + 'static, T: Send + 'static
 ;
 
-pub assume_specification<F>[ VerifiedPool::submit_detached ](pool: &VerifiedPool, f: F) where
+pub assume_specification<F>[ TrustedPool::submit_detached ](pool: &TrustedPool, f: F) where
     F: FnOnce() + Send + 'static,
 
 ;
@@ -67,11 +67,11 @@ pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (
 type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
 
 #[verifier::external]
-impl VerifiedPool {
+impl TrustedPool {
     pub fn new(num_threads: usize) -> Self {
         assert!(
             num_threads > 0,
-            "VerifiedPool requires at least one worker thread"
+            "TrustedPool requires at least one worker thread"
         );
         let (sender, receiver) = crossbeam_channel::unbounded::<BoxedTask>();
 
@@ -86,7 +86,7 @@ impl VerifiedPool {
             }));
         }
 
-        VerifiedPool { sender, workers }
+        TrustedPool { sender, workers }
     }
 
     pub fn submit<F, T>(&self, f: F) -> PoolHandle<T>

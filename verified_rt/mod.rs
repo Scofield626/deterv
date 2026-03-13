@@ -3,7 +3,7 @@
 //! Verified runtime using synchronous primitives for deterministic execution.
 //!
 //! A Verus-world replacement for the async `unverified_rt/` crate.  Uses
-//! a fixed-size thread pool and blocking one-shot signals (`VerifiedNotify`)
+//! a fixed-size thread pool and blocking one-shot signals (`TrustedNotify`)
 //! instead of tokio tasks and `Notify`.  Tasks run concurrently across
 //! threads; "sync" refers to the use of synchronous primitives (threads +
 //! Mutex/Condvar blocking) rather than async/await, which is incompatible with vstd.
@@ -15,20 +15,20 @@
 //!
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
-//! | `signal`  | `VerifiedNotify` (one-shot blocking signal)            |
+//! | `signal`  | `TrustedNotify` (one-shot blocking signal)             |
 //! | `signal_facts` | Persistent committed-fact context + resolution lemmas |
-//! | `vdc`     | `VerifiedVdc` (`DashMap`-backed) + proof contract    |
+//! | `vdc`     | `TrustedVdc` (`DashMap`-backed) + proof contract     |
 //! | `lifecycle` | internal proof-side worker simulation               |
-//! | `pool`    | `VerifiedPool`, `PoolHandle` (thread pool)          |
+//! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
 //! | `task`    | joinable + detached spawn orchestration            |
 //!
 //! # Trust surface
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `VerifiedNotify` blocking      | `std::sync::Mutex` + `Condvar`        |
-//! | `VerifiedVdc` map operations   | `dashmap::DashMap` (sharded)          |
-//! | `VerifiedPool` worker loop     | `crossbeam-channel` + `std::thread`   |
+//! | `TrustedNotify` blocking       | `std::sync::Mutex` + `Condvar`        |
+//! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded)          |
+//! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
@@ -43,10 +43,10 @@
 //! as the pessimistic lifecycle path (`sync/pessimistic/lifecycle.rs`).
 //! `spawn_task_verified`, `spawn_task_verified_detached`, and the submitted
 //! worker sequencing now verify directly.
-//! `VerifiedVdc` also exposes a ghost `registered_view` and `allocated_task_ids`
-//! interface, a tracked `VerifiedVdcState` token, and proof wrappers from that
+//! `TrustedVdc` also exposes a ghost `registered_view` and `allocated_task_ids`
+//! interface, a tracked `TrustedVdcState` token, and proof wrappers from that
 //! state/view boundary into the existing `register_task` model.
-//! The public `spawn_task_verified` path now requires the tracked `VerifiedVdcState`,
+//! The public `spawn_task_verified` path now requires the tracked `TrustedVdcState`,
 //! so the weaker non-proof-carrying spawn overload is gone.
 //! The raw VDC registration/cleanup helpers are also crate-only now, so the
 //! public VDC interface stays aligned with that stateful workflow.
@@ -68,7 +68,7 @@ mod signal_facts;
 pub mod task;
 pub mod vdc;
 
-pub use pool::{PoolHandle, VerifiedPool};
-pub use signal::VerifiedNotify;
+pub use pool::{PoolHandle, TrustedPool};
+pub use signal::TrustedNotify;
 pub use task::{spawn_task_verified, spawn_task_verified_detached};
-pub use vdc::{TaskSpec, VerifiedVdc, VerifiedVdcState};
+pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState};

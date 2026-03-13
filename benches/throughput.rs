@@ -177,9 +177,9 @@ fn bench_unverified(requests: &[RequestPattern]) -> f64 {
 // Cargo cannot link against the Verus-compiled verified_rt artifact directly
 // (it uses vstd which is not a cargo dependency).  This mirror re-implements
 // the same exec logic using the same primitives as the current verified_rt:
-//   - VerifiedNotify:  Mutex<bool> + Condvar   (same as verified_rt/signal.rs)
-//   - VerifiedVdc:     DashMap                 (same as verified_rt/vdc/vdc_exec.rs)
-//   - VerifiedPool:    crossbeam-channel MPMC  (same as verified_rt/pool.rs)
+//   - TrustedNotify:  Mutex<bool> + Condvar   (same as verified_rt/signal.rs)
+//   - TrustedVdc:     DashMap                 (same as verified_rt/vdc/vdc_exec.rs)
+//   - TrustedPool:    crossbeam-channel MPMC  (same as verified_rt/pool.rs)
 //   - Detached submit path: no per-task result channel in the hot path
 //
 // The fast path (skip remove_prior when prior_handles is empty) is also mirrored.
@@ -194,17 +194,17 @@ mod verified_rt_mirror {
     pub const INITIAL_VERSION: u64 = 2;
 
     // -------------------------------------------------------------------------
-    // VerifiedNotify — Mutex<bool> + Condvar one-shot signal
+    // TrustedNotify — Mutex<bool> + Condvar one-shot signal
     // -------------------------------------------------------------------------
 
-    pub struct VerifiedNotify {
+    pub struct TrustedNotify {
         ready: Mutex<bool>,
         cvar: Condvar,
     }
 
-    impl VerifiedNotify {
+    impl TrustedNotify {
         pub fn new() -> Self {
-            VerifiedNotify {
+            TrustedNotify {
                 ready: Mutex::new(false),
                 cvar: Condvar::new(),
             }
@@ -225,16 +225,16 @@ mod verified_rt_mirror {
     }
 
     // -------------------------------------------------------------------------
-    // VerifiedVdc — DashMap-backed versioned dependency controller
+    // TrustedVdc — DashMap-backed versioned dependency controller
     // -------------------------------------------------------------------------
 
-    pub struct VerifiedVdc {
-        map: DashMap<(u64, u64), Arc<VerifiedNotify>>,
+    pub struct TrustedVdc {
+        map: DashMap<(u64, u64), Arc<TrustedNotify>>,
     }
 
-    impl VerifiedVdc {
+    impl TrustedVdc {
         pub fn new() -> Self {
-            VerifiedVdc {
+            TrustedVdc {
                 map: DashMap::new(),
             }
         }
@@ -243,7 +243,7 @@ mod verified_rt_mirror {
         pub fn register_handles(
             &self,
             obj_versions: &[(u64, u64)],
-        ) -> (Vec<Arc<VerifiedNotify>>, Vec<Arc<VerifiedNotify>>) {
+        ) -> (Vec<Arc<TrustedNotify>>, Vec<Arc<TrustedNotify>>) {
             let mut prior_handles = Vec::new();
             let mut next_handles = Vec::with_capacity(obj_versions.len());
 
@@ -252,14 +252,14 @@ mod verified_rt_mirror {
                     let h = self
                         .map
                         .entry((obj_id, seq_num))
-                        .or_insert_with(|| Arc::new(VerifiedNotify::new()))
+                        .or_insert_with(|| Arc::new(TrustedNotify::new()))
                         .clone();
                     prior_handles.push(h);
                 }
                 let h = self
                     .map
                     .entry((obj_id, seq_num + 1))
-                    .or_insert_with(|| Arc::new(VerifiedNotify::new()))
+                    .or_insert_with(|| Arc::new(TrustedNotify::new()))
                     .clone();
                 next_handles.push(h);
             }
@@ -275,17 +275,17 @@ mod verified_rt_mirror {
     }
 
     // -------------------------------------------------------------------------
-    // VerifiedPool — crossbeam-channel MPMC thread pool
+    // TrustedPool — crossbeam-channel MPMC thread pool
     // -------------------------------------------------------------------------
 
     type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
 
-    pub struct VerifiedPool {
+    pub struct TrustedPool {
         sender: crossbeam_channel::Sender<BoxedTask>,
         workers: Vec<thread::JoinHandle<()>>,
     }
 
-    impl VerifiedPool {
+    impl TrustedPool {
         pub fn new(n: usize) -> Self {
             let (sender, receiver) = crossbeam_channel::unbounded::<BoxedTask>();
             let mut workers = Vec::with_capacity(n);
@@ -298,7 +298,7 @@ mod verified_rt_mirror {
                     }
                 }));
             }
-            VerifiedPool { sender, workers }
+            TrustedPool { sender, workers }
         }
 
         pub fn submit_detached<F: FnOnce() + Send + 'static>(&self, f: F) {
@@ -319,8 +319,8 @@ mod verified_rt_mirror {
     // -------------------------------------------------------------------------
 
     pub fn spawn_task_detached<F: FnOnce() + Send + 'static>(
-        pool: &VerifiedPool,
-        vdc: Arc<VerifiedVdc>,
+        pool: &TrustedPool,
+        vdc: Arc<TrustedVdc>,
         obj_versions: Vec<(u64, u64)>,
         body: F,
     ) {
@@ -349,8 +349,8 @@ mod verified_rt_mirror {
 fn bench_verified(requests: &[RequestPattern]) -> f64 {
     use verified_rt_mirror::*;
 
-    let pool = VerifiedPool::new(WORKER_THREADS);
-    let vdc = Arc::new(VerifiedVdc::new());
+    let pool = TrustedPool::new(WORKER_THREADS);
+    let vdc = Arc::new(TrustedVdc::new());
     let mut current_seq: HashMap<u64, u64> = HashMap::new();
     let completion = Arc::new(SyncCompletionLatch::new(REQUEST_NUM));
 

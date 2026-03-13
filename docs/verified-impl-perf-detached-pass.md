@@ -15,18 +15,18 @@ Implemented in this pass:
 - add a detached verified-runtime spawn path for fire-and-forget scheduling
 - switch the throughput benchmark to detached completion tracking on both
   `verified_rt` and `unverified_rt`
-- remove runtime-only slot identity fields from `VerifiedNotify`
+- remove runtime-only slot identity fields from `TrustedNotify`
 
 Deferred from the original review:
 
-- `parking_lot` migration for `VerifiedNotify`
+- `parking_lot` migration for `TrustedNotify`
 - any change to panic behavior on the joinable pool path
 
 ## Design Decisions
 
 ### 1. Split joinable and detached submission
 
-`VerifiedPool` now has two distinct execution paths:
+`TrustedPool` now has two distinct execution paths:
 
 - `submit`: keeps the existing `PoolHandle<T>` result channel and panic capture
 - `submit_detached`: queues a `FnOnce()` directly with no result channel and no
@@ -64,12 +64,12 @@ single final wakeup when the last task completes.
 This keeps the benchmark aligned with the detached scheduling use case instead
 of measuring join-handle allocation overhead.
 
-### 4. `VerifiedNotify` layout cleanup
+### 4. `TrustedNotify` layout cleanup
 
-`VerifiedNotify` no longer stores `(ObjId, SeqNum)` as runtime fields. Those
+`TrustedNotify` no longer stores `(ObjId, SeqNum)` as runtime fields. Those
 values were only there to support the uninterpreted `slot()` spec function.
 
-Because `VerifiedNotify` is `external_body` and `slot()` is uninterpreted, the
+Because `TrustedNotify` is `external_body` and `slot()` is uninterpreted, the
 proof contract remains:
 
 - `new(obj, seq).slot() == (obj, seq)`

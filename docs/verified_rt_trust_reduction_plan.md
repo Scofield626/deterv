@@ -72,7 +72,7 @@ Removed:
 - `verified_rt/signal_fact_sm.rs`
 - `verified_rt/signal_protocol.rs`
 - proof-carrying wait/notify exec wrappers in `verified_rt/signal.rs`
-- ghost payload in `VerifiedNotify` used only for proof transport
+- ghost payload in `TrustedNotify` used only for proof transport
 
 Result:
 

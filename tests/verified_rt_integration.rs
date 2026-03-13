@@ -8,9 +8,9 @@
 /// correct.
 ///
 /// Test coverage:
-///   - `VerifiedNotify` semantics: one-shot blocking signal via `Mutex` + `Condvar`
-///   - `VerifiedVdc` semantics: prior/next handle creation matching the async VDC
-///   - `VerifiedPool` semantics: fixed-size thread pool with MPSC work queue
+///   - `TrustedNotify` semantics: one-shot blocking signal via `Mutex` + `Condvar`
+///   - `TrustedVdc` semantics: prior/next handle creation matching the async VDC
+///   - `TrustedPool` semantics: fixed-size thread pool with MPSC work queue
 ///   - Ordering guarantees: linear chain, diamond DAG, independent tasks
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,16 +20,16 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 // Mirrors of verified_rt exec types for Cargo-test use
 // ============================================================================
 
-/// Mirror of `verified_rt::signal::VerifiedNotify`.
+/// Mirror of `verified_rt::signal::TrustedNotify`.
 /// One-shot blocking signal backed by `Mutex<bool>` + `Condvar`.
-struct VerifiedNotify {
+struct TrustedNotify {
     ready: Mutex<bool>,
     cvar: Condvar,
 }
 
-impl VerifiedNotify {
+impl TrustedNotify {
     fn new() -> Self {
-        VerifiedNotify {
+        TrustedNotify {
             ready: Mutex::new(false),
             cvar: Condvar::new(),
         }
@@ -49,36 +49,36 @@ impl VerifiedNotify {
     }
 }
 
-/// Mirror of `verified_rt::vdc::VerifiedVdc`.
+/// Mirror of `verified_rt::vdc::TrustedVdc`.
 /// Versioned dependency controller using `RwLock<HashMap>`.
-struct VerifiedVdc {
-    map: RwLock<HashMap<(u64, u64), Arc<VerifiedNotify>>>,
+struct TrustedVdc {
+    map: RwLock<HashMap<(u64, u64), Arc<TrustedNotify>>>,
     initial_version: u64,
 }
 
 const INITIAL_VERSION: u64 = 2;
 
-impl VerifiedVdc {
+impl TrustedVdc {
     fn new() -> Self {
-        VerifiedVdc {
+        TrustedVdc {
             map: RwLock::new(HashMap::new()),
             initial_version: INITIAL_VERSION,
         }
     }
 
     #[allow(dead_code)]
-    fn get_or_create(&self, obj_id: u64, seq_num: u64) -> Arc<VerifiedNotify> {
+    fn get_or_create(&self, obj_id: u64, seq_num: u64) -> Arc<TrustedNotify> {
         let mut guard = self.map.write().unwrap();
         guard
             .entry((obj_id, seq_num))
-            .or_insert_with(|| Arc::new(VerifiedNotify::new()))
+            .or_insert_with(|| Arc::new(TrustedNotify::new()))
             .clone()
     }
 
     fn get_prior_and_update(
         &self,
         obj_versions: &[(u64, u64)],
-    ) -> (Vec<Arc<VerifiedNotify>>, Vec<Arc<VerifiedNotify>>) {
+    ) -> (Vec<Arc<TrustedNotify>>, Vec<Arc<TrustedNotify>>) {
         let mut prior_handles = Vec::new();
         let mut next_handles = Vec::with_capacity(obj_versions.len());
 
@@ -89,13 +89,13 @@ impl VerifiedVdc {
             if *seq_num > self.initial_version {
                 let handle = guard
                     .entry((*obj_id, *seq_num))
-                    .or_insert_with(|| Arc::new(VerifiedNotify::new()))
+                    .or_insert_with(|| Arc::new(TrustedNotify::new()))
                     .clone();
                 prior_handles.push(handle);
             }
             let handle = guard
                 .entry((*obj_id, *seq_num + 1))
-                .or_insert_with(|| Arc::new(VerifiedNotify::new()))
+                .or_insert_with(|| Arc::new(TrustedNotify::new()))
                 .clone();
             next_handles.push(handle);
         }
@@ -111,7 +111,7 @@ impl VerifiedVdc {
     }
 }
 
-fn notify_successors(handles: &[Arc<VerifiedNotify>]) {
+fn notify_successors(handles: &[Arc<TrustedNotify>]) {
     for s in handles {
         s.notify_one();
     }
@@ -123,8 +123,8 @@ fn notify_successors(handles: &[Arc<VerifiedNotify>]) {
 
 type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
 
-/// Mirror of `verified_rt::pool::VerifiedPool`.
-struct VerifiedPool {
+/// Mirror of `verified_rt::pool::TrustedPool`.
+struct TrustedPool {
     sender: std::sync::mpsc::Sender<BoxedTask>,
     workers: Vec<std::thread::JoinHandle<()>>,
 }
@@ -134,11 +134,11 @@ struct PoolHandle<T> {
     rx: std::sync::mpsc::Receiver<Result<T, String>>,
 }
 
-impl VerifiedPool {
+impl TrustedPool {
     fn new(num_threads: usize) -> Self {
         assert!(
             num_threads > 0,
-            "VerifiedPool requires at least one worker thread"
+            "TrustedPool requires at least one worker thread"
         );
         let (sender, receiver) = std::sync::mpsc::channel::<BoxedTask>();
         let receiver = Arc::new(Mutex::new(receiver));
@@ -158,7 +158,7 @@ impl VerifiedPool {
             }));
         }
 
-        VerifiedPool { sender, workers }
+        TrustedPool { sender, workers }
     }
 
     fn submit<F, T>(&self, f: F) -> PoolHandle<T>
@@ -207,8 +207,8 @@ impl<T> PoolHandle<T> {
 
 /// Mirror of `verified_rt::task::spawn_task_verified`.
 fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
-    pool: &VerifiedPool,
-    vdc: Arc<VerifiedVdc>,
+    pool: &TrustedPool,
+    vdc: Arc<TrustedVdc>,
     obj_versions: Vec<(u64, u64)>,
     body: F,
 ) -> PoolHandle<T> {
@@ -226,19 +226,19 @@ fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
 }
 
 // ============================================================================
-// VerifiedNotify unit tests
+// TrustedNotify unit tests
 // ============================================================================
 
 #[test]
 fn notify_wait_single_thread() {
-    let signal = VerifiedNotify::new();
+    let signal = TrustedNotify::new();
     signal.notify_one();
     signal.wait(); // should return immediately
 }
 
 #[test]
 fn notify_wait_across_threads() {
-    let signal = Arc::new(VerifiedNotify::new());
+    let signal = Arc::new(TrustedNotify::new());
     let s = signal.clone();
     let t = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -249,12 +249,12 @@ fn notify_wait_across_threads() {
 }
 
 // ============================================================================
-// VerifiedPool unit tests
+// TrustedPool unit tests
 // ============================================================================
 
 #[test]
 fn pool_basic_submit_and_join() {
-    let pool = VerifiedPool::new(2);
+    let pool = TrustedPool::new(2);
     let h = pool.submit(|| 42);
     assert_eq!(h.join().unwrap(), 42);
     pool.shutdown();
@@ -262,7 +262,7 @@ fn pool_basic_submit_and_join() {
 
 #[test]
 fn pool_multiple_tasks() {
-    let pool = VerifiedPool::new(4);
+    let pool = TrustedPool::new(4);
     let counter = Arc::new(AtomicU64::new(0));
     let mut handles = Vec::new();
     for _ in 0..20 {
@@ -279,14 +279,14 @@ fn pool_multiple_tasks() {
 }
 
 #[test]
-#[should_panic(expected = "VerifiedPool requires at least one worker thread")]
+#[should_panic(expected = "TrustedPool requires at least one worker thread")]
 fn pool_zero_threads_panics() {
-    let _pool = VerifiedPool::new(0);
+    let _pool = TrustedPool::new(0);
 }
 
 #[test]
 fn pool_panic_captured() {
-    let pool = VerifiedPool::new(2);
+    let pool = TrustedPool::new(2);
     let h = pool.submit(|| -> () {
         panic!("test panic");
     });
@@ -307,8 +307,8 @@ fn pool_panic_captured() {
 /// Validates that prior dependencies enforce sequential ordering.
 #[test]
 fn sync_vdc_linear_chain() {
-    let pool = VerifiedPool::new(4);
-    let vdc = Arc::new(VerifiedVdc::new());
+    let pool = TrustedPool::new(4);
+    let vdc = Arc::new(TrustedVdc::new());
     let obj = 42u64;
     let counter = Arc::new(AtomicU64::new(0));
     let order = Arc::new([const { AtomicU64::new(0) }; 3]);
@@ -349,8 +349,8 @@ fn sync_vdc_linear_chain() {
 /// T4 writes both at version 4 — must wait for T2 and T3.
 #[test]
 fn sync_vdc_diamond_dag() {
-    let pool = VerifiedPool::new(4);
-    let vdc = Arc::new(VerifiedVdc::new());
+    let pool = TrustedPool::new(4);
+    let vdc = Arc::new(TrustedVdc::new());
     let obj_a = 1u64;
     let obj_b = 2u64;
 
@@ -408,8 +408,8 @@ fn sync_vdc_diamond_dag() {
 /// being blocked by each other.
 #[test]
 fn sync_vdc_independent_tasks() {
-    let pool = VerifiedPool::new(4);
-    let vdc = Arc::new(VerifiedVdc::new());
+    let pool = TrustedPool::new(4);
+    let vdc = Arc::new(TrustedVdc::new());
     let completed = Arc::new(AtomicU64::new(0));
     let mut handles = Vec::new();
 
