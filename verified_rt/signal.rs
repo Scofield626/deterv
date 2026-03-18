@@ -11,6 +11,7 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::vec::Vec;
 
+use crate::framework::concurrent_ghost::WriteFrag;
 use crate::framework::ghost_state::{all_deps_resolved, resolved, DepState, Permit};
 use crate::framework::types::*;
 use vstd::prelude::*;
@@ -64,6 +65,25 @@ pub proof fn lemma_resolved_deps_imply_all_deps_resolved(permit: &Permit, dep_st
     ensures
         all_deps_resolved(*dep_state, *permit),
 {
+}
+
+/// Trusted ghost handoff for a predecessor's advanced fragment.
+///
+/// The worker calls this only after `wait()` has returned for the corresponding
+/// predecessor slot, so the fragment at `expected_version` is available.
+#[verifier::external_body]
+pub proof fn receive_predecessor_frag(
+    obj: ObjId,
+    auth_id: int,
+    expected_version: SeqNum,
+) -> (tracked frag: WriteFrag)
+    ensures
+        frag.wf(),
+        frag.obj == obj,
+        frag.auth_id == auth_id,
+        frag.version() == expected_version,
+{
+    panic!("ghost-only trusted fragment handoff")
 }
 
 pub fn wait_on_prior_handles_untyped(handles: &Vec<Arc<TrustedNotify>>) {

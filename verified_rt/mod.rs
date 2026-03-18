@@ -71,6 +71,6 @@ pub mod vdc;
 
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
-pub use state::VerifiedRtState;
-pub use task::{spawn_task_verified, spawn_task_verified_detached};
+pub use state::{ConcurrentRtState, VerifiedRtState};
+pub use task::{spawn_task_verified, spawn_task_verified_concurrent, spawn_task_verified_detached};
 pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState};

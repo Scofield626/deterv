@@ -6,9 +6,14 @@
 //! - types          — ObjId, SeqNum, TaskId
 //! - ghost_state    — DepState, Permit, resolved
 //! - boundary       — commit_effects contract + monotonicity
+//! - concurrent_ghost / concurrent_boundary / concurrent_refinement
+//!                  — per-object concurrent commit API
 //! - sequential_model — Transaction, ExecutionState
 //! - refinement     — Abstraction (direct projection), lifting, determinism theorem
 pub mod boundary;
+pub mod concurrent_boundary;
+pub mod concurrent_ghost;
+pub mod concurrent_refinement;
 pub mod ghost_state;
 pub mod refinement;
 pub mod sequential_model;
