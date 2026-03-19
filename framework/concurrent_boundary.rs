@@ -60,11 +60,6 @@ proof fn lemma_prefix_inputs(invariants: Seq<ObjInvariant>, frags: WriteFragList
         ),
 {
     let prefix = prefix_write_frags(frags.view());
-    assert(frags.view().len() > 0);
-    assert(write_frag_seq_matches_invariants(invariants, frags.view()));
-    assert(invariants.len() == frags.view().len());
-    assert(invariants.len() > 0);
-    assert(prefix.len() == frags.view().len() - 1);
 
     assert forall|i: int| 0 <= i < prefix.len() implies prefix[i].wf() by {
         assert(prefix[i] == frags.view()[i]);
@@ -81,7 +76,6 @@ proof fn lemma_prefix_inputs(invariants: Seq<ObjInvariant>, frags: WriteFragList
     }
 
     assert(write_frag_seq_matches_invariants(invariants.take(invariants.len() - 1), prefix)) by {
-        assert(invariants.take(invariants.len() - 1).len() == prefix.len());
         assert forall|i: int|
             0 <= i < invariants.take(invariants.len() - 1).len() implies prefix[i].obj
             == invariants.take(invariants.len() - 1)[i].constant().0 && prefix[i].auth_id
@@ -136,32 +130,17 @@ proof fn lemma_reassemble_commit_step(
 
     assert(old_view == prefix_view.push(last));
     lemma_write_frag_versions_push(prefix_view, last);
-    assert(old_versions == prefix_versions.insert(last.obj, last.version()));
-
     lemma_write_frag_versions_push(advanced_prefix_view, advanced_last);
-    assert(advanced.versions() == write_frag_versions(advanced_prefix_view).insert(
-        advanced_last.obj,
-        advanced_last.version(),
-    ));
-
-    assert(prefix_view.len() == old_view.len() - 1);
-    assert(advanced.view().len() == advanced_prefix_view.len() + 1);
-    assert(advanced.view().len() == old_view.len());
-    assert(advanced.len == advanced.view().len());
 
     assert(!prefix_objs.contains(last.obj)) by {
         assert forall|i: int| 0 <= i < prefix_view.len() implies prefix_view[i].obj != last.obj by {
             assert(prefix_view[i] == old_view[i]);
-            assert(last == old_view[old_view.len() - 1]);
         }
     }
 
     assert forall|i: int| 0 <= i < advanced.view().len() implies advanced.view()[i].wf() by {
         if i < advanced_prefix_view.len() {
             assert(advanced.view()[i] == advanced_prefix_view[i]);
-        } else {
-            assert(i == advanced_prefix_view.len());
-            assert(advanced.view()[i] == advanced_last);
         }
     }
 
@@ -170,88 +149,45 @@ proof fn lemma_reassemble_commit_step(
         if j < advanced_prefix_view.len() {
             assert(advanced.view()[i] == advanced_prefix_view[i]);
             assert(advanced.view()[j] == advanced_prefix_view[j]);
-        } else {
-            assert(j == advanced_prefix_view.len());
-            assert(advanced.view()[j] == advanced_last);
-            if i < advanced_prefix_view.len() {
-                assert(advanced.view()[i] == advanced_prefix_view[i]);
-                assert(write_frag_objs(advanced_prefix_view).contains(advanced.view()[i].obj));
-                assert(prefix_objs.contains(advanced.view()[i].obj));
-                if advanced.view()[i].obj == advanced.view()[j].obj {
-                    assert(advanced.view()[j].obj == advanced_last.obj);
-                    assert(advanced_last.obj == last.obj);
-                    assert(prefix_objs.contains(last.obj));
-                    assert(false);
-                }
-            }
+        } else if i < advanced_prefix_view.len() {
+            assert(advanced.view()[i] == advanced_prefix_view[i]);
+            assert(prefix_objs.contains(advanced.view()[i].obj));
         }
     }
-    assert(advanced.wf());
 
     assert forall|obj: ObjId| advanced.objs().contains(obj) == old_objs.contains(obj) by {
         if advanced.objs().contains(obj) {
             let i = choose|i: int| 0 <= i < advanced.view().len() && advanced.view()[i].obj == obj;
             if i < advanced_prefix_view.len() {
                 assert(advanced.view()[i] == advanced_prefix_view[i]);
-                assert(write_frag_objs(advanced_prefix_view).contains(obj));
                 assert(prefix_objs.contains(obj));
                 let k = choose|k: int| 0 <= k < prefix_view.len() && prefix_view[k].obj == obj;
                 assert(prefix_view[k] == old_view[k]);
-                assert(old_objs.contains(obj));
             } else {
-                assert(i == advanced_prefix_view.len());
-                assert(advanced.view()[i] == advanced_last);
-                assert(obj == advanced_last.obj);
                 assert(obj == last.obj);
-                assert(old_objs.contains(obj));
             }
         } else if old_objs.contains(obj) {
             let i = choose|i: int| 0 <= i < old_view.len() && old_view[i].obj == obj;
             if i < prefix_view.len() {
                 assert(prefix_view[i] == old_view[i]);
                 assert(prefix_objs.contains(obj));
-                assert(write_frag_objs(advanced_prefix_view).contains(obj));
                 let k = choose|k: int|
                     0 <= k < advanced_prefix_view.len() && advanced_prefix_view[k].obj == obj;
                 assert(advanced.view()[k] == advanced_prefix_view[k]);
-                assert(advanced.objs().contains(obj));
-            } else {
-                assert(i == old_view.len() - 1);
-                assert(obj == last.obj);
-                assert(advanced_last.obj == obj);
-                assert(advanced.objs().contains(obj));
             }
         }
     }
-    assert(advanced.objs() == old_objs);
 
     lemma_write_frag_versions_domain_matches_objs(prefix_view);
 
     assert forall|obj: ObjId| old_objs.contains(obj) implies advanced.versions().contains_key(obj)
         && advanced.versions()[obj] == old_versions[obj].next_spec() by {
         if obj == last.obj {
-            assert(advanced.versions().contains_key(obj));
-            assert(advanced.versions()[obj] == advanced_last.version());
-            assert(advanced_last.version() == last.version().next_spec());
             assert(old_versions[obj] == last.version());
         } else {
             let i = choose|i: int| 0 <= i < old_view.len() && old_view[i].obj == obj;
-            if i < prefix_view.len() {
-                assert(prefix_view[i] == old_view[i]);
-                assert(prefix_objs.contains(obj));
-            } else {
-                assert(i == old_view.len() - 1);
-                assert(obj == last.obj);
-                assert(false);
-            }
-            assert(write_frag_objs(prefix_write_frags(old_view)).contains(obj));
-            assert(prefix_versions.contains_key(obj));
-            assert(write_frag_versions(advanced_prefix_view).contains_key(obj)
-                && write_frag_versions(advanced_prefix_view)[obj] == write_frag_versions(
-                prefix_write_frags(old_view),
-            )[obj].next_spec());
-            assert(write_frag_versions(advanced_prefix_view)[obj]
-                == prefix_versions[obj].next_spec());
+            assert(prefix_view[i] == old_view[i]);
+            assert(prefix_objs.contains(obj));
             assert(advanced.versions()[obj] == write_frag_versions(advanced_prefix_view)[obj]);
             assert(old_versions[obj] == prefix_versions[obj]);
         }

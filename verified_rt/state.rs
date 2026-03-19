@@ -284,6 +284,13 @@ impl VerifiedRtState {
 
 /// Per-object concurrent commit state paired with the verified runtime.
 ///
+/// The concurrent path intentionally takes separate `TrustedVdcState` +
+/// `ConcurrentRtState` instead of the unified `VerifiedRtState`.  This is
+/// because head advancement happens on the *worker* side via per-object
+/// fragment commits (`commit_one`), not on the coordinator side via
+/// `advance_head`.  The coordinator only needs the VDC registration state
+/// and the fragment pool; there is no ghost `head` to track here.
+///
 /// `invariants` are shared and never consumed. `frag_pool` carries the
 /// coordinator-owned fragments that are still available at spawn time.
 pub tracked struct ConcurrentRtState {
@@ -327,57 +334,29 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked st
         let tracked state = ConcurrentRtState { invariants: Map::empty(), frag_pool };
         broadcast use group_map_axioms;
 
-        assert(state.invariants.dom() == init_head.dom());
-        assert(state.frag_pool.dom() == init_head.dom());
-        assert(state.wf()) by {
-            assert forall|obj: ObjId|
-                state.invariants.contains_key(obj) implies state.invariants[obj].constant().0
-                == obj by {}
-            assert forall|obj: ObjId|
-                state.frag_pool.contains_key(obj) implies state.invariants.contains_key(obj)
-                && state.invariants[obj].constant().0 == obj && state.invariants[obj].constant().1
-                == state.frag_pool[obj].auth_id && state.frag_pool[obj].obj == obj
-                && state.frag_pool[obj].wf() by {}
-        }
-        assert forall|obj: ObjId| init_head.contains_key(obj) implies state.invariants.contains_key(
-            obj,
-        ) && state.frag_pool.contains_key(obj) && state.invariants[obj].constant().0 == obj
-            && state.invariants[obj].constant().1 == state.frag_pool[obj].auth_id
-            && state.frag_pool[obj].obj == obj && state.frag_pool[obj].version() == init_head[obj]
-            && state.frag_pool[obj].wf() by {}
         state
     } else {
         broadcast use group_map_axioms;
         broadcast use group_set_axioms;
 
         let obj = init_head.dom().choose();
-        assert(init_head.contains_key(obj));
         let version = init_head[obj];
-        assert(version.value == INITIAL_VERSION);
         let rest = init_head.remove(obj);
         init_head.lemma_remove_key_len(obj);
-        assert(rest.len() < init_head.len());
         let tracked mut state = init_concurrent_state_rec(rest);
         let ghost rest_invariants = state.invariants;
         let ghost rest_frag_pool = state.frag_pool;
         let tracked (inv, frag) = init_obj_invariant(obj, version, obj.id as int);
         let ghost invariants = state.invariants.insert(obj, inv);
         state.frag_pool.tracked_insert(obj, frag);
-        assert(rest.contains_key(obj) == false);
-        assert(invariants.dom() == init_head.dom());
-        assert(state.frag_pool.dom() == init_head.dom());
         let tracked state = ConcurrentRtState { invariants, frag_pool: state.frag_pool };
         assert(state.wf()) by {
             assert forall|inv_obj: ObjId|
                 state.invariants.contains_key(
                     inv_obj,
                 ) implies state.invariants[inv_obj].constant().0 == inv_obj by {
-                if inv_obj == obj {
-                    assert(state.invariants[inv_obj] == inv);
-                } else {
+                if inv_obj != obj {
                     assert(rest_invariants.contains_key(inv_obj));
-                    assert(state.invariants[inv_obj] == rest_invariants[inv_obj]);
-                    assert(rest_invariants[inv_obj].constant().0 == inv_obj);
                 }
             }
             assert forall|pool_obj: ObjId|
@@ -386,13 +365,8 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked st
             ) && state.invariants[pool_obj].constant().0 == pool_obj
                 && state.invariants[pool_obj].constant().1 == state.frag_pool[pool_obj].auth_id
                 && state.frag_pool[pool_obj].obj == pool_obj && state.frag_pool[pool_obj].wf() by {
-                if pool_obj == obj {
-                    assert(state.frag_pool[pool_obj] == frag);
-                    assert(state.invariants[pool_obj] == inv);
-                } else {
+                if pool_obj != obj {
                     assert(rest_frag_pool.contains_key(pool_obj));
-                    assert(state.frag_pool[pool_obj] == rest_frag_pool[pool_obj]);
-                    assert(rest_invariants.contains_key(pool_obj));
                     assert(state.invariants[pool_obj] == rest_invariants[pool_obj]);
                 }
             }
@@ -404,14 +378,8 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked st
             == state.frag_pool[head_obj].auth_id && state.frag_pool[head_obj].obj == head_obj
             && state.frag_pool[head_obj].version() == init_head[head_obj]
             && state.frag_pool[head_obj].wf() by {
-            if head_obj == obj {
-                assert(state.invariants[head_obj] == inv);
-                assert(state.frag_pool[head_obj] == frag);
-                assert(version == init_head[head_obj]);
-            } else {
+            if head_obj != obj {
                 assert(rest.contains_key(head_obj));
-                assert(state.invariants[head_obj] == rest_invariants[head_obj]);
-                assert(state.frag_pool[head_obj] == rest_frag_pool[head_obj]);
                 assert(rest[head_obj] == init_head[head_obj]);
             }
         }

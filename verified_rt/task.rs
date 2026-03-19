@@ -129,38 +129,17 @@ proof fn lemma_initial_task_objs_prefix(obj_versions: Seq<(ObjId, SeqNum)>)
             let i = choose|i: int|
                 0 <= i < prefix.len() && prefix[i].0 == obj && prefix[i].1.value == INITIAL_VERSION;
             assert(prefix[i] == obj_versions[i]);
-            assert(initial_task_objs(obj_versions).contains(obj));
             if last.1.value == INITIAL_VERSION && obj == last.0 {
                 assert(obj_versions[i].0.id == last.0.id);
-                assert(i < obj_versions.len() - 1);
-                assert(false);
             }
-        } else if last.1.value == INITIAL_VERSION {
-            if initial_task_objs(obj_versions).remove(last.0).contains(obj) {
-                assert(initial_task_objs(obj_versions).contains(obj));
+        } else if !initial_task_objs(prefix).contains(obj) {
+            if initial_task_objs(obj_versions).contains(obj) {
                 let i = choose|i: int|
                     0 <= i < obj_versions.len() && obj_versions[i].0 == obj
                         && obj_versions[i].1.value == INITIAL_VERSION;
-                if i == obj_versions.len() - 1 {
-                    assert(obj == last.0);
-                    assert(!initial_task_objs(obj_versions).remove(last.0).contains(obj));
-                    assert(false);
-                } else {
+                if i < obj_versions.len() - 1 {
                     assert(prefix[i] == obj_versions[i]);
-                    assert(initial_task_objs(prefix).contains(obj));
                 }
-            }
-        } else if initial_task_objs(obj_versions).contains(obj) {
-            let i = choose|i: int|
-                0 <= i < obj_versions.len() && obj_versions[i].0 == obj && obj_versions[i].1.value
-                    == INITIAL_VERSION;
-            if i == obj_versions.len() - 1 {
-                assert(obj == last.0);
-                assert(last.1.value == INITIAL_VERSION);
-                assert(false);
-            } else {
-                assert(prefix[i] == obj_versions[i]);
-                assert(initial_task_objs(prefix).contains(obj));
             }
         }
     }
@@ -242,8 +221,7 @@ proof fn lemma_reassemble_materialized_write_frags(
     let total = prefix_obj_versions.push(last);
     let result = prefix_result.push(last_frag);
 
-    assert(result.len() == total.len());
-    assert(task_invariant_seq(invariants, total) == task_invariant_seq(
+    assert(task_invariant_seq(invariants, total) =~= task_invariant_seq(
         invariants,
         prefix_obj_versions,
     ).push(invariants[last.0])) by {
@@ -251,12 +229,6 @@ proof fn lemma_reassemble_materialized_write_frags(
             == task_invariant_seq(invariants, prefix_obj_versions).push(invariants[last.0])[i] by {
             if i < prefix_obj_versions.len() {
                 assert(total[i] == prefix_obj_versions[i]);
-                assert(task_invariant_seq(invariants, total)[i] == invariants[total[i].0]);
-                assert(task_invariant_seq(invariants, prefix_obj_versions)[i]
-                    == invariants[prefix_obj_versions[i].0]);
-            } else {
-                assert(i == prefix_obj_versions.len());
-                assert(total[i] == last);
             }
         }
     }
@@ -264,9 +236,6 @@ proof fn lemma_reassemble_materialized_write_frags(
     assert forall|i: int| 0 <= i < result.len() implies result[i].wf() by {
         if i < prefix_result.len() {
             assert(result[i] == prefix_result[i]);
-        } else {
-            assert(i == prefix_result.len());
-            assert(result[i] == last_frag);
         }
     }
     assert forall|i: int, j: int| 0 <= i < j < result.len() implies result[i].obj
@@ -274,26 +243,12 @@ proof fn lemma_reassemble_materialized_write_frags(
         if j < prefix_result.len() {
             assert(result[i] == prefix_result[i]);
             assert(result[j] == prefix_result[j]);
-        } else {
-            assert(j == prefix_result.len());
-            assert(result[j] == last_frag);
-            if i < prefix_result.len() {
-                lemma_task_invariant_seq_entry_matches_obj(total, invariants, i);
-                assert(result[i] == prefix_result[i]);
-                assert(result[i].obj == task_invariant_seq(
-                    invariants,
-                    prefix_obj_versions,
-                )[i].constant().0);
-                assert(task_invariant_seq(invariants, total)[i] == task_invariant_seq(
-                    invariants,
-                    prefix_obj_versions,
-                )[i]);
-                assert(total[i] == prefix_obj_versions[i]);
-                assert(result[i].obj == total[i].0);
-                assert(total[prefix_obj_versions.len() as int] == last);
-                assert(result[j].obj == total[prefix_obj_versions.len() as int].0);
-                assert(result[i].obj.id != result[j].obj.id);
-            }
+        } else if i < prefix_result.len() {
+            lemma_task_invariant_seq_entry_matches_obj(total, invariants, i);
+            assert(result[i] == prefix_result[i]);
+            assert(result[i].obj == total[i].0);
+            assert(total[prefix_obj_versions.len() as int] == last);
+            assert(result[i].obj.id != result[j].obj.id);
         }
     }
     assert(write_frag_seq_matches_invariants(task_invariant_seq(invariants, total), result)) by {
@@ -306,38 +261,31 @@ proof fn lemma_reassemble_materialized_write_frags(
         )[i].constant().1 by {
             if i < prefix_result.len() {
                 assert(result[i] == prefix_result[i]);
-                assert(prefix_result[i].obj == task_invariant_seq(
-                    invariants,
-                    prefix_obj_versions,
-                )[i].constant().0);
-                assert(prefix_result[i].auth_id == task_invariant_seq(
-                    invariants,
-                    prefix_obj_versions,
-                )[i].constant().1);
                 assert(task_invariant_seq(invariants, total)[i] == task_invariant_seq(
                     invariants,
                     prefix_obj_versions,
                 )[i]);
-            } else {
-                assert(i == prefix_result.len());
-                assert(result[i] == last_frag);
-                assert(task_invariant_seq(invariants, total)[i] == invariants[last.0]);
             }
         }
     }
     assert forall|i: int| 0 <= i < result.len() implies result[i].version() == total[i].1 by {
         if i < prefix_result.len() {
             assert(result[i] == prefix_result[i]);
-            assert(prefix_result[i].version() == prefix_obj_versions[i].1);
             assert(total[i] == prefix_obj_versions[i]);
-        } else {
-            assert(i == prefix_result.len());
-            assert(result[i] == last_frag);
-            assert(total[i] == last);
         }
     }
 }
 
+/// Trusted projection: build a positional `Seq<ObjInvariant>` from the map.
+///
+/// **TCB justification:** `AtomicInvariant` is a tracked (linear) resource and
+/// Verus does not allow freely copying a tracked value out of a ghost `Map`
+/// into a tracked `Seq`.  This `external_body` bridges that gap by promising
+/// the resulting sequence equals the spec-level `task_invariant_seq`.
+///
+/// The function is sound because each `ObjInvariant` in the map is `Copy` at
+/// the ghost level (it is an `AtomicInvariant`, which can be shared), but
+/// Verus's linearity checker cannot verify the duplication automatically.
 #[verifier::external_body]
 proof fn materialize_task_invariant_seq(
     obj_versions: Seq<(ObjId, SeqNum)>,
@@ -534,7 +482,6 @@ fn register_task_concurrent(
                 conc_state.invariants.contains_key(
                     obj,
                 ) implies conc_state.invariants[obj].constant().0 == obj by {
-                assert(conc_state.invariants == old_conc_state.invariants);
                 assert(old_conc_state.wf());
             }
             assert forall|obj: ObjId|
@@ -545,7 +492,6 @@ fn register_task_concurrent(
                 && conc_state.frag_pool[obj].obj == obj && conc_state.frag_pool[obj].version().value
                 == INITIAL_VERSION && conc_state.frag_pool[obj].wf() by {
                 assert(old_conc_state.frag_pool.contains_key(obj));
-                assert(!initial_objs.contains(obj));
             }
         }
         assert(initial_frag_map_matches_task(
@@ -559,13 +505,8 @@ fn register_task_concurrent(
                     result.initial_frags@.contains_key(obj) == initial_task_objs(
                         task_spec.view(),
                     ).contains(obj) by {
-                    if result.initial_frags@.contains_key(obj) {
+                    if initial_task_objs(task_spec.view()).contains(obj) {
                         assert(old_conc_state.frag_pool.contains_key(obj));
-                        assert(initial_objs.contains(obj));
-                    } else if initial_task_objs(task_spec.view()).contains(obj) {
-                        assert(initial_objs.contains(obj));
-                        assert(old_conc_state.frag_pool.contains_key(obj));
-                        assert(result.initial_frags@.contains_key(obj));
                     }
                 }
             }
@@ -611,19 +552,6 @@ fn run_registered_task_concurrent<F: FnOnce() -> T + Send + 'static, T: Send + '
     }
     let value = invoke_task_body(body);
 
-    proof {
-        assert forall|obj: ObjId|
-            obj_versions_write_set(obj_versions@).contains(
-                obj,
-            ) implies task_invariants.contains_key(obj) && task_invariants[obj].constant().0
-            == obj by {
-            if obj_versions_write_set(obj_versions@).contains(obj) {
-                assert(task_invariants.contains_key(obj));
-                assert(task_invariants[obj].constant().0 == obj);
-            }
-        }
-        assert(initial_frag_map_matches_task(initial_frags, task_invariants, obj_versions@));
-    }
     let tracked frag_seq = materialize_task_write_frags_rec(
         obj_versions@,
         task_invariants,

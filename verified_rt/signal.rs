@@ -69,8 +69,18 @@ pub proof fn lemma_resolved_deps_imply_all_deps_resolved(permit: &Permit, dep_st
 
 /// Trusted ghost handoff for a predecessor's advanced fragment.
 ///
-/// The worker calls this only after `wait()` has returned for the corresponding
-/// predecessor slot, so the fragment at `expected_version` is available.
+/// **TCB justification:** The signal channel (`TrustedNotify`) carries no ghost
+/// tokens — it is a plain `Mutex<bool>` + `Condvar` pair.  The soundness
+/// argument is that `wait()` returns only after the predecessor called
+/// `notify_one()`, which happens *after* the predecessor's `commit_one`
+/// advanced the fragment.  The `Condvar::wait`/`notify_one` pair establishes
+/// a happens-before edge that guarantees the fragment at `expected_version`
+/// exists when the successor observes the signal.
+///
+/// **Path to reduce TCB:** Model the signal as an
+/// `AtomicInvariant<Option<WriteFrag>>` so that `notify_one` deposits the
+/// fragment and `wait` withdraws it, turning the ghost handoff into a
+/// verified ownership transfer.
 #[verifier::external_body]
 pub proof fn receive_predecessor_frag(
     obj: ObjId,
