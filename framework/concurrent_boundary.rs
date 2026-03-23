@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Concurrent `commit_effects` boundary built from per-object invariants.
 use super::concurrent_ghost::*;
+use super::store::{CommitStore, StoreHandle};
 use super::types::*;
+use std::vec::Vec;
 use vstd::invariant::{create_open_invariant_credit, open_atomic_invariant_in_proof};
 use vstd::prelude::*;
 use vstd::seq::{group_seq_axioms, Seq};
@@ -226,7 +228,7 @@ pub fn commit_one(
 }
 
 /// Advance every fragment independently, one invariant per object.
-pub fn commit_effects_concurrent(
+pub fn commit_effects_concurrent_ghost(
     Tracked(invariants): Tracked<Seq<ObjInvariant>>,
     frags: WriteFragList,
 ) -> (result: WriteFragList)
@@ -282,7 +284,7 @@ pub fn commit_effects_concurrent(
             assert(write_frags_match_invariants(invs, prefix));
         }
 
-        let advanced_prefix = commit_effects_concurrent(Tracked(invs), prefix);
+        let advanced_prefix = commit_effects_concurrent_ghost(Tracked(invs), prefix);
         let ghost advanced_prefix_view = advanced_prefix.view();
         let Tracked(advanced_last) = commit_one(Tracked(&last_inv), Tracked(last_frag));
 
@@ -327,6 +329,30 @@ pub fn commit_effects_concurrent(
 
         advanced
     }
+}
+
+/// Concurrent runtime + ghost commit step.
+pub fn commit_effects_concurrent<S: CommitStore>(
+    store: &StoreHandle<S>,
+    task_id: u64,
+    writes: &Vec<(ObjId, S::Value)>,
+    Tracked(invariants): Tracked<Seq<ObjInvariant>>,
+    frags: WriteFragList,
+) -> (result: WriteFragList)
+    requires
+        frags.wf(),
+        frags.no_overflow(),
+        write_frags_match_invariants(invariants, frags),
+    ensures
+        result.wf(),
+        result.len == frags.len,
+        result.objs() == frags.objs(),
+        forall|obj: ObjId|
+            frags.objs().contains(obj) ==> result.versions().contains_key(obj)
+                && result.versions()[obj] == frags.versions()[obj].next_spec(),
+{
+    store.apply(task_id, writes);
+    commit_effects_concurrent_ghost(Tracked(invariants), frags)
 }
 
 } // verus!

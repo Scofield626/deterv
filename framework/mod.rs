@@ -5,6 +5,7 @@
 //!
 //! - types          — ObjId, SeqNum, TaskId
 //! - ghost_state    — DepState, Permit, resolved
+//! - store          — trusted runtime store abstraction for exec commits
 //! - boundary       — commit_effects contract + monotonicity
 //! - concurrent_ghost / concurrent_boundary / concurrent_refinement
 //!                  — per-object concurrent commit API
@@ -17,4 +18,5 @@ pub mod concurrent_refinement;
 pub mod ghost_state;
 pub mod refinement;
 pub mod sequential_model;
+pub mod store;
 pub mod types;

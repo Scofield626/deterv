@@ -20,6 +20,7 @@
 //! | `vdc`     | `TrustedVdc` (`DashMap`-backed) + proof contract     |
 //! | `lifecycle` | internal proof-side worker simulation               |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
+//! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `task`    | joinable + detached spawn orchestration            |
 //!
 //! # Trust surface
@@ -66,11 +67,13 @@ pub mod pool;
 pub mod signal;
 mod signal_facts;
 mod state;
+pub mod store;
 pub mod task;
 pub mod vdc;
 
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
 pub use state::{ConcurrentRtState, VerifiedRtState};
+pub use store::InMemoryStore;
 pub use task::{spawn_task_verified, spawn_task_verified_concurrent, spawn_task_verified_detached};
 pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState};

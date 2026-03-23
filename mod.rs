@@ -6,6 +6,7 @@
 //!   1. Framework (framework/, reusable, mechanism-agnostic)
 //!      - types          — ObjId, SeqNum, TaskId
 //!      - ghost_state    — DepState, Permit, resolved
+//!      - store          — trusted runtime store abstraction
 //!      - boundary       — commit_effects contract + monotonicity
 //!      - sequential_model — Transaction, ExecutionState
 //!      - refinement     — Abstraction (direct projection), lifting, determinism theorem

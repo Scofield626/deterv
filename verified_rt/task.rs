@@ -24,6 +24,7 @@ use crate::framework::concurrent_boundary::{
     commit_effects_concurrent, write_frag_seq_matches_invariants, write_frags_match_invariants,
 };
 use crate::framework::concurrent_ghost::{ObjInvariant, WriteFrag, WriteFragList};
+use crate::framework::store::{CommitStore, StoreHandle};
 use crate::framework::types::*;
 use vstd::map::{group_map_axioms, Map};
 use vstd::prelude::*;
@@ -33,13 +34,12 @@ use vstd::set::Set;
 verus! {
 
 #[verifier::external_body]
-fn invoke_task_body<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(body: F) -> (value: T) {
-    body()
-}
-
-#[verifier::external_body]
-fn invoke_task_body_detached<F: FnOnce() + Send + 'static>(body: F) {
-    body()
+fn invoke_task_body_with_store<
+    S: CommitStore + 'static,
+    F: FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    T: Send + 'static,
+>(store: &StoreHandle<S>, body: F) -> (result: (T, Vec<(ObjId, S::Value)>)) {
+    body(store)
 }
 
 pub(crate) struct ConcurrentTaskRegistration {
@@ -527,8 +527,14 @@ fn register_task_concurrent(
 }
 
 /// Worker function executed on the thread pool with concurrent ghost commit.
-fn run_registered_task_concurrent<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
+fn run_registered_task_concurrent<
+    S: CommitStore + 'static,
+    F: FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    T: Send + 'static,
+>(
+    store: Arc<StoreHandle<S>>,
     vdc: Arc<TrustedVdc>,
+    task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
     exec_bundle: VerifiedRtExecHandleBundle,
     Ghost(task_invariants): Ghost<Map<ObjId, ObjInvariant>>,
@@ -550,7 +556,7 @@ fn run_registered_task_concurrent<F: FnOnce() -> T + Send + 'static, T: Send + '
     if prior_handles.len() > 0 {
         vdc.remove_prior(&obj_versions);
     }
-    let value = invoke_task_body(body);
+    let (value, write_data) = invoke_task_body_with_store(&*store, body);
 
     let tracked frag_seq = materialize_task_write_frags_rec(
         obj_versions@,
@@ -571,15 +577,27 @@ fn run_registered_task_concurrent<F: FnOnce() -> T + Send + 'static, T: Send + '
         assert(invariant_seq == task_invariant_seq(task_invariants, obj_versions@));
         assert(write_frags_match_invariants(invariant_seq, frags));
     }
-    let _advanced = commit_effects_concurrent(Tracked(invariant_seq), frags);
+    let _advanced = commit_effects_concurrent(
+        &*store,
+        task_id,
+        &write_data,
+        Tracked(invariant_seq),
+        frags,
+    );
 
     notify_successors_untyped(&next_handles);
     value
 }
 
 /// Worker function executed on the thread pool.
-fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
+fn run_registered_task<
+    S: CommitStore + 'static,
+    F: FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    T: Send + 'static,
+>(
+    store: Arc<StoreHandle<S>>,
     vdc: Arc<TrustedVdc>,
+    task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
     exec_bundle: VerifiedRtExecHandleBundle,
     body: F,
@@ -596,7 +614,8 @@ fn run_registered_task<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
     if prior_handles.len() > 0 {
         vdc.remove_prior(&obj_versions);
     }
-    let value = invoke_task_body(body);
+    let (value, write_data) = invoke_task_body_with_store(&*store, body);
+    store.apply(task_id, &write_data);
 
     notify_successors_untyped(&next_handles);
     value
@@ -669,8 +688,13 @@ fn register_task_with_rt_state(
 /// The coordinator calls this sequentially for each task.
 ///
 /// Returns the pool handle for callers that need to join on the task result.
-pub fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
+pub fn spawn_task_verified<
+    S: CommitStore + 'static,
+    F: FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    T: Send + 'static,
+>(
     pool: &TrustedPool,
+    store: Arc<StoreHandle<S>>,
     vdc: Arc<TrustedVdc>,
     task_spec: TaskSpec,
     task_id: TaskId,
@@ -706,16 +730,24 @@ pub fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>
 {
     let exec_bundle = register_task_with_rt_state(&vdc, &task_spec, task_id, Tracked(rt_state));
     let obj_versions = task_spec.into_vec();
+    let store_clone = store.clone();
     proof {
         assert(vdc.well_formed());
     }
-    let handle = pool.submit(move || run_registered_task(vdc, obj_versions, exec_bundle, body));
+    let handle = pool.submit(
+        move || run_registered_task(store_clone, vdc, task_id, obj_versions, exec_bundle, body),
+    );
     handle
 }
 
 /// Spawn a task onto the verified thread pool with worker-side concurrent commit.
-pub fn spawn_task_verified_concurrent<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
+pub fn spawn_task_verified_concurrent<
+    S: CommitStore + 'static,
+    F: FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    T: Send + 'static,
+>(
     pool: &TrustedPool,
+    store: Arc<StoreHandle<S>>,
     vdc: Arc<TrustedVdc>,
     task_spec: TaskSpec,
     task_id: TaskId,
@@ -767,10 +799,13 @@ pub fn spawn_task_verified_concurrent<F: FnOnce() -> T + Send + 'static, T: Send
         Tracked(conc_state),
     );
     let obj_versions = task_spec.into_vec();
+    let store_clone = store.clone();
     let handle = pool.submit(
         move ||
             run_registered_task_concurrent(
+                store_clone,
                 vdc,
+                task_id,
                 obj_versions,
                 exec_bundle,
                 Ghost(task_invariants),
@@ -785,8 +820,12 @@ pub fn spawn_task_verified_concurrent<F: FnOnce() -> T + Send + 'static, T: Send
 ///
 /// This is the lower-overhead path for batch scheduling when the caller does
 /// not need a per-task join handle or result channel.
-pub fn spawn_task_verified_detached<F: FnOnce() + Send + 'static>(
+pub fn spawn_task_verified_detached<
+    S: CommitStore + 'static,
+    F: FnOnce(&StoreHandle<S>) -> ((), Vec<(ObjId, S::Value)>) + Send + 'static,
+>(
     pool: &TrustedPool,
+    store: Arc<StoreHandle<S>>,
     vdc: Arc<TrustedVdc>,
     task_spec: TaskSpec,
     task_id: TaskId,
@@ -822,18 +861,21 @@ pub fn spawn_task_verified_detached<F: FnOnce() + Send + 'static>(
 {
     let exec_bundle = register_task_with_rt_state(&vdc, &task_spec, task_id, Tracked(rt_state));
     let obj_versions = task_spec.into_vec();
+    let store_clone = store.clone();
     proof {
         assert(vdc.well_formed());
     }
     pool.submit_detached(
         move ||
             {
-                run_registered_task(
+                let _ = run_registered_task(
+                    store_clone,
                     vdc,
+                    task_id,
                     obj_versions,
                     exec_bundle,
-                    move || invoke_task_body_detached(body),
-                )
+                    body,
+                );
             },
     );
 }

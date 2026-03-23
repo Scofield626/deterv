@@ -6,7 +6,9 @@
 //! which wraps the verified `commit_effects` operation.  Possessing a
 //! `CommitProof` is structural evidence that the commit has occurred,
 //! enforcing commit-before-signal ordering.
-use crate::framework::boundary::{advance_head, commit_effects, head_version};
+use crate::framework::boundary::{
+    advance_head, commit_effects_ghost as commit_effects, head_version,
+};
 use crate::framework::ghost_state::*;
 use crate::framework::types::*;
 use vstd::map::Map;

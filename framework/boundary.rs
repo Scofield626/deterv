@@ -7,7 +7,9 @@
 //! advances `head` by +1 for each written object and records the task as
 //! completed.
 use super::ghost_state::*;
+use super::store::{write_data_objs, CommitStore, StoreHandle};
 use super::types::*;
+use std::vec::Vec;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;
@@ -39,14 +41,14 @@ pub open spec fn advance_head(head: Map<ObjId, SeqNum>, writes: Set<ObjId>) -> M
     )
 }
 
-/// The central boundary operation.
+/// Ghost-only commit step.
 ///
 /// Consumes a `Permit` (linear ghost token) and advances `DepState`:
 ///   - `head[obj] += 1` for each written object
 ///   - `completed_tasks` gains the permit's task_id
 ///
 /// This is a `proof fn` — it manipulates ghost state only.
-pub proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Permit)
+pub proof fn commit_effects_ghost(tracked dep_state: &mut DepState, tracked permit: Permit)
     requires
         all_deps_resolved(*old(dep_state), permit),
         !old(dep_state).completed_tasks.contains(permit.task_id),
@@ -85,6 +87,36 @@ pub proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Pe
     ).head[obj] by {
         // advance_head domain: head.contains_key(obj) keeps non-written existing objects
         // advance_head value: head[obj] unchanged for non-written objects
+    }
+}
+
+/// Runtime + ghost commit step.
+///
+/// Applies concrete writes to the store and then advances the verified ghost
+/// state under the same dependency contract.
+pub fn commit_effects<S: CommitStore>(
+    store: &StoreHandle<S>,
+    task_id: u64,
+    writes: &Vec<(ObjId, S::Value)>,
+    Tracked(dep_state): Tracked<&mut DepState>,
+    Tracked(permit): Tracked<Permit>,
+)
+    requires
+        all_deps_resolved(*old(dep_state), permit),
+        !old(dep_state).completed_tasks.contains(permit.task_id),
+        permit.task_id == task_id,
+        write_data_objs(writes@) == permit.writes,
+        forall|obj: ObjId|
+            permit.writes.contains(obj) && old(dep_state).head.contains_key(obj) ==> old(
+                dep_state,
+            ).head[obj].value < u64::MAX,
+    ensures
+        dep_state.head == advance_head(old(dep_state).head, permit.writes),
+        dep_state.completed_tasks == old(dep_state).completed_tasks.insert(permit.task_id),
+{
+    store.apply(task_id, writes);
+    proof {
+        commit_effects_ghost(dep_state, permit);
     }
 }
 

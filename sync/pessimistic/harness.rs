@@ -6,7 +6,9 @@
 //! operations, demonstrating that the proof obligations discharge.
 use super::dep_controller::*;
 use super::protocol::*;
-use crate::framework::boundary::{advance_head, commit_effects, head_version};
+use crate::framework::boundary::{
+    advance_head, commit_effects_ghost as commit_effects, head_version,
+};
 use crate::framework::ghost_state::*;
 use crate::framework::types::*;
 use vstd::map::Map;
