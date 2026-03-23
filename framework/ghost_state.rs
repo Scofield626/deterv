@@ -41,44 +41,4 @@ pub open spec fn all_deps_resolved(s: DepState, permit: Permit) -> bool {
     forall|obj: ObjId| permit.deps.contains_key(obj) ==> resolved(s, obj, permit.deps[obj])
 }
 
-// =========================================================================
-// Monotonicity lemmas
-// =========================================================================
-/// If `resolved(s, obj, ver)` holds and `head` only increases (or stays),
-/// then the key remains resolved.
-pub proof fn lemma_resolved_monotone(s_old: DepState, s_new: DepState, obj: ObjId, ver: SeqNum)
-    requires
-        resolved(s_old, obj, ver),
-        s_new.head.contains_key(obj),
-        s_old.head[obj].value <= s_new.head[obj].value,
-    ensures
-        resolved(s_new, obj, ver),
-{
-    // ver.value <= s_old.head[obj].value <= s_new.head[obj].value
-}
-
-/// Advancing head[O] does not affect head[P] for P != O.
-pub proof fn lemma_advance_preserves_other_objects(
-    s_old: DepState,
-    s_new: DepState,
-    advanced_obj: ObjId,
-    other_obj: ObjId,
-)
-    requires
-        advanced_obj != other_obj,
-        s_old.head.contains_key(other_obj),
-        s_new.head.contains_key(other_obj),
-        s_new.head[other_obj] == s_old.head[other_obj],
-    ensures
-        forall|ver: SeqNum| resolved(s_old, other_obj, ver) ==> resolved(s_new, other_obj, ver),
-{
-    assert forall|ver: SeqNum| resolved(s_old, other_obj, ver) implies resolved(
-        s_new,
-        other_obj,
-        ver,
-    ) by {
-        // s_new.head[other_obj] == s_old.head[other_obj], so the inequality is preserved
-    }
-}
-
 } // verus!

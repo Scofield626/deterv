@@ -1,5 +1,7 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
+use std::collections::HashSet;
+
 use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -59,6 +61,7 @@ impl TaskSpec {
         ensures
             ok == task_spec_well_formed(obj_versions@),
     {
+        let mut seen: HashSet<u64> = HashSet::with_capacity(obj_versions.len());
         let mut i = 0usize;
         while i < obj_versions.len()
             invariant
@@ -66,8 +69,12 @@ impl TaskSpec {
                 forall|k: int| 0 <= k < i ==> obj_versions@[k].1.value < u64::MAX,
                 forall|k: int, l: int|
                     0 <= k < l < i ==> obj_versions@[k].0.id != obj_versions@[l].0.id,
+                seen@ == Set::new(
+                    |id: u64| exists|k: int| 0 <= k < i && obj_versions@[k].0.id == id,
+                ),
             decreases obj_versions.len() - i,
         {
+            let obj_i = obj_versions[i].0;
             let seq_i = obj_versions[i].1;
             if seq_i.value == u64::MAX {
                 proof {
@@ -75,35 +82,21 @@ impl TaskSpec {
                 }
                 return false;
             }
-            let mut j = 0usize;
-            while j < i
-                invariant
-                    j <= i,
-                    i < obj_versions.len(),
-                    forall|k: int| 0 <= k < i ==> obj_versions@[k].1.value < u64::MAX,
-                    forall|k: int, l: int|
-                        0 <= k < l < i ==> obj_versions@[k].0.id != obj_versions@[l].0.id,
-                    forall|k: int|
-                        0 <= k < j ==> obj_versions@[k].0.id != obj_versions@[i as int].0.id,
-                decreases i - j,
-            {
-                let obj_j = obj_versions[j].0;
-                let obj_i_exec = obj_versions[i].0;
-                if obj_j.id == obj_i_exec.id {
-                    proof {
-                        lemma_duplicate_obj_id_violates_task_spec(
-                            obj_versions@,
-                            i as int,
-                            j as int,
-                        );
-                    }
-                    return false;
+            let ghost seen_before = seen@;
+            let already_seen = seen.contains(&obj_i.id);
+            if already_seen {
+                proof {
+                    let j = choose|j: int| 0 <= j < i && obj_versions@[j].0.id == obj_i.id;
+                    lemma_duplicate_obj_id_violates_task_spec(obj_versions@, i as int, j);
                 }
-                j += 1;
+                return false;
             }
+            let inserted = seen.insert(obj_i.id);
 
             proof {
-                assert(j == i);
+                assert(!seen_before.contains(obj_i.id));
+                assert(inserted);
+                assert(seen@ == seen_before.insert(obj_i.id));
                 assert forall|k: int| 0 <= k < (i + 1) as int implies obj_versions@[k].1.value
                     < u64::MAX by {
                     if k == i as int {
@@ -115,12 +108,49 @@ impl TaskSpec {
                     0 <= k < l < (i + 1) as int implies obj_versions@[k].0.id
                     != obj_versions@[l].0.id by {
                     if l < i as int {
-                        assert(obj_versions@[k].0.id != obj_versions@[l].0.id);
                     } else {
                         assert(l == i as int);
-                        assert(k < j as int);
-                        assert(obj_versions@[k].0.id != obj_versions@[i as int].0.id);
-                        assert(obj_versions@[l].0.id == obj_versions@[i as int].0.id);
+                        assert(seen_before.contains(obj_versions@[k].0.id)) by {
+                            assert(0 <= k < i);
+                        }
+                        assert(obj_versions@[k].0.id != obj_i.id);
+                    }
+                }
+                assert(seen@ == Set::new(
+                    |id: u64| exists|k: int| 0 <= k < (i + 1) as int && obj_versions@[k].0.id == id,
+                )) by {
+                    assert forall|id: u64|
+                        seen@.contains(id) == Set::new(
+                            |id2: u64|
+                                exists|k: int|
+                                    0 <= k < (i + 1) as int && obj_versions@[k].0.id == id2,
+                        ).contains(id) by {
+                        if seen@.contains(id) {
+                            if id == obj_i.id {
+                                assert(exists|k: int|
+                                    0 <= k < (i + 1) as int && obj_versions@[k].0.id == id) by {
+                                    assert(obj_versions@[i as int].0.id == id);
+                                }
+                            } else {
+                                let k = choose|k: int| 0 <= k < i && obj_versions@[k].0.id == id;
+                                assert(0 <= k < (i + 1) as int);
+                            }
+                        } else if Set::new(
+                            |id2: u64|
+                                exists|k: int|
+                                    0 <= k < (i + 1) as int && obj_versions@[k].0.id == id2,
+                        ).contains(id) {
+                            let k = choose|k: int|
+                                0 <= k < (i + 1) as int && obj_versions@[k].0.id == id;
+                            if k == i as int {
+                                assert(id == obj_i.id);
+                                assert(seen@.contains(id));
+                            } else {
+                                assert(0 <= k < i);
+                                assert(seen_before.contains(id));
+                                assert(seen@.contains(id));
+                            }
+                        }
                     }
                 }
             }
@@ -257,12 +287,17 @@ pub(crate) proof fn lemma_registered_view_after_written_obj(
         new_registered.contains_key(obj),
         new_registered[obj] == registered_version_from_view(old_registered, obj).next_spec(),
 {
-    assert(new_registered.contains_key(obj)) by {
-        reveal_with_fuel(registered_view_after_verified_rt_registration, 1);
-    }
-    assert(new_registered[obj] == registered_version_from_view(old_registered, obj).next_spec())
-        by {
-        reveal_with_fuel(registered_view_after_verified_rt_registration, 1);
+    reveal_with_fuel(registered_view_after_verified_rt_registration, 1);
+    assert(obj_versions_write_set(obj_versions).contains(obj));
+    assert(new_registered.contains_key(obj) && new_registered[obj] == registered_version_from_view(
+        old_registered,
+        obj,
+    ).next_spec()) by {
+        assert(registered_view_after_verified_rt_registration(
+            old_registered,
+            new_registered,
+            obj_versions,
+        ));
     }
 }
 

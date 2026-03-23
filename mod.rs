@@ -12,7 +12,6 @@
 //!      - refinement     — Abstraction (direct projection), lifting, determinism theorem
 //!
 //!   2. Concrete implementations (sync/)
-//!      - tracked/       — plain tracked ghost structs
 //!      - tokenized/     — tokenized_state_machine (CommitSM)
 //!      - pessimistic/   — Permit construction, lifecycle, runtime adapters, harness
 //!

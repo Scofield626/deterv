@@ -162,6 +162,43 @@ pub proof fn lemma_commit_preserves_resolved(
     }
 }
 
+proof fn lemma_advance_head_writes_value(head: Map<ObjId, SeqNum>, writes: Set<ObjId>, obj: ObjId)
+    requires
+        writes.contains(obj),
+        head_version(head, obj).value < u64::MAX,
+    ensures
+        advance_head(head, writes).contains_key(obj),
+        advance_head(head, writes)[obj] == head_version(head, obj).next_spec(),
+{
+    let advanced = advance_head(head, writes);
+    assert(advanced.contains_key(obj));
+    assert(advanced[obj] == head_version(head, obj).next_spec());
+}
+
+proof fn lemma_head_version_preserved_by_disjoint_advance(
+    head: Map<ObjId, SeqNum>,
+    writes: Set<ObjId>,
+    obj: ObjId,
+)
+    requires
+        !writes.contains(obj),
+        forall|o: ObjId| writes.contains(o) && head.contains_key(o) ==> head[o].value < u64::MAX,
+    ensures
+        head_version(advance_head(head, writes), obj) == head_version(head, obj),
+{
+    let advanced = advance_head(head, writes);
+    if head.contains_key(obj) {
+        assert(advanced.contains_key(obj));
+        assert(advanced[obj] == head[obj]);
+        assert(head_version(advanced, obj) == advanced[obj]);
+        assert(head_version(head, obj) == head[obj]);
+    } else {
+        assert(!advanced.contains_key(obj));
+        assert(head_version(advanced, obj).value == INITIAL_VERSION);
+        assert(head_version(head, obj).value == INITIAL_VERSION);
+    }
+}
+
 /// `advance_head` commutes for disjoint write sets.
 ///
 /// If tasks A and B touch non-overlapping objects, applying them in either
@@ -200,49 +237,47 @@ pub proof fn lemma_advance_head_commutes(
         // Value equality: case-split on which write set (if any) contains obj
         assert forall|obj: ObjId| ab.contains_key(obj) implies #[trigger] ab[obj] == ba[obj] by {
             if writes_a.contains(obj) {
-                // Disjoint: obj ∉ writes_b
                 assert(!writes_b.contains(obj));
-                // ab[obj] = h_a[obj] = head_version(head, obj).next_spec()  (obj ∈ writes_a)
+                assert(head_version(head, obj).value < u64::MAX) by {
+                    if head.contains_key(obj) {
+                        assert(head_version(head, obj) == head[obj]);
+                        assert(head[obj].value < u64::MAX);
+                    } else {
+                        assert(head_version(head, obj).value == INITIAL_VERSION);
+                    }
+                }
+                lemma_advance_head_writes_value(head, writes_a, obj);
                 assert(h_a.contains_key(obj));
                 assert(h_a[obj] == head_version(head, obj).next_spec());
-                // ba[obj] = head_version(h_b, obj).next_spec()  (obj ∈ writes_a)
-                // Need: head_version(h_b, obj) == head_version(head, obj)
-                // Since obj ∉ writes_b: h_b contains obj iff head does, and h_b[obj] = head[obj]
-                if head.contains_key(obj) {
-                    assert(h_b.contains_key(obj));
-                    assert(h_b[obj] == head[obj]);
-                    assert(head_version(h_b, obj) == h_b[obj]);
-                    assert(head_version(head, obj) == head[obj]);
-                } else {
-                    assert(!h_b.contains_key(obj));
-                    assert(head_version(h_b, obj).value == INITIAL_VERSION);
-                    assert(head_version(head, obj).value == INITIAL_VERSION);
-                }
+                lemma_head_version_preserved_by_disjoint_advance(head, writes_b, obj);
+                assert(head_version(h_b, obj).value < u64::MAX);
+                lemma_advance_head_writes_value(h_b, writes_a, obj);
+                assert(ba[obj] == head_version(h_b, obj).next_spec());
+                assert(ab[obj] == h_a[obj]);
             } else if writes_b.contains(obj) {
-                // Disjoint: obj ∉ writes_a
                 assert(!writes_a.contains(obj));
-                // ba[obj] = h_b[obj] = head_version(head, obj).next_spec()  (obj ∈ writes_b)
+                assert(head_version(head, obj).value < u64::MAX) by {
+                    if head.contains_key(obj) {
+                        assert(head_version(head, obj) == head[obj]);
+                        assert(head[obj].value < u64::MAX);
+                    } else {
+                        assert(head_version(head, obj).value == INITIAL_VERSION);
+                    }
+                }
+                lemma_advance_head_writes_value(head, writes_b, obj);
                 assert(h_b.contains_key(obj));
                 assert(h_b[obj] == head_version(head, obj).next_spec());
-                // ab[obj] = head_version(h_a, obj).next_spec()  (obj ∈ writes_b)
-                // Need: head_version(h_a, obj) == head_version(head, obj)
-                if head.contains_key(obj) {
-                    assert(h_a.contains_key(obj));
-                    assert(h_a[obj] == head[obj]);
-                    assert(head_version(h_a, obj) == h_a[obj]);
-                    assert(head_version(head, obj) == head[obj]);
-                } else {
-                    assert(!h_a.contains_key(obj));
-                    assert(head_version(h_a, obj).value == INITIAL_VERSION);
-                    assert(head_version(head, obj).value == INITIAL_VERSION);
-                }
+                lemma_head_version_preserved_by_disjoint_advance(head, writes_a, obj);
+                assert(head_version(h_a, obj).value < u64::MAX);
+                lemma_advance_head_writes_value(h_a, writes_b, obj);
+                assert(ab[obj] == head_version(h_a, obj).next_spec());
+                assert(ba[obj] == h_b[obj]);
             } else {
-                // obj ∈ dom(head), not in either write set
                 assert(head.contains_key(obj));
-                // h_a[obj] = head[obj], h_b[obj] = head[obj]  (obj ∉ writes_a, obj ∉ writes_b)
                 assert(h_a[obj] == head[obj]);
                 assert(h_b[obj] == head[obj]);
-                // ab[obj] = h_a[obj] = head[obj], ba[obj] = h_b[obj] = head[obj]
+                assert(ab[obj] == h_a[obj]);
+                assert(ba[obj] == h_b[obj]);
             }
         }
     }

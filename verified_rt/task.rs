@@ -300,6 +300,124 @@ proof fn materialize_task_invariant_seq(
     panic!("ghost-only trusted invariant projection")
 }
 
+proof fn lemma_initial_frag_map_matches_prefix(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    invariants: Map<ObjId, ObjInvariant>,
+    initial_frags: Map<ObjId, WriteFrag>,
+    prefix_frags: Map<ObjId, WriteFrag>,
+)
+    requires
+        task_spec_well_formed(obj_versions),
+        obj_versions.len() > 0,
+        initial_frag_map_matches_task(initial_frags, invariants, obj_versions),
+        prefix_frags == if obj_versions[obj_versions.len() - 1].1.value == INITIAL_VERSION {
+            initial_frags.remove(obj_versions[obj_versions.len() - 1].0)
+        } else {
+            initial_frags
+        },
+    ensures
+        initial_frag_map_matches_task(
+            prefix_frags,
+            invariants,
+            obj_versions.take(obj_versions.len() - 1),
+        ),
+{
+    let prefix = obj_versions.take(obj_versions.len() - 1);
+    let last = obj_versions[obj_versions.len() - 1];
+
+    lemma_initial_task_objs_prefix(obj_versions);
+
+    if last.1.value == INITIAL_VERSION {
+        assert(prefix_frags == initial_frags.remove(last.0));
+        assert(prefix_frags.dom() == initial_task_objs(prefix));
+        assert forall|obj: ObjId| prefix_frags.contains_key(obj) implies invariants.contains_key(
+            obj,
+        ) && invariants[obj].constant().0 == obj && invariants[obj].constant().1
+            == prefix_frags[obj].auth_id && prefix_frags[obj].obj == obj
+            && prefix_frags[obj].version().value == INITIAL_VERSION && prefix_frags[obj].wf() by {
+            assert(obj != last.0);
+        }
+    } else {
+        assert(prefix_frags == initial_frags);
+        assert(prefix_frags.dom() == initial_task_objs(prefix));
+        assert forall|obj: ObjId| prefix_frags.contains_key(obj) implies invariants.contains_key(
+            obj,
+        ) && invariants[obj].constant().0 == obj && invariants[obj].constant().1
+            == prefix_frags[obj].auth_id && prefix_frags[obj].obj == obj
+            && prefix_frags[obj].version().value == INITIAL_VERSION && prefix_frags[obj].wf() by {}
+    }
+}
+
+proof fn append_materialized_write_frag(
+    prefix_obj_versions: Seq<(ObjId, SeqNum)>,
+    invariants: Map<ObjId, ObjInvariant>,
+    tracked initial_frags: Map<ObjId, WriteFrag>,
+    last: (ObjId, SeqNum),
+    tracked last_frag: WriteFrag,
+) -> (tracked result: Seq<WriteFrag>)
+    requires
+        task_spec_well_formed(prefix_obj_versions.push(last)),
+        forall|obj: ObjId|
+            obj_versions_write_set(prefix_obj_versions.push(last)).contains(obj)
+                ==> invariants.contains_key(obj) && invariants[obj].constant().0 == obj,
+        initial_frag_map_matches_task(initial_frags, invariants, prefix_obj_versions),
+        invariants.contains_key(last.0),
+        last_frag.wf(),
+        last_frag.obj == last.0,
+        last_frag.auth_id == invariants[last.0].constant().1,
+        last_frag.version() == last.1,
+    ensures
+        result.len() == prefix_obj_versions.push(last).len(),
+        forall|i: int| 0 <= i < result.len() ==> result[i].wf(),
+        forall|i: int, j: int| 0 <= i < j < result.len() ==> result[i].obj != result[j].obj,
+        write_frag_seq_matches_invariants(
+            task_invariant_seq(invariants, prefix_obj_versions.push(last)),
+            result,
+        ),
+        forall|i: int|
+            0 <= i < result.len() ==> result[i].version() == prefix_obj_versions.push(last)[i].1,
+    decreases prefix_obj_versions.len(), 2int,
+{
+    broadcast use group_seq_axioms;
+
+    let total = prefix_obj_versions.push(last);
+    lemma_task_spec_prefix_wf(total);
+    assert(total.take(total.len() - 1) == prefix_obj_versions) by {
+        assert forall|i: int| 0 <= i < prefix_obj_versions.len() implies total.take(
+            total.len() - 1,
+        )[i] == prefix_obj_versions[i] by {
+            assert(total[i] == prefix_obj_versions[i]);
+        }
+    }
+    assert(task_spec_well_formed(prefix_obj_versions));
+    assert forall|obj: ObjId|
+        obj_versions_write_set(prefix_obj_versions).contains(obj) implies invariants.contains_key(
+        obj,
+    ) && invariants[obj].constant().0 == obj by {
+        let i = choose|i: int|
+            0 <= i < prefix_obj_versions.len() && prefix_obj_versions[i].0 == obj;
+        assert(total[i] == prefix_obj_versions[i]);
+        assert(obj_versions_write_set(total).contains(obj));
+    }
+
+    let tracked mut result = materialize_task_write_frags_rec(
+        prefix_obj_versions,
+        invariants,
+        initial_frags,
+    );
+    let ghost prefix_result = result;
+    result.tracked_push(last_frag);
+    assert(result == prefix_result.push(last_frag));
+    lemma_reassemble_materialized_write_frags(
+        prefix_obj_versions,
+        invariants,
+        prefix_result,
+        last,
+        last_frag,
+    );
+    result
+}
+
 proof fn materialize_task_write_frags_rec(
     obj_versions: Seq<(ObjId, SeqNum)>,
     invariants: Map<ObjId, ObjInvariant>,
@@ -317,7 +435,7 @@ proof fn materialize_task_write_frags_rec(
         forall|i: int, j: int| 0 <= i < j < result.len() ==> result[i].obj != result[j].obj,
         write_frag_seq_matches_invariants(task_invariant_seq(invariants, obj_versions), result),
         forall|i: int| 0 <= i < result.len() ==> result[i].version() == obj_versions[i].1,
-    decreases obj_versions.len(),
+    decreases obj_versions.len(), 1int,
 {
     broadcast use group_seq_axioms;
 
@@ -334,7 +452,6 @@ proof fn materialize_task_write_frags_rec(
         let prefix = obj_versions.take(obj_versions.len() - 1);
         let last = obj_versions[obj_versions.len() - 1];
         lemma_task_spec_prefix_wf(obj_versions);
-        lemma_initial_task_objs_prefix(obj_versions);
         assert forall|obj: ObjId|
             obj_versions_write_set(prefix).contains(obj) implies invariants.contains_key(obj)
             && invariants[obj].constant().0 == obj by {
@@ -343,77 +460,26 @@ proof fn materialize_task_write_frags_rec(
             assert(obj_versions_write_set(obj_versions).contains(obj));
         }
         let tracked mut initial_frags = initial_frags;
-        if last.1.value == INITIAL_VERSION {
-            let ghost all_initial_frags = initial_frags;
-            let tracked last_frag = initial_frags.tracked_remove(last.0);
-            assert(initial_task_objs(obj_versions).contains(last.0));
+        let ghost all_initial_frags = initial_frags;
+
+        // Obtain last_frag: from the coordinator's pool (initial) or
+        // from the predecessor signal (non-initial).
+        let tracked last_frag = if last.1.value == INITIAL_VERSION {
+            let tracked frag = initial_frags.tracked_remove(last.0);
             assert(all_initial_frags.contains_key(last.0));
-            assert(last_frag == all_initial_frags[last.0]);
-            assert(all_initial_frags[last.0].version().value == INITIAL_VERSION);
-            assert(last_frag.version().value == INITIAL_VERSION);
-            assert(all_initial_frags[last.0].obj == last.0);
-            assert(last_frag.version() == last.1);
-            assert(last_frag.obj == last.0);
-            assert(last_frag.auth_id == invariants[last.0].constant().1);
-            assert(initial_frag_map_matches_task(initial_frags, invariants, prefix)) by {
-                assert(initial_frags.dom() == initial_task_objs(prefix));
-                assert forall|obj: ObjId|
-                    initial_frags.contains_key(obj) implies invariants.contains_key(obj)
-                    && invariants[obj].constant().0 == obj && invariants[obj].constant().1
-                    == initial_frags[obj].auth_id && initial_frags[obj].obj == obj
-                    && initial_frags[obj].version().value == INITIAL_VERSION
-                    && initial_frags[obj].wf() by {
-                    assert(obj != last.0);
-                }
-            }
-            let tracked mut result = materialize_task_write_frags_rec(
-                prefix,
-                invariants,
-                initial_frags,
-            );
-            let ghost prefix_result = result;
-            result.tracked_push(last_frag);
-            assert(result == prefix_result.push(last_frag));
-            lemma_reassemble_materialized_write_frags(
-                prefix,
-                invariants,
-                prefix_result,
-                last,
-                last_frag,
-            );
-            result
+            assert(frag.version() == last.1);
+            frag
         } else {
-            assert(initial_frag_map_matches_task(initial_frags, invariants, prefix)) by {
-                assert(initial_frags.dom() == initial_task_objs(prefix));
-                assert forall|obj: ObjId|
-                    initial_frags.contains_key(obj) implies invariants.contains_key(obj)
-                    && invariants[obj].constant().0 == obj && invariants[obj].constant().1
-                    == initial_frags[obj].auth_id && initial_frags[obj].obj == obj
-                    && initial_frags[obj].version().value == INITIAL_VERSION
-                    && initial_frags[obj].wf() by {}
-            }
-            let tracked mut result = materialize_task_write_frags_rec(
-                prefix,
-                invariants,
-                initial_frags,
-            );
-            let tracked last_frag = receive_predecessor_frag(
-                last.0,
-                invariants[last.0].constant().1,
-                last.1,
-            );
-            let ghost prefix_result = result;
-            result.tracked_push(last_frag);
-            assert(result == prefix_result.push(last_frag));
-            lemma_reassemble_materialized_write_frags(
-                prefix,
-                invariants,
-                prefix_result,
-                last,
-                last_frag,
-            );
-            result
-        }
+            receive_predecessor_frag(last.0, invariants[last.0].constant().1, last.1)
+        };
+
+        lemma_initial_frag_map_matches_prefix(
+            obj_versions,
+            invariants,
+            all_initial_frags,
+            initial_frags,
+        );
+        append_materialized_write_frag(prefix, invariants, initial_frags, last, last_frag)
     }
 }
 

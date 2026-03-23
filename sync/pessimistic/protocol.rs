@@ -37,6 +37,30 @@ pub open spec fn commit_proof_valid(proof: CommitProof, dep_state: DepState) -> 
     &&& forall|obj: ObjId| proof.writes.contains(obj) ==> proof.new_versions.contains_key(obj)
 }
 
+/// Build the canonical `CommitProof` payload from the pre-commit head.
+pub proof fn build_commit_proof(
+    old_head: Map<ObjId, SeqNum>,
+    task_id: TaskId,
+    writes: Set<ObjId>,
+) -> (tracked proof: CommitProof)
+    ensures
+        proof.task_id == task_id,
+        proof.writes == writes,
+        forall|obj: ObjId|
+            writes.contains(obj) ==> proof.new_versions.contains_key(obj) && proof.new_versions[obj]
+                == head_version(old_head, obj).next_spec(),
+{
+    let ghost new_versions = Map::new(
+        |obj: ObjId| writes.contains(obj),
+        |obj: ObjId| head_version(old_head, obj).next_spec(),
+    );
+
+    assert forall|obj: ObjId| writes.contains(obj) implies new_versions.contains_key(obj)
+        && new_versions[obj] == head_version(old_head, obj).next_spec() by {}
+
+    CommitProof { task_id, writes, new_versions }
+}
+
 /// Verified wrapper: commit effects and produce a linear `CommitProof`.
 ///
 /// This is the only way to obtain a `CommitProof`.  It wraps the verified
@@ -78,24 +102,10 @@ pub proof fn commit_and_prove(
     // Perform the verified commit
     commit_effects(dep_state, permit);
 
-    // Build the new_versions map from the post-commit state
-    let ghost new_versions = Map::new(
-        |obj: ObjId| writes.contains(obj),
-        |obj: ObjId| head_version(old_head, obj).next_spec(),
-    );
-
-    // Prove new_versions matches dep_state.head for written objects
-    assert forall|obj: ObjId| writes.contains(obj) implies new_versions.contains_key(obj)
-        && new_versions[obj] == head_version(old_head, obj).next_spec() by {}
+    let tracked proof = build_commit_proof(old_head, task_id, writes);
 
     assert forall|obj: ObjId| writes.contains(obj) implies dep_state.head.contains_key(obj)
-        && dep_state.head[obj] == new_versions[obj] by {}
-
-    let tracked proof = CommitProof {
-        task_id: task_id,
-        writes: writes,
-        new_versions: new_versions,
-    };
+        && dep_state.head[obj] == proof.new_versions[obj] by {}
 
     proof
 }

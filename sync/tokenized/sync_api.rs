@@ -9,7 +9,7 @@ use super::sync_sm::CommitSM;
 use crate::framework::boundary::{advance_head, head_version};
 use crate::framework::ghost_state::Permit;
 use crate::framework::types::*;
-use crate::sync::pessimistic::protocol::{commit_proof_valid, CommitProof};
+use crate::sync::pessimistic::protocol::{build_commit_proof, commit_proof_valid, CommitProof};
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;
@@ -110,24 +110,10 @@ impl TokenizedCommitCtx {
         // Perform the tokenized commit
         self.commit_effects(permit);
 
-        // Build the new_versions map
-        let ghost new_versions = Map::new(
-            |obj: ObjId| writes.contains(obj),
-            |obj: ObjId| head_version(old_head, obj).next_spec(),
-        );
-
-        // Prove new_versions matches head_view for written objects
-        assert forall|obj: ObjId| writes.contains(obj) implies new_versions.contains_key(obj)
-            && new_versions[obj] == head_version(old_head, obj).next_spec() by {}
+        let tracked proof = build_commit_proof(old_head, task_id, writes);
 
         assert forall|obj: ObjId| writes.contains(obj) implies self.head_view().contains_key(obj)
-            && self.head_view()[obj] == new_versions[obj] by {}
-
-        let tracked proof = CommitProof {
-            task_id: task_id,
-            writes: writes,
-            new_versions: new_versions,
-        };
+            && self.head_view()[obj] == proof.new_versions[obj] by {}
 
         proof
     }

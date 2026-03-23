@@ -273,14 +273,9 @@ pub fn commit_effects_concurrent_ghost(
             assert(invs == invariants.take(invariants.len() - 1));
             assert(prefix.len == prefix_view.len());
             assert(prefix.view() == prefix_view);
-            assert(forall|i: int| 0 <= i < prefix_view.len() ==> prefix_view[i].wf());
-            assert(forall|i: int, j: int|
-                0 <= i < j < prefix_view.len() ==> prefix_view[i].obj != prefix_view[j].obj);
+            // wf, no_overflow, and invariant matching follow from lemma_prefix_inputs above.
             assert(prefix.wf());
-            assert(forall|i: int|
-                0 <= i < prefix_view.len() ==> prefix_view[i].version().value < u64::MAX);
             assert(prefix.no_overflow());
-            assert(write_frag_seq_matches_invariants(invs, prefix_view));
             assert(write_frags_match_invariants(invs, prefix));
         }
 
@@ -289,27 +284,9 @@ pub fn commit_effects_concurrent_ghost(
         let Tracked(advanced_last) = commit_one(Tracked(&last_inv), Tracked(last_frag));
 
         proof {
-            assert forall|i: int|
-                0 <= i < advanced_prefix_view.len() implies advanced_prefix_view[i].wf() by {
-                assert(advanced_prefix.view()[i] == advanced_prefix_view[i]);
-            }
-            assert forall|i: int, j: int|
-                0 <= i < j < advanced_prefix_view.len() implies advanced_prefix_view[i].obj
-                != advanced_prefix_view[j].obj by {
-                assert(advanced_prefix.view()[i] == advanced_prefix_view[i]);
-                assert(advanced_prefix.view()[j] == advanced_prefix_view[j]);
-            }
-            assert(advanced_prefix.len == prefix.len);
-            assert(advanced_prefix.len == advanced_prefix_view.len());
+            // advanced_prefix_view == advanced_prefix.view() by definition;
+            // wf and version facts follow from the recursive postcondition.
             assert(advanced_prefix_view.len() == prefix_view.len());
-            assert forall|obj: ObjId|
-                write_frag_objs(prefix_view).contains(obj) implies write_frag_versions(
-                advanced_prefix_view,
-            ).contains_key(obj) && write_frag_versions(advanced_prefix_view)[obj]
-                == prefix_versions[obj].next_spec() by {
-                assert(advanced_prefix.versions().contains_key(obj));
-                assert(advanced_prefix.versions()[obj] == prefix_versions[obj].next_spec());
-            }
         }
 
         let WriteFragList { len: _, frags: Tracked(mut advanced_seq) } = advanced_prefix;
@@ -321,10 +298,6 @@ pub fn commit_effects_concurrent_ghost(
         proof {
             assert(advanced.view() == advanced_prefix_view.push(advanced_last));
             lemma_reassemble_commit_step(old_view, advanced_prefix_view, advanced_last, advanced);
-            assert(advanced.objs() == old_objs);
-            assert forall|obj: ObjId|
-                old_objs.contains(obj) implies advanced.versions().contains_key(obj)
-                && advanced.versions()[obj] == old_versions[obj].next_spec() by {}
         }
 
         advanced

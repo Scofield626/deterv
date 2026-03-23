@@ -201,84 +201,174 @@ impl VerifiedRtState {
             }
         }
 
-        assert(self.ghost_inv()) by {
-            assert(signal_fact_ctx_sound(self.ctx));
-            assert(self.ctx.head_tok.instance_id() == self.ctx.inst.id());
-            assert forall|key: (ObjId, SeqNum)|
-                self.ctx.committed_keys.contains(
-                    key,
-                ) implies self.ctx.head_tok.value().contains_key(key.0)
-                && self.ctx.head_tok.value()[key.0].value >= key.1.value by {}
-            assert(self.ctx.head_tok.value() == self.head);
-
-            assert forall|obj: ObjId|
-                self.registered.contains_key(obj) && self.head.contains_key(
-                    obj,
-                ) implies self.registered[obj].value >= self.head[obj].value by {
-                if writes.contains(obj) {
-                    assert(self.registered[obj] == registered_version_from_view(
-                        old_state.registered,
-                        obj,
-                    ).next_spec());
-                    assert(self.head[obj] == head_version(old_state.head, obj).next_spec());
-                    assert(registered_version_from_view(old_state.registered, obj) == head_version(
-                        old_state.head,
-                        obj,
-                    ));
-                } else if old_state.registered.contains_key(obj) {
-                    assert(self.registered[obj] == old_state.registered[obj]);
-                    assert(self.head[obj] == old_state.head[obj]);
-                    assert(old_state.registered[obj].value >= old_state.head[obj].value);
-                } else {
-                    assert(self.head[obj] == old_state.head[obj]);
-                    assert(old_state.head[obj].value == INITIAL_VERSION);
-                    assert(self.registered[obj].value >= INITIAL_VERSION);
-                }
-            }
-
-            assert forall|obj: ObjId|
-                self.head.contains_key(obj) && !self.registered.contains_key(
-                    obj,
-                ) implies self.head[obj].value == INITIAL_VERSION by {
-                if writes.contains(obj) {
+        assert forall|obj: ObjId|
+            self.registered.contains_key(obj) implies self.registered[obj].value
+            >= INITIAL_VERSION by {
+            assert(vdc.well_formed());
+            assert(self.registered == vdc.registered_view());
+        }
+        lemma_registered_ge_head_after_advance(
+            old_state.registered,
+            self.registered,
+            old_state.head,
+            self.head,
+            obj_versions,
+        );
+        assert forall|obj: ObjId|
+            self.head.contains_key(obj) && !self.registered.contains_key(
+                obj,
+            ) implies self.head[obj].value == INITIAL_VERSION by {
+            if writes.contains(obj) {
+                assert(self.registered.contains_key(obj));
+            } else {
+                assert(self.head[obj] == old_state.head[obj]);
+                if old_state.registered.contains_key(obj) {
                     assert(self.registered.contains_key(obj));
                 } else {
-                    assert(self.head[obj] == old_state.head[obj]);
-                    if old_state.registered.contains_key(obj) {
-                        assert(self.registered.contains_key(obj));
-                    } else {
-                        assert(old_state.head[obj].value == INITIAL_VERSION);
-                    }
-                }
-            }
-
-            assert forall|obj: ObjId, ver: SeqNum|
-                self.head.contains_key(obj) && ver.value > INITIAL_VERSION && ver.value
-                    <= self.head[obj].value implies self.ctx.committed_keys.contains(
-                (obj, ver),
-            ) by {
-                if writes.contains(obj) {
-                    if old_state.head.contains_key(obj) && ver.value <= old_state.head[obj].value {
-                        assert(old_state.ctx.committed_keys.contains((obj, ver)));
-                    } else {
-                        let i = choose|i: int|
-                            0 <= i < obj_versions.len() && obj_versions[i].0 == obj;
-                        lemma_task_spec_entry_matches_first_occurrence(obj_versions, i);
-                        assert(obj_versions[i].1 == first_occurrence_map(obj_versions)[obj]);
-                        assert(self.ctx.committed_keys.contains(
-                            (obj_versions[i].0, obj_versions[i].1.next_spec()),
-                        ));
-                        assert(ver == obj_versions[i].1.next_spec());
-                    }
-                } else {
-                    assert(old_state.head.contains_key(obj));
-                    assert(self.head[obj] == old_state.head[obj]);
-                    assert(old_state.ctx.committed_keys.contains((obj, ver)));
+                    assert(old_state.head[obj].value == INITIAL_VERSION);
                 }
             }
         }
 
+        assert forall|obj: ObjId, ver: SeqNum|
+            self.head.contains_key(obj) && ver.value > INITIAL_VERSION && ver.value
+                <= self.head[obj].value implies self.ctx.committed_keys.contains((obj, ver)) by {
+            if writes.contains(obj) {
+                if old_state.head.contains_key(obj) && ver.value <= old_state.head[obj].value {
+                    assert(old_state.ctx.committed_keys.contains((obj, ver)));
+                } else {
+                    let i = choose|i: int| 0 <= i < obj_versions.len() && obj_versions[i].0 == obj;
+                    lemma_task_spec_entry_matches_first_occurrence(obj_versions, i);
+                    assert(obj_versions[i].1 == first_occurrence_map(obj_versions)[obj]);
+                    assert(self.ctx.committed_keys.contains(
+                        (obj_versions[i].0, obj_versions[i].1.next_spec()),
+                    ));
+                    assert(ver == obj_versions[i].1.next_spec());
+                }
+            } else {
+                assert(old_state.head.contains_key(obj));
+                assert(self.head[obj] == old_state.head[obj]);
+                assert(old_state.ctx.committed_keys.contains((obj, ver)));
+            }
+        }
+        lemma_establish_ghost_inv(self);
+
         assert(self.inv(vdc));
+    }
+}
+
+proof fn lemma_establish_ghost_inv(state: &VerifiedRtState)
+    requires
+        signal_fact_ctx_sound(state.ctx),
+        state.ctx.head_tok.value() == state.head,
+        forall|obj: ObjId|
+            state.registered.contains_key(obj) && state.head.contains_key(obj)
+                ==> state.registered[obj].value >= state.head[obj].value,
+        forall|obj: ObjId|
+            state.head.contains_key(obj) && !state.registered.contains_key(obj)
+                ==> state.head[obj].value == INITIAL_VERSION,
+        forall|obj: ObjId, ver: SeqNum|
+            state.head.contains_key(obj) && ver.value > INITIAL_VERSION && ver.value
+                <= state.head[obj].value ==> state.ctx.committed_keys.contains((obj, ver)),
+    ensures
+        state.ghost_inv(),
+{
+    assert(state.ghost_inv()) by {
+        assert(state.ctx.head_tok.instance_id() == state.ctx.inst.id());
+        assert forall|key: (ObjId, SeqNum)|
+            state.ctx.committed_keys.contains(key) implies state.ctx.head_tok.value().contains_key(
+            key.0,
+        ) && state.ctx.head_tok.value()[key.0].value >= key.1.value by {
+            assert(signal_fact_ctx_sound(state.ctx));
+        }
+    }
+}
+
+proof fn lemma_registered_ge_head_after_advance(
+    old_registered: Map<ObjId, SeqNum>,
+    new_registered: Map<ObjId, SeqNum>,
+    old_head: Map<ObjId, SeqNum>,
+    new_head: Map<ObjId, SeqNum>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+)
+    requires
+        new_head == advance_head(old_head, obj_versions_write_set(obj_versions)),
+        forall|obj: ObjId|
+            obj_versions_write_set(obj_versions).contains(obj) ==> registered_version_from_view(
+                old_registered,
+                obj,
+            ).value < u64::MAX,
+        registered_view_after_verified_rt_registration(
+            old_registered,
+            new_registered,
+            obj_versions,
+        ),
+        obj_versions_match_registered_view(old_registered, obj_versions),
+        forall|obj: ObjId|
+            old_registered.contains_key(obj) && old_head.contains_key(obj)
+                ==> old_registered[obj].value >= old_head[obj].value,
+        forall|obj: ObjId|
+            old_head.contains_key(obj) && !old_registered.contains_key(obj) ==> old_head[obj].value
+                == INITIAL_VERSION,
+        forall|obj: ObjId|
+            new_registered.contains_key(obj) ==> new_registered[obj].value >= INITIAL_VERSION,
+        forall|obj: ObjId|
+            obj_versions_write_set(obj_versions).contains(obj) ==> old_head.contains_key(obj)
+                && old_head[obj].value >= first_occurrence_map(obj_versions)[obj].value,
+    ensures
+        forall|obj: ObjId|
+            new_registered.contains_key(obj) && new_head.contains_key(obj)
+                ==> new_registered[obj].value >= new_head[obj].value,
+{
+    let writes = obj_versions_write_set(obj_versions);
+
+    assert forall|obj: ObjId|
+        new_registered.contains_key(obj) && new_head.contains_key(
+            obj,
+        ) implies new_registered[obj].value >= new_head[obj].value by {
+        if writes.contains(obj) {
+            lemma_registered_view_after_written_obj(
+                old_registered,
+                new_registered,
+                obj_versions,
+                obj,
+            );
+            assert(new_head[obj] == head_version(old_head, obj).next_spec());
+            assert(registered_version_from_view(old_registered, obj) == head_version(old_head, obj))
+                by {
+                assert(first_occurrence_map(obj_versions)[obj] == registered_version_from_view(
+                    old_registered,
+                    obj,
+                ));
+                assert(old_head.contains_key(obj));
+                if old_registered.contains_key(obj) {
+                    assert(registered_version_from_view(old_registered, obj)
+                        == old_registered[obj]);
+                    assert(head_version(old_head, obj) == old_head[obj]);
+                    assert(old_registered[obj].value >= old_head[obj].value);
+                    assert(old_head[obj].value >= first_occurrence_map(obj_versions)[obj].value);
+                    assert(old_registered[obj].value == first_occurrence_map(
+                        obj_versions,
+                    )[obj].value);
+                    assert(old_head[obj].value == old_registered[obj].value);
+                } else {
+                    assert(registered_version_from_view(old_registered, obj).value
+                        == INITIAL_VERSION);
+                    assert(first_occurrence_map(obj_versions)[obj].value == INITIAL_VERSION);
+                    assert(old_head[obj].value == INITIAL_VERSION);
+                    assert(head_version(old_head, obj) == old_head[obj]);
+                }
+            }
+        } else if old_registered.contains_key(obj) {
+            assert(new_registered[obj] == old_registered[obj]);
+            assert(new_head[obj] == old_head[obj]);
+            assert(old_registered[obj].value >= old_head[obj].value);
+        } else {
+            assert(old_head.contains_key(obj));
+            assert(new_head[obj] == old_head[obj]);
+            assert(old_head[obj].value == INITIAL_VERSION);
+            assert(new_registered[obj].value >= INITIAL_VERSION);
+        }
     }
 }
 
@@ -309,6 +399,88 @@ impl ConcurrentRtState {
                 == self.frag_pool[obj].auth_id && self.frag_pool[obj].obj == obj
                 && self.frag_pool[obj].version().value == INITIAL_VERSION
                 && self.frag_pool[obj].wf()
+    }
+}
+
+proof fn lemma_insert_preserves_wf(
+    rest_invariants: Map<ObjId, ObjInvariant>,
+    rest_frag_pool: Map<ObjId, WriteFrag>,
+    obj: ObjId,
+    inv: ObjInvariant,
+    frag: WriteFrag,
+)
+    requires
+        forall|inv_obj: ObjId|
+            rest_invariants.contains_key(inv_obj) ==> rest_invariants[inv_obj].constant().0
+                == inv_obj,
+        rest_frag_pool.dom().subset_of(rest_invariants.dom()),
+        forall|pool_obj: ObjId|
+            rest_frag_pool.contains_key(pool_obj) ==> rest_invariants.contains_key(pool_obj)
+                && rest_invariants[pool_obj].constant().0 == pool_obj
+                && rest_invariants[pool_obj].constant().1 == rest_frag_pool[pool_obj].auth_id
+                && rest_frag_pool[pool_obj].obj == pool_obj
+                && rest_frag_pool[pool_obj].version().value == INITIAL_VERSION
+                && rest_frag_pool[pool_obj].wf(),
+        !rest_invariants.contains_key(obj),
+        inv.constant().0 == obj,
+        inv.constant().1 == frag.auth_id,
+        frag.obj == obj,
+        frag.version().value == INITIAL_VERSION,
+        frag.wf(),
+    ensures
+        forall|inv_obj: ObjId|
+            rest_invariants.insert(obj, inv).contains_key(inv_obj) ==> rest_invariants.insert(
+                obj,
+                inv,
+            )[inv_obj].constant().0 == inv_obj,
+        rest_frag_pool.insert(obj, frag).dom().subset_of(rest_invariants.insert(obj, inv).dom()),
+        forall|pool_obj: ObjId|
+            rest_frag_pool.insert(obj, frag).contains_key(pool_obj) ==> rest_invariants.insert(
+                obj,
+                inv,
+            ).contains_key(pool_obj) && rest_invariants.insert(obj, inv)[pool_obj].constant().0
+                == pool_obj && rest_invariants.insert(obj, inv)[pool_obj].constant().1
+                == rest_frag_pool.insert(obj, frag)[pool_obj].auth_id && rest_frag_pool.insert(
+                obj,
+                frag,
+            )[pool_obj].obj == pool_obj && rest_frag_pool.insert(
+                obj,
+                frag,
+            )[pool_obj].version().value == INITIAL_VERSION && rest_frag_pool.insert(
+                obj,
+                frag,
+            )[pool_obj].wf(),
+{
+    broadcast use group_map_axioms;
+
+    assert forall|inv_obj: ObjId|
+        rest_invariants.insert(obj, inv).contains_key(inv_obj) implies rest_invariants.insert(
+        obj,
+        inv,
+    )[inv_obj].constant().0 == inv_obj by {
+        if inv_obj != obj {
+            assert(rest_invariants.contains_key(inv_obj));
+        }
+    }
+    assert(rest_frag_pool.insert(obj, frag).dom().subset_of(
+        rest_invariants.insert(obj, inv).dom(),
+    ));
+    assert forall|pool_obj: ObjId|
+        rest_frag_pool.insert(obj, frag).contains_key(pool_obj) implies rest_invariants.insert(
+        obj,
+        inv,
+    ).contains_key(pool_obj) && rest_invariants.insert(obj, inv)[pool_obj].constant().0 == pool_obj
+        && rest_invariants.insert(obj, inv)[pool_obj].constant().1 == rest_frag_pool.insert(
+        obj,
+        frag,
+    )[pool_obj].auth_id && rest_frag_pool.insert(obj, frag)[pool_obj].obj == pool_obj
+        && rest_frag_pool.insert(obj, frag)[pool_obj].version().value == INITIAL_VERSION
+        && rest_frag_pool.insert(obj, frag)[pool_obj].wf() by {
+        if pool_obj != obj {
+            assert(rest_frag_pool.contains_key(pool_obj));
+            assert(rest_invariants.insert(obj, inv)[pool_obj] == rest_invariants[pool_obj]);
+            assert(rest_frag_pool.insert(obj, frag)[pool_obj] == rest_frag_pool[pool_obj]);
+        }
     }
 }
 
@@ -350,27 +522,9 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked st
         let ghost invariants = state.invariants.insert(obj, inv);
         state.frag_pool.tracked_insert(obj, frag);
         let tracked state = ConcurrentRtState { invariants, frag_pool: state.frag_pool };
-        assert(state.wf()) by {
-            assert forall|inv_obj: ObjId|
-                state.invariants.contains_key(
-                    inv_obj,
-                ) implies state.invariants[inv_obj].constant().0 == inv_obj by {
-                if inv_obj != obj {
-                    assert(rest_invariants.contains_key(inv_obj));
-                }
-            }
-            assert forall|pool_obj: ObjId|
-                state.frag_pool.contains_key(pool_obj) implies state.invariants.contains_key(
-                pool_obj,
-            ) && state.invariants[pool_obj].constant().0 == pool_obj
-                && state.invariants[pool_obj].constant().1 == state.frag_pool[pool_obj].auth_id
-                && state.frag_pool[pool_obj].obj == pool_obj && state.frag_pool[pool_obj].wf() by {
-                if pool_obj != obj {
-                    assert(rest_frag_pool.contains_key(pool_obj));
-                    assert(state.invariants[pool_obj] == rest_invariants[pool_obj]);
-                }
-            }
-        }
+        assert(!rest_invariants.contains_key(obj));
+        lemma_insert_preserves_wf(rest_invariants, rest_frag_pool, obj, inv, frag);
+        assert(state.wf());
         assert forall|head_obj: ObjId|
             init_head.contains_key(head_obj) implies state.invariants.contains_key(head_obj)
             && state.frag_pool.contains_key(head_obj) && state.invariants[head_obj].constant().0
@@ -415,28 +569,20 @@ impl TrustedVdc {
             completed_tasks: Set::empty(),
             ctx,
         };
-        assert(state.inv(self)) by {
-            assert(signal_fact_ctx_sound(state.ctx));
-            assert(state.ctx.head_tok.value() == state.head);
-            assert forall|obj: ObjId|
-                state.registered.contains_key(obj) && state.head.contains_key(
-                    obj,
-                ) implies state.registered[obj].value >= state.head[obj].value by {}
-            assert forall|obj: ObjId|
-                state.head.contains_key(obj) && !state.registered.contains_key(
-                    obj,
-                ) implies state.head[obj].value == INITIAL_VERSION by {
-                assert(init_head[obj].value == INITIAL_VERSION);
-            }
-            assert forall|obj: ObjId, ver: SeqNum|
-                state.head.contains_key(obj) && ver.value > INITIAL_VERSION && ver.value
-                    <= state.head[obj].value implies state.ctx.committed_keys.contains(
-                (obj, ver),
-            ) by {
-                assert(init_head[obj].value == INITIAL_VERSION);
-                assert(!(ver.value > INITIAL_VERSION && ver.value <= INITIAL_VERSION));
-            }
+        assert forall|obj: ObjId|
+            state.head.contains_key(obj) && !state.registered.contains_key(
+                obj,
+            ) implies state.head[obj].value == INITIAL_VERSION by {
+            assert(init_head[obj].value == INITIAL_VERSION);
         }
+        assert forall|obj: ObjId, ver: SeqNum|
+            state.head.contains_key(obj) && ver.value > INITIAL_VERSION && ver.value
+                <= state.head[obj].value implies state.ctx.committed_keys.contains((obj, ver)) by {
+            assert(init_head[obj].value == INITIAL_VERSION);
+            assert(!(ver.value > INITIAL_VERSION && ver.value <= INITIAL_VERSION));
+        }
+        lemma_establish_ghost_inv(&state);
+        assert(state.inv(self));
         state
     }
 
@@ -485,34 +631,32 @@ impl TrustedVdc {
         proof {
             rt_state.registered = vdc_state.registered;
             rt_state.allocated_task_ids = vdc_state.allocated_task_ids;
-            assert(rt_state.inv(self)) by {
-                assert(signal_fact_ctx_sound(rt_state.ctx));
-                assert(rt_state.ctx.head_tok.value() == rt_state.head);
-                assert forall|obj: ObjId|
-                    rt_state.registered.contains_key(obj) && rt_state.head.contains_key(
-                        obj,
-                    ) implies rt_state.registered[obj].value >= rt_state.head[obj].value by {
-                    assert(old(rt_state).registered.contains_key(obj));
-                    assert(rt_state.registered[obj] == old(rt_state).registered[obj]);
-                    assert(old(rt_state).registered[obj].value >= old(rt_state).head[obj].value);
-                    assert(rt_state.head[obj] == old(rt_state).head[obj]);
-                }
-                assert forall|obj: ObjId|
-                    rt_state.head.contains_key(obj) && !rt_state.registered.contains_key(
-                        obj,
-                    ) implies rt_state.head[obj].value == INITIAL_VERSION by {
-                    assert(old(rt_state).head.contains_key(obj));
-                    assert(!old(rt_state).registered.contains_key(obj));
-                    assert(old(rt_state).head[obj].value == INITIAL_VERSION);
-                }
-                assert forall|obj: ObjId, ver: SeqNum|
-                    rt_state.head.contains_key(obj) && ver.value > INITIAL_VERSION && ver.value
-                        <= rt_state.head[obj].value implies rt_state.ctx.committed_keys.contains(
-                    (obj, ver),
-                ) by {
-                    assert(old(rt_state).ctx.committed_keys.contains((obj, ver)));
-                }
+            assert forall|obj: ObjId|
+                rt_state.registered.contains_key(obj) && rt_state.head.contains_key(
+                    obj,
+                ) implies rt_state.registered[obj].value >= rt_state.head[obj].value by {
+                assert(old(rt_state).registered.contains_key(obj));
+                assert(rt_state.registered[obj] == old(rt_state).registered[obj]);
+                assert(old(rt_state).registered[obj].value >= old(rt_state).head[obj].value);
+                assert(rt_state.head[obj] == old(rt_state).head[obj]);
             }
+            assert forall|obj: ObjId|
+                rt_state.head.contains_key(obj) && !rt_state.registered.contains_key(
+                    obj,
+                ) implies rt_state.head[obj].value == INITIAL_VERSION by {
+                assert(old(rt_state).head.contains_key(obj));
+                assert(!old(rt_state).registered.contains_key(obj));
+                assert(old(rt_state).head[obj].value == INITIAL_VERSION);
+            }
+            assert forall|obj: ObjId, ver: SeqNum|
+                rt_state.head.contains_key(obj) && ver.value > INITIAL_VERSION && ver.value
+                    <= rt_state.head[obj].value implies rt_state.ctx.committed_keys.contains(
+                (obj, ver),
+            ) by {
+                assert(old(rt_state).ctx.committed_keys.contains((obj, ver)));
+            }
+            lemma_establish_ghost_inv(rt_state);
+            assert(rt_state.inv(self));
         }
         id
     }

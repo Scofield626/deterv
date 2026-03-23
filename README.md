@@ -39,7 +39,6 @@ final state as the sequential reference model.
 │                      inductive N-task generalization          │
 │                                                              │
 │  sync/              Concrete ghost implementations           │
-│    tracked/          Plain tracked ghost structs              │
 │    tokenized/        CommitSM state machine + CommitProof    │
 │    pessimistic/      Lifecycle, dep_controller, harnesses    │
 ├──────────────────────────────────────────────────────────────┤
@@ -162,7 +161,6 @@ enabling the same commit-before-signal enforcement.
 
 | Directory | Description |
 |-----------|-------------|
-| `sync/tracked/` | Plain `tracked` ghost struct implementation |
 | `sync/tokenized/` | `CommitSM` tokenized state machine + `commit_and_prove` |
 | `sync/pessimistic/` | Permit construction, lifecycle, dep_controller, runtime adapters, harness |
 
