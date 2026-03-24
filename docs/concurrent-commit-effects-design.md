@@ -1,6 +1,6 @@
 # Concurrent `commit_effects` as a Store-Integrated Exec API
 
-Date: 2026-03-18 (updated 2026-03-23)
+Date: 2026-03-18 (updated 2026-03-24)
 
 ## 1. Problem
 
@@ -321,7 +321,7 @@ In potential optimistic designs (execute-then-commit), there is no sequential
 spawn at all — tasks execute speculatively and validate at commit time. The
 `commit_effects` exec fn is the same; only the ordering enforcement differs.
 
-### 8b. Ghost commit at worker time
+### 8b. Ghost commit at worker time (zero runtime cost)
 
 The concurrent spawn path proves ordering lazily at worker time via per-object
 fragments that refine to `advance_head`:
@@ -334,6 +334,11 @@ fragments that refine to `advance_head`:
 
 The worker calls `commit_effects_concurrent(store, frags)` which bundles
 `store.apply()` (runtime writes) with per-object ghost fragment advancement.
+
+All ghost state (`Tracked<>`, `WriteFrag`, `ObjInvariant`) is erased at
+runtime. The pool closure captures one extra `usize` (the `WriteFragList.len`
+field); everything else is zero-sized. The exec code path is identical to a
+non-verified runtime — the proof structure is purely additive.
 
 ### 8c. Task body: pure computation returning writes
 
@@ -360,7 +365,7 @@ fn invoke_task_body<S, T: Send + 'static>(
 }
 ```
 
-### 8d. Worker lifecycle: Path B (concurrent ghost + store)
+### 8d. Worker lifecycle (concurrent ghost + store)
 
 This is the primary path for concurrent execution. Extends the current
 `run_registered_task_concurrent` with store integration:
@@ -412,45 +417,7 @@ Changes from current `run_registered_task_concurrent`:
 1. `body` returns `(T, Vec<(ObjId, S::Value)>)` — writes are explicit
 1. `commit_effects_concurrent` receives `&store` and `&write_data`
 
-### 8e. Worker lifecycle: Path A (registration ghost + store only)
-
-The simpler path where ghost ordering was already proven at registration.
-Worker just applies runtime effects:
-
-```rust
-fn run_registered_task<S, F, T>(
-    store: Arc<StoreHandle<S>>,
-    vdc: Arc<TrustedVdc>,
-    task_id: u64,
-    obj_versions: Vec<(ObjId, SeqNum)>,
-    exec_bundle: VerifiedRtExecHandleBundle,
-    body: F,
-) -> (value: T)
-    requires vdc.well_formed(),
-{
-    let VerifiedRtExecHandleBundle { prior_handles, next_handles } = exec_bundle;
-    wait_on_prior_handles_untyped(&prior_handles);
-
-    if prior_handles.len() > 0 {
-        vdc.remove_prior(&obj_versions);
-    }
-
-    // ── pure computation ──
-    let (value, write_data) = invoke_task_body(&store, body);
-
-    // ── runtime store write only (ghost was done at registration) ──
-    store.apply(task_id, &write_data);
-
-    notify_successors_untyped(&next_handles);
-    value
-}
-```
-
-No ghost state at worker time — `advance_for_spawn` already proved the
-ordering at registration. The worker's job is purely runtime: execute the
-body and apply effects to the store.
-
-### 8f. Spawn APIs
+### 8e. Spawn APIs
 
 The spawn API takes a `store` parameter. The coordinator passes `Arc::clone`
 into the `pool.submit` closure (same pattern as `Arc<TrustedVdc>`):
@@ -478,6 +445,25 @@ pub fn spawn_task_verified_concurrent<S, F, T>(
             exec_bundle, task_invariants, initial_frags, body))
 }
 ```
+
+### 8f. Fragment distribution: lazy transfer via signals
+
+The coordinator distributes per-object `WriteFrag` tokens from
+`ConcurrentRtState.frag_pool` at spawn time. A constraint: the coordinator
+can't give T2 a fragment for object A if T1 hasn't committed yet (T1 holds
+the current fragment). Two approaches exist:
+
+- **Eager distribution:** Pre-create fragments for ALL versions at init time
+  (one per task in the reference schedule). Works when the full schedule is
+  known upfront.
+- **Lazy transfer via signals:** T1 commits → advanced fragment enters a
+  trusted handoff (`receive_predecessor_frag`) → T2 receives it after
+  `wait()`. This is the general case.
+
+For `verified_rt` (pessimistic scheduling), lazy transfer is correct because
+tasks wait on predecessors before committing. Initial-version fragments come
+from `frag_pool`; non-initial ones are received from predecessor signals via
+the trusted `receive_predecessor_frag` adapter in `signal.rs`.
 
 ### 8g. Architecture summary
 
@@ -636,47 +622,11 @@ existing trusted substrate (DashMap, crossbeam-channel, Mutex+Condvar).
 | Key-value store | `CommitStore` trait + `StoreHandle` wrapper |
 | `OpPerm` + `tracked_unwrap` | Deferred: signal trust reduction |
 
-## 14. Implementation Plan
+## 14. Implementation Status
 
-### Phase 1: Store trait + exec commit API
-
-Boundary-layer change only. No lifecycle refactoring.
-
-Deliverables:
-
-- `framework/store.rs`: `CommitStore` trait, `StoreHandle<S>` wrapper, `write_data_objs` spec
-- `framework/boundary.rs`: rename `commit_effects` → `commit_effects_ghost`,
-  add `commit_effects` exec fn (calls `store.apply` + `commit_effects_ghost`)
-- `framework/concurrent_boundary.rs`: rename `commit_effects_concurrent` →
-  `commit_effects_concurrent_ghost`, add `commit_effects_concurrent` exec fn
-  (calls `store.apply` + ghost loop)
-- Update all internal callers (protocol.rs, task.rs) to use new names
-
-### Phase 2: Store threading + pure computation model
-
-Thread `StoreHandle` through both spawn paths and change the task body to a
-pure computation. Both paths stay — they differ in ghost mechanism, not in
-store integration.
-
-**Step 2a: StoreHandle threading**
-
-- Add `store: Arc<StoreHandle<S>>` to both `spawn_task_verified` and
-  `spawn_task_verified_concurrent`
-- Pass `Arc::clone(&store)` into `pool.submit` closure (same pattern as `Arc<TrustedVdc>`)
-- Add `store` to `run_registered_task_concurrent`
-
-**Step 2b: Pure computation body**
-
-- Change body signature: `FnOnce() -> T` → `FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, V)>)`
-- Update `invoke_task_body` external_body wrapper to pass `&store` and return
-  `(T, writes)`
-- Worker extracts `write_data`, passes to `commit_effects_concurrent`
-  alongside ghost fragments (runtime + ghost)
-
-**Step 2c: InMemoryStore sample**
-
-- `verified_rt/store.rs`: `InMemoryStore<V>` backed by `DashMap<ObjId, V>`
-- Update integration tests and benchmarks to construct `InMemoryStore` + `StoreHandle`
+Phases 1–2 are complete. The sequential ghost path (`VerifiedRtState`,
+`advance_for_spawn`, `spawn_task_verified`) has been removed.
+`spawn_task_verified_concurrent` is the only spawn path.
 
 ### Verification chain: from worker commit to determinism theorem
 

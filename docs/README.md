@@ -11,8 +11,7 @@
 | [verified-impl-perf-detached-pass.md](verified-impl-perf-detached-pass.md) | *(Superseded)* Detached execution perf pass — `spawn_task_verified_detached` removed with sequential path |
 | [verified-rt-proof-ratio-plan.md](verified-rt-proof-ratio-plan.md) | Conservative proof-LOC reduction plan for `verified_rt/`, prioritizing low-risk local cleanup over architectural flattening |
 | [verified-rt-unified-state-design.md](verified-rt-unified-state-design.md) | *(Superseded)* `VerifiedRtState` design — replaced by `ConcurrentRtState` |
-| [concurrent-commit-effects-design.md](concurrent-commit-effects-design.md) | Exec-level concurrent `commit_effects` API using per-object `AtomicInvariant`, adapted from PoWER (OSDI'25) |
-| [verified-rt-concurrent-integration.md](verified-rt-concurrent-integration.md) | *(Superseded)* Integration plan — concurrent path is now the only path |
+| [concurrent-commit-effects-design.md](concurrent-commit-effects-design.md) | Concurrent `commit_effects` design: `CommitStore` trait, per-object `AtomicInvariant` ghost, PoWER mapping, verification chain |
 | [verified_rt_design.md](verified_rt_design.md) | Proof architecture: layered refinement diagram, trust model, and verification status for `verified_rt/` |
 | [verus-resource.md](verus-resource.md) | Curated reference list of Verus-verified systems and common verification patterns |
 | [verus-style.md](verus-style.md) | Style guide for agents writing Verus/Rust here, with a strict simplicity-first rule |
