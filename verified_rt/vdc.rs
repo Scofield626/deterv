@@ -20,7 +20,4 @@ pub use vdc_model::{
 };
 
 pub(crate) use vdc_exec::VerifiedRtExecHandleBundle;
-pub(crate) use vdc_model::{
-    first_occurrence_map, lemma_registered_view_after_written_obj,
-    lemma_task_spec_entry_matches_first_occurrence, task_spec_well_formed, unique_obj_ids,
-};
+pub(crate) use vdc_model::{task_spec_well_formed, unique_obj_ids};

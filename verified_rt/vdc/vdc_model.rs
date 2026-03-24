@@ -265,81 +265,12 @@ pub open spec fn registered_view_after_verified_rt_registration(
             ==> new_registered.contains_key(obj) && new_registered[obj] == old_registered[obj]
 }
 
-pub(crate) proof fn lemma_registered_view_after_written_obj(
-    old_registered: Map<ObjId, SeqNum>,
-    new_registered: Map<ObjId, SeqNum>,
-    obj_versions: Seq<(ObjId, SeqNum)>,
-    obj: ObjId,
-)
-    requires
-        forall|o: ObjId|
-            obj_versions_write_set(obj_versions).contains(o) ==> registered_version_from_view(
-                old_registered,
-                o,
-            ).value < u64::MAX,
-        registered_view_after_verified_rt_registration(
-            old_registered,
-            new_registered,
-            obj_versions,
-        ),
-        obj_versions_write_set(obj_versions).contains(obj),
-    ensures
-        new_registered.contains_key(obj),
-        new_registered[obj] == registered_version_from_view(old_registered, obj).next_spec(),
-{
-    reveal_with_fuel(registered_view_after_verified_rt_registration, 1);
-    assert(obj_versions_write_set(obj_versions).contains(obj));
-    assert(new_registered.contains_key(obj) && new_registered[obj] == registered_version_from_view(
-        old_registered,
-        obj,
-    ).next_spec()) by {
-        assert(registered_view_after_verified_rt_registration(
-            old_registered,
-            new_registered,
-            obj_versions,
-        ));
-    }
-}
-
 /// The per-object first-occurrence map induced by verified-runtime dedup.
 pub open spec fn first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>) -> Map<ObjId, SeqNum> {
     Map::new(
         |obj: ObjId| obj_versions_write_set(obj_versions).contains(obj),
         |obj: ObjId| first_seq_for_obj(obj_versions, obj),
     )
-}
-
-pub(crate) proof fn lemma_task_spec_entry_matches_first_occurrence(
-    obj_versions: Seq<(ObjId, SeqNum)>,
-    i: int,
-)
-    requires
-        task_spec_well_formed(obj_versions),
-        0 <= i < obj_versions.len(),
-    ensures
-        first_occurrence_map(obj_versions)[obj_versions[i].0] == obj_versions[i].1,
-{
-    let obj = obj_versions[i].0;
-    assert(obj_versions_write_set(obj_versions).contains(obj)) by {
-        assert(0 <= i < obj_versions.len());
-        assert(obj_versions[i].0 == obj);
-    }
-    let j = choose|j: int|
-        0 <= j < obj_versions.len() && obj_versions[j].0 == obj && forall|k: int|
-            0 <= k < j ==> obj_versions[k].0 != obj;
-    assert(0 <= j < obj_versions.len());
-    assert(obj_versions[j].0 == obj);
-    assert(j == i) by {
-        if j < i {
-            assert(obj_versions[j].0.id != obj_versions[i].0.id);
-            assert(obj_versions[j].0 == obj);
-            assert(obj_versions[i].0 == obj);
-        } else if i < j {
-            assert(obj_versions[i].0.id != obj_versions[j].0.id);
-            assert(obj_versions[j].0 == obj);
-            assert(obj_versions[i].0 == obj);
-        }
-    }
 }
 
 /// The concrete prior-slot sequence contains exactly the non-initial
