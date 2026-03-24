@@ -1,5 +1,9 @@
 # Integrating `commit_effects_concurrent` into `verified_rt`
 
+> **Superseded (2026-03-24).** Integration is complete and the sequential
+> path (`VerifiedRtState`, `advance_for_spawn`) has been removed.
+> `spawn_task_verified_concurrent` is now the only spawn path.
+
 Date: 2026-03-18
 
 ## Problem

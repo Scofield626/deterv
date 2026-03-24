@@ -50,30 +50,32 @@ between:
 │                              │ direct spawn proof                   │
 │  L2  RUNTIME REFINEMENT (specific to verified_rt)                   │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  Direct spawn proof: VerifiedRtState::advance_for_spawn       │  │
-│  │    "register → advance_head → record facts → restore inv"    │  │
+│  │  Per-object fragment commits: ConcurrentRtState               │  │
+│  │    — ObjInvariant (AtomicInvariant<GhostVarAuth>) per object  │  │
+│  │    — WriteFrag distributed at registration, committed by      │  │
+│  │      worker via commit_one / commit_effects_concurrent        │  │
 │  │                                                               │  │
 │  │  Signal-fact protocol: SignalFactSM + SignalFactCtx           │  │
 │  │    — persistent committed facts for waited-dep resolution     │  │
 │  │    — justifies non-initial dependency coverage                │  │
 │  │                                                               │  │
-│  │  Unified state: VerifiedRtState                               │  │
-│  │    — registered / allocated_task_ids / head / completed_tasks │  │
-│  │    — concrete registration + direct ghost state update        │  │
-│  │                                                               │  │
-│  │  Spawn proof constructs dep_after directly:                   │  │
-│  │    head' = advance_head(head, writes)                         │  │
-│  │    completed' = completed_tasks.insert(task_id)               │  │
+│  │  Coordinator distributes fragments from frag_pool:            │  │
+│  │    register_task_concurrent → (exec_bundle, invariants, frags)│  │
+│  │  Worker proves ordering at commit time:                       │  │
+│  │    commit_effects_concurrent(store, frags) advances versions  │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                              ▲                                      │
 │                              │ structural correspondence (trusted)  │
 │  L3  TRUSTED EXEC SUBSTRATE                                        │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  spawn_task_verified:  register → advance ghost state → submit│  │
-│  │  run_registered_task:  wait → cleanup → body() → signal      │  │
+│  │  spawn_task_verified_concurrent:                              │  │
+│  │    register → distribute frags → submit to pool               │  │
+│  │  run_registered_task_concurrent:                              │  │
+│  │    wait → body(store) → commit_effects_concurrent → signal   │  │
 │  │  TrustedPool:          crossbeam-channel thread pool          │  │
 │  │  TrustedVdc:           DashMap-backed slot table              │  │
 │  │  TrustedNotify:        Mutex+Condvar one-shot signal          │  │
+│  │  CommitStore:          trusted store trait (StoreHandle<S>)   │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                                                                     │
 └─────────────────────────────────────────────────────────────────────┘
@@ -89,11 +91,13 @@ between:
    tracks registered versions, `register_task` constructs the right `Permit`,
    and `commit_and_prove` wraps `commit_effects` with a `CommitProof` token.
 
-1. **L2** proves the spawn-boundary ghost transition directly.
-   `VerifiedRtState::advance_for_spawn` constructs the post-`commit_effects`
-   state without reconstructing the old `DepController -> Permit -> simulate_verified_rt_worker` bridge. The signal-fact protocol provides the
-   persistent committed facts needed to justify non-initial dependency
-   coverage and restore the runtime invariant after the direct update.
+1. **L2** proves the per-object concurrent commit.
+   `ConcurrentRtState` distributes `WriteFrag` tokens at registration;
+   workers call `commit_effects_concurrent` which opens each object's
+   `AtomicInvariant` and advances the version via `GhostVar` authority.
+   The per-object fragment commits refine to `advance_head`. The
+   signal-fact protocol provides the persistent committed facts needed
+   to justify non-initial dependency coverage.
 
 1. **L3** is the exec shell. Ghost state is erased at runtime (`Tracked<T>`
    = `PhantomData<T>`). The worker body (`wait → cleanup → body → signal`)
@@ -156,7 +160,7 @@ The boundary between verified and trusted is deliberate:
 |------|-------------|---------------|
 | L0 framework contract | **verified** | Verus checks all specs, pre/postconditions, and the refinement theorem |
 | L1 protocol invariants | **verified** | Verus checks `controller_inv` preservation across register + commit |
-| L2 direct spawn proof | **verified** | Verus checks `advance_for_spawn` restores `VerifiedRtState::inv` with the public `advance_head`/completion poststate |
+| L2 per-object fragment commits | **verified** | Verus checks `commit_one` opens `ObjInvariant`, advances `GhostVar` version; `commit_effects_concurrent_ghost` composes per-object proofs |
 | L2 signal-fact protocol | **verified** | Tokenized state machine with machine-checked invariant preservation |
 | L3 exec↔ghost correspondence | **trusted** | Spawn does concrete registration before submit; worker remains the small `wait → cleanup → body → signal` shell |
 | L3 blocking primitives | **trusted** | `std::sync::Mutex`, `Condvar`, `crossbeam-channel`, `DashMap` |
@@ -171,7 +175,7 @@ verify the ghost protocol end-to-end, trust the OS/concurrency substrate.
 |-----------|-----------------|--------|
 | Per-object monotonic head advancement | L0 `commit_effects` | Linear `Permit` consumed; head bumped by +1 per written object |
 | No double-commit | L0 `commit_effects` | `Permit` is linear (consumed once) |
-| Spawn poststate matches `commit_effects` | L2 `advance_for_spawn` | Directly constructs `advance_head(head, writes)` and inserts `task_id` into `completed_tasks` |
+| Worker commit advances written versions | L2 `commit_effects_concurrent` | Per-object `commit_one` via `AtomicInvariant`; `lemma_reassemble_commit_step` proves composition |
 | Non-initial dependency coverage is justified | L2 signal-fact protocol | `SignalFactCtx` persistent facts cover versions up to `head[obj]` |
 | Registration matches unified runtime state | L2 VDC registration helper | Concrete VDC registration facts are lifted into the new `registered` map for written objects |
 | Commit proof advances written versions | L1 `commit_and_prove` | `CommitProof.new_versions[obj] = head_version(old_head, obj).next_spec()` |
@@ -207,20 +211,23 @@ Every task follows the same shape:
 ```
 Coordinator (sequential)          Worker (concurrent, on pool thread)
 ─────────────────────────         ──────────────────────────────────
-spawn_task_verified:
+spawn_task_verified_concurrent:
   1. register in VDC slot table
-  2. advance ghost state (`advance_for_spawn`)
-  3. submit closure to pool  ───→  run_registered_task:
+  2. distribute WriteFrag tokens
+  3. submit closure to pool  ───→  run_registered_task_concurrent:
                                      4. wait on predecessor signals
                                      5. cleanup spent slots
-                                     6. execute body()
-                                     7. signal successor slots
+                                     6. execute body(store) → writes
+                                     7. commit_effects_concurrent
+                                        (store.apply + ghost frags)
+                                     8. signal successor slots
 ```
 
-The ghost transition for steps 1–2 is discharged directly at the spawn
-boundary through `VerifiedRtState::advance_for_spawn`. The exec worker still
-follows the same concrete structure with ghost state erased: wait, cleanup,
-run the user body, then signal successors.
+The ghost ordering proof is constructed at worker time (step 7): each object's
+`WriteFrag` is advanced through its `ObjInvariant` via `commit_one`. The
+coordinator only distributes fragments from `ConcurrentRtState.frag_pool` at
+registration; initial-version fragments come from the pool, non-initial ones
+are received from predecessor signals.
 
 ## 4. Public API Surface
 
@@ -228,28 +235,23 @@ run the user body, then signal successors.
 |------|-------------|
 | `TrustedPool`, `PoolHandle<T>` | Thread pool + join handle |
 | `TrustedNotify` | One-shot blocking signal |
-| `TrustedVdc`, `VerifiedRtState`, `TaskSpec` | Slot controller, unified tracked ghost state, normalized task input |
-| `spawn_task_verified` | Joinable spawn entrypoint |
-| `spawn_task_verified_detached` | Fire-and-forget spawn entrypoint |
+| `TrustedVdc`, `TrustedVdcState`, `TaskSpec` | Slot controller, tracked VDC state, normalized task input |
+| `ConcurrentRtState` | Per-object invariants + fragment pool for worker-side commits |
+| `CommitStore`, `StoreHandle<S>` | Trusted store trait + handle wrapper |
+| `InMemoryStore` | Sample `CommitStore` implementation |
+| `spawn_task_verified_concurrent` | Joinable spawn entrypoint (distributes fragments, submits to pool) |
 
-The public tracked token is now `VerifiedRtState`, which exposes:
+The public tracked tokens are `TrustedVdcState` (VDC registration state) and
+`ConcurrentRtState` (per-object invariants and fragment pool). The coordinator
+threads both through successive `spawn_task_verified_concurrent` calls.
 
-- `registered`
-- `allocated_task_ids`
-- `head`
-- `completed_tasks`
-
-Internal proof machinery remains non-API detail. `SignalFactCtx` is carried
-inside the tracked state only so the spawn proof can justify the direct ghost
-transition and re-establish the invariant.
-
-Implementation details and rationale are documented in
-[`verified-rt-unified-state-design.md`](verified-rt-unified-state-design.md).
+Implementation details for the concurrent commit mechanism are documented in
+[`concurrent-commit-effects-design.md`](concurrent-commit-effects-design.md).
 
 ## 5. Verification Status
 
-- **86 verified, 0 errors** (Verus)
-- **9 tests passing** (cargo test)
+- **103 verified, 0 errors** (Verus)
+- **23 tests passing** (cargo test)
 
 ### Verification effort by layer
 
@@ -334,14 +336,14 @@ persistent tokens. The paper's claim that resolution is "trusted but
 unverified" is conservative — the implementation actually verifies the
 resolution path for the pessimistic case.
 
-### `commit_effects` is `proof fn`, not `exec fn`
+### `commit_effects` now has both `proof fn` and `exec fn` forms
 
-`design.tex` presents `commit_effects` with `exec fn` syntax. The actual
-implementation is `proof fn` — ghost state is erased at runtime. The
-connection between the ghost commit and the concrete runtime now appears at
-the spawn boundary through `advance_for_spawn`; the worker path remains a
-small trusted exec shell that waits, runs the user body, and signals
-successors.
+`design.tex` presents `commit_effects` with `exec fn` syntax. The framework
+provides both: the original `proof fn commit_effects` for the ghost model, and
+`exec fn commit_effects_concurrent` which applies writes to a `CommitStore`
+(runtime) and advances per-object ghost fragments (verified) in a single call.
+The worker calls `commit_effects_concurrent` after executing the task body,
+matching the paper's intended exec-level API.
 
 ### Lifting lemma simplicity
 

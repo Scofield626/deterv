@@ -103,11 +103,10 @@ channel. The joinable `submit` API remains for callers that need `PoolHandle<T>`
 but batch scheduling can now use `submit_detached` and avoid one bounded
 channel allocation per task.
 
-### C9. Detached verified-runtime spawn path (done)
+### C9. Detached verified-runtime spawn path (done, later removed)
 
-`verified_rt::task` now exposes `spawn_task_verified_detached`, which keeps the
-same registration and worker lifecycle but submits onto the pool without a join
-handle.
+`spawn_task_verified_detached` was removed (2026-03-24) when the sequential
+spawn path was replaced by the concurrent path (`spawn_task_verified_concurrent`).
 
 ### C10. `TrustedNotify` slot metadata removed from runtime layout (done)
 

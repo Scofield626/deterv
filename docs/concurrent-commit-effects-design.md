@@ -321,27 +321,19 @@ In potential optimistic designs (execute-then-commit), there is no sequential
 spawn at all — tasks execute speculatively and validate at commit time. The
 `commit_effects` exec fn is the same; only the ordering enforcement differs.
 
-### 8b. Ghost commit: registration vs worker time
+### 8b. Ghost commit at worker time
 
-The two current spawn paths differ in *when* the ghost ordering proof is
-constructed:
+The concurrent spawn path proves ordering lazily at worker time via per-object
+fragments that refine to `advance_head`:
 
-| | `spawn_task_verified` (Path A) | `spawn_task_verified_concurrent` (Path B) |
-|---|---|---|
-| Registration ghost | `advance_for_spawn` advances head | distributes `WriteFrag` from pool |
-| Worker ghost | none | `commit_effects_concurrent` (fragment commits) |
-| Ghost state | `VerifiedRtState` (head, completed_tasks) | `ConcurrentRtState` (invariants, frag_pool) |
+| | `spawn_task_verified_concurrent` |
+|---|---|
+| Registration ghost | distributes `WriteFrag` from `ConcurrentRtState.frag_pool` |
+| Worker ghost | `commit_effects_concurrent` (fragment commits) |
+| Ghost state | `ConcurrentRtState` (invariants, frag_pool) |
 
-Both are valid. Path A proves ordering eagerly at registration; Path B proves
-it lazily at worker time via per-object fragments that refine to `advance_head`.
-
-For store integration, both paths add `store.apply()` at worker time (after the
-body produces write data). The ghost mechanisms are orthogonal:
-
-- **Path A worker**: `body(store) → store.apply(writes) → notify`
-  (ghost ordering already proven at registration)
-- **Path B worker**: `body(store) → commit_effects_concurrent(store, frags) → notify`
-  (ghost ordering proven here via fragment commits, store.apply bundled in)
+The worker calls `commit_effects_concurrent(store, frags)` which bundles
+`store.apply()` (runtime writes) with per-object ghost fragment advancement.
 
 ### 8c. Task body: pure computation returning writes
 
@@ -460,31 +452,10 @@ body and apply effects to the store.
 
 ### 8f. Spawn APIs
 
-Both spawn APIs gain a `store` parameter. The coordinator passes `Arc::clone`
+The spawn API takes a `store` parameter. The coordinator passes `Arc::clone`
 into the `pool.submit` closure (same pattern as `Arc<TrustedVdc>`):
 
 ```rust
-// Path A: sequential ghost at registration, store.apply at worker
-pub fn spawn_task_verified<S, F, T>(
-    pool: &TrustedPool,
-    store: Arc<StoreHandle<S>>,
-    vdc: Arc<TrustedVdc>,
-    task_spec: TaskSpec,
-    task_id: TaskId,
-    Tracked(rt_state): Tracked<&mut VerifiedRtState>,
-    body: F,
-) -> PoolHandle<T>
-    requires /* same as current */
-    ensures  rt_state.head == advance_head(...)  // ghost head advances at registration
-{
-    let exec_bundle = register_task_with_rt_state(&vdc, &task_spec, task_id, Tracked(rt_state));
-    let obj_versions = task_spec.into_vec();
-    let store_clone = store.clone();
-    pool.submit(move ||
-        run_registered_task(store_clone, vdc, task_id, obj_versions, exec_bundle, body))
-}
-
-// Path B: fragment distribution at registration, ghost + store at worker
 pub fn spawn_task_verified_concurrent<S, F, T>(
     pool: &TrustedPool,
     store: Arc<StoreHandle<S>>,
@@ -514,18 +485,15 @@ pub fn spawn_task_verified_concurrent<S, F, T>(
 ┌──────────────────────────────────────────────────────────────────┐
 │  Coordinator (sequential — IS the reference order)               │
 │                                                                  │
-│  Path A:                          Path B:                        │
-│    register_task_with_rt_state      register_task_concurrent     │
-│    advance_for_spawn (ghost)        distribute frags (ghost)     │
-│    VerifiedRtState                  ConcurrentRtState            │
+│  register_task_concurrent                                        │
+│    distribute WriteFrag from ConcurrentRtState.frag_pool (ghost) │
+│    register VDC slots (exec)                                     │
 ├──────────────────────────────────────────────────────────────────┤
 │  Workers (concurrent — parallel execution)                       │
 │                                                                  │
-│  Path A:                          Path B:                        │
-│    wait → body(store)               wait → body(store)           │
-│    → store.apply (runtime only)     → commit_effects_concurrent  │
-│    → notify                           (store.apply + ghost frags)│
-│                                     → notify                     │
+│  run_registered_task_concurrent:                                 │
+│    wait → body(store) → commit_effects_concurrent                │
+│      (store.apply + ghost fragment commits) → notify             │
 ├──────────────────────────────────────────────────────────────────┤
 │  Store (user-provided, trusted)                                  │
 │                                                                  │
@@ -534,15 +502,12 @@ pub fn spawn_task_verified_concurrent<S, F, T>(
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-Both paths share:
+Key properties:
 
 - Sequential coordinator spawn (reference ordering)
 - Pure computation task body: `FnOnce(&StoreHandle<S>) -> (T, writes)`
-- `store.apply()` at worker time
-- Same `CommitStore` trait and `StoreHandle` wrapper
-
-They differ only in ghost mechanism (when/how the ordering proof is
-constructed), which is invisible at runtime.
+- `store.apply()` bundled with ghost fragment commits at worker time
+- Ghost ordering proof constructed at commit time via per-object `ObjInvariant`
 
 ### 8h. Verus constraint: external trait bounds
 
@@ -698,28 +663,20 @@ store integration.
 - Add `store: Arc<StoreHandle<S>>` to both `spawn_task_verified` and
   `spawn_task_verified_concurrent`
 - Pass `Arc::clone(&store)` into `pool.submit` closure (same pattern as `Arc<TrustedVdc>`)
-- Add `store` to both `run_registered_task` and `run_registered_task_concurrent`
-- Existing body still works — store parameter available but unused at first
+- Add `store` to `run_registered_task_concurrent`
 
 **Step 2b: Pure computation body**
 
 - Change body signature: `FnOnce() -> T` → `FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, V)>)`
 - Update `invoke_task_body` external_body wrapper to pass `&store` and return
   `(T, writes)`
-- Path A worker: extract `write_data`, call `store.apply(task_id, &write_data)`
-  (runtime only, ghost was done at registration)
-- Path B worker: extract `write_data`, pass to `commit_effects_concurrent`
+- Worker extracts `write_data`, passes to `commit_effects_concurrent`
   alongside ghost fragments (runtime + ghost)
 
 **Step 2c: InMemoryStore sample**
 
 - `verified_rt/store.rs`: `InMemoryStore<V>` backed by `DashMap<ObjId, V>`
 - Update integration tests and benchmarks to construct `InMemoryStore` + `StoreHandle`
-
-**Step 2d: Detached spawn variant**
-
-- Update `spawn_task_verified_detached` with store parameter and pure
-  computation body (same pattern as Step 2a/2b for the Path A worker)
 
 ### Phase 3 (deferred): Extensions
 
