@@ -16,12 +16,11 @@
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
 //! | `signal`  | `TrustedNotify` (one-shot blocking signal)             |
-//! | `signal_facts` | Persistent committed-fact context + resolution lemmas |
 //! | `vdc`     | `TrustedVdc` (`DashMap`-backed) + proof contract     |
-//! | `lifecycle` | internal proof-side worker simulation               |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
-//! | `task`    | joinable + detached spawn orchestration            |
+//! | `state`   | `ConcurrentRtState` (per-object invariants + frag pool) |
+//! | `task`    | `spawn_task_verified_concurrent` orchestration       |
 //!
 //! # Trust surface
 //!
@@ -31,41 +30,17 @@
 //! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded)          |
 //! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
+//! | `receive_predecessor_frag`     | Trusted ghost handoff across signals  |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
-//! **`await_one_signal_fact_proof` eliminated.** The former trusted bridge
-//! from signal-fact observation to `resolved(...)` is gone.  The lifecycle
-//! proof now discharges initial-version dependencies directly from
-//! `dep_state.head` and discharges waited dependencies from the persistent
-//! committed facts tracked in `SignalFactCtx`, so no trusted jump is needed.
-//!
-//! The proof-side model for the remaining connections
-//! (register → await → execute → signal) reuses the same ghost infrastructure
-//! as the pessimistic lifecycle path (`sync/pessimistic/lifecycle.rs`).
-//! `spawn_task_verified_concurrent` and the submitted
-//! worker sequencing now verify directly.
-//! `TrustedVdc` also exposes a ghost `registered_view` and `allocated_task_ids`
-//! interface, a tracked `TrustedVdcState` token, and proof wrappers from that
-//! state/view boundary into the existing `register_task` model.
-//! The public `spawn_task_verified_concurrent` path requires the tracked `TrustedVdcState`,
-//! so the weaker non-proof-carrying spawn overload is gone.
-//! The raw VDC registration/cleanup helpers are also crate-only now, so the
-//! public VDC interface stays aligned with that stateful workflow.
-//! The commit-side bridge is justified by the proof-side simulation lemma in
-//! `lifecycle.rs`.
-//! `signal_facts.rs` keeps the persistent committed-fact state machine and the
-//! wrapper API together, so the lifecycle has a single internal signal-fact
-//! story instead of separate state-machine and protocol modules. The lifecycle
-//! keeps the weaker
-//! `initial_obj_versions_resolved` + `obj_versions_at_or_above_initial`
-//! shape and derives non-initial dependency resolution from the
-//! `SignalFactCtx` committed summary, eliminating the trusted
-//! `await_one_signal_fact_proof` bridge without assuming successor deps are
-//! pre-resolved before the wait.
-mod lifecycle;
+//! Workers call `commit_effects_concurrent` after executing the task body,
+//! which applies writes to the `CommitStore` (trusted runtime) and advances
+//! per-object ghost fragments via `AtomicInvariant`/`GhostVar` (verified).
+//! The coordinator distributes `WriteFrag` tokens at registration time from
+//! `ConcurrentRtState.frag_pool`; initial-version fragments come from the
+//! pool, non-initial ones are received from predecessor signals.
 pub mod pool;
 pub mod signal;
-mod signal_facts;
 mod state;
 pub mod store;
 pub mod task;

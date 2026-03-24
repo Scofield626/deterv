@@ -12,7 +12,6 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::vec::Vec;
 
 use crate::framework::concurrent_ghost::WriteFrag;
-use crate::framework::ghost_state::{all_deps_resolved, resolved, DepState, Permit};
 use crate::framework::types::*;
 use vstd::prelude::*;
 
@@ -54,17 +53,6 @@ impl TrustedNotify {
             guard = self.cvar.wait(guard).unwrap();
         }
     }
-}
-
-/// Verified fold: if each permit dependency is established as resolved,
-/// then the permit as a whole satisfies `all_deps_resolved`.
-pub proof fn lemma_resolved_deps_imply_all_deps_resolved(permit: &Permit, dep_state: &DepState)
-    requires
-        forall|obj: ObjId|
-            permit.deps.contains_key(obj) ==> resolved(*dep_state, obj, permit.deps[obj]),
-    ensures
-        all_deps_resolved(*dep_state, *permit),
-{
 }
 
 /// Trusted ghost handoff for a predecessor's advanced fragment.
