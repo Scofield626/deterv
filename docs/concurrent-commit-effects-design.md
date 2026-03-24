@@ -678,6 +678,44 @@ store integration.
 - `verified_rt/store.rs`: `InMemoryStore<V>` backed by `DashMap<ObjId, V>`
 - Update integration tests and benchmarks to construct `InMemoryStore` + `StoreHandle`
 
+### Verification chain: from worker commit to determinism theorem
+
+```
+Worker calls commit_effects_concurrent(store, task_id, writes, invariants, frags)
+    │
+    ├─ store.apply(task_id, writes)           ← runtime effect (trusted)
+    │
+    └─ commit_effects_concurrent_ghost(invariants, frags)
+         │
+         ├─ for each object: commit_one(inv, frag)
+         │     opens AtomicInvariant, advances GhostVar by +1
+         │
+         └─ result: advanced WriteFragList where
+              result.versions()[obj] == frags.versions()[obj].next_spec()
+                                                    │
+     lemma_advance_write_frags_refines_head ────────┘
+         │
+         └─ advance_write_frag_versions(frags)
+            == advance_head(frags.versions(), frags.objs())
+                                                    │
+     This IS what commit_effects_ghost does ────────┘
+         │
+         └─ dep_state.head = advance_head(old_head, writes)
+                                                    │
+     lemma_inductive_n_tasks ───────────────────────┘
+         │
+         └─ per_object_version_correct(final_state, log, obj)
+            for all obj
+                                                    │
+     theorem_deterministic_execution ───────────────┘
+         │
+         └─ abstraction(dep_state) == sequential_execution(log)
+```
+
+Each link is machine-checked by Verus. The only trusted pieces are the store
+(`CommitStore` trait), the blocking substrate (Mutex/Condvar/DashMap/crossbeam),
+and the user-supplied task body.
+
 ### Phase 3 (deferred): Extensions
 
 - Signal trust reduction — model `VerifiedNotify` as `AtomicInvariant<Option<WriteFrag>>`
