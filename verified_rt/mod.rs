@@ -42,12 +42,12 @@
 //! The proof-side model for the remaining connections
 //! (register → await → execute → signal) reuses the same ghost infrastructure
 //! as the pessimistic lifecycle path (`sync/pessimistic/lifecycle.rs`).
-//! `spawn_task_verified`, `spawn_task_verified_detached`, and the submitted
+//! `spawn_task_verified_concurrent` and the submitted
 //! worker sequencing now verify directly.
 //! `TrustedVdc` also exposes a ghost `registered_view` and `allocated_task_ids`
 //! interface, a tracked `TrustedVdcState` token, and proof wrappers from that
 //! state/view boundary into the existing `register_task` model.
-//! The public `spawn_task_verified` path now requires the tracked `TrustedVdcState`,
+//! The public `spawn_task_verified_concurrent` path requires the tracked `TrustedVdcState`,
 //! so the weaker non-proof-carrying spawn overload is gone.
 //! The raw VDC registration/cleanup helpers are also crate-only now, so the
 //! public VDC interface stays aligned with that stateful workflow.
@@ -73,7 +73,7 @@ pub mod vdc;
 
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
-pub use state::{ConcurrentRtState, VerifiedRtState};
+pub use state::ConcurrentRtState;
 pub use store::InMemoryStore;
-pub use task::{spawn_task_verified, spawn_task_verified_concurrent, spawn_task_verified_detached};
+pub use task::spawn_task_verified_concurrent;
 pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState};

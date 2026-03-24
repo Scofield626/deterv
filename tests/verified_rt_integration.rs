@@ -201,30 +201,6 @@ impl<T> PoolHandle<T> {
     }
 }
 
-// ============================================================================
-// Mirror of verified_rt::task::spawn_task_verified (now pool-based)
-// ============================================================================
-
-/// Mirror of `verified_rt::task::spawn_task_verified`.
-fn spawn_task_verified<F: FnOnce() -> T + Send + 'static, T: Send + 'static>(
-    pool: &TrustedPool,
-    vdc: Arc<TrustedVdc>,
-    obj_versions: Vec<(u64, u64)>,
-    body: F,
-) -> PoolHandle<T> {
-    let (prior_handles, next_handles) = vdc.get_prior_and_update(&obj_versions);
-
-    pool.submit(move || {
-        for handle in prior_handles.iter() {
-            handle.wait();
-        }
-        vdc.remove_prior(&obj_versions);
-        let value = body();
-        notify_successors(&next_handles);
-        value
-    })
-}
-
 /// Mirror of `verified_rt::task::spawn_task_verified_concurrent`.
 ///
 /// The concurrent path differs from the sequential path: the worker itself
@@ -347,19 +323,19 @@ fn sync_vdc_linear_chain() {
 
     let c = counter.clone();
     let o = order.clone();
-    let t1 = spawn_task_verified(&pool, vdc.clone(), vec![(obj, 2)], move || {
+    let t1 = spawn_task_verified_concurrent(&pool, vdc.clone(), vec![(obj, 2)], move || {
         o[0].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
     });
 
     let c = counter.clone();
     let o = order.clone();
-    let t2 = spawn_task_verified(&pool, vdc.clone(), vec![(obj, 3)], move || {
+    let t2 = spawn_task_verified_concurrent(&pool, vdc.clone(), vec![(obj, 3)], move || {
         o[1].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
     });
 
     let c = counter.clone();
     let o = order.clone();
-    let t3 = spawn_task_verified(&pool, vdc.clone(), vec![(obj, 4)], move || {
+    let t3 = spawn_task_verified_concurrent(&pool, vdc.clone(), vec![(obj, 4)], move || {
         o[2].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
     });
 
@@ -391,7 +367,7 @@ fn sync_vdc_diamond_dag() {
 
     let c = counter.clone();
     let o = order.clone();
-    let t1 = spawn_task_verified(
+    let t1 = spawn_task_verified_concurrent(
         &pool,
         vdc.clone(),
         vec![(obj_a, 2), (obj_b, 2)],
@@ -402,19 +378,19 @@ fn sync_vdc_diamond_dag() {
 
     let c = counter.clone();
     let o = order.clone();
-    let t2 = spawn_task_verified(&pool, vdc.clone(), vec![(obj_a, 3)], move || {
+    let t2 = spawn_task_verified_concurrent(&pool, vdc.clone(), vec![(obj_a, 3)], move || {
         o[1].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
     });
 
     let c = counter.clone();
     let o = order.clone();
-    let t3 = spawn_task_verified(&pool, vdc.clone(), vec![(obj_b, 3)], move || {
+    let t3 = spawn_task_verified_concurrent(&pool, vdc.clone(), vec![(obj_b, 3)], move || {
         o[2].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
     });
 
     let c = counter.clone();
     let o = order.clone();
-    let t4 = spawn_task_verified(
+    let t4 = spawn_task_verified_concurrent(
         &pool,
         vdc.clone(),
         vec![(obj_a, 4), (obj_b, 4)],
@@ -448,7 +424,7 @@ fn sync_vdc_independent_tasks() {
     for i in 0u64..10 {
         let c = completed.clone();
         // Each task writes a unique object at version 2 (initial) — no priors.
-        let h = spawn_task_verified(&pool, vdc.clone(), vec![(100 + i, 2)], move || {
+        let h = spawn_task_verified_concurrent(&pool, vdc.clone(), vec![(100 + i, 2)], move || {
             c.fetch_add(1, Ordering::SeqCst);
         });
         handles.push(h);
