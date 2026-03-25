@@ -9,9 +9,8 @@ The key results are tool-agnostic and rely only on Hoare logic, ghost variables,
 ## Overview
 
 The design has three layers.
-The *framework layer* (§Ghost State – §Global Refinement) defines the ghost state, boundary contract, and refinement theorem independent of any runtime.
-The *concurrent ghost layer* (§Concurrent Ghost Advancement) decomposes the shared ghost mutation into per-object authority tokens so that workers can advance ghost state independently without shared mutable access.
-The *store-integrated exec API* (§Store-Integrated Exec API) unifies the trusted runtime effect (writing to a user-provided store) with the verified ghost advancement in a single call.
+The *framework layer* (§Ghost State and Boundary Contract, §Refinement) defines the per-object ghost mechanism, the commit contract that workers invoke, and the refinement theorem connecting concurrent commits to sequential execution.
+The *store-integrated exec API* (§Store-Integrated Exec API) unifies the trusted runtime effect (writing to a user-provided store) with the verified ghost advancement in a single call, using typestate to structurally enforce write-path exclusivity.
 An example implementation (§Example: Pessimistic Verified Runtime) instantiates these layers as a pessimistic, signal-based concurrent runtime verified end-to-end in Verus.
 
 ## Per-Object Local Reasoning
@@ -21,62 +20,100 @@ Because each key names a single object, the dependency chain for each object is 
 This decomposes the global determinism goal into independent per-object properties.
 If object O has N writers in the reference order and each writer advances O's committed version by one, the final committed version equals `initial + N`, which is exactly the version produced by the last writer to O in the reference log.
 
-This decomposition is the enabling decision for everything that follows: the ghost state stores one version per object (not per task or per key), the boundary contract reasons about one object at a time, the refinement proof lifts per-object equality to global equality, and the concurrent ghost mechanism splits authority per object so that workers commit independently.
+This decomposition is the enabling decision for everything that follows: the ghost state stores one version per object (not per task or per key), the boundary contract reasons about one object at a time, the refinement proof lifts per-object equality to global equality, and — critically — the ghost mechanism splits authority per object so that workers commit independently with no shared mutable access.
 
-## Ghost State
+## Ghost State and Boundary Contract
 
-The ghost state has two components: a shared `DepState` that tracks per-object committed versions, and ephemeral `Permit` tokens carried by each task.
-`DepState` maintains a single monotonically increasing version number per object, representing how far that object's commit chain has advanced.
-A `Permit` is a linear ghost token holding the task's predecessor dependencies and write set; it is consumed at the commit boundary and cannot be reused, preventing double-advancement.
+### Specification target
 
-A key design principle is *ghost state economy*: ghost state is never garbage-collected, so any design that accumulates per-task completion records or per-key resolution flags grows as O(tasks + versions), which degrades verifier performance as the system scales.
-Instead, whether a dependency key `(o, v)` has been resolved is derived from the committed version by checking `v <= head[o]` — a pure function of the monotone `head` map.
-No per-key map or per-task record is needed.
-The entire ghost state is O(objects) regardless of how many tasks execute.
+The determinism theorem is stated over `DepState`, a ghost map from objects to committed versions.
+`DepState` is the *specification target* — the proof goal is expressed in terms of it — but workers never mutate `DepState` directly.
+Whether a dependency `(obj, ver)` has been resolved is derived from the committed version by checking `ver <= head[obj]`, a pure function of the monotone `head` map.
 
 ```rust
 ghost struct DepState {
     head: Map<ObjId, Version>,
-}
-ghost struct Permit {
-    deps:   Map<ObjId, Version>,
-    writes: Set<ObjId>,
 }
 spec fn resolved(s: DepState, obj: ObjId, ver: Version) -> bool {
     s.head.contains_key(obj) && ver <= s.head[obj]
 }
 ```
 
-## Boundary Contract
+A key design principle is *ghost state economy*: ghost state is never garbage-collected, so any design that accumulates per-task completion records or per-key resolution flags grows as O(tasks + versions), which degrades verifier performance as the system scales.
+Deriving resolution from `head` keeps the entire ghost state at O(objects) regardless of how many tasks execute.
 
-The boundary operation is called by a task to commit its effects and advance the ghost state.
-Its precondition requires that every dependency in the task's permit is resolved; its postcondition advances `head` by one for each written object and records task completion.
+### Per-object authority
+
+Because dependency chains are independent per object, the ghost authority can be split per object as well.
+Following PoWER's per-key authority pattern, each object owns an `AtomicInvariant` holding a `GhostVarAuth` (the authoritative version), and each task carries a `WriteFrag` per written object holding the corresponding `GhostVar` fragment.
+The invariant and fragment form a matched pair: the fragment can only advance when it agrees with the authority, and advancing updates both atomically.
 
 ```rust
-proof fn commit_effects_ghost(
-    tracked dep_state: &mut DepState,
-    tracked permit: Permit,
-)
-    requires
-        forall|obj| permit.deps.contains_key(obj) ==>
-            resolved(*old(dep_state), obj, permit.deps[obj]),
-    ensures
-        forall|obj| permit.writes.contains(obj) ==>
-            dep_state.head[obj] == old(dep_state).head[obj] + 1,
+tracked struct ObjVersionInner {
+    tracked auth: GhostVarAuth<Version>,  // authoritative version, inside invariant
+}
+type ObjInvariant = AtomicInvariant<(ObjId, int), ObjVersionInner, ObjVersionPred>;
+
+tracked struct WriteFrag {
+    ghost obj: ObjId,
+    tracked frag: GhostVar<Version>,      // fragment: agrees with auth, carries version
+}
 ```
 
-Each task's postcondition — advancing `head[O]` to `initial + k` for the k-th writer — establishes the precondition of the (k+1)-th writer, whose permit requires `(O, initial + k) <= head[O]`.
-This creates a sequential inductive chain: the proof proceeds by induction over the reference total order despite concurrent execution.
-Monotonicity (`head` only increases) guarantees that a resolved key remains resolved, so a satisfied precondition cannot be invalidated by concurrent steps.
+Both `WriteFrag` and `Permit` (the task's dependency token, described below) are *linear ghost tokens*: Verus's `tracked` mode enforces affine ownership at compile time, so passing a token by value into a function statically prevents any subsequent use.
+This rules out double-advancement by the type system rather than by a runtime check.
 
-This contract is mechanism-agnostic.
-In pessimistic systems, the scheduler processes tasks in reference order, constructing each permit with the correct predecessor versions before the task blocks on resolution; in optimistic systems, speculative execution proceeds freely and the validated snapshot versions become the permit's deps at commit time.
-In both cases, the boundary contract is identical: the runtime resolution mechanism (blocking or validation) is trusted but unverified, and the proof obligation reduces to showing that the boundary is invoked only when its precondition holds.
+### Boundary contract
 
-## Global Refinement
+The boundary operation that workers invoke is `commit_one`: a per-object commit that opens the invariant, asserts agreement between fragment and authority, and updates both to the next version.
+Because each object's invariant is independent, workers writing disjoint objects call `commit_one` concurrently with no shared mutable access.
 
-The per-object properties compose into a global refinement theorem via a lifting lemma: if every object's committed version matches the version produced by the sequential reference execution, then the entire concurrent state equals the sequential execution.
-The abstraction function `alpha` that maps ghost state to the sequential model is a direct projection — `head` *is* the committed state — requiring no extra computation.
+```rust
+fn commit_one(
+    Tracked(inv): Tracked<&ObjInvariant>,
+    Tracked(frag): Tracked<WriteFrag>,
+) -> (result: Tracked<WriteFrag>)
+    requires frag.wf(), frag.obj == inv.constant().0,
+             frag.version().value < u64::MAX,
+    ensures  result@.version() == frag.version() + 1,
+```
+
+A task writing N objects calls `commit_one` N times — once per written object.
+Each call's postcondition — advancing the version by one — establishes the precondition of the next writer to that object, whose fragment requires the version the prior writer just produced.
+This creates a sequential inductive chain per object: the proof proceeds by induction over the reference total order despite concurrent execution.
+Monotonicity (versions only increase) guarantees that a resolved dependency remains resolved, so a satisfied precondition cannot be invalidated by concurrent steps.
+
+A `Permit` ghost token ties the per-object mechanism to the task's dependency requirements.
+Each task carries a permit whose `deps` map records the predecessor versions it depends on and whose `writes` set names the objects it will advance.
+The permit is consumed when the task commits, connecting the per-object `commit_one` calls to the task's declared dependency structure.
+
+```rust
+ghost struct Permit {
+    deps:   Map<ObjId, Version>,
+    writes: Set<ObjId>,
+}
+```
+
+### Mechanism-agnostic contract
+
+This design is mechanism-agnostic.
+In pessimistic systems, the scheduler processes tasks in reference order, distributing fragments with the correct predecessor versions before the task blocks on resolution; in optimistic systems, speculative execution proceeds freely and the validated snapshot versions become the fragment versions at commit time.
+In both cases, the per-object boundary contract is identical: the runtime resolution mechanism (blocking or validation) is trusted but unverified, and the proof obligation reduces to showing that `commit_one` is invoked only when the fragment version matches the authority.
+
+## Refinement
+
+The per-object properties compose into a global refinement theorem.
+The bridge between per-object fragment advances and the specification-level `DepState` is a refinement lemma: advancing each fragment independently produces the same version map as `advance_head`, the specification-level operation that bumps `head[obj]` by one for each written object.
+
+```rust
+proof fn lemma_advance_write_frags_refines_head(frags: WriteFragList)
+    ensures
+        advance_write_frag_versions(frags) == advance_head(frags.versions(), frags.objs()),
+```
+
+This bridges the concurrent mechanism (N independent `commit_one` calls) to the sequential specification (`advance_head` over the write set), allowing the determinism theorem to be stated purely in terms of `DepState`.
+
+The abstraction function that maps `DepState` to the sequential model is a direct projection — `head` *is* the committed state — requiring no extra computation:
 
 ```rust
 spec fn abstraction(s: DepState) -> ExecutionState {
@@ -91,47 +128,7 @@ proof fn theorem_deterministic_execution(dep_state: DepState, log: Seq<Transacti
 ```
 
 An inductive trace lemma (`lemma_inductive_n_tasks`) discharges the precondition: for any valid execution trace where each step applies `advance_head` with the transaction's write set, the per-object version correctness predicate holds for the final state.
-A schedule-independence lemma (`lemma_adjacent_swap`) shows that swapping adjacent independent transactions (disjoint write sets) in the reference log preserves the sequential execution, confirming that only conflicting tasks require ordering.
 No cross-object reasoning is needed; the global result follows directly from the per-object properties and the structure of the versioned-key abstraction.
-
-## Concurrent Ghost Advancement
-
-The sequential boundary contract takes `&mut DepState` — a single mutable ghost reference — which would serialize all ghost commits even when workers write disjoint objects.
-The per-object key abstraction makes a solution natural: because dependency chains are already independent per object, the ghost authority can be split per object as well.
-Following PoWER's per-key authority pattern, each object owns an `AtomicInvariant` holding a `GhostVarAuth` (the authoritative version), and each task carries a `WriteFrag` per written object holding the corresponding `GhostVar` fragment.
-
-```rust
-tracked struct ObjVersionInner {
-    tracked auth: GhostVarAuth<Version>,  // authoritative version, inside invariant
-}
-type ObjInvariant = AtomicInvariant<(ObjId, int), ObjVersionInner, ObjVersionPred>;
-
-tracked struct WriteFrag {
-    ghost obj: ObjId,
-    tracked frag: GhostVar<Version>,      // fragment: agrees with auth, carries version
-}
-```
-
-A per-object commit operation, `commit_one`, opens the invariant, asserts agreement between fragment and authority (`agree`), and updates both to the next version (`update`).
-Because each object's invariant is independent, workers writing disjoint objects perform ghost commits with no shared mutable access.
-
-```rust
-fn commit_one(
-    Tracked(inv): Tracked<&ObjInvariant>,
-    Tracked(frag): Tracked<WriteFrag>,
-) -> (result: Tracked<WriteFrag>)
-    requires frag.wf(), frag.obj == inv.constant().0,
-    ensures  result@.version() == frag.version() + 1,
-```
-
-A refinement lemma closes the gap between the two ghost representations: advancing each fragment independently produces the same version map as `advance_head`, the operation used in the sequential boundary contract.
-This is the bridge that connects per-object concurrent commits to the global determinism theorem.
-
-```rust
-proof fn lemma_advance_write_frags_refines_head(frags: WriteFragList)
-    ensures
-        advance_write_frag_versions(frags) == advance_head(frags.versions(), frags.objs()),
-```
 
 ## Store-Integrated Exec API
 
@@ -141,18 +138,49 @@ The key insight is to separate *when* effects happen (verified) from *what* thos
 The framework verifies that the store is called in dependency-consistent order — that each object is written exactly once per version, in the correct sequence — but does not verify the store's implementation.
 This separation is what makes the framework usable with arbitrary backends (in-memory map, database, distributed KVS): the ordering guarantee holds regardless of what the store does internally.
 
-To make this separation formal, the commit boundary becomes an `exec fn` that performs two actions in a single call: (1) apply the task's writes to a user-provided store (runtime, trusted), and (2) advance per-object ghost fragments (verified).
-The store is abstracted behind a `CommitStore` trait; a `StoreHandle` wrapper makes it visible to Verus as an opaque `external_body` type, following the same pattern used for other trusted substrate (thread pool, concurrent map, blocking signals).
+### Typestate store handle
 
-A prerequisite for this design is making the task's writes *explicit*.
-If the task body were an opaque closure `FnOnce() -> T` with hidden side effects, there would be no way to verify that the runtime writes correspond to the ghost permit's write set.
-Instead, the body is a pure computation `FnOnce(&StoreHandle) -> (T, Vec<(ObjId, Value)>)` that reads from the store and returns its writes as data.
-This enables a linking precondition — `write_data_objs(writes) == permit.writes` — that formally bridges the runtime and ghost worlds: the framework can verify that the set of objects being written to the store is exactly the set authorized by the ghost proof.
-Without explicit writes, this bridge would not exist, and the ghost ordering proof would be disconnected from actual execution.
+The store is abstracted behind a `CommitStore` trait that the user implements for their storage backend.
+A `StoreHandle` wrapper, parameterized by a typestate marker, makes the store visible to Verus as an opaque `external_body` type.
+The typestate split enforces write-path exclusivity at the type level:
+
+```rust
+struct ReadOnly;   // marker: body can only read
+struct ReadWrite;  // marker: framework can read and write
+
+#[verifier::external_body]
+struct StoreHandle<S: CommitStore, Mode> { inner: S }
+
+impl<S: CommitStore> StoreHandle<S, ReadOnly> {
+    fn read(&self, obj: &ObjId) -> Option<S::Value>;
+    // No apply method — writes are structurally impossible
+}
+
+impl<S: CommitStore> StoreHandle<S, ReadWrite> {
+    fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>);
+    fn read(&self, obj: &ObjId) -> Option<S::Value>;
+}
+```
+
+The task body receives `&StoreHandle<S, ReadOnly>` — it can read from the store but the compiler rejects any attempt to call `apply`, since that method does not exist on the `ReadOnly` variant.
+The framework holds the `StoreHandle<S, ReadWrite>` and is the sole caller of `apply`, inside `commit_effects_concurrent`.
+This makes write-path exclusivity a type-level guarantee: the body *cannot* bypass the returned write vector, moving this property from a trust assumption to a compiler-checked invariant.
+
+### Pure computation and the linking precondition
+
+The typestate split enables a clean task model.
+The body is a pure computation `FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, Value)>)` — it reads from the store and returns its writes as data.
+Because the body cannot write through the handle, the returned write vector is the *only* channel for effects.
+This enables a linking precondition — `write_data_objs(writes) == permit.writes` — that formally bridges the runtime and ghost worlds: the framework verifies that the set of objects being written to the store is exactly the set authorized by the ghost proof.
+Without the typestate split, the body could perform writes through the handle directly, and this bridge would be unsound.
+
+### Commit entry point
+
+The commit boundary is an `exec fn` that performs two actions in a single call: apply the task's writes to the store (runtime, trusted), and advance per-object ghost fragments (verified).
 
 ```rust
 fn commit_effects_concurrent<S: CommitStore>(
-    store: &StoreHandle<S>,
+    store: &StoreHandle<S, ReadWrite>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<Seq<ObjInvariant>>,
@@ -193,14 +221,15 @@ fn spawn_task_verified_concurrent(pool, store, vdc, task_spec, task_id,
 }
 
 // Worker (concurrent -- parallel execution)
-fn run_registered_task_concurrent(store, vdc, task_id, obj_versions,
+fn run_registered_task_concurrent(store_rw, vdc, task_id, obj_versions,
     exec_bundle, Ghost(invariants), Tracked(initial_frags), body)
 {
-    wait_on_prior_handles(exec_bundle.prior_handles);    // block on deps
-    let (value, writes) = invoke_task_body(store, body); // pure computation
-    commit_effects_concurrent(store, task_id, writes,
-        Tracked(invariants), frags);                     // store + ghost commit
-    notify_successors(exec_bundle.next_handles);         // unblock successors
+    wait_on_prior_handles(exec_bundle.prior_handles);           // block on deps
+    let store_ro = store_rw.as_read_only();                     // downgrade to ReadOnly
+    let (value, writes) = invoke_task_body(&store_ro, body);    // pure computation
+    commit_effects_concurrent(&store_rw, task_id, &writes,
+        Tracked(invariants), frags);                            // store + ghost commit
+    notify_successors(exec_bundle.next_handles);                // unblock successors
     value
 }
 ```
@@ -209,9 +238,15 @@ fn run_registered_task_concurrent(store, vdc, task_id, obj_versions,
 At registration, the coordinator distributes initial-version fragments from the pool for first writers; subsequent writers receive advanced fragments transferred through predecessor signals.
 At commit, each object's `WriteFrag` is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
 
+**Progress.**
+The framework guarantees safety — if all tasks commit, the result is deterministic — but liveness (every task eventually commits) depends on the runtime.
+For the pessimistic runtime, progress follows from a structural argument: dependencies only point backward in the reference total order, so the wait graph is acyclic by construction.
+A task waits only on signals from predecessors that are strictly earlier in the reference order; those predecessors in turn wait only on their own earlier predecessors.
+No cycle is possible, so deadlock is excluded as long as the thread pool can make progress on at least one ready task.
+
 **Trust surface.**
 The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic protocol invariants (fully verified), (3) the per-object concurrent commit and signal-fact protocol (fully verified), and (4) the exec substrate — thread pool, concurrent map, blocking signals, and store — which is trusted.
-The trusted substrate consists of 14 `external_body` wrappers around standard concurrency primitives (`std::sync`, `crossbeam-channel`, `DashMap`) and the user-provided `CommitStore`.
+The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::sync`, `crossbeam-channel`, `DashMap`) and the user-provided `CommitStore`.
 This follows the standard Verus systems pattern: verify the ghost protocol end-to-end, trust the OS and concurrency substrate.
 
 **Verification chain.**
@@ -237,10 +272,6 @@ Worker calls commit_effects_concurrent(store, task_id, writes, invariants, frags
               == advance_head(frags.versions(), frags.objs())
               ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
               per-object fragments refine to sequential advance_head
-                                                         │
-    This IS what commit_effects_ghost does ───────────────┘
-         │
-         └─ dep_state.head = advance_head(old_head, writes)
                                                          │
     lemma_inductive_n_tasks ─────────────────────────────┘          ← VERIFIED
          │
