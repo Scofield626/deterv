@@ -60,10 +60,10 @@ tracked struct WriteFrag {
 }
 ```
 
-Both `WriteFrag` and `Permit` (the task's dependency token, described below) are *linear ghost tokens*: Verus's `tracked` mode enforces affine ownership at compile time, so passing a token by value into a function statically prevents any subsequent use.
+`WriteFrag` is a *linear ghost token*: Verus's `tracked` mode enforces affine ownership at compile time, so passing a fragment by value into a function statically prevents any subsequent use.
 This rules out double-advancement by the type system rather than by a runtime check.
 
-### Boundary contract
+### Per-object commit: the mechanism
 
 The boundary operation that workers invoke is `commit_one`: a per-object commit that opens the invariant, asserts agreement between fragment and authority, and updates both to the next version.
 Because each object's invariant is independent, workers writing disjoint objects call `commit_one` concurrently with no shared mutable access.
@@ -83,22 +83,31 @@ Each call's postcondition — advancing the version by one — establishes the p
 This creates a sequential inductive chain per object: the proof proceeds by induction over the reference total order despite concurrent execution.
 Monotonicity (versions only increase) guarantees that a resolved dependency remains resolved, so a satisfied precondition cannot be invalidated by concurrent steps.
 
-A `Permit` ghost token ties the per-object mechanism to the task's dependency requirements.
-Each task carries a permit whose `deps` map records the predecessor versions it depends on and whose `writes` set names the objects it will advance.
-The permit is consumed when the task commits, connecting the per-object `commit_one` calls to the task's declared dependency structure.
+### Ordering obligation: the permit
+
+The per-object mechanism (`commit_one`) advances versions but does not itself check whether a task's dependencies are satisfied — it only requires that the fragment version matches the authority.
+A separate ordering obligation, expressed through a `Permit` ghost token, defines *when* the mechanism may be invoked.
 
 ```rust
 ghost struct Permit {
-    deps:   Map<ObjId, Version>,
-    writes: Set<ObjId>,
+    deps:   Map<ObjId, Version>,   // predecessor versions this task depends on
+    writes: Set<ObjId>,            // objects this task will advance
 }
 ```
 
-### Mechanism-agnostic contract
+The ordering obligation requires that all dependencies in the permit are resolved before the task commits:
 
-This design is mechanism-agnostic.
-In pessimistic systems, the scheduler processes tasks in reference order, distributing fragments with the correct predecessor versions before the task blocks on resolution; in optimistic systems, speculative execution proceeds freely and the validated snapshot versions become the fragment versions at commit time.
-In both cases, the per-object boundary contract is identical: the runtime resolution mechanism (blocking or validation) is trusted but unverified, and the proof obligation reduces to showing that `commit_one` is invoked only when the fragment version matches the authority.
+```rust
+spec fn all_deps_resolved(s: DepState, permit: Permit) -> bool {
+    forall|obj| permit.deps.contains_key(obj) ==> resolved(s, obj, permit.deps[obj])
+}
+```
+
+The permit is also linear (`tracked`), preventing reuse.
+The framework defines the obligation; the *runtime* discharges it.
+In pessimistic systems, signal-based blocking ensures dependencies are resolved before the worker reaches `commit_one`; in optimistic systems, snapshot validation at commit time establishes the same condition.
+In both cases, the per-object mechanism is identical — only the means of satisfying `all_deps_resolved` differs.
+This separation is what makes the design mechanism-agnostic: the framework specifies what must hold (permit precondition), the per-object mechanism does the work (`commit_one`), and the runtime provides the glue between them.
 
 ## Refinement
 
@@ -162,8 +171,10 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 }
 ```
 
-The task body receives `&StoreHandle<S, ReadOnly>` — it can read from the store but the compiler rejects any attempt to call `apply`, since that method does not exist on the `ReadOnly` variant.
-The framework holds the `StoreHandle<S, ReadWrite>` and is the sole caller of `apply`, inside `commit_effects_concurrent`.
+The task body's type requires `&StoreHandle<S, ReadOnly>` — it can read from the store but the compiler rejects any attempt to call `apply`, since that method does not exist on the `ReadOnly` variant.
+The downgrade from `ReadWrite` to `ReadOnly` happens inside `invoke_task_body`, the trusted (`external_body`) wrapper that invokes the user closure.
+Since `Mode` is a phantom type parameter, `StoreHandle<S, ReadOnly>` and `StoreHandle<S, ReadWrite>` have identical runtime representation — the downgrade is a zero-cost reinterpretation, not a data copy or borrow.
+No aliasing concern arises: the `ReadOnly` reference exists only for the duration of the body call and is gone before `commit_effects_concurrent` uses the `ReadWrite` handle.
 This makes write-path exclusivity a type-level guarantee: the body *cannot* bypass the returned write vector, moving this property from a trust assumption to a compiler-checked invariant.
 
 ### Pure computation and the linking precondition
@@ -221,15 +232,14 @@ fn spawn_task_verified_concurrent(pool, store, vdc, task_spec, task_id,
 }
 
 // Worker (concurrent -- parallel execution)
-fn run_registered_task_concurrent(store_rw, vdc, task_id, obj_versions,
+fn run_registered_task_concurrent(store, vdc, task_id, obj_versions,
     exec_bundle, Ghost(invariants), Tracked(initial_frags), body)
 {
-    wait_on_prior_handles(exec_bundle.prior_handles);           // block on deps
-    let store_ro = store_rw.as_read_only();                     // downgrade to ReadOnly
-    let (value, writes) = invoke_task_body(&store_ro, body);    // pure computation
-    commit_effects_concurrent(&store_rw, task_id, &writes,
-        Tracked(invariants), frags);                            // store + ghost commit
-    notify_successors(exec_bundle.next_handles);                // unblock successors
+    wait_on_prior_handles(exec_bundle.prior_handles);    // block on deps
+    let (value, writes) = invoke_task_body(&store, body);// body sees ReadOnly view
+    commit_effects_concurrent(&store, task_id, &writes,
+        Tracked(invariants), frags);                     // store + ghost commit
+    notify_successors(exec_bundle.next_handles);         // unblock successors
     value
 }
 ```
