@@ -11,88 +11,88 @@ use vstd::seq::{group_seq_axioms, Seq};
 
 verus! {
 
-/// One invariant per fragment, aligned positionally.
-pub open spec fn write_frag_seq_matches_invariants(
+/// One invariant per write permit, aligned positionally.
+pub open spec fn write_permit_seq_matches_invariants(
     invariants: Seq<ObjInvariant>,
-    frags: Seq<WriteFrag>,
+    permits: Seq<WritePermit>,
 ) -> bool {
-    &&& invariants.len() == frags.len()
+    &&& invariants.len() == permits.len()
     &&& forall|i: int|
-        0 <= i < invariants.len() ==> frags[i].obj == invariants[i].constant().0 && frags[i].auth_id
-            == invariants[i].constant().1
+        0 <= i < invariants.len() ==> permits[i].obj == invariants[i].constant().0
+            && permits[i].auth_id == invariants[i].constant().1
 }
 
-/// One invariant per fragment, aligned positionally.
-pub open spec fn write_frags_match_invariants(
+/// One invariant per write permit, aligned positionally.
+pub open spec fn write_permits_match_invariants(
     invariants: Seq<ObjInvariant>,
-    frags: WriteFragList,
+    permits: WritePermitList,
 ) -> bool {
-    write_frag_seq_matches_invariants(invariants, frags.view())
+    write_permit_seq_matches_invariants(invariants, permits.view())
 }
 
-pub open spec fn prefix_write_frags(frags: Seq<WriteFrag>) -> Seq<WriteFrag>
+pub open spec fn prefix_write_permits(permits: Seq<WritePermit>) -> Seq<WritePermit>
     recommends
-        frags.len() > 0,
+        permits.len() > 0,
 {
-    frags.take(frags.len() - 1)
+    permits.take(permits.len() - 1)
 }
 
-proof fn lemma_prefix_inputs(invariants: Seq<ObjInvariant>, frags: WriteFragList)
+proof fn lemma_prefix_inputs(invariants: Seq<ObjInvariant>, permits: WritePermitList)
     requires
-        frags.wf(),
-        frags.no_overflow(),
-        write_frags_match_invariants(invariants, frags),
-        frags.len > 0,
+        permits.wf(),
+        permits.no_overflow(),
+        write_permits_match_invariants(invariants, permits),
+        permits.len > 0,
     ensures
         forall|i: int|
-            0 <= i < prefix_write_frags(frags.view()).len() ==> prefix_write_frags(
-                frags.view(),
+            0 <= i < prefix_write_permits(permits.view()).len() ==> prefix_write_permits(
+                permits.view(),
             )[i].wf(),
         forall|i: int, j: int|
-            0 <= i < j < prefix_write_frags(frags.view()).len() ==> prefix_write_frags(
-                frags.view(),
-            )[i].obj != prefix_write_frags(frags.view())[j].obj,
+            0 <= i < j < prefix_write_permits(permits.view()).len() ==> prefix_write_permits(
+                permits.view(),
+            )[i].obj != prefix_write_permits(permits.view())[j].obj,
         forall|i: int|
-            0 <= i < prefix_write_frags(frags.view()).len() ==> prefix_write_frags(
-                frags.view(),
+            0 <= i < prefix_write_permits(permits.view()).len() ==> prefix_write_permits(
+                permits.view(),
             )[i].version().value < u64::MAX,
-        write_frag_seq_matches_invariants(
+        write_permit_seq_matches_invariants(
             invariants.take(invariants.len() - 1),
-            prefix_write_frags(frags.view()),
+            prefix_write_permits(permits.view()),
         ),
 {
-    let prefix = prefix_write_frags(frags.view());
+    let prefix = prefix_write_permits(permits.view());
 
     assert forall|i: int| 0 <= i < prefix.len() implies prefix[i].wf() by {
-        assert(prefix[i] == frags.view()[i]);
+        assert(prefix[i] == permits.view()[i]);
     }
 
     assert forall|i: int, j: int| 0 <= i < j < prefix.len() implies prefix[i].obj
         != prefix[j].obj by {
-        assert(prefix[i] == frags.view()[i]);
-        assert(prefix[j] == frags.view()[j]);
+        assert(prefix[i] == permits.view()[i]);
+        assert(prefix[j] == permits.view()[j]);
     }
 
     assert forall|i: int| 0 <= i < prefix.len() implies prefix[i].version().value < u64::MAX by {
-        assert(prefix[i] == frags.view()[i]);
+        assert(prefix[i] == permits.view()[i]);
     }
 
-    assert(write_frag_seq_matches_invariants(invariants.take(invariants.len() - 1), prefix)) by {
+    assert(write_permit_seq_matches_invariants(invariants.take(invariants.len() - 1), prefix)) by {
         assert forall|i: int|
             0 <= i < invariants.take(invariants.len() - 1).len() implies prefix[i].obj
             == invariants.take(invariants.len() - 1)[i].constant().0 && prefix[i].auth_id
             == invariants.take(invariants.len() - 1)[i].constant().1 by {
-            assert(prefix[i] == frags.view()[i]);
+            assert(prefix[i] == permits.view()[i]);
             assert(invariants.take(invariants.len() - 1)[i] == invariants[i]);
         }
     }
 }
 
 proof fn lemma_reassemble_commit_step(
-    old_view: Seq<WriteFrag>,
-    advanced_prefix_view: Seq<WriteFrag>,
-    advanced_last: WriteFrag,
-    advanced: WriteFragList,
+    old_view: Seq<WritePermit>,
+    advanced_prefix_view: Seq<WritePermit>,
+    advanced_last: WritePermit,
+    advanced: WritePermitList,
 )
     requires
         old_view.len() > 0,
@@ -102,13 +102,16 @@ proof fn lemma_reassemble_commit_step(
         forall|i: int, j: int|
             0 <= i < j < advanced_prefix_view.len() ==> advanced_prefix_view[i].obj
                 != advanced_prefix_view[j].obj,
-        advanced_prefix_view.len() == prefix_write_frags(old_view).len(),
-        write_frag_objs(advanced_prefix_view) == write_frag_objs(prefix_write_frags(old_view)),
+        advanced_prefix_view.len() == prefix_write_permits(old_view).len(),
+        write_permit_objs(advanced_prefix_view) == write_permit_objs(
+            prefix_write_permits(old_view),
+        ),
         forall|obj: ObjId| #[trigger]
-            write_frag_objs(prefix_write_frags(old_view)).contains(obj) ==> write_frag_versions(
-                advanced_prefix_view,
-            ).contains_key(obj) && write_frag_versions(advanced_prefix_view)[obj]
-                == write_frag_versions(prefix_write_frags(old_view))[obj].next_spec(),
+            write_permit_objs(prefix_write_permits(old_view)).contains(obj)
+                ==> write_permit_versions(advanced_prefix_view).contains_key(obj)
+                && write_permit_versions(advanced_prefix_view)[obj] == write_permit_versions(
+                prefix_write_permits(old_view),
+            )[obj].next_spec(),
         advanced_last.wf(),
         advanced_last.obj == old_view[old_view.len() - 1].obj,
         advanced_last.version() == old_view[old_view.len() - 1].version().next_spec(),
@@ -116,23 +119,23 @@ proof fn lemma_reassemble_commit_step(
         advanced.len == old_view.len(),
     ensures
         advanced.wf(),
-        advanced.objs() == write_frag_objs(old_view),
+        advanced.objs() == write_permit_objs(old_view),
         forall|obj: ObjId|
-            write_frag_objs(old_view).contains(obj) ==> advanced.versions().contains_key(obj)
-                && advanced.versions()[obj] == write_frag_versions(old_view)[obj].next_spec(),
+            write_permit_objs(old_view).contains(obj) ==> advanced.versions().contains_key(obj)
+                && advanced.versions()[obj] == write_permit_versions(old_view)[obj].next_spec(),
 {
-    let prefix_view = prefix_write_frags(old_view);
-    let ghost prefix_objs = write_frag_objs(prefix_view);
-    let ghost old_objs = write_frag_objs(old_view);
-    let ghost prefix_versions = write_frag_versions(prefix_view);
-    let ghost old_versions = write_frag_versions(old_view);
+    let prefix_view = prefix_write_permits(old_view);
+    let ghost prefix_objs = write_permit_objs(prefix_view);
+    let ghost old_objs = write_permit_objs(old_view);
+    let ghost prefix_versions = write_permit_versions(prefix_view);
+    let ghost old_versions = write_permit_versions(old_view);
     let last = old_view[old_view.len() - 1];
 
     broadcast use group_seq_axioms;
 
     assert(old_view == prefix_view.push(last));
-    lemma_write_frag_versions_push(prefix_view, last);
-    lemma_write_frag_versions_push(advanced_prefix_view, advanced_last);
+    lemma_write_permit_versions_push(prefix_view, last);
+    lemma_write_permit_versions_push(advanced_prefix_view, advanced_last);
 
     assert(!prefix_objs.contains(last.obj)) by {
         assert forall|i: int| 0 <= i < prefix_view.len() implies prefix_view[i].obj != last.obj by {
@@ -180,7 +183,7 @@ proof fn lemma_reassemble_commit_step(
         }
     }
 
-    lemma_write_frag_versions_domain_matches_objs(prefix_view);
+    lemma_write_permit_versions_domain_matches_objs(prefix_view);
 
     assert forall|obj: ObjId| old_objs.contains(obj) implies advanced.versions().contains_key(obj)
         && advanced.versions()[obj] == old_versions[obj].next_spec() by {
@@ -190,7 +193,7 @@ proof fn lemma_reassemble_commit_step(
             let i = choose|i: int| 0 <= i < old_view.len() && old_view[i].obj == obj;
             assert(prefix_view[i] == old_view[i]);
             assert(prefix_objs.contains(obj));
-            assert(advanced.versions()[obj] == write_frag_versions(advanced_prefix_view)[obj]);
+            assert(advanced.versions()[obj] == write_permit_versions(advanced_prefix_view)[obj]);
             assert(old_versions[obj] == prefix_versions[obj]);
         }
     }
@@ -202,71 +205,71 @@ proof fn lemma_reassemble_commit_step(
 /// credit internally, while the state transition itself is ghost.
 pub fn commit_one(
     Tracked(inv): Tracked<&ObjInvariant>,
-    Tracked(write_frag): Tracked<WriteFrag>,
-) -> (result: Tracked<WriteFrag>)
+    Tracked(write_permit): Tracked<WritePermit>,
+) -> (result: Tracked<WritePermit>)
     requires
-        write_frag.wf(),
-        write_frag.obj == inv.constant().0,
-        write_frag.auth_id == inv.constant().1,
-        write_frag.version().value < u64::MAX,
+        write_permit.wf(),
+        write_permit.obj == inv.constant().0,
+        write_permit.auth_id == inv.constant().1,
+        write_permit.version().value < u64::MAX,
     ensures
         result@.wf(),
-        result@.obj == write_frag.obj,
-        result@.auth_id == write_frag.auth_id,
-        result@.version() == write_frag.version().next_spec(),
+        result@.obj == write_permit.obj,
+        result@.auth_id == write_permit.auth_id,
+        result@.version() == write_permit.version().next_spec(),
 {
     let Tracked(credit) = create_open_invariant_credit();
-    let tracked WriteFrag { obj, auth_id, frag } = write_frag;
-    let tracked mut frag = frag;
+    let tracked WritePermit { obj, auth_id, ghost_var } = write_permit;
+    let tracked mut ghost_var = ghost_var;
     proof {
         open_atomic_invariant_in_proof!(credit => inv => inner => {
-            inner.auth.agree(&frag);
-            inner.auth.update(&mut frag, frag@.next_spec());
+            inner.auth.agree(&ghost_var);
+            inner.auth.update(&mut ghost_var, ghost_var@.next_spec());
         });
     }
-    Tracked(WriteFrag { obj, auth_id, frag })
+    Tracked(WritePermit { obj, auth_id, ghost_var })
 }
 
-/// Advance every fragment independently, one invariant per object.
+/// Advance every write permit independently, one invariant per object.
 pub fn commit_effects_concurrent_ghost(
     Tracked(invariants): Tracked<Seq<ObjInvariant>>,
-    frags: WriteFragList,
-) -> (result: WriteFragList)
+    permits: WritePermitList,
+) -> (result: WritePermitList)
     requires
-        frags.wf(),
-        frags.no_overflow(),
-        write_frags_match_invariants(invariants, frags),
+        permits.wf(),
+        permits.no_overflow(),
+        write_permits_match_invariants(invariants, permits),
     ensures
         result.wf(),
-        result.len == frags.len,
-        result.objs() == frags.objs(),
+        result.len == permits.len,
+        result.objs() == permits.objs(),
         forall|obj: ObjId|
-            frags.objs().contains(obj) ==> result.versions().contains_key(obj)
-                && result.versions()[obj] == frags.versions()[obj].next_spec(),
-    decreases frags.len,
+            permits.objs().contains(obj) ==> result.versions().contains_key(obj)
+                && result.versions()[obj] == permits.versions()[obj].next_spec(),
+    decreases permits.len,
 {
-    let old_len = frags.len;
-    let ghost old_view = frags.view();
-    let ghost old_objs = frags.objs();
-    let ghost old_versions = frags.versions();
+    let old_len = permits.len;
+    let ghost old_view = permits.view();
+    let ghost old_objs = permits.objs();
+    let ghost old_versions = permits.versions();
 
     if old_len == 0 {
         proof {
             assert(old_view.len() == 0);
         }
-        frags
+        permits
     } else {
         proof {
-            lemma_prefix_inputs(invariants, frags);
+            lemma_prefix_inputs(invariants, permits);
         }
 
         let tracked mut invs = invariants;
         let tracked last_inv = invs.tracked_pop();
-        let WriteFragList { len: _, frags: Tracked(mut frag_seq) } = frags;
-        let tracked last_frag = frag_seq.tracked_pop();
-        let prefix = WriteFragList { len: old_len - 1, frags: Tracked(frag_seq) };
-        let ghost prefix_view = prefix_write_frags(old_view);
-        let ghost prefix_versions = write_frag_versions(prefix_view);
+        let WritePermitList { len: _, permits: Tracked(mut permit_seq) } = permits;
+        let tracked last_permit = permit_seq.tracked_pop();
+        let prefix = WritePermitList { len: old_len - 1, permits: Tracked(permit_seq) };
+        let ghost prefix_view = prefix_write_permits(old_view);
+        let ghost prefix_versions = write_permit_versions(prefix_view);
 
         proof {
             assert(prefix_view == old_view.take(old_view.len() - 1));
@@ -276,12 +279,12 @@ pub fn commit_effects_concurrent_ghost(
             // wf, no_overflow, and invariant matching follow from lemma_prefix_inputs above.
             assert(prefix.wf());
             assert(prefix.no_overflow());
-            assert(write_frags_match_invariants(invs, prefix));
+            assert(write_permits_match_invariants(invs, prefix));
         }
 
         let advanced_prefix = commit_effects_concurrent_ghost(Tracked(invs), prefix);
         let ghost advanced_prefix_view = advanced_prefix.view();
-        let Tracked(advanced_last) = commit_one(Tracked(&last_inv), Tracked(last_frag));
+        let Tracked(advanced_last) = commit_one(Tracked(&last_inv), Tracked(last_permit));
 
         proof {
             // advanced_prefix_view == advanced_prefix.view() by definition;
@@ -289,11 +292,11 @@ pub fn commit_effects_concurrent_ghost(
             assert(advanced_prefix_view.len() == prefix_view.len());
         }
 
-        let WriteFragList { len: _, frags: Tracked(mut advanced_seq) } = advanced_prefix;
+        let WritePermitList { len: _, permits: Tracked(mut advanced_seq) } = advanced_prefix;
         proof {
             advanced_seq.tracked_push(advanced_last);
         }
-        let advanced = WriteFragList { len: old_len, frags: Tracked(advanced_seq) };
+        let advanced = WritePermitList { len: old_len, permits: Tracked(advanced_seq) };
 
         proof {
             assert(advanced.view() == advanced_prefix_view.push(advanced_last));
@@ -310,22 +313,22 @@ pub fn commit_effects_concurrent<S: CommitStore>(
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<Seq<ObjInvariant>>,
-    frags: WriteFragList,
-) -> (result: WriteFragList)
+    permits: WritePermitList,
+) -> (result: WritePermitList)
     requires
-        frags.wf(),
-        frags.no_overflow(),
-        write_frags_match_invariants(invariants, frags),
+        permits.wf(),
+        permits.no_overflow(),
+        write_permits_match_invariants(invariants, permits),
     ensures
         result.wf(),
-        result.len == frags.len,
-        result.objs() == frags.objs(),
+        result.len == permits.len,
+        result.objs() == permits.objs(),
         forall|obj: ObjId|
-            frags.objs().contains(obj) ==> result.versions().contains_key(obj)
-                && result.versions()[obj] == frags.versions()[obj].next_spec(),
+            permits.objs().contains(obj) ==> result.versions().contains_key(obj)
+                && result.versions()[obj] == permits.versions()[obj].next_spec(),
 {
     store.apply(task_id, writes);
-    commit_effects_concurrent_ghost(Tracked(invariants), frags)
+    commit_effects_concurrent_ghost(Tracked(invariants), permits)
 }
 
 } // verus!

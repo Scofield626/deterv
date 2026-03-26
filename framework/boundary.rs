@@ -43,12 +43,12 @@ pub open spec fn advance_head(head: Map<ObjId, SeqNum>, writes: Set<ObjId>) -> M
 
 /// Ghost-only commit step.
 ///
-/// Consumes a `Permit` (linear ghost token) and advances `DepState`:
+/// Consumes a `TaskPermit` (linear ghost token) and advances `DepState`:
 ///   - `head[obj] += 1` for each written object
 ///   - `completed_tasks` gains the permit's task_id
 ///
 /// This is a `proof fn` — it manipulates ghost state only.
-pub proof fn commit_effects_ghost(tracked dep_state: &mut DepState, tracked permit: Permit)
+pub proof fn commit_effects_ghost(tracked dep_state: &mut DepState, tracked permit: TaskPermit)
     requires
         all_deps_resolved(*old(dep_state), permit),
         !old(dep_state).completed_tasks.contains(permit.task_id),
@@ -99,7 +99,7 @@ pub fn commit_effects<S: CommitStore>(
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(dep_state): Tracked<&mut DepState>,
-    Tracked(permit): Tracked<Permit>,
+    Tracked(permit): Tracked<TaskPermit>,
 )
     requires
         all_deps_resolved(*old(dep_state), permit),

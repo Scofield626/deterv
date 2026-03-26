@@ -68,7 +68,7 @@ pub proof fn build_commit_proof(
 /// downstream consumers (e.g., `notify_successors`) can require.
 pub proof fn commit_and_prove(
     tracked dep_state: &mut DepState,
-    tracked permit: Permit,
+    tracked permit: TaskPermit,
 ) -> (tracked proof: CommitProof)
     requires
         all_deps_resolved(*old(dep_state), permit),

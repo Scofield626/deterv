@@ -5,7 +5,7 @@
 //! Two-layer architecture:
 //!   1. Framework (framework/, reusable, mechanism-agnostic)
 //!      - types          — ObjId, SeqNum, TaskId
-//!      - ghost_state    — DepState, Permit, resolved
+//!      - ghost_state    — DepState, TaskPermit, resolved
 //!      - store          — trusted runtime store abstraction
 //!      - boundary       — commit_effects contract + monotonicity
 //!      - sequential_model — Transaction, ExecutionState
@@ -13,7 +13,7 @@
 //!
 //!   2. Concrete implementations (sync/)
 //!      - tokenized/     — tokenized_state_machine (CommitSM)
-//!      - pessimistic/   — Permit construction, lifecycle, runtime adapters, harness
+//!      - pessimistic/   — TaskPermit construction, lifecycle, runtime adapters, harness
 //!
 //!   3. Verified runtime (verified_rt/)
 //!      - signal         — TrustedNotify (Mutex+Condvar blocking, one-shot signal)

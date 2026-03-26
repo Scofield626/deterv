@@ -6,13 +6,13 @@
 //! `spawn_task_verified_concurrent` replaces `unverified_rt::spawn_task`
 //! with a pool-based implementation using synchronous primitives that
 //! live entirely in the Verus world.  The worker performs per-object
-//! fragment commits via `commit_effects_concurrent`.
+//! write permit commits via `commit_effects_concurrent`.
 use std::sync::Arc;
 use std::vec::Vec;
 
 use super::pool::{PoolHandle, TrustedPool};
 use super::signal::{
-    notify_successors_untyped, receive_predecessor_frag, wait_on_prior_handles_untyped,
+    notify_successors_untyped, receive_predecessor_permit, wait_on_prior_handles_untyped,
 };
 use super::state::ConcurrentRtState;
 use super::vdc::{
@@ -21,9 +21,9 @@ use super::vdc::{
     TrustedVdcState, VerifiedRtExecHandleBundle,
 };
 use crate::framework::concurrent_boundary::{
-    commit_effects_concurrent, write_frag_seq_matches_invariants, write_frags_match_invariants,
+    commit_effects_concurrent, write_permit_seq_matches_invariants, write_permits_match_invariants,
 };
-use crate::framework::concurrent_ghost::{ObjInvariant, WriteFrag, WriteFragList};
+use crate::framework::concurrent_ghost::{ObjInvariant, WritePermit, WritePermitList};
 use crate::framework::store::{CommitStore, ReadOnly, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::map::{group_map_axioms, Map};
@@ -51,13 +51,13 @@ fn invoke_task_body_with_store<
 pub(crate) struct ConcurrentTaskRegistration {
     exec_bundle: VerifiedRtExecHandleBundle,
     task_invariants: Ghost<Map<ObjId, ObjInvariant>>,
-    initial_frags: Tracked<Map<ObjId, WriteFrag>>,
+    initial_permits: Tracked<Map<ObjId, WritePermit>>,
 }
 
 pub open spec fn initial_task_objs(obj_versions: Seq<(ObjId, SeqNum)>) -> Set<ObjId> {
-    // Only first writers consume the coordinator's initial fragment pool. Later
-    // versions of the same object receive their fragment from a predecessor
-    // signal transfer in `materialize_task_write_frags_rec`.
+    // Only first writers consume the coordinator's initial write permit pool. Later
+    // versions of the same object receive their write permit from a predecessor
+    // signal transfer in `materialize_task_write_permits_rec`.
     Set::new(
         |obj: ObjId|
             exists|i: int|
@@ -77,17 +77,17 @@ pub open spec fn task_invariant_seq(
     Seq::new(obj_versions.len(), |i: int| invariants[obj_versions[i].0])
 }
 
-pub open spec fn initial_frag_map_matches_task(
-    initial_frags: Map<ObjId, WriteFrag>,
+pub open spec fn initial_permit_map_matches_task(
+    initial_permits: Map<ObjId, WritePermit>,
     invariants: Map<ObjId, ObjInvariant>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
-    &&& initial_frags.dom() == initial_task_objs(obj_versions)
+    &&& initial_permits.dom() == initial_task_objs(obj_versions)
     &&& forall|obj: ObjId|
-        initial_frags.contains_key(obj) ==> invariants.contains_key(obj)
+        initial_permits.contains_key(obj) ==> invariants.contains_key(obj)
             && invariants[obj].constant().0 == obj && invariants[obj].constant().1
-            == initial_frags[obj].auth_id && initial_frags[obj].obj == obj
-            && initial_frags[obj].version().value == INITIAL_VERSION && initial_frags[obj].wf()
+            == initial_permits[obj].auth_id && initial_permits[obj].obj == obj
+            && initial_permits[obj].version().value == INITIAL_VERSION && initial_permits[obj].wf()
 }
 
 proof fn lemma_task_spec_prefix_wf(obj_versions: Seq<(ObjId, SeqNum)>)
@@ -174,12 +174,12 @@ proof fn lemma_task_invariant_seq_entry_matches_obj(
     assert(task_invariant_seq(invariants, obj_versions)[i] == invariants[obj]);
 }
 
-proof fn lemma_reassemble_materialized_write_frags(
+proof fn lemma_reassemble_materialized_write_permits(
     prefix_obj_versions: Seq<(ObjId, SeqNum)>,
     invariants: Map<ObjId, ObjInvariant>,
-    prefix_result: Seq<WriteFrag>,
+    prefix_result: Seq<WritePermit>,
     last: (ObjId, SeqNum),
-    last_frag: WriteFrag,
+    last_permit: WritePermit,
 )
     requires
         task_spec_well_formed(prefix_obj_versions.push(last)),
@@ -195,37 +195,39 @@ proof fn lemma_reassemble_materialized_write_frags(
         forall|i: int| 0 <= i < prefix_result.len() ==> prefix_result[i].wf(),
         forall|i: int, j: int|
             0 <= i < j < prefix_result.len() ==> prefix_result[i].obj != prefix_result[j].obj,
-        write_frag_seq_matches_invariants(
+        write_permit_seq_matches_invariants(
             task_invariant_seq(invariants, prefix_obj_versions),
             prefix_result,
         ),
         forall|i: int|
             0 <= i < prefix_result.len() ==> prefix_result[i].version() == prefix_obj_versions[i].1,
-        last_frag.wf(),
-        last_frag.obj == last.0,
-        last_frag.auth_id == invariants[last.0].constant().1,
-        last_frag.version() == last.1,
+        last_permit.wf(),
+        last_permit.obj == last.0,
+        last_permit.auth_id == invariants[last.0].constant().1,
+        last_permit.version() == last.1,
     ensures
-        prefix_result.push(last_frag).len() == prefix_obj_versions.push(last).len(),
+        prefix_result.push(last_permit).len() == prefix_obj_versions.push(last).len(),
         forall|i: int|
-            0 <= i < prefix_result.push(last_frag).len() ==> prefix_result.push(last_frag)[i].wf(),
+            0 <= i < prefix_result.push(last_permit).len() ==> prefix_result.push(
+                last_permit,
+            )[i].wf(),
         forall|i: int, j: int|
-            0 <= i < j < prefix_result.push(last_frag).len() ==> prefix_result.push(
-                last_frag,
-            )[i].obj != prefix_result.push(last_frag)[j].obj,
-        write_frag_seq_matches_invariants(
+            0 <= i < j < prefix_result.push(last_permit).len() ==> prefix_result.push(
+                last_permit,
+            )[i].obj != prefix_result.push(last_permit)[j].obj,
+        write_permit_seq_matches_invariants(
             task_invariant_seq(invariants, prefix_obj_versions.push(last)),
-            prefix_result.push(last_frag),
+            prefix_result.push(last_permit),
         ),
         forall|i: int|
-            0 <= i < prefix_result.push(last_frag).len() ==> prefix_result.push(
-                last_frag,
+            0 <= i < prefix_result.push(last_permit).len() ==> prefix_result.push(
+                last_permit,
             )[i].version() == prefix_obj_versions.push(last)[i].1,
 {
     broadcast use group_seq_axioms;
 
     let total = prefix_obj_versions.push(last);
-    let result = prefix_result.push(last_frag);
+    let result = prefix_result.push(last_permit);
 
     assert(task_invariant_seq(invariants, total) =~= task_invariant_seq(
         invariants,
@@ -257,7 +259,7 @@ proof fn lemma_reassemble_materialized_write_frags(
             assert(result[i].obj.id != result[j].obj.id);
         }
     }
-    assert(write_frag_seq_matches_invariants(task_invariant_seq(invariants, total), result)) by {
+    assert(write_permit_seq_matches_invariants(task_invariant_seq(invariants, total), result)) by {
         assert forall|i: int| 0 <= i < result.len() implies result[i].obj == task_invariant_seq(
             invariants,
             total,
@@ -306,24 +308,24 @@ proof fn materialize_task_invariant_seq(
     panic!("ghost-only trusted invariant projection")
 }
 
-proof fn lemma_initial_frag_map_matches_prefix(
+proof fn lemma_initial_permit_map_matches_prefix(
     obj_versions: Seq<(ObjId, SeqNum)>,
     invariants: Map<ObjId, ObjInvariant>,
-    initial_frags: Map<ObjId, WriteFrag>,
-    prefix_frags: Map<ObjId, WriteFrag>,
+    initial_permits: Map<ObjId, WritePermit>,
+    prefix_permits: Map<ObjId, WritePermit>,
 )
     requires
         task_spec_well_formed(obj_versions),
         obj_versions.len() > 0,
-        initial_frag_map_matches_task(initial_frags, invariants, obj_versions),
-        prefix_frags == if obj_versions[obj_versions.len() - 1].1.value == INITIAL_VERSION {
-            initial_frags.remove(obj_versions[obj_versions.len() - 1].0)
+        initial_permit_map_matches_task(initial_permits, invariants, obj_versions),
+        prefix_permits == if obj_versions[obj_versions.len() - 1].1.value == INITIAL_VERSION {
+            initial_permits.remove(obj_versions[obj_versions.len() - 1].0)
         } else {
-            initial_frags
+            initial_permits
         },
     ensures
-        initial_frag_map_matches_task(
-            prefix_frags,
+        initial_permit_map_matches_task(
+            prefix_permits,
             invariants,
             obj_versions.take(obj_versions.len() - 1),
         ),
@@ -334,49 +336,51 @@ proof fn lemma_initial_frag_map_matches_prefix(
     lemma_initial_task_objs_prefix(obj_versions);
 
     if last.1.value == INITIAL_VERSION {
-        assert(prefix_frags == initial_frags.remove(last.0));
-        assert(prefix_frags.dom() == initial_task_objs(prefix));
-        assert forall|obj: ObjId| prefix_frags.contains_key(obj) implies invariants.contains_key(
+        assert(prefix_permits == initial_permits.remove(last.0));
+        assert(prefix_permits.dom() == initial_task_objs(prefix));
+        assert forall|obj: ObjId| prefix_permits.contains_key(obj) implies invariants.contains_key(
             obj,
         ) && invariants[obj].constant().0 == obj && invariants[obj].constant().1
-            == prefix_frags[obj].auth_id && prefix_frags[obj].obj == obj
-            && prefix_frags[obj].version().value == INITIAL_VERSION && prefix_frags[obj].wf() by {
+            == prefix_permits[obj].auth_id && prefix_permits[obj].obj == obj
+            && prefix_permits[obj].version().value == INITIAL_VERSION
+            && prefix_permits[obj].wf() by {
             assert(obj != last.0);
         }
     } else {
-        assert(prefix_frags == initial_frags);
-        assert(prefix_frags.dom() == initial_task_objs(prefix));
-        assert forall|obj: ObjId| prefix_frags.contains_key(obj) implies invariants.contains_key(
+        assert(prefix_permits == initial_permits);
+        assert(prefix_permits.dom() == initial_task_objs(prefix));
+        assert forall|obj: ObjId| prefix_permits.contains_key(obj) implies invariants.contains_key(
             obj,
         ) && invariants[obj].constant().0 == obj && invariants[obj].constant().1
-            == prefix_frags[obj].auth_id && prefix_frags[obj].obj == obj
-            && prefix_frags[obj].version().value == INITIAL_VERSION && prefix_frags[obj].wf() by {}
+            == prefix_permits[obj].auth_id && prefix_permits[obj].obj == obj
+            && prefix_permits[obj].version().value == INITIAL_VERSION
+            && prefix_permits[obj].wf() by {}
     }
 }
 
-proof fn append_materialized_write_frag(
+proof fn append_materialized_write_permit(
     prefix_obj_versions: Seq<(ObjId, SeqNum)>,
     invariants: Map<ObjId, ObjInvariant>,
-    tracked initial_frags: Map<ObjId, WriteFrag>,
+    tracked initial_permits: Map<ObjId, WritePermit>,
     last: (ObjId, SeqNum),
-    tracked last_frag: WriteFrag,
-) -> (tracked result: Seq<WriteFrag>)
+    tracked last_permit: WritePermit,
+) -> (tracked result: Seq<WritePermit>)
     requires
         task_spec_well_formed(prefix_obj_versions.push(last)),
         forall|obj: ObjId|
             obj_versions_write_set(prefix_obj_versions.push(last)).contains(obj)
                 ==> invariants.contains_key(obj) && invariants[obj].constant().0 == obj,
-        initial_frag_map_matches_task(initial_frags, invariants, prefix_obj_versions),
+        initial_permit_map_matches_task(initial_permits, invariants, prefix_obj_versions),
         invariants.contains_key(last.0),
-        last_frag.wf(),
-        last_frag.obj == last.0,
-        last_frag.auth_id == invariants[last.0].constant().1,
-        last_frag.version() == last.1,
+        last_permit.wf(),
+        last_permit.obj == last.0,
+        last_permit.auth_id == invariants[last.0].constant().1,
+        last_permit.version() == last.1,
     ensures
         result.len() == prefix_obj_versions.push(last).len(),
         forall|i: int| 0 <= i < result.len() ==> result[i].wf(),
         forall|i: int, j: int| 0 <= i < j < result.len() ==> result[i].obj != result[j].obj,
-        write_frag_seq_matches_invariants(
+        write_permit_seq_matches_invariants(
             task_invariant_seq(invariants, prefix_obj_versions.push(last)),
             result,
         ),
@@ -406,48 +410,48 @@ proof fn append_materialized_write_frag(
         assert(obj_versions_write_set(total).contains(obj));
     }
 
-    let tracked mut result = materialize_task_write_frags_rec(
+    let tracked mut result = materialize_task_write_permits_rec(
         prefix_obj_versions,
         invariants,
-        initial_frags,
+        initial_permits,
     );
     let ghost prefix_result = result;
-    result.tracked_push(last_frag);
-    assert(result == prefix_result.push(last_frag));
-    lemma_reassemble_materialized_write_frags(
+    result.tracked_push(last_permit);
+    assert(result == prefix_result.push(last_permit));
+    lemma_reassemble_materialized_write_permits(
         prefix_obj_versions,
         invariants,
         prefix_result,
         last,
-        last_frag,
+        last_permit,
     );
     result
 }
 
-proof fn materialize_task_write_frags_rec(
+proof fn materialize_task_write_permits_rec(
     obj_versions: Seq<(ObjId, SeqNum)>,
     invariants: Map<ObjId, ObjInvariant>,
-    tracked initial_frags: Map<ObjId, WriteFrag>,
-) -> (tracked result: Seq<WriteFrag>)
+    tracked initial_permits: Map<ObjId, WritePermit>,
+) -> (tracked result: Seq<WritePermit>)
     requires
         task_spec_well_formed(obj_versions),
         forall|obj: ObjId|
             obj_versions_write_set(obj_versions).contains(obj) ==> invariants.contains_key(obj)
                 && invariants[obj].constant().0 == obj,
-        initial_frag_map_matches_task(initial_frags, invariants, obj_versions),
+        initial_permit_map_matches_task(initial_permits, invariants, obj_versions),
     ensures
         result.len() == obj_versions.len(),
         forall|i: int| 0 <= i < result.len() ==> result[i].wf(),
         forall|i: int, j: int| 0 <= i < j < result.len() ==> result[i].obj != result[j].obj,
-        write_frag_seq_matches_invariants(task_invariant_seq(invariants, obj_versions), result),
+        write_permit_seq_matches_invariants(task_invariant_seq(invariants, obj_versions), result),
         forall|i: int| 0 <= i < result.len() ==> result[i].version() == obj_versions[i].1,
     decreases obj_versions.len(), 1int,
 {
     broadcast use group_seq_axioms;
 
     if obj_versions.len() == 0 {
-        let tracked result = Seq::<WriteFrag>::tracked_empty();
-        assert(write_frag_seq_matches_invariants(
+        let tracked result = Seq::<WritePermit>::tracked_empty();
+        assert(write_permit_seq_matches_invariants(
             task_invariant_seq(invariants, obj_versions),
             result,
         ));
@@ -465,27 +469,27 @@ proof fn materialize_task_write_frags_rec(
             assert(prefix[i] == obj_versions[i]);
             assert(obj_versions_write_set(obj_versions).contains(obj));
         }
-        let tracked mut initial_frags = initial_frags;
-        let ghost all_initial_frags = initial_frags;
+        let tracked mut initial_permits = initial_permits;
+        let ghost all_initial_permits = initial_permits;
 
-        // Obtain last_frag: from the coordinator's pool (initial) or
+        // Obtain last_permit: from the coordinator's pool (initial) or
         // from the predecessor signal (non-initial).
-        let tracked last_frag = if last.1.value == INITIAL_VERSION {
-            let tracked frag = initial_frags.tracked_remove(last.0);
-            assert(all_initial_frags.contains_key(last.0));
-            assert(frag.version() == last.1);
-            frag
+        let tracked last_permit = if last.1.value == INITIAL_VERSION {
+            let tracked ghost_var = initial_permits.tracked_remove(last.0);
+            assert(all_initial_permits.contains_key(last.0));
+            assert(ghost_var.version() == last.1);
+            ghost_var
         } else {
-            receive_predecessor_frag(last.0, invariants[last.0].constant().1, last.1)
+            receive_predecessor_permit(last.0, invariants[last.0].constant().1, last.1)
         };
 
-        lemma_initial_frag_map_matches_prefix(
+        lemma_initial_permit_map_matches_prefix(
             obj_versions,
             invariants,
-            all_initial_frags,
-            initial_frags,
+            all_initial_permits,
+            initial_permits,
         );
-        append_materialized_write_frag(prefix, invariants, initial_frags, last, last_frag)
+        append_materialized_write_permit(prefix, invariants, initial_permits, last, last_permit)
     }
 }
 
@@ -513,7 +517,7 @@ fn register_task_concurrent(
         forall|obj: ObjId|
             initial_task_objs(task_spec.view()).contains(obj) ==> old(
                 conc_state,
-            ).frag_pool.contains_key(obj),
+            ).write_permit_pool.contains_key(obj),
     ensures
         vdc.state_matches(*vdc_state),
         vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
@@ -524,15 +528,15 @@ fn register_task_concurrent(
         ),
         conc_state.wf(),
         conc_state.invariants == old(conc_state).invariants,
-        conc_state.frag_pool == old(conc_state).frag_pool.remove_keys(
+        conc_state.write_permit_pool == old(conc_state).write_permit_pool.remove_keys(
             initial_task_objs(task_spec.view()),
         ),
         result.task_invariants@ == old(conc_state).invariants,
-        result.initial_frags@ == old(conc_state).frag_pool.restrict(
+        result.initial_permits@ == old(conc_state).write_permit_pool.restrict(
             initial_task_objs(task_spec.view()),
         ),
-        initial_frag_map_matches_task(
-            result.initial_frags@,
+        initial_permit_map_matches_task(
+            result.initial_permits@,
             result.task_invariants@,
             task_spec.view(),
         ),
@@ -540,11 +544,11 @@ fn register_task_concurrent(
     let ghost old_conc_state = *conc_state;
     let ghost initial_objs = initial_task_objs(task_spec.view());
     let exec_bundle = vdc.register_task_bundle_with_state(task_id, task_spec, Tracked(vdc_state));
-    let tracked initial_frags = conc_state.frag_pool.tracked_remove_keys(initial_objs);
+    let tracked initial_permits = conc_state.write_permit_pool.tracked_remove_keys(initial_objs);
     let result = ConcurrentTaskRegistration {
         exec_bundle,
         task_invariants: Ghost(old_conc_state.invariants),
-        initial_frags: Tracked(initial_frags),
+        initial_permits: Tracked(initial_permits),
     };
     proof {
         broadcast use group_map_axioms;
@@ -557,41 +561,46 @@ fn register_task_concurrent(
                 assert(old_conc_state.wf());
             }
             assert forall|obj: ObjId|
-                conc_state.frag_pool.contains_key(obj) implies conc_state.invariants.contains_key(
-                obj,
-            ) && conc_state.invariants[obj].constant().0 == obj
-                && conc_state.invariants[obj].constant().1 == conc_state.frag_pool[obj].auth_id
-                && conc_state.frag_pool[obj].obj == obj && conc_state.frag_pool[obj].version().value
-                == INITIAL_VERSION && conc_state.frag_pool[obj].wf() by {
-                assert(old_conc_state.frag_pool.contains_key(obj));
+                conc_state.write_permit_pool.contains_key(
+                    obj,
+                ) implies conc_state.invariants.contains_key(obj)
+                && conc_state.invariants[obj].constant().0 == obj
+                && conc_state.invariants[obj].constant().1
+                == conc_state.write_permit_pool[obj].auth_id
+                && conc_state.write_permit_pool[obj].obj == obj
+                && conc_state.write_permit_pool[obj].version().value == INITIAL_VERSION
+                && conc_state.write_permit_pool[obj].wf() by {
+                assert(old_conc_state.write_permit_pool.contains_key(obj));
             }
         }
-        assert(initial_frag_map_matches_task(
-            result.initial_frags@,
+        assert(initial_permit_map_matches_task(
+            result.initial_permits@,
             result.task_invariants@,
             task_spec.view(),
         )) by {
-            assert(result.initial_frags@ == old_conc_state.frag_pool.restrict(initial_objs));
-            assert(result.initial_frags@.dom() == initial_task_objs(task_spec.view())) by {
+            assert(result.initial_permits@ == old_conc_state.write_permit_pool.restrict(
+                initial_objs,
+            ));
+            assert(result.initial_permits@.dom() == initial_task_objs(task_spec.view())) by {
                 assert forall|obj: ObjId|
-                    result.initial_frags@.contains_key(obj) == initial_task_objs(
+                    result.initial_permits@.contains_key(obj) == initial_task_objs(
                         task_spec.view(),
                     ).contains(obj) by {
                     if initial_task_objs(task_spec.view()).contains(obj) {
-                        assert(old_conc_state.frag_pool.contains_key(obj));
+                        assert(old_conc_state.write_permit_pool.contains_key(obj));
                     }
                 }
             }
             assert forall|obj: ObjId|
-                result.initial_frags@.contains_key(
+                result.initial_permits@.contains_key(
                     obj,
                 ) implies result.task_invariants@.contains_key(obj)
                 && result.task_invariants@[obj].constant().0 == obj
-                && result.task_invariants@[obj].constant().1 == result.initial_frags@[obj].auth_id
-                && result.initial_frags@[obj].obj == obj
-                && result.initial_frags@[obj].version().value == INITIAL_VERSION
-                && result.initial_frags@[obj].wf() by {
-                assert(old_conc_state.frag_pool.contains_key(obj));
+                && result.task_invariants@[obj].constant().1 == result.initial_permits@[obj].auth_id
+                && result.initial_permits@[obj].obj == obj
+                && result.initial_permits@[obj].version().value == INITIAL_VERSION
+                && result.initial_permits@[obj].wf() by {
+                assert(old_conc_state.write_permit_pool.contains_key(obj));
             }
         }
     }
@@ -610,7 +619,7 @@ fn run_registered_task_concurrent<
     obj_versions: Vec<(ObjId, SeqNum)>,
     exec_bundle: VerifiedRtExecHandleBundle,
     Ghost(task_invariants): Ghost<Map<ObjId, ObjInvariant>>,
-    Tracked(initial_frags): Tracked<Map<ObjId, WriteFrag>>,
+    Tracked(initial_permits): Tracked<Map<ObjId, WritePermit>>,
     body: F,
 ) -> (value: T)
     requires
@@ -620,7 +629,7 @@ fn run_registered_task_concurrent<
             obj_versions_write_set(obj_versions@).contains(obj) ==> task_invariants.contains_key(
                 obj,
             ) && task_invariants[obj].constant().0 == obj,
-        initial_frag_map_matches_task(initial_frags, task_invariants, obj_versions@),
+        initial_permit_map_matches_task(initial_permits, task_invariants, obj_versions@),
 {
     let VerifiedRtExecHandleBundle { prior_handles, next_handles } = exec_bundle;
     wait_on_prior_handles_untyped(&prior_handles);
@@ -630,31 +639,32 @@ fn run_registered_task_concurrent<
     }
     let (value, write_data) = invoke_task_body_with_store(&*store, body);
 
-    let tracked frag_seq = materialize_task_write_frags_rec(
+    let tracked permit_seq = materialize_task_write_permits_rec(
         obj_versions@,
         task_invariants,
-        initial_frags,
+        initial_permits,
     );
     let tracked invariant_seq = materialize_task_invariant_seq(obj_versions@, task_invariants);
-    let frags = WriteFragList { len: obj_versions.len(), frags: Tracked(frag_seq) };
+    let permits = WritePermitList { len: obj_versions.len(), permits: Tracked(permit_seq) };
     proof {
-        assert(frags.wf());
-        assert(frags.no_overflow()) by {
+        assert(permits.wf());
+        assert(permits.no_overflow()) by {
             assert forall|i: int|
-                0 <= i < frags.view().len() implies frags.view()[i].version().value < u64::MAX by {
-                assert(frags.view()[i].version() == obj_versions@[i].1);
+                0 <= i < permits.view().len() implies permits.view()[i].version().value
+                < u64::MAX by {
+                assert(permits.view()[i].version() == obj_versions@[i].1);
                 assert(obj_versions@[i].1.value < u64::MAX);
             }
         }
         assert(invariant_seq == task_invariant_seq(task_invariants, obj_versions@));
-        assert(write_frags_match_invariants(invariant_seq, frags));
+        assert(write_permits_match_invariants(invariant_seq, permits));
     }
     let _advanced = commit_effects_concurrent(
         &*store,
         task_id,
         &write_data,
         Tracked(invariant_seq),
-        frags,
+        permits,
     );
 
     notify_successors_untyped(&next_handles);
@@ -693,7 +703,7 @@ pub fn spawn_task_verified_concurrent<
         forall|obj: ObjId|
             initial_task_objs(task_spec.view()).contains(obj) ==> old(
                 conc_state,
-            ).frag_pool.contains_key(obj),
+            ).write_permit_pool.contains_key(obj),
     ensures
         vdc.state_matches(*vdc_state),
         vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
@@ -704,14 +714,14 @@ pub fn spawn_task_verified_concurrent<
         ),
         conc_state.wf(),
         conc_state.invariants == old(conc_state).invariants,
-        conc_state.frag_pool == old(conc_state).frag_pool.remove_keys(
+        conc_state.write_permit_pool == old(conc_state).write_permit_pool.remove_keys(
             initial_task_objs(task_spec.view()),
         ),
 {
     let ConcurrentTaskRegistration {
         exec_bundle,
         task_invariants: Ghost(task_invariants),
-        initial_frags: Tracked(initial_frags),
+        initial_permits: Tracked(initial_permits),
     } = register_task_concurrent(
         &vdc,
         &task_spec,
@@ -730,7 +740,7 @@ pub fn spawn_task_verified_concurrent<
                 obj_versions,
                 exec_bundle,
                 Ghost(task_invariants),
-                Tracked(initial_frags),
+                Tracked(initial_permits),
                 body,
             ),
     );

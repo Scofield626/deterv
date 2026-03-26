@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ghost state for the verification framework.
 //!
-//! Defines `DepState` (shared per-object committed versions) and `Permit`
+//! Defines `DepState` (shared per-object committed versions) and `TaskPermit`
 //! (ephemeral per-task token), plus the `resolved` and `all_deps_resolved`
 //! predicates used by the boundary contract.
 use super::types::*;
@@ -25,7 +25,7 @@ pub tracked struct DepState {
 ///
 /// Consumed linearly at commit time to advance `DepState.head` for
 /// each written object by exactly one version.
-pub tracked struct Permit {
+pub tracked struct TaskPermit {
     pub ghost task_id: TaskId,
     pub ghost deps: Map<ObjId, SeqNum>,
     pub ghost writes: Set<ObjId>,
@@ -37,7 +37,7 @@ pub open spec fn resolved(s: DepState, obj: ObjId, ver: SeqNum) -> bool {
 }
 
 /// All dependency keys in a permit are resolved in the current state.
-pub open spec fn all_deps_resolved(s: DepState, permit: Permit) -> bool {
+pub open spec fn all_deps_resolved(s: DepState, permit: TaskPermit) -> bool {
     forall|obj: ObjId| permit.deps.contains_key(obj) ==> resolved(s, obj, permit.deps[obj])
 }
 

@@ -4,7 +4,7 @@
 //! Reusable, mechanism-agnostic verification framework.
 //!
 //! - types          — ObjId, SeqNum, TaskId
-//! - ghost_state    — DepState, Permit, resolved
+//! - ghost_state    — DepState, TaskPermit, resolved
 //! - store          — trusted runtime store abstraction for exec commits
 //! - boundary       — commit_effects contract + monotonicity
 //! - concurrent_ghost / concurrent_boundary / concurrent_refinement

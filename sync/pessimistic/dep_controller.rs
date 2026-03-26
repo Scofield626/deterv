@@ -5,7 +5,7 @@
 //! `DepController` tracks per-object registered versions and links runtime
 //! registration to the ghost head state.  `register_task` models the
 //! production `get_prior_dependency_and_update` operation: it records
-//! per-object `ver+1` and produces a `Permit` whose deps reflect the
+//! per-object `ver+1` and produces a `TaskPermit` whose deps reflect the
 //! prior version.
 use crate::framework::boundary::{advance_head, head_version};
 use crate::framework::ghost_state::*;
@@ -52,7 +52,7 @@ pub tracked struct DepController {
 
 /// A registration receipt pairing a permit with updated controller state.
 pub tracked struct Registration {
-    pub tracked permit: Permit,
+    pub tracked permit: TaskPermit,
     pub tracked controller: DepController,
 }
 
@@ -124,15 +124,15 @@ pub proof fn register_task(
             ).value,
         controller_inv(ctrl, *dep_state),
     ensures
-// Permit has correct task_id and write set
+// TaskPermit has correct task_id and write set
 
         reg.permit.task_id == task_id,
         reg.permit.writes == key_set,
-        // Permit deps are the prior registered versions (INITIAL_VERSION for new objects)
+        // TaskPermit deps are the prior registered versions (INITIAL_VERSION for new objects)
         forall|obj: ObjId|
             key_set.contains(obj) ==> reg.permit.deps.contains_key(obj) && reg.permit.deps[obj]
                 == registered_version(ctrl, obj),
-        // Permit deps only contain objects in key_set
+        // TaskPermit deps only contain objects in key_set
         forall|obj: ObjId| reg.permit.deps.contains_key(obj) ==> key_set.contains(obj),
         // Controller registered versions advanced by 1 (using registered_version for new objects)
         forall|obj: ObjId|
@@ -172,7 +172,7 @@ pub proof fn register_task(
     );
 
     let tracked reg = Registration {
-        permit: Permit { task_id: task_id, deps: deps, writes: key_set },
+        permit: TaskPermit { task_id: task_id, deps: deps, writes: key_set },
         controller: DepController { registered: registered },
     };
 

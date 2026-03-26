@@ -7,7 +7,7 @@
 //! `commit` transition.
 use super::sync_sm::CommitSM;
 use crate::framework::boundary::{advance_head, head_version};
-use crate::framework::ghost_state::Permit;
+use crate::framework::ghost_state::TaskPermit;
 use crate::framework::types::*;
 use crate::sync::pessimistic::protocol::{build_commit_proof, commit_proof_valid, CommitProof};
 use vstd::map::Map;
@@ -46,9 +46,9 @@ impl TokenizedCommitCtx {
 
     /// Commit effects via tokenized state machine transition.
     ///
-    /// Consumes a linear `Permit` and checks all dependencies are resolved
+    /// Consumes a linear `TaskPermit` and checks all dependencies are resolved
     /// against the current head view, mirroring the framework boundary contract.
-    pub proof fn commit_effects(tracked &mut self, tracked permit: Permit)
+    pub proof fn commit_effects(tracked &mut self, tracked permit: TaskPermit)
         requires
             old(self).token_coherent(),
             !old(self).completed_tasks_view().contains(permit.task_id),
@@ -78,7 +78,7 @@ impl TokenizedCommitCtx {
     /// token, mirroring `sync/pessimistic/protocol.rs::commit_and_prove`.
     /// Possessing the returned `CommitProof` is structural evidence that
     /// the commit has occurred, enforcing commit-before-signal ordering.
-    pub proof fn commit_and_prove(tracked &mut self, tracked permit: Permit) -> (tracked proof:
+    pub proof fn commit_and_prove(tracked &mut self, tracked permit: TaskPermit) -> (tracked proof:
         CommitProof)
         requires
             old(self).token_coherent(),

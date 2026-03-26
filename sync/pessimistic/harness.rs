@@ -25,7 +25,7 @@ proof fn commit_single_object(
         old(dep_state).head.contains_key(obj),
         all_deps_resolved(
             *old(dep_state),
-            Permit { task_id, deps, writes: Set::empty().insert(obj) },
+            TaskPermit { task_id, deps, writes: Set::empty().insert(obj) },
         ),
         !old(dep_state).completed_tasks.contains(task_id),
         old(dep_state).head[obj].value < u64::MAX,
@@ -36,7 +36,7 @@ proof fn commit_single_object(
         dep_state.head == advance_head(old(dep_state).head, Set::empty().insert(obj)),
         dep_state.completed_tasks == old(dep_state).completed_tasks.insert(task_id),
 {
-    let tracked permit = Permit { task_id, deps, writes: Set::empty().insert(obj) };
+    let tracked permit = TaskPermit { task_id, deps, writes: Set::empty().insert(obj) };
     commit_effects(dep_state, permit);
     dep_state.head[obj]
 }

@@ -19,7 +19,7 @@ use super::versioned_dependency_controller::VersionedDependencyController;
 ///
 /// | Runtime step                          | Ghost step                              |
 /// |---------------------------------------|-----------------------------------------|
-/// | `get_prior_dependency_and_update`     | `register_task` (produces `Permit`)     |
+/// | `get_prior_dependency_and_update`     | `register_task` (produces `TaskPermit`)     |
 /// | `prior_notify.notified().await`       | `await_deps_proof` (establishes deps)   |
 /// | `remove_dependency`                   | (no ghost counterpart — see note below) |
 /// | `body().await`                        | (business logic, orthogonal to ghost)   |

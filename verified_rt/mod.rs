@@ -19,7 +19,7 @@
 //! | `vdc`     | `TrustedVdc` (`DashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
-//! | `state`   | `ConcurrentRtState` (per-object invariants + frag pool) |
+//! | `state`   | `ConcurrentRtState` (per-object invariants + ghost_var pool) |
 //! | `task`    | `spawn_task_verified_concurrent` orchestration       |
 //!
 //! # Trust surface
@@ -30,14 +30,14 @@
 //! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded)          |
 //! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
-//! | `receive_predecessor_frag`     | Trusted ghost handoff across signals  |
+//! | `receive_predecessor_permit`     | Trusted ghost handoff across signals  |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
 //! Workers call `commit_effects_concurrent` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
-//! per-object ghost fragments via `AtomicInvariant`/`GhostVar` (verified).
-//! The coordinator distributes `WriteFrag` tokens at registration time from
-//! `ConcurrentRtState.frag_pool`; initial-version fragments come from the
+//! per-object ghost write permits via `AtomicInvariant`/`GhostVar` (verified).
+//! The coordinator distributes `WritePermit` tokens at registration time from
+//! `ConcurrentRtState.write_permit_pool`; initial-version write permits come from the
 //! pool, non-initial ones are received from predecessor signals.
 pub mod pool;
 pub mod signal;

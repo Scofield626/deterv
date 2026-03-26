@@ -37,7 +37,7 @@
 //! │  Ghost Model (Verus)                                    │
 //! │                                                         │
 //! │  framework/boundary.rs    commit_effects, advance_head  │
-//! │  framework/ghost_state.rs DepState, Permit, resolved    │
+//! │  framework/ghost_state.rs DepState, TaskPermit, resolved    │
 //! │  framework/refinement.rs  abstraction, determinism thm  │
 //! │  sync/pessimistic/        lifecycle_with_controller,     │
 //! │                           dep_controller                 │
@@ -50,7 +50,7 @@
 //! | Runtime type                        | Ghost type              | Notes                              |
 //! |-------------------------------------|-------------------------|-------------------------------------|
 //! | `DashMap<(ObjId,SeqNum), TaskEntry>` | `DepController.registered: Map<ObjId,SeqNum>` | Runtime tracks per-slot; ghost tracks per-object high-water mark |
-//! | `Arc<Notify>`                       | `Permit` (linear token) | Runtime uses async signaling; ghost uses linear consumption |
+//! | `Arc<Notify>`                       | `TaskPermit` (linear token) | Runtime uses async signaling; ghost uses linear consumption |
 //! | task body return                    | `CommitProof`           | Runtime ordering is structural (sequential async); ghost uses linear proof token |
 //!
 //! # Protocol Invariants

@@ -29,7 +29,7 @@ impl TrustedNotifyAdapter {
     ///
     /// In a real system, this blocks on Tokio Notify until predecessors signal.
     #[verifier::external_body]
-    pub proof fn await_deps_proof(permit: &Permit, dep_state: &DepState)
+    pub proof fn await_deps_proof(permit: &TaskPermit, dep_state: &DepState)
         ensures
             all_deps_resolved(*dep_state, *permit),
     {

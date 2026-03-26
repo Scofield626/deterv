@@ -11,7 +11,7 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::vec::Vec;
 
-use crate::framework::concurrent_ghost::WriteFrag;
+use crate::framework::concurrent_ghost::WritePermit;
 use crate::framework::types::*;
 use vstd::prelude::*;
 
@@ -55,33 +55,33 @@ impl TrustedNotify {
     }
 }
 
-/// Trusted ghost handoff for a predecessor's advanced fragment.
+/// Trusted ghost handoff for a predecessor's advanced write permit.
 ///
 /// **TCB justification:** The signal channel (`TrustedNotify`) carries no ghost
 /// tokens — it is a plain `Mutex<bool>` + `Condvar` pair.  The soundness
 /// argument is that `wait()` returns only after the predecessor called
 /// `notify_one()`, which happens *after* the predecessor's `commit_one`
-/// advanced the fragment.  The `Condvar::wait`/`notify_one` pair establishes
-/// a happens-before edge that guarantees the fragment at `expected_version`
+/// advanced the write permit.  The `Condvar::wait`/`notify_one` pair establishes
+/// a happens-before edge that guarantees the write permit at `expected_version`
 /// exists when the successor observes the signal.
 ///
 /// **Path to reduce TCB:** Model the signal as an
-/// `AtomicInvariant<Option<WriteFrag>>` so that `notify_one` deposits the
-/// fragment and `wait` withdraws it, turning the ghost handoff into a
+/// `AtomicInvariant<Option<WritePermit>>` so that `notify_one` deposits the
+/// write permit and `wait` withdraws it, turning the ghost handoff into a
 /// verified ownership transfer.
 #[verifier::external_body]
-pub proof fn receive_predecessor_frag(
+pub proof fn receive_predecessor_permit(
     obj: ObjId,
     auth_id: int,
     expected_version: SeqNum,
-) -> (tracked frag: WriteFrag)
+) -> (tracked ghost_var: WritePermit)
     ensures
-        frag.wf(),
-        frag.obj == obj,
-        frag.auth_id == auth_id,
-        frag.version() == expected_version,
+        ghost_var.wf(),
+        ghost_var.obj == obj,
+        ghost_var.auth_id == auth_id,
+        ghost_var.version() == expected_version,
 {
-    panic!("ghost-only trusted fragment handoff")
+    panic!("ghost-only trusted write permit handoff")
 }
 
 pub fn wait_on_prior_handles_untyped(handles: &Vec<Arc<TrustedNotify>>) {
