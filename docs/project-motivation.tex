@@ -1,0 +1,27 @@
+Deterministic execution underpins replicated systems such as state machine replication, deterministic databases, and blockchain ledgers, ensuring replica consistency.
+These systems typically decompose into a sequencing/consensus layer that produces an agreed-upon total order (a log) and a parallel execution layer that exploits concurrency while preserving ordering semantics, thus achieving deterministic output.
+However, despite pervasive determinism-by-construction claims, the correctness of deterministic execution engines is rarely verified, leaving a gap between informal arguments and formal guarantees.
+Program verification offers a promising approach to use machine-checked proofs to ensure systems resiliency and correctness properties.
+%In this work, we outline an ongoing project to achieve verified deterministic execution.
+In this work, we pursue verified deterministic execution by casting the correctness property as refinement to the log order: the concurrent execution must be observationally equivalent to a single sequential execution of the log.
+%Because the log fixes the intended semantics, this is a simpler target than serializability, which must show equivalence to \emph{some} serial permutation.
+
+% pessimistic and optimistic mechanisms on achieving determinism
+Deterministic execution schemes differ mainly in how they reach a safe commit point for each task or transaction.
+In pessimistic designs, i.e., \emph{schedule-execute}, the runtime schedules tasks via dependency analysis or ordered locking, then execution runs concurrently when dependencies are satisfied~\cite{doradd, calvin}.
+In optimistic ones, i.e., \emph{execute-validate-commit}, the runtime speculatively perform parallel execution, then sequentially validates if effects can be committed~\cite{blockstm, spectrum}.
+Pessimistic approaches rely on the predefined read/write sets, thus as long as execution proceeds, it will commit; however, optimistic ones bypass the programming model assumption, while introducing aborts and re-execution in conflicts.
+
+
+% common patterns
+Despite these differences, we observe that both schemes share a common structure: each task is gated by a dependency resolution mechanism that ensures ordering constraints are met before effects are produced.
+In other words, each task has an execution boundary or effects boundary, the moment the system commits to producing externally visible effects on shared state and unblocks successor tasks.
+At this boundary, ordering constraints must hold, and the boundary acts as the linearization point of effect commitment.
+
+% link with pre-/post-conditions
+We identify that this boundary is where verification could hook in, via Hoare-style contract~\cite{hoare}, when we treat this effect boundary as the only operation allowed to publish state changes.
+The boundary’s precondition encodes exactly the ordering facts that must already hold, such as predecessor dependencies being resolved or an optimistic snapshot still being valid.
+Its postcondition commits the task’s effects and resolves the successor dependency slots, thereby establishing the preconditions of downstream tasks.
+This contract is mechanism-agnostic in shape, since pessimistic waiting and optimistic validation are both just different ways to ensure the same precondition before crossing the boundary.
+As a result, determinism can be proved as a sequential inductive chain over boundary calls rather than by reasoning about runtime interleavings.
+The dependency resolution design that consumes the reference log order remains outside the proof, while the verified boundary contract provides a small, stable interface that the implementation must satisfy.
