@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Concurrent `commit_effects` boundary built from per-object invariants.
 use super::concurrent_ghost::*;
-use super::store::{CommitStore, StoreHandle};
+use super::store::{CommitStore, ReadWrite, StoreHandle};
 use super::types::*;
 use std::vec::Vec;
 use vstd::invariant::{create_open_invariant_credit, open_atomic_invariant_in_proof};
@@ -306,7 +306,7 @@ pub fn commit_effects_concurrent_ghost(
 
 /// Concurrent runtime + ghost commit step.
 pub fn commit_effects_concurrent<S: CommitStore>(
-    store: &StoreHandle<S>,
+    store: &StoreHandle<S, ReadWrite>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<Seq<ObjInvariant>>,

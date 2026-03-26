@@ -24,6 +24,12 @@ pub trait CommitStore: Send + Sync {
 
 verus! {
 
+/// Typestate marker: the task body receives this — read-only access, no `apply`.
+pub struct ReadOnly;
+
+/// Typestate marker: the framework holds this — full access including `apply`.
+pub struct ReadWrite;
+
 #[verifier::external_trait_specification]
 pub trait ExCommitStore: Send + Sync {
     type ExternalTraitSpecificationFor: CommitStore;
@@ -35,25 +41,43 @@ pub trait ExCommitStore: Send + Sync {
     fn store_read(&self, obj: &ObjId) -> Option<Self::Value>;
 }
 
-/// Verus-visible wrapper around a trusted runtime store.
+/// Verus-visible wrapper around a trusted runtime store, parameterized by
+/// a typestate marker (`ReadOnly` or `ReadWrite`) that controls which
+/// operations the holder can perform.
+///
+/// `ReadOnly`  — exposes only `read()`; passed to the task body.
+/// `ReadWrite` — exposes `apply()` and `read()`; held by the framework.
+///
+/// Since `Mode` is a phantom type parameter, both variants have identical
+/// runtime representation — converting between them is zero-cost.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(S)]
-pub struct StoreHandle<S: CommitStore> {
+#[verifier::reject_recursive_types(Mode)]
+pub struct StoreHandle<S: CommitStore, Mode> {
     inner: S,
+    _mode: std::marker::PhantomData<Mode>,
 }
 
-impl<S: CommitStore> StoreHandle<S> {
+impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     #[verifier::external_body]
     pub fn new(store: S) -> (h: Self) {
-        StoreHandle { inner: store }
+        StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
 
-    /// Trusted runtime apply call.
+    /// Trusted runtime apply call.  Only available on `ReadWrite` handles.
     #[verifier::external_body]
     pub fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>) {
         self.inner.store_apply(task_id, writes.as_slice());
     }
 
+    /// Trusted runtime read call.
+    #[verifier::external_body]
+    pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {
+        self.inner.store_read(obj)
+    }
+}
+
+impl<S: CommitStore> StoreHandle<S, ReadOnly> {
     /// Trusted runtime read call.
     #[verifier::external_body]
     pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {

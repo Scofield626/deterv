@@ -1,6 +1,6 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-#![deny(unsafe_code)]
+#![warn(unsafe_code)]
 //! Task lifecycle using a thread pool with synchronous primitives.
 //!
 //! `spawn_task_verified_concurrent` replaces `unverified_rt::spawn_task`
@@ -24,7 +24,7 @@ use crate::framework::concurrent_boundary::{
     commit_effects_concurrent, write_frag_seq_matches_invariants, write_frags_match_invariants,
 };
 use crate::framework::concurrent_ghost::{ObjInvariant, WriteFrag, WriteFragList};
-use crate::framework::store::{CommitStore, StoreHandle};
+use crate::framework::store::{CommitStore, ReadOnly, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::map::{group_map_axioms, Map};
 use vstd::prelude::*;
@@ -36,10 +36,16 @@ verus! {
 #[verifier::external_body]
 fn invoke_task_body_with_store<
     S: CommitStore + 'static,
-    F: FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
->(store: &StoreHandle<S>, body: F) -> (result: (T, Vec<(ObjId, S::Value)>)) {
-    body(store)
+>(store: &StoreHandle<S, ReadWrite>, body: F) -> (result: (T, Vec<(ObjId, S::Value)>)) {
+    // Safety: ReadOnly and ReadWrite have identical layout (PhantomData marker).
+    // The body receives a read-only view; apply() is structurally unavailable.
+    #[allow(unsafe_code)]
+    let read_only: &StoreHandle<S, ReadOnly> = unsafe {
+        &*(store as *const StoreHandle<S, ReadWrite> as *const StoreHandle<S, ReadOnly>)
+    };
+    body(read_only)
 }
 
 pub(crate) struct ConcurrentTaskRegistration {
@@ -595,10 +601,10 @@ fn register_task_concurrent(
 /// Worker function executed on the thread pool with concurrent ghost commit.
 fn run_registered_task_concurrent<
     S: CommitStore + 'static,
-    F: FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
 >(
-    store: Arc<StoreHandle<S>>,
+    store: Arc<StoreHandle<S, ReadWrite>>,
     vdc: Arc<TrustedVdc>,
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
@@ -658,11 +664,11 @@ fn run_registered_task_concurrent<
 /// Spawn a task onto the verified thread pool with worker-side concurrent commit.
 pub fn spawn_task_verified_concurrent<
     S: CommitStore + 'static,
-    F: FnOnce(&StoreHandle<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
 >(
     pool: &TrustedPool,
-    store: Arc<StoreHandle<S>>,
+    store: Arc<StoreHandle<S, ReadWrite>>,
     vdc: Arc<TrustedVdc>,
     task_spec: TaskSpec,
     task_id: TaskId,

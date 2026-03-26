@@ -7,7 +7,7 @@
 //! advances `head` by +1 for each written object and records the task as
 //! completed.
 use super::ghost_state::*;
-use super::store::{write_data_objs, CommitStore, StoreHandle};
+use super::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle};
 use super::types::*;
 use std::vec::Vec;
 use vstd::map::Map;
@@ -95,7 +95,7 @@ pub proof fn commit_effects_ghost(tracked dep_state: &mut DepState, tracked perm
 /// Applies concrete writes to the store and then advances the verified ghost
 /// state under the same dependency contract.
 pub fn commit_effects<S: CommitStore>(
-    store: &StoreHandle<S>,
+    store: &StoreHandle<S, ReadWrite>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(dep_state): Tracked<&mut DepState>,
