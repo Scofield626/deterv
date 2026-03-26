@@ -57,18 +57,18 @@ tracked struct ObjVersionInner {
 type ObjInvariant = AtomicInvariant<(ObjId, int), ObjVersionInner, ObjVersionPred>;
 ```
 
-The second part is the *write permit*: each task carries a `WriteFrag` per written object, containing a `GhostVar<Version>` that must agree with the authority.
+The second part is the *write permit*: each task carries one `WritePermit` per written object, containing a `GhostVar<Version>` that must agree with the authority.
 A write permit is a claim that says "I know this object is at version V, and I am authorized to advance it."
 The write permit can only be used when its version matches the authority, and using it advances both to the next version atomically.
 
 ```rust
-tracked struct WriteFrag {
+tracked struct WritePermit {
     ghost obj: ObjId,
-    tracked frag: GhostVar<Version>,      // must agree with authority to advance
+    tracked version: GhostVar<Version>,   // must agree with authority to advance
 }
 ```
 
-`WriteFrag` is linear: Verus's `tracked` mode enforces affine ownership at compile time, so passing a write permit by value into a function statically prevents any subsequent use.
+Write permits are linear: Verus's `tracked` mode enforces affine ownership at compile time, so passing a write permit by value into a function statically prevents any subsequent use.
 This rules out double-advancement by the type system rather than by a runtime check.
 
 ### Per-object commit: the mechanism
@@ -79,11 +79,11 @@ Because each object's invariant is independent, workers writing disjoint objects
 ```rust
 fn commit_one(
     Tracked(inv): Tracked<&ObjInvariant>,
-    Tracked(frag): Tracked<WriteFrag>,
-) -> (result: Tracked<WriteFrag>)
-    requires frag.wf(), frag.obj == inv.constant().0,
-             frag.version().value < u64::MAX,
-    ensures  result@.version() == frag.version() + 1,
+    Tracked(permit): Tracked<WritePermit>,
+) -> (result: Tracked<WritePermit>)
+    requires permit.wf(), permit.obj == inv.constant().0,
+             permit.version().value < u64::MAX,
+    ensures  result@.version() == permit.version() + 1,
 ```
 
 A task writing N objects calls `commit_one` N times, once per written object.
@@ -95,10 +95,10 @@ Monotonicity (versions only increase) guarantees that a resolved dependency rema
 
 The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the write permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
 Consider a task that reads object A and writes object B. The `commit_one` call for B only checks B's write permit version; nothing in that call verifies that A's writer has already committed.
-A separate ghost structure, the `Permit` (task permit), fills this gap by defining *when* a task may invoke the mechanism.
+A separate ghost structure, the `TaskPermit`, fills this gap by defining *when* a task may invoke the mechanism.
 
 ```rust
-ghost struct Permit {
+ghost struct TaskPermit {
     deps:   Map<ObjId, Version>,   // predecessor versions this task depends on
     writes: Set<ObjId>,            // objects this task will advance
 }
@@ -107,7 +107,7 @@ ghost struct Permit {
 The ordering obligation requires that all dependencies in the task permit are resolved before the task commits:
 
 ```rust
-spec fn all_deps_resolved(s: DepState, permit: Permit) -> bool {
+spec fn all_deps_resolved(s: DepState, permit: TaskPermit) -> bool {
     forall|obj| permit.deps.contains_key(obj) ==> resolved(s, obj, permit.deps[obj])
 }
 ```
@@ -124,9 +124,9 @@ The per-object properties compose into a global refinement theorem.
 The bridge between per-object write permit advances and the specification-level `DepState` is a refinement lemma: advancing each write permit independently produces the same version map as `advance_head`, the specification-level operation that bumps `head[obj]` by one for each written object.
 
 ```rust
-proof fn lemma_advance_write_frags_refines_head(frags: WriteFragList)
+proof fn lemma_advance_write_permits_refines_head(permits: WritePermitList)
     ensures
-        advance_write_frag_versions(frags) == advance_head(frags.versions(), frags.objs()),
+        advance_write_permit_versions(permits) == advance_head(permits.versions(), permits.objs()),
 ```
 
 This bridges the concurrent mechanism (N independent `commit_one` calls) to the sequential specification (`advance_head` over the write set), allowing the determinism theorem to be stated purely in terms of `DepState`.
@@ -207,20 +207,20 @@ fn commit_effects_concurrent<S: CommitStore>(
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<Seq<ObjInvariant>>,
-    frags: WriteFragList,
-) -> (result: WriteFragList)
-    requires frags.wf(), frags.no_overflow(),
-             write_frags_match_invariants(invariants, frags),
-    ensures  forall|obj| frags.objs().contains(obj) ==>
-                 result.versions()[obj] == frags.versions()[obj] + 1,
+    permits: WritePermitList,
+) -> (result: WritePermitList)
+    requires permits.wf(), permits.no_overflow(),
+             write_permits_match_invariants(invariants, permits),
+    ensures  forall|obj| permits.objs().contains(obj) ==>
+                 result.versions()[obj] == permits.versions()[obj] + 1,
 {
     store.apply(task_id, writes);                        // runtime (trusted)
-    commit_effects_concurrent_ghost(invariants, frags)   // ghost (verified)
+    commit_effects_concurrent_ghost(invariants, permits)   // ghost (verified)
 }
 ```
 
 The two layers compose independently: the store does not know about write permits, and the write permits do not know about the store.
-The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, `WriteFrag`, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.
+The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, write permits, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.
 The only runtime cost is the store call itself; the ordering proof adds zero overhead.
 
 ## Example: Pessimistic Verified Runtime
@@ -229,7 +229,7 @@ We instantiate the framework as a pessimistic, signal-based concurrent runtime w
 The coordinator processes tasks in reference order (sequential spawn); workers execute concurrently.
 
 **Lifecycle.**
-Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), distributes `WriteFrag` write permits from a permit pool, and submits the task to a thread pool.
+Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), distributes write permits from a permit pool, and submits the task to a thread pool.
 The worker waits on one-shot blocking signals from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing write permits), and signals successor tasks.
 
 ```rust
@@ -238,19 +238,19 @@ fn spawn_task_verified_concurrent(pool, store, vdc, task_spec, task_id,
     Tracked(vdc_state), Tracked(conc_state), body)
 {
     let reg = register_task_concurrent(vdc, task_spec, task_id,
-        Tracked(vdc_state), Tracked(conc_state));       // distribute frags
+        Tracked(vdc_state), Tracked(conc_state));       // distribute write permits
     pool.submit(move || run_registered_task_concurrent(
         store, vdc, task_id, obj_versions, reg, body))  // submit to pool
 }
 
 // Worker (concurrent, parallel execution)
 fn run_registered_task_concurrent(store, vdc, task_id, obj_versions,
-    exec_bundle, Ghost(invariants), Tracked(initial_frags), body)
+    exec_bundle, Ghost(invariants), Tracked(initial_permits), body)
 {
     wait_on_prior_handles(exec_bundle.prior_handles);    // block on deps
     let (value, writes) = invoke_task_body(&store, body);// body sees ReadOnly view
     commit_effects_concurrent(&store, task_id, &writes,
-        Tracked(invariants), frags);                     // store + ghost commit
+        Tracked(invariants), permits);                     // store + ghost commit
     notify_successors(exec_bundle.next_handles);         // unblock successors
     value
 }
@@ -258,7 +258,7 @@ fn run_registered_task_concurrent(store, vdc, task_id, obj_versions,
 
 **Ghost state at each phase.**
 At registration, the coordinator distributes initial-version write permits from the pool for first writers; subsequent writers receive advanced write permits transferred through predecessor signals.
-At commit, each object's `WriteFrag` is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
+At commit, each object's write permit is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**
 The framework guarantees safety (if all tasks commit, the result is deterministic) but not liveness (every task eventually commits), which depends on the runtime.
@@ -276,22 +276,22 @@ The end-to-end proof connects worker-level commits to the determinism theorem.
 The following diagram traces the chain from a single worker's commit call up to the global determinism result, annotating each link with its trust status:
 
 ```
-Worker calls commit_effects_concurrent(store, task_id, writes, invariants, frags)
+Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permits)
     │
     ├─ store.apply(task_id, writes)                      ← runtime effect (trusted)
     │
-    └─ commit_effects_concurrent_ghost(invariants, frags)           ← VERIFIED
+    └─ commit_effects_concurrent_ghost(invariants, permits)           ← VERIFIED
          │
-         ├─ for each object: commit_one(inv, frag)                  ← VERIFIED
+         ├─ for each object: commit_one(inv, permit)                ← VERIFIED
          │     opens AtomicInvariant, agrees GhostVar, advances by +1
          │
-         └─ result: WriteFragList where
-              result.versions()[obj] == frags.versions()[obj] + 1
+         └─ result: WritePermitList where
+              result.versions()[obj] == permits.versions()[obj] + 1
                                                          │
-    lemma_advance_write_frags_refines_head ──────────────┘          ← VERIFIED
+    lemma_advance_write_permits_refines_head ─────────────┘          ← VERIFIED
          │
-         └─ advance_write_frag_versions(frags)
-              == advance_head(frags.versions(), frags.objs())
+         └─ advance_write_permit_versions(permits)
+              == advance_head(permits.versions(), permits.objs())
               ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
               per-object write permits refine to sequential advance_head
                                                          │
