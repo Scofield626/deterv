@@ -30,7 +30,7 @@ between:
 │                                                                     │
 │  L0  FRAMEWORK CONTRACT (reusable, runtime-independent)             │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  Spec:   DepState, Permit, resolved(s, obj, ver)              │  │
+│  │  Spec:   DepState, TaskPermit, resolved(s, obj, ver)              │  │
 │  │  Contract: commit_effects(dep_state, permit)                  │  │
 │  │    pre:  ∀ (obj,ver) ∈ permit.deps. resolved(dep_state,obj,ver)│  │
 │  │    post: ∀ obj ∈ permit.writes. head[obj] = old(head[obj]) + 1│  │
@@ -50,26 +50,26 @@ between:
 │                              │ direct spawn proof                   │
 │  L2  RUNTIME REFINEMENT (specific to verified_rt)                   │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  Per-object fragment commits: ConcurrentRtState               │  │
+│  │  Per-object write permit commits: ConcurrentRtState               │  │
 │  │    — ObjInvariant (AtomicInvariant<GhostVarAuth>) per object  │  │
-│  │    — WriteFrag distributed at registration, committed by      │  │
+│  │    — WritePermit distributed at registration, committed by      │  │
 │  │      worker via commit_one / commit_effects_concurrent        │  │
 │  │                                                               │  │
 │  │  Signal-fact protocol: SignalFactSM + SignalFactCtx           │  │
 │  │    — persistent committed facts for waited-dep resolution     │  │
 │  │    — justifies non-initial dependency coverage                │  │
 │  │                                                               │  │
-│  │  Coordinator distributes fragments from frag_pool:            │  │
-│  │    register_task_concurrent → (exec_bundle, invariants, frags)│  │
+│  │  Coordinator distributes write permits from write_permit_pool:            │  │
+│  │    register_task_concurrent → (exec_bundle, invariants, permits)│  │
 │  │  Worker proves ordering at commit time:                       │  │
-│  │    commit_effects_concurrent(store, frags) advances versions  │  │
+│  │    commit_effects_concurrent(store, permits) advances versions  │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                              ▲                                      │
 │                              │ structural correspondence (trusted)  │
 │  L3  TRUSTED EXEC SUBSTRATE                                        │
 │  ┌───────────────────────────────────────────────────────────────┐  │
 │  │  spawn_task_verified_concurrent:                              │  │
-│  │    register → distribute frags → submit to pool               │  │
+│  │    register → distribute permits → submit to pool               │  │
 │  │  run_registered_task_concurrent:                              │  │
 │  │    wait → body(store) → commit_effects_concurrent → signal   │  │
 │  │  TrustedPool:          crossbeam-channel thread pool          │  │
@@ -88,14 +88,14 @@ between:
    sequential execution.
 
 1. **L1** instantiates L0 for pessimistic scheduling: a `DepController`
-   tracks registered versions, `register_task` constructs the right `Permit`,
+   tracks registered versions, `register_task` constructs the right `TaskPermit`,
    and `commit_and_prove` wraps `commit_effects` with a `CommitProof` token.
 
 1. **L2** proves the per-object concurrent commit.
-   `ConcurrentRtState` distributes `WriteFrag` tokens at registration;
+   `ConcurrentRtState` distributes `WritePermit` tokens at registration;
    workers call `commit_effects_concurrent` which opens each object's
    `AtomicInvariant` and advances the version via `GhostVar` authority.
-   The per-object fragment commits refine to `advance_head`. The
+   The per-object write permit commits refine to `advance_head`. The
    signal-fact protocol provides the persistent committed facts needed
    to justify non-initial dependency coverage.
 
@@ -160,7 +160,7 @@ The boundary between verified and trusted is deliberate:
 |------|-------------|---------------|
 | L0 framework contract | **verified** | Verus checks all specs, pre/postconditions, and the refinement theorem |
 | L1 protocol invariants | **verified** | Verus checks `controller_inv` preservation across register + commit |
-| L2 per-object fragment commits | **verified** | Verus checks `commit_one` opens `ObjInvariant`, advances `GhostVar` version; `commit_effects_concurrent_ghost` composes per-object proofs |
+| L2 per-object write permit commits | **verified** | Verus checks `commit_one` opens `ObjInvariant`, advances `GhostVar` version; `commit_effects_concurrent_ghost` composes per-object proofs |
 | L2 signal-fact protocol | **verified** | Tokenized state machine with machine-checked invariant preservation |
 | L3 exec↔ghost correspondence | **trusted** | Spawn does concrete registration before submit; worker remains the small `wait → cleanup → body → signal` shell |
 | L3 blocking primitives | **trusted** | `std::sync::Mutex`, `Condvar`, `crossbeam-channel`, `DashMap` |
@@ -173,8 +173,8 @@ verify the ghost protocol end-to-end, trust the OS/concurrency substrate.
 
 | Obligation | Where discharged | Method |
 |-----------|-----------------|--------|
-| Per-object monotonic head advancement | L0 `commit_effects` | Linear `Permit` consumed; head bumped by +1 per written object |
-| No double-commit | L0 `commit_effects` | `Permit` is linear (consumed once) |
+| Per-object monotonic head advancement | L0 `commit_effects` | Linear `TaskPermit` consumed; head bumped by +1 per written object |
+| No double-commit | L0 `commit_effects` | `TaskPermit` is linear (consumed once) |
 | Worker commit advances written versions | L2 `commit_effects_concurrent` | Per-object `commit_one` via `AtomicInvariant`; `lemma_reassemble_commit_step` proves composition |
 | Non-initial dependency coverage is justified | L2 signal-fact protocol | `SignalFactCtx` persistent facts cover versions up to `head[obj]` |
 | Registration matches unified runtime state | L2 VDC registration helper | Concrete VDC registration facts are lifted into the new `registered` map for written objects |
@@ -188,7 +188,7 @@ The signal-fact protocol is the key innovation that eliminates the need for a
 trusted await-to-resolved bridge:
 
 ```
-Dependency (obj, ver) in Permit.deps
+Dependency (obj, ver) in TaskPermit.deps
          │
          ├─ ver = INITIAL_VERSION
          │   └─ resolved directly from dep_state.head
@@ -213,20 +213,20 @@ Coordinator (sequential)          Worker (concurrent, on pool thread)
 ─────────────────────────         ──────────────────────────────────
 spawn_task_verified_concurrent:
   1. register in VDC slot table
-  2. distribute WriteFrag tokens
+  2. distribute WritePermit tokens
   3. submit closure to pool  ───→  run_registered_task_concurrent:
                                      4. wait on predecessor signals
                                      5. cleanup spent slots
                                      6. execute body(store) → writes
                                      7. commit_effects_concurrent
-                                        (store.apply + ghost frags)
+                                        (store.apply + ghost permits)
                                      8. signal successor slots
 ```
 
 The ghost ordering proof is constructed at worker time (step 7): each object's
-`WriteFrag` is advanced through its `ObjInvariant` via `commit_one`. The
-coordinator only distributes fragments from `ConcurrentRtState.frag_pool` at
-registration; initial-version fragments come from the pool, non-initial ones
+`WritePermit` is advanced through its `ObjInvariant` via `commit_one`. The
+coordinator only distributes write permits from `ConcurrentRtState.write_permit_pool` at
+registration; initial-version write permits come from the pool, non-initial ones
 are received from predecessor signals.
 
 ## 4. Public API Surface
@@ -236,13 +236,13 @@ are received from predecessor signals.
 | `TrustedPool`, `PoolHandle<T>` | Thread pool + join handle |
 | `TrustedNotify` | One-shot blocking signal |
 | `TrustedVdc`, `TrustedVdcState`, `TaskSpec` | Slot controller, tracked VDC state, normalized task input |
-| `ConcurrentRtState` | Per-object invariants + fragment pool for worker-side commits |
+| `ConcurrentRtState` | Per-object invariants + write permit pool for worker-side commits |
 | `CommitStore`, `StoreHandle<S>` | Trusted store trait + handle wrapper |
 | `InMemoryStore` | Sample `CommitStore` implementation |
-| `spawn_task_verified_concurrent` | Joinable spawn entrypoint (distributes fragments, submits to pool) |
+| `spawn_task_verified_concurrent` | Joinable spawn entrypoint (distributes write permits, submits to pool) |
 
 The public tracked tokens are `TrustedVdcState` (VDC registration state) and
-`ConcurrentRtState` (per-object invariants and fragment pool). The coordinator
+`ConcurrentRtState` (per-object invariants and write permit pool). The coordinator
 threads both through successive `spawn_task_verified_concurrent` calls.
 
 Implementation details for the concurrent commit mechanism are documented in
@@ -341,7 +341,7 @@ resolution path for the pessimistic case.
 `design.tex` presents `commit_effects` with `exec fn` syntax. The framework
 provides both: the original `proof fn commit_effects` for the ghost model, and
 `exec fn commit_effects_concurrent` which applies writes to a `CommitStore`
-(runtime) and advances per-object ghost fragments (verified) in a single call.
+(runtime) and advances per-object ghost write permits (verified) in a single call.
 The worker calls `commit_effects_concurrent` after executing the task body,
 matching the paper's intended exec-level API.
 
