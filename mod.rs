@@ -4,27 +4,22 @@
 //!
 //! Two-layer architecture:
 //!   1. Framework (framework/, reusable, mechanism-agnostic)
-//!      - types          — ObjId, SeqNum, TaskId
-//!      - ghost_state    — DepState, TaskPermit, resolved
-//!      - store          — trusted runtime store abstraction
-//!      - boundary       — commit_effects contract + monotonicity
-//!      - sequential_model — Transaction, ExecutionState
-//!      - refinement     — Abstraction (direct projection), lifting, determinism theorem
+//!      - types              — ObjId, SeqNum, TaskId
+//!      - ghost_state        — DepState (spec-level abstraction target)
+//!      - store              — trusted runtime store abstraction
+//!      - boundary           — advance_head, commutativity
+//!      - concurrent_ghost / concurrent_boundary / concurrent_refinement
+//!                           — per-object concurrent commit API
+//!      - sequential_model   — Transaction, ExecutionState
+//!      - refinement         — abstraction, determinism theorem
 //!
-//!   2. Concrete implementations (sync/)
-//!      - tokenized/     — tokenized_state_machine (CommitSM)
-//!      - pessimistic/   — TaskPermit construction, lifecycle, runtime adapters, harness
-//!
-//!   3. Verified runtime (verified_rt/)
+//!   2. Verified runtime (verified_rt/)
 //!      - signal         — TrustedNotify (Mutex+Condvar blocking, one-shot signal)
 //!      - vdc            — TrustedVdc (DashMap sharded dependency controller)
 //!      - pool           — TrustedPool, PoolHandle (crossbeam-channel thread pool)
 //!      - task           — spawn_task_verified (pool-based lifecycle)
 // Framework
 pub mod framework;
-
-// Concrete implementations
-pub mod sync;
 
 // Verified runtime (Verus-world, vstd::thread-based)
 pub mod verified_rt;

@@ -11,8 +11,8 @@ Formal verification of deterministic concurrent execution using
 DeterV proves that concurrent task execution produces the same result as
 sequential execution, regardless of scheduling order. It combines:
 
-1. **Machine-checked proofs** (Verus) — the determinism framework, protocol,
-   and `verified_rt/` runtime refinement are mechanically checked.
+1. **Machine-checked proofs** (Verus) — the determinism framework and
+   `verified_rt/` runtime refinement are mechanically checked.
 1. **Verified implementation** (`verified_rt/`) — a synchronous thread-pool
    runtime whose register→wait→commit→signal lifecycle is proven against the
    ghost model, modulo a small standard-library substrate TCB.
@@ -30,17 +30,16 @@ final state as the sequential reference model.
 ┌──────────────────────────────────────────────────────────────┐
 │  Verified Ghost Model (Verus, machine-checked)              │
 │                                                              │
-│  framework/         Mechanism-agnostic core                  │
-│    types.rs          ObjId, SeqNum, TaskId                   │
-│    ghost_state.rs    DepState, Permit, resolved              │
-│    boundary.rs       commit_effects + monotonicity lemmas    │
-│    sequential_model  Transaction, sequential_execution       │
-│    refinement.rs     Abstraction, determinism theorem,       │
-│                      inductive N-task generalization          │
-│                                                              │
-│  sync/              Concrete ghost implementations           │
-│    tokenized/        CommitSM state machine + CommitProof    │
-│    pessimistic/      Lifecycle, dep_controller, harnesses    │
+│  framework/                 Mechanism-agnostic core          │
+│    types.rs                  ObjId, SeqNum, TaskId           │
+│    ghost_state.rs            DepState (spec-level target)    │
+│    boundary.rs               advance_head + commutativity    │
+│    concurrent_ghost.rs       WritePermit, ObjInvariant       │
+│    concurrent_boundary.rs    commit_one, commit_effects_conc │
+│    concurrent_refinement.rs  WritePermitList ↔ advance_head  │
+│    store.rs                  CommitStore trait + StoreHandle  │
+│    sequential_model.rs       Transaction, sequential_exec    │
+│    refinement.rs             Abstraction, determinism theorem │
 ├──────────────────────────────────────────────────────────────┤
 │  Implementations                                             │
 │                                                              │
@@ -48,7 +47,7 @@ final state as the sequential reference model.
 │    task.rs                spawn_task_verified worker lifecycle │
 │    lifecycle.rs           runtime refinement proof           │
 │    signal_facts.rs        committed-fact wait justification  │
-│    vdc.rs                 slot-table shell + reg model       │
+│    vdc/                   slot-table shell + reg model       │
 │    pool.rs                trusted std thread-pool shell      │
 │                                                              │
 │  unverified_rt/           Unverified implementation          │
@@ -61,21 +60,32 @@ final state as the sequential reference model.
 
 ## How Verification Works
 
-The verification is structured in four layers, each building on the one below:
+The verification is structured in three layers, each building on the one below:
 
-### Layer 1: Boundary Contract (machine-checked)
+### Layer 1: Framework Core (machine-checked)
 
-`commit_effects` is the single verified operation. It consumes a linear
-`Permit` token and advances the ghost `DepState`:
+`advance_head` is the spec-level operation describing what a commit does:
+it bumps `head[obj]` by +1 for each written object. The per-object ghost
+mechanism uses `WritePermit` tokens and `ObjInvariant` (per-object
+`AtomicInvariant`) so workers writing disjoint objects commit independently
+with no shared mutable access.
+
+`commit_effects_concurrent` is the exec-level entry point — it applies
+writes to a user-provided `CommitStore` (runtime, trusted) and advances
+per-object write permits (ghost, verified) in a single call:
 
 ```rust
-pub proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Permit)
-    requires
-        all_deps_resolved(*old(dep_state), permit),
-        !old(dep_state).completed_tasks.contains(permit.task_id),
-    ensures
-        dep_state.head == advance_head(old(dep_state).head, permit.writes),
-        dep_state.completed_tasks == old(dep_state).completed_tasks.insert(permit.task_id),
+fn commit_effects_concurrent<S: CommitStore>(
+    store: &StoreHandle<S, ReadWrite>,
+    task_id: u64,
+    writes: &Vec<(ObjId, S::Value)>,
+    Tracked(invariants): Tracked<Seq<ObjInvariant>>,
+    permits: WritePermitList,
+) -> (result: WritePermitList)
+    requires permits.wf(), permits.no_overflow(),
+             write_permits_match_invariants(invariants, permits),
+    ensures  forall|obj| permits.objs().contains(obj) ==>
+                 result.versions()[obj] == permits.versions()[obj].next_spec(),
 ```
 
 Both the ghost model and the sequential reference model use the same
@@ -97,53 +107,37 @@ pub proof fn theorem_deterministic_execution(dep_state: DepState, log: Seq<Trans
 ```
 
 The `per_object_version_correct` precondition is discharged by the inductive
-N-task lemma (see below), so the theorem applies to arbitrary executions.
+N-task lemma, so the theorem applies to arbitrary executions.
 
-### Layer 3: Inductive Generalization (machine-checked)
+A refinement lemma bridges per-object write permit advances to the
+spec-level `advance_head`:
 
-Rather than proving correctness only for fixed-size harnesses (1–3 tasks),
-`lemma_inductive_n_tasks` proves the property holds for arbitrary N.
+```rust
+proof fn lemma_advance_write_permits_refines_head(permits: WritePermitList)
+    ensures
+        advance_write_permit_versions(permits) == advance_head(permits.versions(), permits.objs()),
+```
 
-The proof takes an *execution trace* — a `Seq<TraceEntry>` of
-`(head, completed_tasks)` snapshots — as witness. The trace precondition
-(`valid_execution_trace`) requires only *individual step* relationships:
-each `trace[i+1].head == advance_head(trace[i].head, log[i].write_set)`.
-The recursive proof (`lemma_trace_matches_prefix`) then builds up the
-*cumulative* correspondence from base case to step N:
+Schedule independence is proved by `lemma_advance_head_commutes`: disjoint
+write sets commute under `advance_head`, so independent tasks can execute in
+any order.
 
-- **Base case** (n=0): empty trace entry matches `sequential_execution([])`.
-- **Inductive step** (n-1 → n): both the trace and `sequential_step`
-  apply `advance_head` with the same write set, so their per-object
-  versions agree — the key insight that makes the proof go through.
-
-This is non-circular: the precondition describes step-level relationships,
-while the postcondition is the full-log correspondence. It genuinely
-discharges the `per_object_version_correct` precondition of
-`theorem_deterministic_execution`.
-
-### Layer 4: Implementations
+### Layer 3: Implementations
 
 `verified_rt/` is the verified implementation. Its lifecycle proof checks the
 actual runtime shape:
 
 | `verified_rt` step | Ghost step |
 |-----------------------------------|-----------------------------------|
-| `register_task_bundle_with_state` | `register_task` (produces Permit) |
-| `wait_on_prior_handles_untyped` | `all_deps_resolved` justification |
-| task body | business logic (orthogonal) |
-| `notify_successors_untyped` | commit-before-signal successor wakeup |
+| `register_task_concurrent` | Distribute `WritePermit` tokens from pool |
+| `wait_on_prior_handles_untyped` | Signal wait (write permits available) |
+| `invoke_task_body(&store, body)` | Pure computation (ReadOnly store view) |
+| `commit_effects_concurrent` | store.apply + per-object ghost commits |
+| `notify_successors_untyped` | Transfer advanced write permits |
 
 `unverified_rt/` is the unverified Tokio implementation. It uses async tasks,
 `DashMap`, and `Arc<Notify>`, so it is documented rather than machine-checked.
 See `unverified_rt/correspondence.rs` for its structural correspondence note.
-
-### Tokenized Path
-
-The tokenized implementation (`sync/tokenized/`) provides a second
-verified commit path using Verus's `tokenized_state_machine` macro.
-`TokenizedCommitCtx::commit_and_prove` wraps the tokenized transition and
-returns a `CommitProof`, matching the pessimistic protocol's API and
-enabling the same commit-before-signal enforcement.
 
 ## Files
 
@@ -152,17 +146,14 @@ enabling the same commit-before-signal enforcement.
 | File | Description |
 |------|-------------|
 | `types.rs` | `ObjId`, `SeqNum`, `TaskId`, `INITIAL_VERSION` |
-| `ghost_state.rs` | `DepState`, `Permit`, `resolved`, `all_deps_resolved` |
-| `boundary.rs` | `commit_effects` contract + monotonicity + inductive chain lemma |
+| `ghost_state.rs` | `DepState` — spec-level abstraction target |
+| `boundary.rs` | `advance_head`, `head_version`, `lemma_advance_head_commutes` |
+| `concurrent_ghost.rs` | `WritePermit`, `ObjInvariant`, `WritePermitList` |
+| `concurrent_boundary.rs` | `commit_one`, `commit_effects_concurrent` |
+| `concurrent_refinement.rs` | `lemma_advance_write_permits_refines_head` |
+| `store.rs` | `CommitStore` trait, `StoreHandle<S, Mode>` |
 | `sequential_model.rs` | `Transaction`, `ExecutionState`, `sequential_execution` |
 | `refinement.rs` | Abstraction, lifting, determinism theorem, inductive N-task lemma |
-
-### Concrete Implementations (`sync/`)
-
-| Directory | Description |
-|-----------|-------------|
-| `sync/tokenized/` | `CommitSM` tokenized state machine + `commit_and_prove` |
-| `sync/pessimistic/` | Permit construction, lifecycle, dep_controller, runtime adapters, harness |
 
 ### Verified Implementation (`verified_rt/`)
 
@@ -172,7 +163,7 @@ enabling the same commit-before-signal enforcement.
 | `lifecycle.rs` | end-to-end runtime refinement proof |
 | `signal_facts.rs` | committed-fact protocol for waited deps |
 | `signal.rs` | one-shot signal primitive |
-| `vdc.rs` | slot table plus verified-runtime registration model |
+| `vdc/` | slot table plus verified-runtime registration model |
 | `pool.rs` | trusted thread-pool shell |
 
 ### Unverified Implementation (`unverified_rt/`)
@@ -188,23 +179,21 @@ enabling the same commit-before-signal enforcement.
 
 Verified, machine-checked:
 
-- framework boundary and refinement theorems
-- protocol commit path (`commit_and_prove`)
+- framework boundary specs and refinement theorems
+- per-object concurrent commit (`commit_one`, `commit_effects_concurrent`)
 - `verified_rt` lifecycle refinement
 - `verified_rt` signal-fact wait proof
-- `verified_rt` one-shot notify proof
 
 Trusted but acceptable for the verified implementation:
 
-- `verified_rt` standard-library substrate: `thread`, `mpsc`, `RwLock`, `HashMap`
+- `verified_rt` substrate: `crossbeam-channel`, `DashMap`, `std::sync`, `std::thread`
 - `verified_rt::task::invoke_task_body`
-- `std::hint::spin_loop`
+- `CommitStore` trait (user-provided store)
 
 Out of scope for the verified-implementation claim:
 
 - the Tokio implementation in `unverified_rt/`
 - `unverified_rt/correspondence.rs`, which documents trust rather than proving it
-- the async-only `await_deps_proof` adapter in `sync/pessimistic/runtime.rs`
 
 ## Running Verification
 
@@ -220,13 +209,13 @@ unzip verus-x86_64-linux.zip
 ### Verify (Verus)
 
 ```bash
-verus --crate-type lib mod.rs
+scripts/verus-check.sh
 ```
 
 Expected output:
 
 ```text
-verification results:: 83 verified, 0 errors
+verification results:: 66 verified, 0 errors
 ```
 
 ### Test (Runtime)
@@ -235,4 +224,4 @@ verification results:: 83 verified, 0 errors
 cargo test
 ```
 
-Expected output: 12 tests passing (9 unit + 3 integration).
+Expected output: 23 tests passing.

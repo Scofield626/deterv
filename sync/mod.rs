@@ -1,9 +1,0 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
-#![deny(unsafe_code)]
-//! Concrete implementations of the verification framework.
-//!
-//! - `tokenized/`   — tokenized_state_machine (CommitSM) implementation
-//! - `pessimistic/` — pessimistic scheduling: lifecycle, runtime, harness
-pub mod pessimistic;
-pub mod tokenized;

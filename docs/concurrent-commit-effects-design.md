@@ -587,11 +587,9 @@ covers the ghost ordering; the store is trusted.
 
 | Item | Trust | Notes |
 |------|-------|-------|
-| `commit_effects_ghost` | **Verified** | Ghost ordering contract (renamed from `commit_effects`) |
 | `commit_one` | **Verified** | Per-object invariant open + agree + update |
 | `commit_effects_concurrent_ghost` | **Verified** | Loop of `commit_one` |
 | `lemma_advance_write_permits_refines_head` | **Verified** | Refinement |
-| `commit_effects` (exec) | **Verified** | Calls trusted `store.apply` + verified `commit_effects_ghost` |
 | `commit_effects_concurrent` (exec) | **Verified** | Calls trusted `store.apply` + verified ghost loop |
 | `StoreHandle.apply` | **Trusted** | `external_body`, delegates to `CommitStore` trait |
 | `StoreHandle.read` | **Trusted** | `external_body`, delegates to `CommitStore` trait |
@@ -616,7 +614,7 @@ existing trusted substrate (DashMap, crossbeam-channel, Mutex+Condvar).
 | PoWER pattern | Our adaptation |
 |---------------|----------------|
 | `GhostVar`/`GhostVarAuth` split | `WritePermit` (ghost_var) + `ObjVersionInner` (auth in invariant) |
-| Exec API with ghost contract | `commit_effects` / `commit_effects_concurrent` (exec fn) |
+| Exec API with ghost contract | `commit_effects_concurrent` (exec fn) |
 | `OpenInvariantCredit` bridge | Created inside `commit_one` — internal |
 | `only_key_matters` isolation | `lemma_advance_head_commutes` (existing) |
 | Key-value store | `CommitStore` trait + `StoreHandle` wrapper |
@@ -624,9 +622,11 @@ existing trusted substrate (DashMap, crossbeam-channel, Mutex+Condvar).
 
 ## 14. Implementation Status
 
-Phases 1–2 are complete. The sequential ghost path (`VerifiedRtState`,
-`advance_for_spawn`, `spawn_task_verified`) has been removed.
-`spawn_task_verified_concurrent` is the only spawn path.
+Phases 1–2 are complete. The sequential ghost path has been fully removed:
+`commit_effects_ghost`, `TaskPermit`, `resolved`, `all_deps_resolved` removed
+from the framework; `sync/` module (pessimistic + tokenized) removed entirely.
+`commit_effects_concurrent` is the sole commit API;
+`spawn_task_verified_concurrent` is the sole spawn path.
 
 ### Verification chain: from worker commit to determinism theorem
 
@@ -648,7 +648,7 @@ Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permi
          └─ advance_write_permit_versions(permits)
             == advance_head(permits.versions(), permits.objs())
                                                     │
-     This IS what commit_effects_ghost does ────────┘
+     This IS what advance_head does (spec level) ───┘
          │
          └─ dep_state.head = advance_head(old_head, writes)
                                                     │
@@ -673,4 +673,4 @@ and the user-supplied task body.
   users who want to verify their store implementation against the ghost model
 - Optimistic concurrency control: execute-then-commit strategy where tasks
   execute speculatively and validate at commit time (no sequential spawn,
-  same `commit_effects` exec fn)
+  same `commit_effects_concurrent` exec fn)

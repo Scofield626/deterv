@@ -3,14 +3,15 @@
 #![deny(unsafe_code)]
 //! Reusable, mechanism-agnostic verification framework.
 //!
-//! - types          — ObjId, SeqNum, TaskId
-//! - ghost_state    — DepState, TaskPermit, resolved
-//! - store          — trusted runtime store abstraction for exec commits
-//! - boundary       — commit_effects contract + monotonicity
-//! - concurrent_ghost / concurrent_boundary / concurrent_refinement
-//!                  — per-object concurrent commit API
-//! - sequential_model — Transaction, ExecutionState
-//! - refinement     — Abstraction (direct projection), lifting, determinism theorem
+//! - types              — ObjId, SeqNum, TaskId
+//! - ghost_state        — DepState (spec-level abstraction target)
+//! - store              — trusted runtime store abstraction
+//! - boundary           — advance_head, head_version, commutativity
+//! - concurrent_ghost   — per-object WritePermit, ObjInvariant
+//! - concurrent_boundary — commit_one, commit_effects_concurrent
+//! - concurrent_refinement — WritePermitList ↔ advance_head bridge
+//! - sequential_model   — Transaction, ExecutionState
+//! - refinement         — abstraction, lifting, determinism theorem
 pub mod boundary;
 pub mod concurrent_boundary;
 pub mod concurrent_ghost;

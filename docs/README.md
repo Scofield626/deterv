@@ -4,25 +4,33 @@
 
 | Document | Description |
 |----------|-------------|
-| [design.tex](design.tex) | Formal design: ghost state, boundary contract, refinement proof |
-| [precondition-driven-determinism.md](precondition-driven-determinism.md) | Precondition-driven determinism approach notes |
-| [verified_impl_plan.md](verified_impl_plan.md) | Tracking plan for the verified implementation (`verified_rt/`), the unverified implementation (`unverified_rt/`), and the intended TCB scope |
-| [verified-impl-perf-plan.md](verified-impl-perf-plan.md) | Static performance plan for `verified_rt/`, including TCB guidance for pool/map substrate upgrades |
-| [verified-impl-perf-detached-pass.md](verified-impl-perf-detached-pass.md) | *(Superseded)* Detached execution perf pass — `spawn_task_verified_detached` removed with sequential path |
-| [verified-rt-proof-ratio-plan.md](verified-rt-proof-ratio-plan.md) | Conservative proof-LOC reduction plan for `verified_rt/`, prioritizing low-risk local cleanup over architectural flattening |
-| [verified-rt-unified-state-design.md](verified-rt-unified-state-design.md) | *(Superseded)* `VerifiedRtState` design — replaced by `ConcurrentRtState` |
+| [design-new.md](design-new.md) | Design document: per-object ghost mechanism, boundary contract, refinement proof, store-integrated exec API |
 | [concurrent-commit-effects-design.md](concurrent-commit-effects-design.md) | Concurrent `commit_effects` design: `CommitStore` trait, per-object `AtomicInvariant` ghost, PoWER mapping, verification chain |
 | [verified_rt_design.md](verified_rt_design.md) | Proof architecture: layered refinement diagram, trust model, and verification status for `verified_rt/` |
+| [precondition-driven-determinism.md](precondition-driven-determinism.md) | Precondition-driven determinism approach notes |
 | [verus-resource.md](verus-resource.md) | Curated reference list of Verus-verified systems and common verification patterns |
 | [verus-style.md](verus-style.md) | Style guide for agents writing Verus/Rust here, with a strict simplicity-first rule |
-| [verified_rt_trust_reduction_plan.md](verified_rt_trust_reduction_plan.md) | Plan for shrinking the trusted boundary in `verified_rt/` using lessons from other Verus systems |
-| [verus-listing-style.tex](verus-listing-style.tex) | LaTeX style for Verus code listings |
+| [coding-style.md](coding-style.md) | General coding style guidance |
+
+## Historical / Superseded
+
+| Document | Status |
+|----------|--------|
+| [design.tex](design.tex) | Formal design (original LaTeX) |
+| [verified_impl_plan.md](verified_impl_plan.md) | *(Completed)* Implementation tracking plan |
+| [verified-impl-perf-plan.md](verified-impl-perf-plan.md) | *(Completed)* Static performance plan for `verified_rt/` |
+| [verified-impl-perf-detached-pass.md](verified-impl-perf-detached-pass.md) | *(Superseded)* Detached execution perf pass — removed with sequential path |
+| [verified-rt-proof-ratio-plan.md](verified-rt-proof-ratio-plan.md) | *(Completed)* Proof-LOC reduction plan |
+| [verified-rt-unified-state-design.md](verified-rt-unified-state-design.md) | *(Superseded)* `VerifiedRtState` design — replaced by `ConcurrentRtState` |
+| [verified_rt_trust_reduction_plan.md](verified_rt_trust_reduction_plan.md) | *(Reference)* Trust reduction plan using lessons from other Verus systems |
+| [verus_wisdom.md](verus_wisdom.md) | Verus tips and gotchas |
+| [verus-tcb.md](verus-tcb.md) | Verus TCB notes |
 
 ## Quick Start
 
 ```bash
 cd /home/ubuntu/deterv
-verus --crate-type lib mod.rs
+scripts/verus-check.sh
 ```
 
 ## External Resources
