@@ -171,6 +171,113 @@ pub open spec fn trace_to_dep_state(entry: TraceEntry) -> DepState {
     DepState { head: entry.head, completed_tasks: entry.completed_tasks }
 }
 
+proof fn lemma_advance_head_matches_sequential_step(
+    old_head: Map<ObjId, SeqNum>,
+    old_seq: ExecutionState,
+    txn: Transaction,
+    obj: ObjId,
+)
+    requires
+        head_version(old_head, obj) == old_seq.get_version(obj),
+    ensures
+        head_version(advance_head(old_head, txn.write_set), obj) == sequential_step(
+            old_seq,
+            txn,
+        ).get_version(obj),
+{
+    let new_head = advance_head(old_head, txn.write_set);
+    lemma_sequential_step_get_version(old_seq, txn, obj);
+
+    if txn.write_set.contains(obj) {
+        assert(new_head.contains_key(obj));
+        assert(new_head[obj] == head_version(old_head, obj).next_spec());
+        assert(head_version(new_head, obj) == new_head[obj]);
+        assert(sequential_step(old_seq, txn).get_version(obj) == old_seq.get_version(
+            obj,
+        ).next_spec());
+    } else if old_head.contains_key(obj) {
+        assert(new_head.contains_key(obj));
+        assert(new_head[obj] == old_head[obj]);
+        assert(head_version(new_head, obj) == new_head[obj]);
+        assert(head_version(old_head, obj) == old_head[obj]);
+        assert(sequential_step(old_seq, txn).get_version(obj) == old_seq.get_version(obj));
+    } else {
+        assert(!new_head.contains_key(obj));
+        assert(head_version(new_head, obj).value == INITIAL_VERSION);
+        assert(head_version(old_head, obj).value == INITIAL_VERSION);
+        assert(sequential_step(old_seq, txn).get_version(obj) == old_seq.get_version(obj));
+    }
+}
+
+proof fn lemma_log_task_ids_push(log: Seq<Transaction>, txn: Transaction)
+    ensures
+        log_task_ids(log.push(txn)) =~= log_task_ids(log).insert(txn.task_id),
+{
+    let pushed = log.push(txn);
+    assert forall|tid: TaskId| log_task_ids(pushed).contains(tid) implies log_task_ids(
+        log,
+    ).contains(tid) || tid == txn.task_id by {
+        let i = choose|i: int| 0 <= i < pushed.len() && pushed[i].task_id == tid;
+        if i < log.len() {
+            assert(pushed[i] == log[i]);
+        } else {
+            assert(i == log.len());
+            assert(pushed[i] == txn);
+        }
+    }
+    assert forall|tid: TaskId|
+        log_task_ids(log).contains(tid) || tid == txn.task_id implies log_task_ids(pushed).contains(
+        tid,
+    ) by {
+        if log_task_ids(log).contains(tid) {
+            let i = choose|i: int| 0 <= i < log.len() && log[i].task_id == tid;
+            assert(0 <= i < pushed.len());
+            assert(pushed[i] == log[i]);
+        } else {
+            assert(tid == txn.task_id);
+            assert(0 <= pushed.len() - 1 < pushed.len());
+            assert(pushed[pushed.len() - 1] == txn);
+        }
+    }
+}
+
+proof fn lemma_log_task_ids_take_step(log: Seq<Transaction>, n: int)
+    requires
+        0 < n <= log.len(),
+    ensures
+        log_task_ids(log.take(n)) =~= log_task_ids(log.take(n - 1)).insert(log[n - 1].task_id),
+{
+    let prefix = log.take(n - 1);
+    let last = log[n - 1];
+    let curr = log.take(n);
+
+    assert(curr =~= prefix.push(last)) by {
+        assert forall|i: int| 0 <= i < curr.len() implies curr[i] == prefix.push(last)[i] by {
+            if i < n - 1 {
+                assert(curr[i] == log[i]);
+                assert(prefix[i] == log[i]);
+            } else {
+                assert(i == n - 1);
+                assert(curr[i] == log[n - 1]);
+            }
+        }
+    }
+    lemma_log_task_ids_push(prefix, last);
+    assert(log_task_ids(curr) =~= log_task_ids(prefix.push(last))) by {
+        assert forall|tid: TaskId|
+            log_task_ids(curr).contains(tid) == log_task_ids(prefix.push(last)).contains(tid) by {
+            if log_task_ids(curr).contains(tid) {
+                let i = choose|i: int| 0 <= i < curr.len() && curr[i].task_id == tid;
+                assert(prefix.push(last)[i] == curr[i]);
+            } else if log_task_ids(prefix.push(last)).contains(tid) {
+                let i = choose|i: int|
+                    0 <= i < prefix.push(last).len() && prefix.push(last)[i].task_id == tid;
+                assert(curr[i] == prefix.push(last)[i]);
+            }
+        }
+    }
+}
+
 /// Core inductive lemma: for a valid execution trace, `trace[n]` matches
 /// `sequential_execution(log.take(n))` at every prefix position.
 ///
@@ -217,66 +324,22 @@ pub proof fn lemma_trace_matches_prefix(trace: Seq<TraceEntry>, log: Seq<Transac
         let new_seq = sequential_execution(log.take(n));
         assert(new_seq == sequential_step(old_seq, txn));
 
-        // Per-object: both sides apply advance_head with the same write set
+        assert(new_entry.head == advance_head(old_entry.head, txn.write_set));
+        assert(new_entry.completed_tasks == old_entry.completed_tasks.insert(txn.task_id));
+
+        // Per-object: both sides apply the same single-step version update.
         assert forall|obj: ObjId|
             abstraction(new_dep).get_version(obj) == new_seq.get_version(obj) by {
-            lemma_sequential_step_get_version(old_seq, txn, obj);
-
-            if txn.write_set.contains(obj) {
-                // Both sides: head_version(old, obj).next_spec()
-                assert(new_entry.head.contains_key(obj));
-                assert(new_entry.head[obj] == head_version(old_entry.head, obj).next_spec());
-                assert(abstraction(new_dep).get_version(obj) == new_entry.head[obj]);
-
-                assert(head_version(old_entry.head, obj) == abstraction(old_dep).get_version(obj));
-                assert(abstraction(old_dep).get_version(obj) == old_seq.get_version(obj));
-                assert(new_seq.get_version(obj) == old_seq.get_version(obj).next_spec());
-            } else {
-                if old_entry.head.contains_key(obj) {
-                    assert(new_entry.head.contains_key(obj));
-                    assert(new_entry.head[obj] == old_entry.head[obj]);
-                    assert(abstraction(new_dep).get_version(obj) == abstraction(
-                        old_dep,
-                    ).get_version(obj));
-                } else {
-                    assert(!new_entry.head.contains_key(obj));
-                    assert(abstraction(new_dep).get_version(obj).value == INITIAL_VERSION);
-                    assert(abstraction(old_dep).get_version(obj).value == INITIAL_VERSION);
-                }
-                assert(new_seq.get_version(obj) == old_seq.get_version(obj));
-            }
+            assert(head_version(old_entry.head, obj) == abstraction(old_dep).get_version(obj));
+            assert(abstraction(old_dep).get_version(obj) == old_seq.get_version(obj));
+            lemma_advance_head_matches_sequential_step(old_entry.head, old_seq, txn, obj);
+            assert(head_version(new_entry.head, obj) == new_seq.get_version(obj));
+            assert(abstraction(new_dep).get_version(obj) == head_version(new_entry.head, obj));
         }
 
         // completed_tasks correspondence
-        lemma_sequential_execution_executed_tasks(log.take(n - 1));
-        lemma_sequential_execution_executed_tasks(log.take(n));
-        assert(log.take(n) =~= log.take(n - 1).push(log[n - 1]));
-        assert(log_task_ids(log.take(n)) =~= log_task_ids(log.take(n - 1)).insert(
-            log[n - 1].task_id,
-        )) by {
-            assert forall|tid: TaskId| log_task_ids(log.take(n)).contains(tid) implies log_task_ids(
-                log.take(n - 1),
-            ).contains(tid) || tid == log[n - 1].task_id by {
-                let prefix = log.take(n);
-                let i = choose|i: int| 0 <= i < prefix.len() && prefix[i].task_id == tid;
-                if i < n - 1 {
-                    assert(log.take(n - 1)[i] == prefix[i]);
-                }
-            }
-            assert forall|tid: TaskId|
-                log_task_ids(log.take(n - 1)).contains(tid) || tid == log[n
-                    - 1].task_id implies log_task_ids(log.take(n)).contains(tid) by {
-                let prefix_prev = log.take(n - 1);
-                let prefix_curr = log.take(n);
-                if log_task_ids(prefix_prev).contains(tid) {
-                    let i = choose|i: int|
-                        0 <= i < prefix_prev.len() && prefix_prev[i].task_id == tid;
-                    assert(prefix_curr[i] == prefix_prev[i]);
-                } else {
-                    assert(prefix_curr[n - 1] == log[n - 1]);
-                }
-            }
-        }
+        lemma_log_task_ids_take_step(log, n);
+        assert(new_entry.completed_tasks == log_task_ids(log.take(n)));
     }
 }
 
@@ -333,13 +396,8 @@ proof fn lemma_execution_prefix_same(log1: Seq<Transaction>, log2: Seq<Transacti
     decreases log1.len() - n,
 {
     if n == log1.len() as int {
-        // take(len) is the whole sequence
-        assert(log1.take(n) =~= log1) by {
-            assert forall|j: int| 0 <= j < log1.len() implies log1.take(n)[j] == log1[j] by {}
-        }
-        assert(log2.take(n) =~= log2) by {
-            assert forall|j: int| 0 <= j < log2.len() implies log2.take(n)[j] == log2[j] by {}
-        }
+        assert(log1.take(n) =~= log1);
+        assert(log2.take(n) =~= log2);
     } else {
         // One more step: show equality at n+1, then recurse
         lemma_sequential_execution_take_step(log1, n);

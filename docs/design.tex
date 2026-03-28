@@ -42,7 +42,7 @@ The central boundary operation is called by a task to commit its effects and adv
 Its precondition requires that every object in the task's dependency map is resolved at the specified version; its postcondition advances \texttt{head} by one for each written object.
 
 \begin{lstlisting}[style=verus]
-proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Permit)
+exec fn commit_effects(&self, tracked dep_state: &mut DepState, Tracked(permit): Tracked<Permit>)
   requires
     forall|obj: ObjId| permit.deps.contains_key(obj) ==> resolved(old(dep_state), (obj, permit.deps[obj])),
   ensures
@@ -56,5 +56,4 @@ Monotonicity ($\texttt{head}$ only increases) guarantees that a resolved key rem
 This design applies to both concurrency control schemes.
 In pessimistic systems, the scheduler processes tasks in reference order, constructing each permit with the correct predecessor versions before the task blocks on resolution; in optimistic systems, speculative execution proceeds freely and the validated snapshot versions become the permit's deps at commit time.
 In both cases, the boundary contract is identical: the runtime resolution mechanism (blocking or validation) is trusted but unverified, and the proof obligation reduces to showing that \texttt{commit\_effects} is invoked only when its precondition holds.
-Since \texttt{commit\_effects} is a proof-level operation (ghost state is erased at runtime), the connection between the ghost commit and the concrete worker execution is established by a simulation lemma that proves the worker lifecycle (register $\to$ wait $\to$ body $\to$ signal) satisfies the boundary contract; the structural correspondence between the simulation and the five-line exec worker body is trusted but trivially auditable.
 From a developer's perspective, adopting this framework requires defining the object schema and the permit-construction logic for the chosen concurrency control strategy; the ghost state, boundary contract, and refinement theorem are reused as-is.

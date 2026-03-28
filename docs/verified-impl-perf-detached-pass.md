@@ -1,5 +1,9 @@
 # verified_rt Detached Perf Pass
 
+> **Superseded (2026-03-24).** `spawn_task_verified_detached` has been
+> removed along with the sequential spawn path. The concurrent path
+> (`spawn_task_verified_concurrent`) is now the only spawn API.
+
 Date: 2026-03-12
 
 ## Scope

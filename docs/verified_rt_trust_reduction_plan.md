@@ -61,8 +61,8 @@ Removed:
 
 Result:
 
-- `spawn_task_verified` is the main joinable public task entrypoint
-- `spawn_task_verified_detached` is the fire-and-forget fast path
+- `spawn_task_verified_concurrent` is the public task entrypoint
+  (sequential path and detached variant removed 2026-03-24)
 - proof-carrying worker witnesses no longer leak into the public runtime API
 
 ### 2. Signal subsystem reduction

@@ -14,7 +14,7 @@ runtime structure inspectable enough that Verus can check the correspondence
 between:
 
 - the concrete exec lifecycle: register → wait → body → signal
-- the ghost lifecycle: `register_task` → `all_deps_resolved` → `commit_effects` → successor wakeup
+- the ghost lifecycle: distribute `WritePermit` → wait on signals → `commit_effects_concurrent` → successor wakeup
 
 ## 2. Proof Architecture
 
@@ -28,52 +28,46 @@ between:
 │  refinement.rs: lemma_per_object_lifting, theorem_deterministic_... │
 ├─────────────────────────────────────────────────────────────────────┤
 │                                                                     │
-│  L0  FRAMEWORK CONTRACT (reusable, runtime-independent)             │
+│  L0  FRAMEWORK CORE (reusable, runtime-independent)                 │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  Spec:   DepState, Permit, resolved(s, obj, ver)              │  │
-│  │  Contract: commit_effects(dep_state, permit)                  │  │
-│  │    pre:  ∀ (obj,ver) ∈ permit.deps. resolved(dep_state,obj,ver)│  │
-│  │    post: ∀ obj ∈ permit.writes. head[obj] = old(head[obj]) + 1│  │
+│  │  Spec:   DepState (spec-level target), advance_head           │  │
+│  │  Ghost:  WritePermit, ObjInvariant (per-object authority)     │  │
+│  │  Commit: commit_one opens AtomicInvariant, advances GhostVar  │  │
+│  │  Exec:   commit_effects_concurrent(store, permits)            │  │
+│  │    post: ∀ obj ∈ permits.objs(). version[obj] += 1            │  │
+│  │  Bridge: advance_write_permit_versions == advance_head        │  │
 │  │  Theorem: per-object monotonic advancement → global refinement │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                              ▲                                      │
-│                              │ instantiates                         │
-│  L1  PESSIMISTIC PROTOCOL (reusable within pessimistic control)     │
-│  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  Ghost:  DepController (per-object registered version tracker) │  │
-│  │  Lemma:  register_task preserves controller_inv               │  │
-│  │  Lemma:  commit_and_prove wraps commit_effects + proof token  │  │
-│  │  Inv:    controller_inv(ctrl, dep_state)                      │  │
-│  │          — registered versions ≥ head versions                │  │
-│  └───────────────────────────────────────────────────────────────┘  │
-│                              ▲                                      │
 │                              │ direct spawn proof                   │
-│  L2  RUNTIME REFINEMENT (specific to verified_rt)                   │
+│  L1  RUNTIME REFINEMENT (specific to verified_rt)                   │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  Direct spawn proof: VerifiedRtState::advance_for_spawn       │  │
-│  │    "register → advance_head → record facts → restore inv"    │  │
+│  │  Per-object write permit commits: ConcurrentRtState           │  │
+│  │    — ObjInvariant (AtomicInvariant<GhostVarAuth>) per object  │  │
+│  │    — WritePermit distributed at registration, committed by    │  │
+│  │      worker via commit_one / commit_effects_concurrent        │  │
 │  │                                                               │  │
 │  │  Signal-fact protocol: SignalFactSM + SignalFactCtx           │  │
 │  │    — persistent committed facts for waited-dep resolution     │  │
 │  │    — justifies non-initial dependency coverage                │  │
 │  │                                                               │  │
-│  │  Unified state: VerifiedRtState                               │  │
-│  │    — registered / allocated_task_ids / head / completed_tasks │  │
-│  │    — concrete registration + direct ghost state update        │  │
-│  │                                                               │  │
-│  │  Spawn proof constructs dep_after directly:                   │  │
-│  │    head' = advance_head(head, writes)                         │  │
-│  │    completed' = completed_tasks.insert(task_id)               │  │
+│  │  Coordinator distributes write permits from write_permit_pool │  │
+│  │    register_task_concurrent → (exec_bundle, invariants, perms)│  │
+│  │  Worker proves ordering at commit time:                       │  │
+│  │    commit_effects_concurrent(store, permits) advances versions│  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                              ▲                                      │
 │                              │ structural correspondence (trusted)  │
-│  L3  TRUSTED EXEC SUBSTRATE                                        │
+│  L2  TRUSTED EXEC SUBSTRATE                                        │
 │  ┌───────────────────────────────────────────────────────────────┐  │
-│  │  spawn_task_verified:  register → advance ghost state → submit│  │
-│  │  run_registered_task:  wait → cleanup → body() → signal      │  │
+│  │  spawn_task_verified_concurrent:                              │  │
+│  │    register → distribute permits → submit to pool             │  │
+│  │  run_registered_task_concurrent:                              │  │
+│  │    wait → body(store) → commit_effects_concurrent → signal   │  │
 │  │  TrustedPool:          crossbeam-channel thread pool          │  │
 │  │  TrustedVdc:           DashMap-backed slot table              │  │
 │  │  TrustedNotify:        Mutex+Condvar one-shot signal          │  │
+│  │  CommitStore:          trusted store trait (StoreHandle<S>)   │  │
 │  └───────────────────────────────────────────────────────────────┘  │
 │                                                                     │
 └─────────────────────────────────────────────────────────────────────┘
@@ -81,21 +75,21 @@ between:
 
 ### How the layers compose
 
-1. **L0** defines what determinism means: `commit_effects` advances
-   per-object versions monotonically; the lifting lemma shows this equals
-   sequential execution.
+1. **L0** defines what determinism means and provides the commit mechanism.
+   `advance_head` is the spec-level operation; `WritePermit` + `ObjInvariant`
+   are the per-object ghost mechanism enabling concurrent commits without
+   shared mutable access. The refinement lemma bridges per-object write permit
+   advances to `advance_head`; the lifting lemma shows this equals sequential
+   execution.
 
-1. **L1** instantiates L0 for pessimistic scheduling: a `DepController`
-   tracks registered versions, `register_task` constructs the right `Permit`,
-   and `commit_and_prove` wraps `commit_effects` with a `CommitProof` token.
+1. **L1** proves the runtime refinement for `verified_rt`.
+   `ConcurrentRtState` distributes `WritePermit` tokens at registration;
+   workers call `commit_effects_concurrent` which opens each object's
+   `AtomicInvariant` and advances the version via `GhostVar` authority.
+   The signal-fact protocol provides the persistent committed facts needed
+   to justify non-initial dependency coverage.
 
-1. **L2** proves the spawn-boundary ghost transition directly.
-   `VerifiedRtState::advance_for_spawn` constructs the post-`commit_effects`
-   state without reconstructing the old `DepController -> Permit -> simulate_verified_rt_worker` bridge. The signal-fact protocol provides the
-   persistent committed facts needed to justify non-initial dependency
-   coverage and restore the runtime invariant after the direct update.
-
-1. **L3** is the exec shell. Ghost state is erased at runtime (`Tracked<T>`
+1. **L2** is the exec shell. Ghost state is erased at runtime (`Tracked<T>`
    = `PhantomData<T>`). The worker body (`wait → cleanup → body → signal`)
    is still a small, structurally auditable trusted shell around the now
    explicit spawn-boundary ghost transition.
@@ -154,12 +148,11 @@ The boundary between verified and trusted is deliberate:
 
 | What | Trust status | Justification |
 |------|-------------|---------------|
-| L0 framework contract | **verified** | Verus checks all specs, pre/postconditions, and the refinement theorem |
-| L1 protocol invariants | **verified** | Verus checks `controller_inv` preservation across register + commit |
-| L2 direct spawn proof | **verified** | Verus checks `advance_for_spawn` restores `VerifiedRtState::inv` with the public `advance_head`/completion poststate |
-| L2 signal-fact protocol | **verified** | Tokenized state machine with machine-checked invariant preservation |
-| L3 exec↔ghost correspondence | **trusted** | Spawn does concrete registration before submit; worker remains the small `wait → cleanup → body → signal` shell |
-| L3 blocking primitives | **trusted** | `std::sync::Mutex`, `Condvar`, `crossbeam-channel`, `DashMap` |
+| L0 framework core (specs, refinement, commit mechanism) | **verified** | Verus checks all specs, pre/postconditions, per-object `commit_one`, and the refinement theorem |
+| L1 per-object write permit commits | **verified** | Verus checks `commit_one` opens `ObjInvariant`, advances `GhostVar` version; `commit_effects_concurrent_ghost` composes per-object proofs |
+| L1 signal-fact protocol | **verified** | Tokenized state machine with machine-checked invariant preservation |
+| L2 exec↔ghost correspondence | **trusted** | Spawn does concrete registration before submit; worker remains the small `wait → cleanup → body → signal` shell |
+| L2 blocking primitives | **trusted** | `std::sync::Mutex`, `Condvar`, `crossbeam-channel`, `DashMap` |
 | User-supplied task body | **orthogonal** | Opaque to the protocol; determinism is about ordering, not content |
 
 This matches the standard Verus systems pattern (IronKV, Anvil, verified-node-replication):
@@ -169,13 +162,12 @@ verify the ghost protocol end-to-end, trust the OS/concurrency substrate.
 
 | Obligation | Where discharged | Method |
 |-----------|-----------------|--------|
-| Per-object monotonic head advancement | L0 `commit_effects` | Linear `Permit` consumed; head bumped by +1 per written object |
-| No double-commit | L0 `commit_effects` | `Permit` is linear (consumed once) |
-| Spawn poststate matches `commit_effects` | L2 `advance_for_spawn` | Directly constructs `advance_head(head, writes)` and inserts `task_id` into `completed_tasks` |
-| Non-initial dependency coverage is justified | L2 signal-fact protocol | `SignalFactCtx` persistent facts cover versions up to `head[obj]` |
-| Registration matches unified runtime state | L2 VDC registration helper | Concrete VDC registration facts are lifted into the new `registered` map for written objects |
-| Commit proof advances written versions | L1 `commit_and_prove` | `CommitProof.new_versions[obj] = head_version(old_head, obj).next_spec()` |
-| Controller invariant preserved | L1 `lemma_commit_preserves_controller_inv` | After commit, registered ≥ new head for all objects |
+| Per-object monotonic head advancement | L0 `commit_one` | Linear `WritePermit` consumed; version bumped by +1 per object |
+| No double-commit | L0 `commit_one` | `WritePermit` is linear (consumed once per object per version) |
+| Worker commit advances written versions | L1 `commit_effects_concurrent` | Per-object `commit_one` via `AtomicInvariant`; `lemma_reassemble_commit_step` proves composition |
+| Write permits refine to advance_head | L0 `concurrent_refinement` | `advance_write_permit_versions(permits) == advance_head(versions, objs)` |
+| Non-initial dependency coverage is justified | L1 signal-fact protocol | `SignalFactCtx` persistent facts cover versions up to `head[obj]` |
+| Registration matches unified runtime state | L1 VDC registration helper | Concrete VDC registration facts are lifted into the new `registered` map for written objects |
 | Global determinism | L0 `determinism_theorem` | Lifting lemma: per-object correctness → `abstraction(ghost) = sequential(log)` |
 
 ### Dependency resolution: the two-case split
@@ -184,7 +176,7 @@ The signal-fact protocol is the key innovation that eliminates the need for a
 trusted await-to-resolved bridge:
 
 ```
-Dependency (obj, ver) in Permit.deps
+Dependency (obj, ver) for a task's written objects
          │
          ├─ ver = INITIAL_VERSION
          │   └─ resolved directly from dep_state.head
@@ -196,9 +188,9 @@ Dependency (obj, ver) in Permit.deps
                 (signal_fact_ctx_covers_non_initial_obj_versions)
 ```
 
-Both cases feed into `lemma_verified_rt_signal_fact_ctx_resolve_permit`, which
-derives `all_deps_resolved(dep_state, permit)` — the precondition for
-`commit_effects`.
+Both cases feed into the signal-fact resolution lemma, which justifies that
+predecessor write permits have been advanced — the precondition for the
+worker to hold valid `WritePermit` tokens at commit time.
 
 ## 3. Concrete Task Lifecycle
 
@@ -207,20 +199,23 @@ Every task follows the same shape:
 ```
 Coordinator (sequential)          Worker (concurrent, on pool thread)
 ─────────────────────────         ──────────────────────────────────
-spawn_task_verified:
+spawn_task_verified_concurrent:
   1. register in VDC slot table
-  2. advance ghost state (`advance_for_spawn`)
-  3. submit closure to pool  ───→  run_registered_task:
+  2. distribute WritePermit tokens
+  3. submit closure to pool  ───→  run_registered_task_concurrent:
                                      4. wait on predecessor signals
                                      5. cleanup spent slots
-                                     6. execute body()
-                                     7. signal successor slots
+                                     6. execute body(store) → writes
+                                     7. commit_effects_concurrent
+                                        (store.apply + ghost permits)
+                                     8. signal successor slots
 ```
 
-The ghost transition for steps 1–2 is discharged directly at the spawn
-boundary through `VerifiedRtState::advance_for_spawn`. The exec worker still
-follows the same concrete structure with ghost state erased: wait, cleanup,
-run the user body, then signal successors.
+The ghost ordering proof is constructed at worker time (step 7): each object's
+`WritePermit` is advanced through its `ObjInvariant` via `commit_one`. The
+coordinator only distributes write permits from `ConcurrentRtState.write_permit_pool` at
+registration; initial-version write permits come from the pool, non-initial ones
+are received from predecessor signals.
 
 ## 4. Public API Surface
 
@@ -228,49 +223,23 @@ run the user body, then signal successors.
 |------|-------------|
 | `TrustedPool`, `PoolHandle<T>` | Thread pool + join handle |
 | `TrustedNotify` | One-shot blocking signal |
-| `TrustedVdc`, `VerifiedRtState`, `TaskSpec` | Slot controller, unified tracked ghost state, normalized task input |
-| `spawn_task_verified` | Joinable spawn entrypoint |
-| `spawn_task_verified_detached` | Fire-and-forget spawn entrypoint |
+| `TrustedVdc`, `TrustedVdcState`, `TaskSpec` | Slot controller, tracked VDC state, normalized task input |
+| `ConcurrentRtState` | Per-object invariants + write permit pool for worker-side commits |
+| `CommitStore`, `StoreHandle<S>` | Trusted store trait + handle wrapper |
+| `InMemoryStore` | Sample `CommitStore` implementation |
+| `spawn_task_verified_concurrent` | Joinable spawn entrypoint (distributes write permits, submits to pool) |
 
-The public tracked token is now `VerifiedRtState`, which exposes:
+The public tracked tokens are `TrustedVdcState` (VDC registration state) and
+`ConcurrentRtState` (per-object invariants and write permit pool). The coordinator
+threads both through successive `spawn_task_verified_concurrent` calls.
 
-- `registered`
-- `allocated_task_ids`
-- `head`
-- `completed_tasks`
-
-Internal proof machinery remains non-API detail. `SignalFactCtx` is carried
-inside the tracked state only so the spawn proof can justify the direct ghost
-transition and re-establish the invariant.
-
-Implementation details and rationale are documented in
-[`verified-rt-unified-state-design.md`](verified-rt-unified-state-design.md).
+Implementation details for the concurrent commit mechanism are documented in
+[`concurrent-commit-effects-design.md`](concurrent-commit-effects-design.md).
 
 ## 5. Verification Status
 
-- **86 verified, 0 errors** (Verus)
-- **9 tests passing** (cargo test)
-
-### Verification effort by layer
-
-| Layer | Spec | Proof | Exec | Total | Trusted annotations |
-|-------|-----:|------:|-----:|------:|---------------------|
-| L0 Framework | 265 | 672 | 18 | 955 | 0 |
-| L1 Protocol | 83 | 647 | 0 | 730 | 0 |
-| L2 Refinement | 364 | 882 | 21 | 1267 | 0 |
-| L3 Exec substrate | 57 | 117 | 419 | 593 | 14 `external_body`, 2 `external`, 3 `assume_specification` |
-| **Total** | **769** | **2318** | **458** | **3545** | |
-
-Line counts exclude blanks and comments. "Spec" = spec functions, invariants,
-requires/ensures. "Proof" = proof functions, inductive lemmas, assert-by
-blocks. "Exec" = runtime functions including `external_body` wrappers.
-
-**Key ratios:**
-
-- Proof-to-exec: **5.1 : 1** (2318 proof / 458 exec)
-- Verified (spec + proof) share: **87%** of non-blank lines
-- Trusted exec share: **12%** (419 exec lines in L3, of which ~150 are
-  `external_body` stubs wrapping OS/crate primitives)
+- **66 verified, 0 errors** (Verus)
+- **23 tests passing** (cargo test)
 
 ### Trusted footprint breakdown
 
@@ -334,14 +303,15 @@ persistent tokens. The paper's claim that resolution is "trusted but
 unverified" is conservative — the implementation actually verifies the
 resolution path for the pessimistic case.
 
-### `commit_effects` is `proof fn`, not `exec fn`
+### `commit_effects_concurrent` as exec fn
 
-`design.tex` presents `commit_effects` with `exec fn` syntax. The actual
-implementation is `proof fn` — ghost state is erased at runtime. The
-connection between the ghost commit and the concrete runtime now appears at
-the spawn boundary through `advance_for_spawn`; the worker path remains a
-small trusted exec shell that waits, runs the user body, and signals
-successors.
+`design.tex` presents `commit_effects` with `exec fn` syntax. The framework
+provides `exec fn commit_effects_concurrent` which applies writes to a
+`CommitStore` (runtime) and advances per-object ghost write permits (verified)
+in a single call. The worker calls `commit_effects_concurrent` after executing
+the task body, matching the paper's intended exec-level API. The spec-level
+`advance_head` serves as the ghost reference; the refinement lemma bridges
+per-object write permit advances to it.
 
 ### Lifting lemma simplicity
 

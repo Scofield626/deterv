@@ -1,5 +1,10 @@
 # verified_rt Unified-State Design
 
+> **Superseded (2026-03-24).** `VerifiedRtState` and `advance_for_spawn`
+> have been removed. The concurrent path (`ConcurrentRtState` +
+> `spawn_task_verified_concurrent`) is now the only spawn path.
+> See [`concurrent-commit-effects-design.md`](concurrent-commit-effects-design.md).
+
 Date: 2026-03-13
 
 ## Purpose

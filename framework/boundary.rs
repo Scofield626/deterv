@@ -1,12 +1,10 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-//! Boundary contract: the central verified operation.
+//! Core version-advancement specs and commutativity.
 //!
-//! `commit_effects` is the single proof obligation for any concurrency-control
-//! scheme.  Its precondition requires all deps resolved; its postcondition
-//! advances `head` by +1 for each written object and records the task as
-//! completed.
-use super::ghost_state::*;
+//! `advance_head` is the single spec that describes what a commit does to
+//! per-object versions.  `lemma_advance_head_commutes` proves disjoint
+//! write sets commute — the foundation of schedule independence.
 use super::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -39,97 +37,49 @@ pub open spec fn advance_head(head: Map<ObjId, SeqNum>, writes: Set<ObjId>) -> M
     )
 }
 
-/// The central boundary operation.
-///
-/// Consumes a `Permit` (linear ghost token) and advances `DepState`:
-///   - `head[obj] += 1` for each written object
-///   - `completed_tasks` gains the permit's task_id
-///
-/// This is a `proof fn` — it manipulates ghost state only.
-pub proof fn commit_effects(tracked dep_state: &mut DepState, tracked permit: Permit)
+// =========================================================================
+// Commutativity helpers
+// =========================================================================
+proof fn lemma_advance_head_writes_value(head: Map<ObjId, SeqNum>, writes: Set<ObjId>, obj: ObjId)
     requires
-        all_deps_resolved(*old(dep_state), permit),
-        !old(dep_state).completed_tasks.contains(permit.task_id),
-        forall|obj: ObjId|
-            permit.writes.contains(obj) && old(dep_state).head.contains_key(obj) ==> old(
-                dep_state,
-            ).head[obj].value < u64::MAX,
+        writes.contains(obj),
+        head_version(head, obj).value < u64::MAX,
     ensures
-        dep_state.head == advance_head(old(dep_state).head, permit.writes),
-        forall|obj: ObjId|
-            permit.writes.contains(obj) ==> dep_state.head.contains_key(obj) && dep_state.head[obj]
-                == head_version(old(dep_state).head, obj).next_spec(),
-        forall|obj: ObjId|
-            !permit.writes.contains(obj) && old(dep_state).head.contains_key(obj)
-                ==> dep_state.head.contains_key(obj) && dep_state.head[obj] == old(
-                dep_state,
-            ).head[obj],
-        dep_state.completed_tasks == old(dep_state).completed_tasks.insert(permit.task_id),
+        advance_head(head, writes).contains_key(obj),
+        advance_head(head, writes)[obj] == head_version(head, obj).next_spec(),
 {
-    *dep_state =
-    DepState {
-        head: advance_head(old(dep_state).head, permit.writes),
-        completed_tasks: old(dep_state).completed_tasks.insert(permit.task_id),
-    };
-    // Prove the per-object postconditions from advance_head definition
-    assert forall|obj: ObjId| permit.writes.contains(obj) implies dep_state.head.contains_key(obj)
-        && dep_state.head[obj] == head_version(old(dep_state).head, obj).next_spec() by {
-        // advance_head domain: writes.contains(obj) expands domain to include new objects
-        // advance_head value: head_version(head, obj).next_spec() for written objects
-    }
-    assert forall|obj: ObjId|
-        !permit.writes.contains(obj) && old(dep_state).head.contains_key(
-            obj,
-        ) implies dep_state.head.contains_key(obj) && dep_state.head[obj] == old(
-        dep_state,
-    ).head[obj] by {
-        // advance_head domain: head.contains_key(obj) keeps non-written existing objects
-        // advance_head value: head[obj] unchanged for non-written objects
-    }
+    let advanced = advance_head(head, writes);
+    assert(advanced.contains_key(obj));
+    assert(advanced[obj] == head_version(head, obj).next_spec());
 }
 
-// =========================================================================
-// Monotonicity lemmas
-// =========================================================================
-/// Commit does not invalidate any previously resolved key.
-///
-/// Since `advance_head` only increases versions (by +1 for writes) and
-/// preserves versions for non-writes, any key that was resolved before
-/// the commit remains resolved after.
-pub proof fn lemma_commit_preserves_resolved(
-    old_state: DepState,
-    new_state: DepState,
+proof fn lemma_head_version_preserved_by_disjoint_advance(
+    head: Map<ObjId, SeqNum>,
     writes: Set<ObjId>,
     obj: ObjId,
-    ver: SeqNum,
 )
     requires
-        resolved(old_state, obj, ver),
-        new_state.head == advance_head(old_state.head, writes),
-        // Written objects must have head < u64::MAX (for +1 advancement)
-        forall|o: ObjId| #[trigger]
-            writes.contains(o) && old_state.head.contains_key(o) ==> old_state.head[o].value
-                < u64::MAX,
+        !writes.contains(obj),
+        forall|o: ObjId| writes.contains(o) && head.contains_key(o) ==> head[o].value < u64::MAX,
     ensures
-        resolved(new_state, obj, ver),
+        head_version(advance_head(head, writes), obj) == head_version(head, obj),
 {
-    assert(old_state.head.contains_key(obj));
-    assert(new_state.head.contains_key(obj));
-
-    if writes.contains(obj) {
-        // new head = head_version(old, obj).next_spec() = old[obj] + 1 >= old[obj] >= ver
-        // head_version uses old[obj] since obj is in old_state.head (from resolved precond)
-        assert(head_version(old_state.head, obj) == old_state.head[obj]);
-        assert(old_state.head[obj].value < u64::MAX);
-        assert(new_state.head[obj] == head_version(old_state.head, obj).next_spec());
-        assert(new_state.head[obj].value == old_state.head[obj].value + 1);
-        assert(ver.value <= new_state.head[obj].value);
+    let advanced = advance_head(head, writes);
+    if head.contains_key(obj) {
+        assert(advanced.contains_key(obj));
+        assert(advanced[obj] == head[obj]);
+        assert(head_version(advanced, obj) == advanced[obj]);
+        assert(head_version(head, obj) == head[obj]);
     } else {
-        // new head = old >= ver
-        assert(new_state.head[obj] == old_state.head[obj]);
+        assert(!advanced.contains_key(obj));
+        assert(head_version(advanced, obj).value == INITIAL_VERSION);
+        assert(head_version(head, obj).value == INITIAL_VERSION);
     }
 }
 
+// =========================================================================
+// Schedule independence
+// =========================================================================
 /// `advance_head` commutes for disjoint write sets.
 ///
 /// If tasks A and B touch non-overlapping objects, applying them in either
@@ -168,68 +118,50 @@ pub proof fn lemma_advance_head_commutes(
         // Value equality: case-split on which write set (if any) contains obj
         assert forall|obj: ObjId| ab.contains_key(obj) implies #[trigger] ab[obj] == ba[obj] by {
             if writes_a.contains(obj) {
-                // Disjoint: obj ∉ writes_b
                 assert(!writes_b.contains(obj));
-                // ab[obj] = h_a[obj] = head_version(head, obj).next_spec()  (obj ∈ writes_a)
+                assert(head_version(head, obj).value < u64::MAX) by {
+                    if head.contains_key(obj) {
+                        assert(head_version(head, obj) == head[obj]);
+                        assert(head[obj].value < u64::MAX);
+                    } else {
+                        assert(head_version(head, obj).value == INITIAL_VERSION);
+                    }
+                }
+                lemma_advance_head_writes_value(head, writes_a, obj);
                 assert(h_a.contains_key(obj));
                 assert(h_a[obj] == head_version(head, obj).next_spec());
-                // ba[obj] = head_version(h_b, obj).next_spec()  (obj ∈ writes_a)
-                // Need: head_version(h_b, obj) == head_version(head, obj)
-                // Since obj ∉ writes_b: h_b contains obj iff head does, and h_b[obj] = head[obj]
-                if head.contains_key(obj) {
-                    assert(h_b.contains_key(obj));
-                    assert(h_b[obj] == head[obj]);
-                    assert(head_version(h_b, obj) == h_b[obj]);
-                    assert(head_version(head, obj) == head[obj]);
-                } else {
-                    assert(!h_b.contains_key(obj));
-                    assert(head_version(h_b, obj).value == INITIAL_VERSION);
-                    assert(head_version(head, obj).value == INITIAL_VERSION);
-                }
+                lemma_head_version_preserved_by_disjoint_advance(head, writes_b, obj);
+                assert(head_version(h_b, obj).value < u64::MAX);
+                lemma_advance_head_writes_value(h_b, writes_a, obj);
+                assert(ba[obj] == head_version(h_b, obj).next_spec());
+                assert(ab[obj] == h_a[obj]);
             } else if writes_b.contains(obj) {
-                // Disjoint: obj ∉ writes_a
                 assert(!writes_a.contains(obj));
-                // ba[obj] = h_b[obj] = head_version(head, obj).next_spec()  (obj ∈ writes_b)
+                assert(head_version(head, obj).value < u64::MAX) by {
+                    if head.contains_key(obj) {
+                        assert(head_version(head, obj) == head[obj]);
+                        assert(head[obj].value < u64::MAX);
+                    } else {
+                        assert(head_version(head, obj).value == INITIAL_VERSION);
+                    }
+                }
+                lemma_advance_head_writes_value(head, writes_b, obj);
                 assert(h_b.contains_key(obj));
                 assert(h_b[obj] == head_version(head, obj).next_spec());
-                // ab[obj] = head_version(h_a, obj).next_spec()  (obj ∈ writes_b)
-                // Need: head_version(h_a, obj) == head_version(head, obj)
-                if head.contains_key(obj) {
-                    assert(h_a.contains_key(obj));
-                    assert(h_a[obj] == head[obj]);
-                    assert(head_version(h_a, obj) == h_a[obj]);
-                    assert(head_version(head, obj) == head[obj]);
-                } else {
-                    assert(!h_a.contains_key(obj));
-                    assert(head_version(h_a, obj).value == INITIAL_VERSION);
-                    assert(head_version(head, obj).value == INITIAL_VERSION);
-                }
+                lemma_head_version_preserved_by_disjoint_advance(head, writes_a, obj);
+                assert(head_version(h_a, obj).value < u64::MAX);
+                lemma_advance_head_writes_value(h_a, writes_b, obj);
+                assert(ab[obj] == head_version(h_a, obj).next_spec());
+                assert(ba[obj] == h_b[obj]);
             } else {
-                // obj ∈ dom(head), not in either write set
                 assert(head.contains_key(obj));
-                // h_a[obj] = head[obj], h_b[obj] = head[obj]  (obj ∉ writes_a, obj ∉ writes_b)
                 assert(h_a[obj] == head[obj]);
                 assert(h_b[obj] == head[obj]);
-                // ab[obj] = h_a[obj] = head[obj], ba[obj] = h_b[obj] = head[obj]
+                assert(ab[obj] == h_a[obj]);
+                assert(ba[obj] == h_b[obj]);
             }
         }
     }
-}
-
-/// Inductive chain: task k's postcondition establishes task k+1's precondition.
-///
-/// If task k writes object O and advances head[O] to v+1,
-/// then task k+1 whose permit requires (O, v+1) has that dep resolved.
-pub proof fn lemma_inductive_chain(dep_state: DepState, obj: ObjId, v: SeqNum)
-    requires
-        dep_state.head.contains_key(obj),
-        dep_state.head[obj].value == v.value + 1,
-        v.value < u64::MAX,
-    ensures
-        resolved(dep_state, obj, v.next_spec()),
-{
-    // v.next_spec().value == v.value + 1 == dep_state.head[obj].value
-    // so v.next_spec().value <= dep_state.head[obj].value
 }
 
 } // verus!

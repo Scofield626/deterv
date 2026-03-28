@@ -14,25 +14,25 @@ use super::versioned_dependency_controller::VersionedDependencyController;
 ///
 /// # Ghost correspondence
 ///
-/// This function implements the same protocol as `lifecycle_with_controller`
-/// in `sync/pessimistic/lifecycle.rs`. The mapping is:
+/// This function implements the same protocol as the verified worker lifecycle
+/// in `verified_rt/`. The mapping is:
 ///
-/// | Runtime step                          | Ghost step                              |
-/// |---------------------------------------|-----------------------------------------|
-/// | `get_prior_dependency_and_update`     | `register_task` (produces `Permit`)     |
-/// | `prior_notify.notified().await`       | `await_deps_proof` (establishes deps)   |
-/// | `remove_dependency`                   | (no ghost counterpart — see note below) |
-/// | `body().await`                        | (business logic, orthogonal to ghost)   |
-/// | `notify.notify_one()`                 | `notify_successors` (consumes proof)    |
+/// | Runtime step                          | Ghost step                                  |
+/// |---------------------------------------|---------------------------------------------|
+/// | `get_prior_dependency_and_update`     | VDC registration (distributes `WritePermit`)|
+/// | `prior_notify.notified().await`       | wait on signals (write permits available)   |
+/// | `remove_dependency`                   | (no ghost counterpart — cleanup only)       |
+/// | `body().await`                        | (business logic, orthogonal to ghost)       |
+/// | `notify.notify_one()`                 | notify successors (transfers write permits) |
 ///
-/// The `remove_dependency` call is a cleanup operation with no ghost-model
-/// counterpart; see `sync/pessimistic/dep_controller.rs` for the safety
-/// argument.
+/// The `remove_dependency` call is a runtime cleanup operation with no
+/// ghost-model counterpart.
 ///
 /// The commit-before-signal ordering is structurally enforced: `body().await`
 /// completes before the `notify_one()` loop runs, because they are sequential
 /// statements in the same `async` block. In the ghost model this is enforced
-/// by `CommitProof` linearity — `notify_successors` consumes the proof.
+/// by `WritePermit` linearity — successors cannot proceed until the
+/// predecessor's commit advances the per-object version.
 ///
 /// The modeled protocol covers normal completion only: successors are signaled
 /// only after `body().await` completes.
@@ -40,8 +40,7 @@ use super::versioned_dependency_controller::VersionedDependencyController;
 /// # Task ID uniqueness
 ///
 /// Each `task_id` must be unique across all `spawn_task` calls sharing
-/// the same `controller`. The ghost model requires
-/// `!completed_tasks.contains(task_id)`.  Use
+/// the same `controller`.  Use
 /// [`VersionedDependencyController::next_task_id`] to obtain guaranteed-
 /// unique IDs.  In debug builds, duplicate IDs trigger a panic inside
 /// `get_prior_dependency_and_update`.
@@ -74,23 +73,23 @@ where
         .filter(|(obj, _)| seen_objs.insert(*obj))
         .collect();
 
-    // Ghost: `register_task(ctrl, task_id, write_set, dep_state)` → Registration { permit, controller }
+    // Ghost: VDC registration (distributes WritePermit tokens)
     let (prior_handles, next_handles) =
         controller.get_prior_dependency_and_update(task_id, deduped.clone(), false, false);
 
     tokio::spawn(async move {
-        // Ghost: `await_deps_proof(&permit, dep_state)` — blocks until all_deps_resolved
+        // Ghost: wait on signals (write permits become available)
         for prior_notify in prior_handles {
             prior_notify.notified().await;
         }
-        // Cleanup only — no ghost counterpart (see dep_controller.rs)
+        // Cleanup only — no ghost counterpart
         controller.remove_dependency(deduped);
 
-        // Ghost: business logic runs (orthogonal to ghost state)
-        // Ghost: `commit_and_prove(dep_state, permit)` → CommitProof
+        // Ghost: business logic (orthogonal to ghost state)
+        // Ghost: commit_effects_concurrent(store, permits)
         let value = body().await;
 
-        // Ghost: `notify_successors` (consumes CommitProof)
+        // Ghost: notify successors (transfers write permits)
         for notify in next_handles {
             notify.notify_one();
         }
