@@ -30,15 +30,16 @@
 //! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded)          |
 //! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
-//! | `receive_predecessor_permit`     | Trusted ghost handoff across signals  |
+//! | `task` permit bundle shells    | Trusted task-local/next-slot transfer |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
 //! Workers call `commit_effects_concurrent` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
 //! per-object ghost write permits via `AtomicInvariant`/`GhostVar` (verified).
 //! The coordinator distributes `WritePermit` tokens at registration time from
-//! `ConcurrentRtState.write_permit_pool`; initial-version write permits come from the
-//! pool, non-initial ones are received from predecessor signals.
+//! `ConcurrentRtState.write_permit_pool`; initial-version write permits come
+//! from the pool, and non-initial task-local permits are materialized by the
+//! trusted runtime shell after predecessor slots have been waited on.
 pub mod pool;
 pub mod signal;
 mod state;

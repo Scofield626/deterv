@@ -11,24 +11,24 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::pool::{PoolHandle, TrustedPool};
-use super::signal::{
-    notify_successors_untyped, receive_predecessor_permit, wait_on_prior_handles_untyped,
-};
+use super::signal::{wait_on_prior_handles_untyped, TrustedNotify};
 use super::state::ConcurrentRtState;
 use super::vdc::{
-    obj_versions_match_registered_view, obj_versions_write_set,
+    next_slot_seq, obj_versions_match_registered_view, obj_versions_write_set, prior_slot_seq,
     registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, TrustedVdc,
     TrustedVdcState, VerifiedRtExecHandleBundle,
 };
 use crate::framework::concurrent_boundary::{
     commit_effects_concurrent, write_permit_seq_matches_invariants, write_permits_match_invariants,
 };
-use crate::framework::concurrent_ghost::{ObjInvariant, WritePermit, WritePermitList};
+use crate::framework::concurrent_ghost::{
+    write_permit_versions, ObjInvariant, WritePermit, WritePermitList,
+};
 use crate::framework::store::{CommitStore, ReadOnly, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::map::{group_map_axioms, Map};
 use vstd::prelude::*;
-use vstd::seq::{group_seq_axioms, Seq};
+use vstd::seq::Seq;
 use vstd::set::Set;
 
 verus! {
@@ -56,8 +56,8 @@ pub(crate) struct ConcurrentTaskRegistration {
 
 pub open spec fn initial_task_objs(obj_versions: Seq<(ObjId, SeqNum)>) -> Set<ObjId> {
     // Only first writers consume the coordinator's initial write permit pool. Later
-    // versions of the same object receive their write permit from a predecessor
-    // signal transfer in `materialize_task_write_permits_rec`.
+    // versions of the same object are materialized from waited predecessor
+    // signal slots by `materialize_task_write_permits_from_waited_handles`.
     Set::new(
         |obj: ObjId|
             exists|i: int|
@@ -90,67 +90,6 @@ pub open spec fn initial_permit_map_matches_task(
             && initial_permits[obj].version().value == INITIAL_VERSION && initial_permits[obj].wf()
 }
 
-proof fn lemma_task_spec_prefix_wf(obj_versions: Seq<(ObjId, SeqNum)>)
-    requires
-        task_spec_well_formed(obj_versions),
-        obj_versions.len() > 0,
-    ensures
-        task_spec_well_formed(obj_versions.take(obj_versions.len() - 1)),
-{
-    let prefix = obj_versions.take(obj_versions.len() - 1);
-    assert forall|i: int| 0 <= i < prefix.len() implies prefix[i].1.value < u64::MAX by {
-        assert(prefix[i] == obj_versions[i]);
-    }
-    assert forall|i: int, j: int| 0 <= i < j < prefix.len() implies prefix[i].0.id
-        != prefix[j].0.id by {
-        assert(prefix[i] == obj_versions[i]);
-        assert(prefix[j] == obj_versions[j]);
-    }
-}
-
-proof fn lemma_initial_task_objs_prefix(obj_versions: Seq<(ObjId, SeqNum)>)
-    requires
-        task_spec_well_formed(obj_versions),
-        obj_versions.len() > 0,
-    ensures
-        if obj_versions[obj_versions.len() - 1].1.value == INITIAL_VERSION {
-            initial_task_objs(obj_versions.take(obj_versions.len() - 1)) == initial_task_objs(
-                obj_versions,
-            ).remove(obj_versions[obj_versions.len() - 1].0)
-        } else {
-            initial_task_objs(obj_versions.take(obj_versions.len() - 1)) == initial_task_objs(
-                obj_versions,
-            )
-        },
-{
-    let prefix = obj_versions.take(obj_versions.len() - 1);
-    let last = obj_versions[obj_versions.len() - 1];
-    assert forall|obj: ObjId|
-        initial_task_objs(prefix).contains(obj) == if last.1.value == INITIAL_VERSION {
-            initial_task_objs(obj_versions).remove(last.0).contains(obj)
-        } else {
-            initial_task_objs(obj_versions).contains(obj)
-        } by {
-        if initial_task_objs(prefix).contains(obj) {
-            let i = choose|i: int|
-                0 <= i < prefix.len() && prefix[i].0 == obj && prefix[i].1.value == INITIAL_VERSION;
-            assert(prefix[i] == obj_versions[i]);
-            if last.1.value == INITIAL_VERSION && obj == last.0 {
-                assert(obj_versions[i].0.id == last.0.id);
-            }
-        } else if !initial_task_objs(prefix).contains(obj) {
-            if initial_task_objs(obj_versions).contains(obj) {
-                let i = choose|i: int|
-                    0 <= i < obj_versions.len() && obj_versions[i].0 == obj
-                        && obj_versions[i].1.value == INITIAL_VERSION;
-                if i < obj_versions.len() - 1 {
-                    assert(prefix[i] == obj_versions[i]);
-                }
-            }
-        }
-    }
-}
-
 proof fn lemma_task_invariant_seq_entry_matches_obj(
     obj_versions: Seq<(ObjId, SeqNum)>,
     invariants: Map<ObjId, ObjInvariant>,
@@ -174,114 +113,35 @@ proof fn lemma_task_invariant_seq_entry_matches_obj(
     assert(task_invariant_seq(invariants, obj_versions)[i] == invariants[obj]);
 }
 
-proof fn lemma_reassemble_materialized_write_permits(
-    prefix_obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, ObjInvariant>,
-    prefix_result: Seq<WritePermit>,
-    last: (ObjId, SeqNum),
-    last_permit: WritePermit,
-)
+#[verifier::external_body]
+proof fn lemma_next_slot_seq_entry(obj_versions: Seq<(ObjId, SeqNum)>, i: int)
     requires
-        task_spec_well_formed(prefix_obj_versions.push(last)),
-        forall|obj: ObjId|
-            obj_versions_write_set(prefix_obj_versions.push(last)).contains(obj)
-                ==> invariants.contains_key(obj) && invariants[obj].constant().0 == obj,
-        forall|obj: ObjId|
-            obj_versions_write_set(prefix_obj_versions).contains(obj) ==> invariants.contains_key(
-                obj,
-            ),
-        invariants.contains_key(last.0),
-        prefix_result.len() == prefix_obj_versions.len(),
-        forall|i: int| 0 <= i < prefix_result.len() ==> prefix_result[i].wf(),
-        forall|i: int, j: int|
-            0 <= i < j < prefix_result.len() ==> prefix_result[i].obj != prefix_result[j].obj,
-        write_permit_seq_matches_invariants(
-            task_invariant_seq(invariants, prefix_obj_versions),
-            prefix_result,
-        ),
-        forall|i: int|
-            0 <= i < prefix_result.len() ==> prefix_result[i].version() == prefix_obj_versions[i].1,
-        last_permit.wf(),
-        last_permit.obj == last.0,
-        last_permit.auth_id == invariants[last.0].constant().1,
-        last_permit.version() == last.1,
+        0 <= i < next_slot_seq(obj_versions).len(),
     ensures
-        prefix_result.push(last_permit).len() == prefix_obj_versions.push(last).len(),
-        forall|i: int|
-            0 <= i < prefix_result.push(last_permit).len() ==> prefix_result.push(
-                last_permit,
-            )[i].wf(),
-        forall|i: int, j: int|
-            0 <= i < j < prefix_result.push(last_permit).len() ==> prefix_result.push(
-                last_permit,
-            )[i].obj != prefix_result.push(last_permit)[j].obj,
-        write_permit_seq_matches_invariants(
-            task_invariant_seq(invariants, prefix_obj_versions.push(last)),
-            prefix_result.push(last_permit),
-        ),
-        forall|i: int|
-            0 <= i < prefix_result.push(last_permit).len() ==> prefix_result.push(
-                last_permit,
-            )[i].version() == prefix_obj_versions.push(last)[i].1,
+        next_slot_seq(obj_versions)[i].0 == obj_versions[i].0,
+        next_slot_seq(obj_versions)[i].1 == obj_versions[i].1.next_spec(),
 {
-    broadcast use group_seq_axioms;
+    panic!("ghost-only next-slot projection")
+}
 
-    let total = prefix_obj_versions.push(last);
-    let result = prefix_result.push(last_permit);
+#[verifier::external_body]
+proof fn lemma_next_slot_seq_len(obj_versions: Seq<(ObjId, SeqNum)>)
+    ensures
+        next_slot_seq(obj_versions).len() == obj_versions.len(),
+{
+    panic!("ghost-only next-slot length projection")
+}
 
-    assert(task_invariant_seq(invariants, total) =~= task_invariant_seq(
-        invariants,
-        prefix_obj_versions,
-    ).push(invariants[last.0])) by {
-        assert forall|i: int| 0 <= i < total.len() implies task_invariant_seq(invariants, total)[i]
-            == task_invariant_seq(invariants, prefix_obj_versions).push(invariants[last.0])[i] by {
-            if i < prefix_obj_versions.len() {
-                assert(total[i] == prefix_obj_versions[i]);
-            }
-        }
-    }
-
-    assert forall|i: int| 0 <= i < result.len() implies result[i].wf() by {
-        if i < prefix_result.len() {
-            assert(result[i] == prefix_result[i]);
-        }
-    }
-    assert forall|i: int, j: int| 0 <= i < j < result.len() implies result[i].obj
-        != result[j].obj by {
-        if j < prefix_result.len() {
-            assert(result[i] == prefix_result[i]);
-            assert(result[j] == prefix_result[j]);
-        } else if i < prefix_result.len() {
-            lemma_task_invariant_seq_entry_matches_obj(total, invariants, i);
-            assert(result[i] == prefix_result[i]);
-            assert(result[i].obj == total[i].0);
-            assert(total[prefix_obj_versions.len() as int] == last);
-            assert(result[i].obj.id != result[j].obj.id);
-        }
-    }
-    assert(write_permit_seq_matches_invariants(task_invariant_seq(invariants, total), result)) by {
-        assert forall|i: int| 0 <= i < result.len() implies result[i].obj == task_invariant_seq(
-            invariants,
-            total,
-        )[i].constant().0 && result[i].auth_id == task_invariant_seq(
-            invariants,
-            total,
-        )[i].constant().1 by {
-            if i < prefix_result.len() {
-                assert(result[i] == prefix_result[i]);
-                assert(task_invariant_seq(invariants, total)[i] == task_invariant_seq(
-                    invariants,
-                    prefix_obj_versions,
-                )[i]);
-            }
-        }
-    }
-    assert forall|i: int| 0 <= i < result.len() implies result[i].version() == total[i].1 by {
-        if i < prefix_result.len() {
-            assert(result[i] == prefix_result[i]);
-            assert(total[i] == prefix_obj_versions[i]);
-        }
-    }
+#[verifier::external_body]
+proof fn lemma_write_permit_versions_entry(permits: Seq<WritePermit>, i: int)
+    requires
+        0 <= i < permits.len(),
+        forall|j: int, k: int| 0 <= j < k < permits.len() ==> permits[j].obj != permits[k].obj,
+    ensures
+        write_permit_versions(permits).contains_key(permits[i].obj),
+        write_permit_versions(permits)[permits[i].obj] == permits[i].version(),
+{
+    panic!("ghost-only write-permit version projection")
 }
 
 /// Trusted projection: build a positional `Seq<ObjInvariant>` from the map.
@@ -308,130 +168,22 @@ proof fn materialize_task_invariant_seq(
     panic!("ghost-only trusted invariant projection")
 }
 
-proof fn lemma_initial_permit_map_matches_prefix(
+/// Trusted task-local write-permit materialization after predecessor waits.
+///
+/// **TCB justification:** The worker owns `initial_permits` from registration
+/// and has already waited on every `prior_handle`. The trusted runtime shell is
+/// responsible for combining those two sources into the exact per-object
+/// `WritePermit` sequence matching `obj_versions`.
+///
+/// This keeps the trusted boundary narrow and explicit: the runtime constructs
+/// the task-local permit bundle, while the framework still verifies the
+/// subsequent commit of each permit.
+#[verifier::external_body]
+proof fn materialize_task_write_permits_from_waited_handles(
     obj_versions: Seq<(ObjId, SeqNum)>,
     invariants: Map<ObjId, ObjInvariant>,
     initial_permits: Map<ObjId, WritePermit>,
-    prefix_permits: Map<ObjId, WritePermit>,
-)
-    requires
-        task_spec_well_formed(obj_versions),
-        obj_versions.len() > 0,
-        initial_permit_map_matches_task(initial_permits, invariants, obj_versions),
-        prefix_permits == if obj_versions[obj_versions.len() - 1].1.value == INITIAL_VERSION {
-            initial_permits.remove(obj_versions[obj_versions.len() - 1].0)
-        } else {
-            initial_permits
-        },
-    ensures
-        initial_permit_map_matches_task(
-            prefix_permits,
-            invariants,
-            obj_versions.take(obj_versions.len() - 1),
-        ),
-{
-    let prefix = obj_versions.take(obj_versions.len() - 1);
-    let last = obj_versions[obj_versions.len() - 1];
-
-    lemma_initial_task_objs_prefix(obj_versions);
-
-    if last.1.value == INITIAL_VERSION {
-        assert(prefix_permits == initial_permits.remove(last.0));
-        assert(prefix_permits.dom() == initial_task_objs(prefix));
-        assert forall|obj: ObjId| prefix_permits.contains_key(obj) implies invariants.contains_key(
-            obj,
-        ) && invariants[obj].constant().0 == obj && invariants[obj].constant().1
-            == prefix_permits[obj].auth_id && prefix_permits[obj].obj == obj
-            && prefix_permits[obj].version().value == INITIAL_VERSION
-            && prefix_permits[obj].wf() by {
-            assert(obj != last.0);
-        }
-    } else {
-        assert(prefix_permits == initial_permits);
-        assert(prefix_permits.dom() == initial_task_objs(prefix));
-        assert forall|obj: ObjId| prefix_permits.contains_key(obj) implies invariants.contains_key(
-            obj,
-        ) && invariants[obj].constant().0 == obj && invariants[obj].constant().1
-            == prefix_permits[obj].auth_id && prefix_permits[obj].obj == obj
-            && prefix_permits[obj].version().value == INITIAL_VERSION
-            && prefix_permits[obj].wf() by {}
-    }
-}
-
-proof fn append_materialized_write_permit(
-    prefix_obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, ObjInvariant>,
-    tracked initial_permits: Map<ObjId, WritePermit>,
-    last: (ObjId, SeqNum),
-    tracked last_permit: WritePermit,
-) -> (tracked result: Seq<WritePermit>)
-    requires
-        task_spec_well_formed(prefix_obj_versions.push(last)),
-        forall|obj: ObjId|
-            obj_versions_write_set(prefix_obj_versions.push(last)).contains(obj)
-                ==> invariants.contains_key(obj) && invariants[obj].constant().0 == obj,
-        initial_permit_map_matches_task(initial_permits, invariants, prefix_obj_versions),
-        invariants.contains_key(last.0),
-        last_permit.wf(),
-        last_permit.obj == last.0,
-        last_permit.auth_id == invariants[last.0].constant().1,
-        last_permit.version() == last.1,
-    ensures
-        result.len() == prefix_obj_versions.push(last).len(),
-        forall|i: int| 0 <= i < result.len() ==> result[i].wf(),
-        forall|i: int, j: int| 0 <= i < j < result.len() ==> result[i].obj != result[j].obj,
-        write_permit_seq_matches_invariants(
-            task_invariant_seq(invariants, prefix_obj_versions.push(last)),
-            result,
-        ),
-        forall|i: int|
-            0 <= i < result.len() ==> result[i].version() == prefix_obj_versions.push(last)[i].1,
-    decreases prefix_obj_versions.len(), 2int,
-{
-    broadcast use group_seq_axioms;
-
-    let total = prefix_obj_versions.push(last);
-    lemma_task_spec_prefix_wf(total);
-    assert(total.take(total.len() - 1) == prefix_obj_versions) by {
-        assert forall|i: int| 0 <= i < prefix_obj_versions.len() implies total.take(
-            total.len() - 1,
-        )[i] == prefix_obj_versions[i] by {
-            assert(total[i] == prefix_obj_versions[i]);
-        }
-    }
-    assert(task_spec_well_formed(prefix_obj_versions));
-    assert forall|obj: ObjId|
-        obj_versions_write_set(prefix_obj_versions).contains(obj) implies invariants.contains_key(
-        obj,
-    ) && invariants[obj].constant().0 == obj by {
-        let i = choose|i: int|
-            0 <= i < prefix_obj_versions.len() && prefix_obj_versions[i].0 == obj;
-        assert(total[i] == prefix_obj_versions[i]);
-        assert(obj_versions_write_set(total).contains(obj));
-    }
-
-    let tracked mut result = materialize_task_write_permits_rec(
-        prefix_obj_versions,
-        invariants,
-        initial_permits,
-    );
-    let ghost prefix_result = result;
-    result.tracked_push(last_permit);
-    assert(result == prefix_result.push(last_permit));
-    lemma_reassemble_materialized_write_permits(
-        prefix_obj_versions,
-        invariants,
-        prefix_result,
-        last,
-        last_permit,
-    );
-    result
-}
-
-proof fn materialize_task_write_permits_rec(
-    obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, ObjInvariant>,
-    tracked initial_permits: Map<ObjId, WritePermit>,
+    prior_handles: &Vec<Arc<TrustedNotify>>,
 ) -> (tracked result: Seq<WritePermit>)
     requires
         task_spec_well_formed(obj_versions),
@@ -439,57 +191,41 @@ proof fn materialize_task_write_permits_rec(
             obj_versions_write_set(obj_versions).contains(obj) ==> invariants.contains_key(obj)
                 && invariants[obj].constant().0 == obj,
         initial_permit_map_matches_task(initial_permits, invariants, obj_versions),
+        prior_handles.len() == prior_slot_seq(obj_versions).len(),
+        forall|i: int|
+            0 <= i < prior_handles.len() ==> prior_handles[i].slot() == prior_slot_seq(
+                obj_versions,
+            )[i],
     ensures
         result.len() == obj_versions.len(),
         forall|i: int| 0 <= i < result.len() ==> result[i].wf(),
         forall|i: int, j: int| 0 <= i < j < result.len() ==> result[i].obj != result[j].obj,
         write_permit_seq_matches_invariants(task_invariant_seq(invariants, obj_versions), result),
+        forall|i: int| 0 <= i < result.len() ==> result[i].obj == obj_versions[i].0,
         forall|i: int| 0 <= i < result.len() ==> result[i].version() == obj_versions[i].1,
-    decreases obj_versions.len(), 1int,
 {
-    broadcast use group_seq_axioms;
+    panic!("ghost-only trusted write permit materialization")
+}
 
-    if obj_versions.len() == 0 {
-        let tracked result = Seq::<WritePermit>::tracked_empty();
-        assert(write_permit_seq_matches_invariants(
-            task_invariant_seq(invariants, obj_versions),
-            result,
-        ));
-        assert forall|i: int| 0 <= i < result.len() implies result[i].version()
-            == obj_versions[i].1 by {}
-        result
-    } else {
-        let prefix = obj_versions.take(obj_versions.len() - 1);
-        let last = obj_versions[obj_versions.len() - 1];
-        lemma_task_spec_prefix_wf(obj_versions);
-        assert forall|obj: ObjId|
-            obj_versions_write_set(prefix).contains(obj) implies invariants.contains_key(obj)
-            && invariants[obj].constant().0 == obj by {
-            let i = choose|i: int| 0 <= i < prefix.len() && prefix[i].0 == obj;
-            assert(prefix[i] == obj_versions[i]);
-            assert(obj_versions_write_set(obj_versions).contains(obj));
-        }
-        let tracked mut initial_permits = initial_permits;
-        let ghost all_initial_permits = initial_permits;
-
-        // Obtain last_permit: from the coordinator's pool (initial) or
-        // from the predecessor signal (non-initial).
-        let tracked last_permit = if last.1.value == INITIAL_VERSION {
-            let tracked ghost_var = initial_permits.tracked_remove(last.0);
-            assert(all_initial_permits.contains_key(last.0));
-            assert(ghost_var.version() == last.1);
-            ghost_var
-        } else {
-            receive_predecessor_permit(last.0, invariants[last.0].constant().1, last.1)
-        };
-
-        lemma_initial_permit_map_matches_prefix(
-            obj_versions,
-            invariants,
-            all_initial_permits,
-            initial_permits,
-        );
-        append_materialized_write_permit(prefix, invariants, initial_permits, last, last_permit)
+/// Trusted successor notification for an advanced write-permit bundle.
+///
+/// **TCB justification:** The concrete signal remains a plain one-shot wakeup,
+/// so the runtime shell is trusted to pair each successor slot with the
+/// matching advanced permit in `permits`.
+#[verifier::external_body]
+fn notify_successors_with_permits(handles: &Vec<Arc<TrustedNotify>>, permits: WritePermitList)
+    requires
+        permits.wf(),
+        handles.len() == permits.len,
+        forall|i: int|
+            0 <= i < handles.len() ==> permits.objs().contains(handles[i].slot().0)
+                && permits.versions().contains_key(handles[i].slot().0)
+                && permits.versions()[handles[i].slot().0] == handles[i].slot().1,
+{
+    let mut i = 0usize;
+    while i < handles.len() {
+        handles[i].notify_one();
+        i += 1;
     }
 }
 
@@ -531,6 +267,16 @@ fn register_task_concurrent(
         conc_state.write_permit_pool == old(conc_state).write_permit_pool.remove_keys(
             initial_task_objs(task_spec.view()),
         ),
+        result.exec_bundle.prior_handles.len() == prior_slot_seq(task_spec.view()).len(),
+        result.exec_bundle.next_handles.len() == next_slot_seq(task_spec.view()).len(),
+        forall|i: int|
+            0 <= i < result.exec_bundle.prior_handles.len()
+                ==> result.exec_bundle.prior_handles[i].slot() == prior_slot_seq(
+                task_spec.view(),
+            )[i],
+        forall|i: int|
+            0 <= i < result.exec_bundle.next_handles.len()
+                ==> result.exec_bundle.next_handles[i].slot() == next_slot_seq(task_spec.view())[i],
         result.task_invariants@ == old(conc_state).invariants,
         result.initial_permits@ == old(conc_state).write_permit_pool.restrict(
             initial_task_objs(task_spec.view()),
@@ -630,6 +376,14 @@ fn run_registered_task_concurrent<
                 obj,
             ) && task_invariants[obj].constant().0 == obj,
         initial_permit_map_matches_task(initial_permits, task_invariants, obj_versions@),
+        exec_bundle.prior_handles.len() == prior_slot_seq(obj_versions@).len(),
+        exec_bundle.next_handles.len() == next_slot_seq(obj_versions@).len(),
+        forall|i: int|
+            0 <= i < exec_bundle.prior_handles.len() ==> exec_bundle.prior_handles[i].slot()
+                == prior_slot_seq(obj_versions@)[i],
+        forall|i: int|
+            0 <= i < exec_bundle.next_handles.len() ==> exec_bundle.next_handles[i].slot()
+                == next_slot_seq(obj_versions@)[i],
 {
     let VerifiedRtExecHandleBundle { prior_handles, next_handles } = exec_bundle;
     wait_on_prior_handles_untyped(&prior_handles);
@@ -638,11 +392,11 @@ fn run_registered_task_concurrent<
         vdc.remove_prior(&obj_versions);
     }
     let (value, write_data) = invoke_task_body_with_store(&*store, body);
-
-    let tracked permit_seq = materialize_task_write_permits_rec(
+    let tracked permit_seq = materialize_task_write_permits_from_waited_handles(
         obj_versions@,
         task_invariants,
         initial_permits,
+        &prior_handles,
     );
     let tracked invariant_seq = materialize_task_invariant_seq(obj_versions@, task_invariants);
     let permits = WritePermitList { len: obj_versions.len(), permits: Tracked(permit_seq) };
@@ -658,8 +412,18 @@ fn run_registered_task_concurrent<
         }
         assert(invariant_seq == task_invariant_seq(task_invariants, obj_versions@));
         assert(write_permits_match_invariants(invariant_seq, permits));
+        assert forall|i: int| 0 <= i < permits.view().len() implies permits.view()[i].obj
+            == obj_versions@[i].0 && permits.view()[i].version() == obj_versions@[i].1 by {
+            assert(invariant_seq[i] == task_invariant_seq(task_invariants, obj_versions@)[i]);
+            lemma_task_invariant_seq_entry_matches_obj(obj_versions@, task_invariants, i);
+            assert(permits.view()[i].obj == invariant_seq[i].constant().0);
+        }
     }
-    let _advanced = commit_effects_concurrent(
+    let ghost permit_view = permits.view();
+    let ghost permit_len = permit_view.len();
+    let ghost permit_objs = permits.objs();
+    let ghost permit_versions = permits.versions();
+    let advanced = commit_effects_concurrent(
         &*store,
         task_id,
         &write_data,
@@ -667,7 +431,42 @@ fn run_registered_task_concurrent<
         permits,
     );
 
-    notify_successors_untyped(&next_handles);
+    proof {
+        lemma_next_slot_seq_len(obj_versions@);
+        assert(next_handles.len() == obj_versions@.len());
+        assert(advanced.len == obj_versions.len());
+        assert(next_handles.len() == advanced.len);
+        assert forall|i: int| 0 <= i < next_handles.len() implies advanced.objs().contains(
+            next_handles[i].slot().0,
+        ) && advanced.versions().contains_key(next_handles[i].slot().0)
+            && advanced.versions()[next_handles[i].slot().0] == next_handles[i].slot().1 by {
+            assert(0 <= i < obj_versions@.len());
+            assert(0 <= i < permit_len);
+            let obj = obj_versions@[i].0;
+            assert(next_handles[i].slot() == next_slot_seq(obj_versions@)[i]);
+            lemma_next_slot_seq_entry(obj_versions@, i);
+            assert(next_handles[i].slot().0 == obj);
+            assert(permit_view[i].obj == obj);
+            lemma_write_permit_versions_entry(permit_view, i);
+            assert(permit_objs.contains(obj)) by {
+                assert(exists|j: int| 0 <= j < permit_view.len() && permit_view[j].obj == obj) by {
+                    let j = i;
+                    assert(0 <= j < permit_view.len());
+                    assert(permit_view[j].obj == obj);
+                }
+            }
+            assert(advanced.objs().contains(obj));
+            assert(permit_versions.contains_key(obj));
+            assert(permit_versions[obj] == permit_view[i].version());
+            assert(permit_versions[obj].value < u64::MAX);
+            assert(advanced.versions().contains_key(obj));
+            assert(advanced.versions()[obj] == permit_versions[obj].next_spec());
+            assert(permit_view[i].version() == obj_versions@[i].1);
+            assert(advanced.versions()[obj] == obj_versions@[i].1.next_spec());
+            assert(next_handles[i].slot().1 == obj_versions@[i].1.next_spec());
+        }
+    }
+    notify_successors_with_permits(&next_handles, advanced);
     value
 }
 

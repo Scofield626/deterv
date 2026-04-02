@@ -20,4 +20,4 @@ pub use vdc_model::{
 };
 
 pub(crate) use vdc_exec::VerifiedRtExecHandleBundle;
-pub(crate) use vdc_model::{task_spec_well_formed, unique_obj_ids};
+pub(crate) use vdc_model::{next_slot_seq, prior_slot_seq, task_spec_well_formed, unique_obj_ids};

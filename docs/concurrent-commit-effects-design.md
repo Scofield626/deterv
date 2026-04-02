@@ -393,20 +393,20 @@ fn run_registered_task_concurrent<S, F, T>(
     // ── pure computation ──
     let (value, write_data) = invoke_task_body(&store, body);
 
-    // ── materialize ghost tokens (unchanged) ──
-    let tracked permit_seq = materialize_task_write_permits_rec(
-        obj_versions@, task_invariants, initial_permits);
+    // ── materialize task-local ghost tokens after predecessor waits ──
+    let tracked permit_seq = materialize_task_write_permits_from_waited_handles(
+        obj_versions@, task_invariants, initial_permits, &prior_handles);
     let tracked invariant_seq = materialize_task_invariant_seq(
         obj_versions@, task_invariants);
     let permits = WritePermitList { len: obj_versions.len(), permits: Tracked(permit_seq) };
     // ... proof obligations same as current ...
 
     // ── commit: store.apply + ghost write permit advances ──
-    let _advanced = commit_effects_concurrent(
+    let advanced = commit_effects_concurrent(
         &store, task_id, &write_data,
         Tracked(invariant_seq), permits);
 
-    notify_successors_untyped(&next_handles);
+    notify_successors_with_permits(&next_handles, advanced);
     value
 }
 ```
@@ -446,7 +446,7 @@ pub fn spawn_task_verified_concurrent<S, F, T>(
 }
 ```
 
-### 8f. Write permit distribution: lazy transfer via signals
+### 8f. Write permit distribution: runtime-owned bundle construction
 
 The coordinator distributes per-object `WritePermit` tokens from
 `ConcurrentRtState.write_permit_pool` at spawn time. A constraint: the coordinator
@@ -456,14 +456,17 @@ the current write permit). Two approaches exist:
 - **Eager distribution:** Pre-create write permits for ALL versions at init time
   (one per task in the reference schedule). Works when the full schedule is
   known upfront.
-- **Lazy transfer via signals:** T1 commits → advanced write permit enters a
-  trusted handoff (`receive_predecessor_permit`) → T2 receives it after
-  `wait()`. This is the general case.
+- **Runtime-owned bundle construction:** the worker waits on predecessor slots,
+  then a trusted runtime shell materializes the exact task-local
+  `WritePermit` bundle from `initial_permits` plus those waited slots. After
+  `commit_effects_concurrent`, the advanced bundle is handed to successor
+  slots by `notify_successors_with_permits`.
 
-For `verified_rt` (pessimistic scheduling), lazy transfer is correct because
-tasks wait on predecessors before committing. Initial-version write permits come
-from `write_permit_pool`; non-initial ones are received from predecessor signals via
-the trusted `receive_predecessor_permit` adapter in `signal.rs`.
+For `verified_rt` (pessimistic scheduling), runtime-owned bundle construction is
+the cleaner fit because tasks already wait on predecessors before committing.
+Initial-version write permits come from `write_permit_pool`; non-initial ones
+are part of the task-local bundle that the runtime materializes only after the
+matching predecessor slots have been waited on.
 
 ### 8g. Architecture summary
 
@@ -478,8 +481,8 @@ the trusted `receive_predecessor_permit` adapter in `signal.rs`.
 │  Workers (concurrent — parallel execution)                       │
 │                                                                  │
 │  run_registered_task_concurrent:                                 │
-│    wait → body(store) → commit_effects_concurrent                │
-│      (store.apply + ghost write permit commits) → notify             │
+│    wait → body(store) → materialize permits                      │
+│      → commit_effects_concurrent → notify_successors_with_permits│
 ├──────────────────────────────────────────────────────────────────┤
 │  Store (user-provided, trusted)                                  │
 │                                                                  │
