@@ -6,6 +6,7 @@
 |----------|-------------|
 | [design-new.md](design-new.md) | Design document: per-object ghost mechanism, boundary contract, refinement proof, store-integrated exec API |
 | [concurrent-commit-effects-design.md](concurrent-commit-effects-design.md) | Concurrent `commit_effects` design: `CommitStore` trait, per-object `AtomicInvariant` ghost, PoWER mapping, verification chain |
+| [pessimistic-authority-cell-design.md](pessimistic-authority-cell-design.md) | Design sketch for a reusable pessimistic authority-transfer substrate built around verified per-slot authority cells |
 | [verified_rt_design.md](verified_rt_design.md) | Proof architecture: layered refinement diagram, trust model, and verification status for `verified_rt/` |
 | [precondition-driven-determinism.md](precondition-driven-determinism.md) | Precondition-driven determinism approach notes |
 | [verus-resource.md](verus-resource.md) | Curated reference list of Verus-verified systems and common verification patterns |

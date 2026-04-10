@@ -15,6 +15,7 @@
 //!
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
+//! | `authority_cell` | Internal per-slot authority-transfer substrate |
 //! | `signal`  | `TrustedNotify` (one-shot blocking signal)             |
 //! | `vdc`     | `TrustedVdc` (`DashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
@@ -30,7 +31,7 @@
 //! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded)          |
 //! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
-//! | `task` permit bundle shells    | Trusted task-local/next-slot transfer |
+//! | `authority_cell` slot transfer | Trusted per-slot authority handoff    |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
 //! Workers call `commit_effects_concurrent` after executing the task body,
@@ -38,8 +39,9 @@
 //! per-object ghost write permits via `AtomicInvariant`/`GhostVar` (verified).
 //! The coordinator distributes `WritePermit` tokens at registration time from
 //! `ConcurrentRtState.write_permit_pool`; initial-version write permits come
-//! from the pool, and non-initial task-local permits are materialized by the
-//! trusted runtime shell after predecessor slots have been waited on.
+//! from the pool, and non-initial task-local permits are taken from waited
+//! `AuthorityCell` slots.
+mod authority_cell;
 pub mod pool;
 pub mod signal;
 mod state;

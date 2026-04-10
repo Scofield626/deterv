@@ -244,6 +244,44 @@ pub open spec fn obj_versions_match_registered_view(
         )[obj] == registered_version_from_view(registered, obj)
 }
 
+pub(crate) proof fn lemma_registered_match_entry_at_or_after_initial(
+    registered: Map<ObjId, SeqNum>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    i: int,
+)
+    requires
+        task_spec_well_formed(obj_versions),
+        obj_versions_match_registered_view(registered, obj_versions),
+        0 <= i < obj_versions.len(),
+        forall|obj: ObjId|
+            registered.contains_key(obj) ==> registered[obj].value >= INITIAL_VERSION,
+    ensures
+        obj_versions[i].1 == registered_version_from_view(registered, obj_versions[i].0),
+        obj_versions[i].1.value >= INITIAL_VERSION,
+{
+    let obj = obj_versions[i].0;
+    assert(obj_versions_write_set(obj_versions).contains(obj)) by {
+        assert(exists|j: int| 0 <= j < obj_versions.len() && obj_versions[j].0 == obj);
+    }
+    assert(first_occurrence_map(obj_versions)[obj] == registered_version_from_view(
+        registered,
+        obj,
+    ));
+    assert(first_occurrence_map(obj_versions)[obj] == obj_versions[i].1) by {
+        assert(first_seq_for_obj(obj_versions, obj) == obj_versions[i].1) by {
+            assert(0 <= i < obj_versions.len() && obj_versions[i].0 == obj);
+            assert forall|j: int| 0 <= j < i implies obj_versions[j].0 != obj by {
+                assert(obj_versions[j].0.id != obj_versions[i].0.id);
+            }
+        }
+    }
+    if registered.contains_key(obj) {
+        assert(registered_version_from_view(registered, obj) == registered[obj]);
+    } else {
+        assert(registered_version_from_view(registered, obj).value == INITIAL_VERSION);
+    }
+}
+
 /// Ghost post-state of the registered view after one verified-runtime registration.
 pub open spec fn registered_view_after_verified_rt_registration(
     old_registered: Map<ObjId, SeqNum>,

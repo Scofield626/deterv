@@ -20,4 +20,7 @@ pub use vdc_model::{
 };
 
 pub(crate) use vdc_exec::VerifiedRtExecHandleBundle;
-pub(crate) use vdc_model::{next_slot_seq, prior_slot_seq, task_spec_well_formed, unique_obj_ids};
+pub(crate) use vdc_model::{
+    lemma_registered_match_entry_at_or_after_initial, next_slot_seq, prior_slot_seq,
+    task_spec_well_formed, unique_obj_ids,
+};

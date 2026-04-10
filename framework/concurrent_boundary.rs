@@ -106,6 +106,11 @@ proof fn lemma_reassemble_commit_step(
         write_permit_objs(advanced_prefix_view) == write_permit_objs(
             prefix_write_permits(old_view),
         ),
+        forall|i: int|
+            0 <= i < advanced_prefix_view.len() ==> advanced_prefix_view[i].obj
+                == prefix_write_permits(old_view)[i].obj && advanced_prefix_view[i].auth_id
+                == prefix_write_permits(old_view)[i].auth_id && advanced_prefix_view[i].version()
+                == prefix_write_permits(old_view)[i].version().next_spec(),
         forall|obj: ObjId| #[trigger]
             write_permit_objs(prefix_write_permits(old_view)).contains(obj)
                 ==> write_permit_versions(advanced_prefix_view).contains_key(obj)
@@ -114,12 +119,17 @@ proof fn lemma_reassemble_commit_step(
             )[obj].next_spec(),
         advanced_last.wf(),
         advanced_last.obj == old_view[old_view.len() - 1].obj,
+        advanced_last.auth_id == old_view[old_view.len() - 1].auth_id,
         advanced_last.version() == old_view[old_view.len() - 1].version().next_spec(),
         advanced.view() == advanced_prefix_view.push(advanced_last),
         advanced.len == old_view.len(),
     ensures
         advanced.wf(),
         advanced.objs() == write_permit_objs(old_view),
+        forall|i: int|
+            0 <= i < advanced.view().len() ==> advanced.view()[i].obj == old_view[i].obj
+                && advanced.view()[i].auth_id == old_view[i].auth_id && advanced.view()[i].version()
+                == old_view[i].version().next_spec(),
         forall|obj: ObjId|
             write_permit_objs(old_view).contains(obj) ==> advanced.versions().contains_key(obj)
                 && advanced.versions()[obj] == write_permit_versions(old_view)[obj].next_spec(),
@@ -197,6 +207,21 @@ proof fn lemma_reassemble_commit_step(
             assert(old_versions[obj] == prefix_versions[obj]);
         }
     }
+
+    assert forall|i: int| 0 <= i < advanced.view().len() implies advanced.view()[i].obj
+        == old_view[i].obj && advanced.view()[i].auth_id == old_view[i].auth_id
+        && advanced.view()[i].version() == old_view[i].version().next_spec() by {
+        if i < advanced_prefix_view.len() {
+            assert(advanced.view()[i] == advanced_prefix_view.push(advanced_last)[i]);
+            assert(advanced_prefix_view.push(advanced_last)[i] == advanced_prefix_view[i]);
+            assert(old_view[i] == prefix_view.push(last)[i]);
+            assert(prefix_view.push(last)[i] == prefix_view[i]);
+        } else {
+            assert(i == old_view.len() - 1);
+            assert(advanced.view()[i] == advanced_last);
+            assert(old_view[i] == last);
+        }
+    }
 }
 
 /// Advance one object's committed version.
@@ -243,6 +268,10 @@ pub fn commit_effects_concurrent_ghost(
         result.wf(),
         result.len == permits.len,
         result.objs() == permits.objs(),
+        forall|i: int|
+            0 <= i < result.view().len() ==> result.view()[i].obj == permits.view()[i].obj
+                && result.view()[i].auth_id == permits.view()[i].auth_id
+                && result.view()[i].version() == permits.view()[i].version().next_spec(),
         forall|obj: ObjId|
             permits.objs().contains(obj) ==> result.versions().contains_key(obj)
                 && result.versions()[obj] == permits.versions()[obj].next_spec(),
@@ -323,6 +352,10 @@ pub fn commit_effects_concurrent<S: CommitStore>(
         result.wf(),
         result.len == permits.len,
         result.objs() == permits.objs(),
+        forall|i: int|
+            0 <= i < result.view().len() ==> result.view()[i].obj == permits.view()[i].obj
+                && result.view()[i].auth_id == permits.view()[i].auth_id
+                && result.view()[i].version() == permits.view()[i].version().next_spec(),
         forall|obj: ObjId|
             permits.objs().contains(obj) ==> result.versions().contains_key(obj)
                 && result.versions()[obj] == permits.versions()[obj].next_spec(),

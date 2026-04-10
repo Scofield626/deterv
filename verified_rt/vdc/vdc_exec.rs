@@ -9,7 +9,7 @@ use super::vdc_model::{
     registered_view_after_verified_rt_registration, unique_obj_ids, TaskSpec,
 };
 use crate::framework::types::*;
-use crate::verified_rt::signal::TrustedNotify;
+use crate::verified_rt::authority_cell::AuthorityCell;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::seq::Seq;
@@ -24,7 +24,7 @@ verus! {
 /// different shards.
 #[verifier::external_body]
 pub struct TrustedVdc {
-    map: dashmap::DashMap<(u64, u64), Arc<TrustedNotify>>,
+    map: dashmap::DashMap<(u64, u64), Arc<AuthorityCell>>,
     initial_version: u64,
     next_id: AtomicU64,
     #[cfg(debug_assertions)]
@@ -40,15 +40,15 @@ pub tracked struct TrustedVdcState {
     pub ghost allocated_task_ids: Set<TaskId>,
 }
 
-/// Concrete handle pair returned by one verified-runtime registration.
+/// Concrete cell pair returned by one verified-runtime registration.
 ///
-/// Contains only the `Arc<TrustedNotify>` handles needed at runtime.
+/// Contains only the `Arc<AuthorityCell>` slots needed at runtime.
 /// Slot metadata (prior/next slot vectors) is erased; the ensures on
 /// `register_task_bundle_with_state` express handle-to-slot correspondence
 /// directly via `prior_slot_seq` / `next_slot_seq`.
 pub(crate) struct VerifiedRtExecHandleBundle {
-    pub prior_handles: Vec<Arc<TrustedNotify>>,
-    pub next_handles: Vec<Arc<TrustedNotify>>,
+    pub prior_cells: Vec<Arc<AuthorityCell>>,
+    pub next_cells: Vec<Arc<AuthorityCell>>,
 }
 
 impl TrustedVdc {
@@ -144,17 +144,17 @@ impl TrustedVdc {
         id
     }
 
-    /// Get-or-create a `TrustedNotify` for the given `(obj, seq)` slot.
+    /// Get-or-create an `AuthorityCell` for the given `(obj, seq)` slot.
     ///
-    /// If the slot already has a signal (created by a predecessor), returns it.
-    /// Otherwise, creates a fresh signal and inserts it.
+    /// If the slot already has a cell (created by a predecessor), returns it.
+    /// Otherwise, creates a fresh cell and inserts it.
     #[verifier::external_body]
-    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<TrustedNotify>)
+    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<AuthorityCell>)
         ensures
             result.slot() == (obj_id, seq_num),
     {
         self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
-            || Arc::new(TrustedNotify::new(obj_id, seq_num)),
+            || Arc::new(AuthorityCell::new(obj_id, seq_num)),
         ).clone()
     }
 
@@ -168,10 +168,10 @@ impl TrustedVdc {
         );
     }
 
-    /// Fused slot computation + handle lookup.
+    /// Fused slot computation + cell lookup.
     ///
     /// Iterates `obj_versions` once, computing prior/next slots inline and
-    /// looking up or creating the corresponding `TrustedNotify` handles.
+    /// looking up or creating the corresponding `AuthorityCell`s.
     /// No intermediate slot vectors are allocated. Each entry access goes
     /// through `dashmap::DashMap`'s per-shard locking.
     #[verifier::external_body]
@@ -181,7 +181,7 @@ impl TrustedVdc {
         obj_versions: &Vec<(ObjId, SeqNum)>,
         Ghost(registered_before): Ghost<Map<ObjId, SeqNum>>,
         Ghost(allocated_before): Ghost<Set<TaskId>>,
-    ) -> (result: (Vec<Arc<TrustedNotify>>, Vec<Arc<TrustedNotify>>))
+    ) -> (result: (Vec<Arc<AuthorityCell>>, Vec<Arc<AuthorityCell>>))
         requires
             self.registered_view() == registered_before,
             self.allocated_task_ids() == allocated_before,
@@ -205,27 +205,27 @@ impl TrustedVdc {
         #[cfg(debug_assertions)]
         self.debug_assert_fresh_task_id(task_id);
 
-        let mut prior_handles = Vec::new();
-        let mut next_handles = Vec::with_capacity(obj_versions.len());
+        let mut prior_cells = Vec::new();
+        let mut next_cells = Vec::with_capacity(obj_versions.len());
 
         for (obj_id, seq_num) in obj_versions {
             // Prior slot: only for non-initial versions.
             if seq_num.value > INITIAL_VERSION {
                 let handle = self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
-                    || Arc::new(TrustedNotify::new(*obj_id, *seq_num)),
+                    || Arc::new(AuthorityCell::new(*obj_id, *seq_num)),
                 ).clone();
-                prior_handles.push(handle);
+                prior_cells.push(handle);
             }
             // Next slot: always (successor version).
 
             let next_seq = SeqNum { value: seq_num.value + 1 };
             let handle = self.map.entry((obj_id.id, next_seq.value)).or_insert_with(
-                || Arc::new(TrustedNotify::new(*obj_id, next_seq)),
+                || Arc::new(AuthorityCell::new(*obj_id, next_seq)),
             ).clone();
-            next_handles.push(handle);
+            next_cells.push(handle);
         }
 
-        (prior_handles, next_handles)
+        (prior_cells, next_cells)
     }
 
     /// Register a normal verified-runtime task and return the concrete slot/handle
@@ -253,17 +253,18 @@ impl TrustedVdc {
                 state.registered,
                 task_spec.view(),
             ),
-            result.prior_handles.len() == prior_slot_seq(task_spec.view()).len(),
-            result.next_handles.len() == next_slot_seq(task_spec.view()).len(),
+            result.prior_cells.len() == prior_slot_seq(task_spec.view()).len(),
+            result.next_cells.len() == next_slot_seq(task_spec.view()).len(),
             forall|i: int|
-                0 <= i < result.prior_handles.len() ==> result.prior_handles[i].slot()
+                0 <= i < result.prior_cells.len() ==> result.prior_cells[i].slot()
                     == prior_slot_seq(task_spec.view())[i],
             forall|i: int|
-                0 <= i < result.next_handles.len() ==> result.next_handles[i].slot()
-                    == next_slot_seq(task_spec.view())[i],
+                0 <= i < result.next_cells.len() ==> result.next_cells[i].slot() == next_slot_seq(
+                    task_spec.view(),
+                )[i],
     {
         let obj_versions = task_spec.as_vec();
-        let (prior_handles, next_handles) = self.register_handles_primitive(
+        let (prior_cells, next_cells) = self.register_handles_primitive(
             task_id,
             obj_versions,
             Ghost(old(state).registered),
@@ -276,7 +277,7 @@ impl TrustedVdc {
                 allocated_task_ids: self.allocated_task_ids(),
             };
         }
-        VerifiedRtExecHandleBundle { prior_handles, next_handles }
+        VerifiedRtExecHandleBundle { prior_cells, next_cells }
     }
 
     #[verifier::external_body]
