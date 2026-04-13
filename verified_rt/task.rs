@@ -403,17 +403,19 @@ proof fn lemma_exec_bundle_caps_match_task(
         exec_bundle.prior_take_caps@.len() == prior_slot_seq(obj_versions).len(),
         exec_bundle.next_publish_caps@.len() == next_slot_seq(obj_versions).len(),
         forall|i: int|
-            0 <= i < exec_bundle.prior_take_caps@.len() ==> exec_bundle.prior_take_caps@[i].slot
+            0 <= i < exec_bundle.prior_take_caps@.len() ==> exec_bundle.prior_take_caps@[i].slot()
                 == prior_slot_seq(obj_versions)[i],
         forall|i: int|
-            0 <= i < exec_bundle.prior_take_caps@.len() ==> exec_bundle.prior_take_caps@[i].auth_id
-                == auth_ids[prior_slot_seq(obj_versions)[i].0],
-        forall|i: int|
-            0 <= i < exec_bundle.next_publish_caps@.len() ==> exec_bundle.next_publish_caps@[i].slot
-                == next_slot_seq(obj_versions)[i],
+            0 <= i < exec_bundle.prior_take_caps@.len()
+                ==> exec_bundle.prior_take_caps@[i].auth_id() == auth_ids[prior_slot_seq(
+                obj_versions,
+            )[i].0],
         forall|i: int|
             0 <= i < exec_bundle.next_publish_caps@.len()
-                ==> exec_bundle.next_publish_caps@[i].auth_id == auth_ids[next_slot_seq(
+                ==> exec_bundle.next_publish_caps@[i].slot() == next_slot_seq(obj_versions)[i],
+        forall|i: int|
+            0 <= i < exec_bundle.next_publish_caps@.len()
+                ==> exec_bundle.next_publish_caps@[i].auth_id() == auth_ids[next_slot_seq(
                 obj_versions,
             )[i].0],
 {
@@ -441,11 +443,11 @@ proof fn materialize_task_write_permits_rec(
             )[i],
         prior_take_caps.len() == prior_slot_seq(obj_versions).len(),
         forall|i: int|
-            0 <= i < prior_take_caps.len() ==> prior_take_caps[i].slot == prior_slot_seq(
+            0 <= i < prior_take_caps.len() ==> prior_take_caps[i].slot() == prior_slot_seq(
                 obj_versions,
             )[i],
         forall|i: int|
-            0 <= i < prior_take_caps.len() ==> prior_take_caps[i].auth_id == invariant_auth_ids(
+            0 <= i < prior_take_caps.len() ==> prior_take_caps[i].auth_id() == invariant_auth_ids(
                 invariants,
             )[prior_slot_seq(obj_versions)[i].0],
     ensures
@@ -520,8 +522,8 @@ proof fn materialize_task_write_permits_rec(
             assert(prior_take_caps.len() == prior_slot_seq(obj_versions).len());
             let tracked take_cap = prefix_take_caps.tracked_pop();
             assert(take_cap == prior_take_caps[prior_take_caps.len() - 1]);
-            assert(take_cap.slot == last);
-            assert(take_cap.auth_id == invariants[last.0].constant().1);
+            assert(take_cap.slot() == last);
+            assert(take_cap.auth_id() == invariants[last.0].constant().1);
             prior_cells[prior_prefix_idx].take_waited_permit(take_cap)
         };
         if last.1.value == INITIAL_VERSION {
@@ -531,14 +533,14 @@ proof fn materialize_task_write_permits_rec(
             assert(prefix_take_caps == prior_take_caps.take(prior_take_caps.len() - 1));
             assert(prior_slot_seq(obj_versions) == prior_slot_seq(prefix).push(last));
             assert(prior_take_caps.len() - 1 == prior_slot_seq(prefix).len());
-            assert forall|i: int| 0 <= i < prefix_take_caps.len() implies prefix_take_caps[i].slot
+            assert forall|i: int| 0 <= i < prefix_take_caps.len() implies prefix_take_caps[i].slot()
                 == prior_slot_seq(prefix)[i] by {
                 assert(prefix_take_caps[i] == prior_take_caps[i]);
                 assert(prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix).push(last)[i]);
                 assert(prior_slot_seq(prefix).push(last)[i] == prior_slot_seq(prefix)[i]);
             }
             assert forall|i: int|
-                0 <= i < prefix_take_caps.len() implies prefix_take_caps[i].auth_id
+                0 <= i < prefix_take_caps.len() implies prefix_take_caps[i].auth_id()
                 == invariant_auth_ids(invariants)[prior_slot_seq(prefix)[i].0] by {
                 assert(prefix_take_caps[i] == prior_take_caps[i]);
                 assert(prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix).push(last)[i]);
@@ -586,7 +588,7 @@ fn publish_successor_cells(
             0 <= i < permits.len ==> permits.view()[i].obj == cells[i].slot().0
                 && permits.view()[i].version() == cells[i].slot().1,
         publish_caps.len() == cells.len(),
-        forall|i: int| 0 <= i < publish_caps.len() ==> publish_caps[i].slot == cells[i].slot(),
+        forall|i: int| 0 <= i < publish_caps.len() ==> publish_caps[i].slot() == cells[i].slot(),
 {
     let ghost old_view = permits.view();
     let cell_len = cells.len();
@@ -605,10 +607,10 @@ fn publish_successor_cells(
                 0 <= j < permit_seq.len() ==> permit_seq[j].obj == cells[i as int + j].slot().0
                     && permit_seq[j].version() == cells[i as int + j].slot().1,
             forall|j: int|
-                0 <= j < publish_cap_seq.len() ==> publish_cap_seq[j].slot == cells[i as int
+                0 <= j < publish_cap_seq.len() ==> publish_cap_seq[j].slot() == cells[i as int
                     + j].slot(),
             forall|j: int|
-                0 <= j < publish_cap_seq.len() ==> publish_cap_seq[j].auth_id == old_view[i as int
+                0 <= j < publish_cap_seq.len() ==> publish_cap_seq[j].auth_id() == old_view[i as int
                     + j].auth_id,
         decreases cell_len - i,
     {
@@ -627,8 +629,8 @@ fn publish_successor_cells(
             assert(before.drop_first() == old_view.skip(i as int + 1));
             assert(cap_before == publish_caps.skip(i as int));
             assert(publish_cap == cap_before.first());
-            assert(publish_cap.slot == cells[i as int].slot());
-            assert(publish_cap.auth_id == permit.auth_id);
+            assert(publish_cap.slot() == cells[i as int].slot());
+            assert(publish_cap.auth_id() == permit.auth_id);
             assert(publish_cap_seq == cap_before.drop_first());
         }
         assert(i < cells.len());
@@ -648,12 +650,13 @@ fn publish_successor_cells(
                 assert(permit_seq[j] == old_view.skip(i as int)[j]);
                 assert(old_view.skip(i as int)[j] == old_view[i as int + j]);
             }
-            assert forall|j: int| 0 <= j < publish_cap_seq.len() implies publish_cap_seq[j].slot
+            assert forall|j: int| 0 <= j < publish_cap_seq.len() implies publish_cap_seq[j].slot()
                 == cells[i as int + j].slot() by {
                 assert(publish_cap_seq[j] == publish_caps.skip(i as int)[j]);
                 assert(publish_caps.skip(i as int)[j] == publish_caps[i as int + j]);
             }
-            assert forall|j: int| 0 <= j < publish_cap_seq.len() implies publish_cap_seq[j].auth_id
+            assert forall|j: int|
+                0 <= j < publish_cap_seq.len() implies publish_cap_seq[j].auth_id()
                 == old_view[i as int + j].auth_id by {
                 assert(publish_cap_seq[j] == publish_caps.skip(i as int)[j]);
                 assert(publish_caps.skip(i as int)[j] == publish_caps[i as int + j]);
@@ -901,7 +904,7 @@ fn run_registered_task_concurrent<
             assert(advanced.view()[i].obj == obj_versions@[i].0);
             assert(advanced.view()[i].version() == obj_versions@[i].1.next_spec());
         }
-        assert forall|i: int| 0 <= i < next_cells.len() implies next_publish_caps[i].slot
+        assert forall|i: int| 0 <= i < next_cells.len() implies next_publish_caps[i].slot()
             == next_cells[i].slot() by {
             assert(next_cells[i].slot() == next_slot_seq(obj_versions@)[i]);
         }

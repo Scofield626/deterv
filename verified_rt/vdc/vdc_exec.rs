@@ -14,7 +14,9 @@ use super::vdc_model::{
     registered_view_after_verified_rt_registration_fn, unique_obj_ids, TaskSpec,
 };
 use crate::framework::types::*;
-use crate::verified_rt::authority_cell::{AuthorityCell, PublishCap, TakeCap};
+use crate::verified_rt::authority_cell::{
+    issued_publish_cap, issued_take_cap, AuthorityCell, PublishCap, TakeCap,
+};
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::seq::Seq;
@@ -63,11 +65,14 @@ pub(crate) open spec fn slot_set(slots: Seq<(ObjId, SeqNum)>) -> Set<(ObjId, Seq
     Set::new(|slot: (ObjId, SeqNum)| exists|i: int| 0 <= i < slots.len() && slots[i] == slot)
 }
 
-pub open spec fn take_cap_for_slot(slot: (ObjId, SeqNum), auth_ids: Map<ObjId, int>) -> TakeCap
+pub(crate) open spec fn take_cap_for_slot(
+    slot: (ObjId, SeqNum),
+    auth_ids: Map<ObjId, int>,
+) -> TakeCap
     recommends
         auth_ids.contains_key(slot.0),
 {
-    TakeCap { slot, auth_id: auth_ids[slot.0] }
+    issued_take_cap(slot, auth_ids[slot.0])
 }
 
 pub(crate) open spec fn publish_cap_for_slot(
@@ -77,7 +82,7 @@ pub(crate) open spec fn publish_cap_for_slot(
     recommends
         auth_ids.contains_key(slot.0),
 {
-    PublishCap { slot, auth_id: auth_ids[slot.0] }
+    issued_publish_cap(slot, auth_ids[slot.0])
 }
 
 pub(crate) open spec fn take_cap_seq_for_slots(
@@ -124,11 +129,13 @@ pub open spec fn pending_take_caps_match_registered(
             && pending_take_caps.contains_key((obj, registered[obj])) && pending_take_caps[(
             obj,
             registered[obj],
-        )] == take_cap_for_slot((obj, registered[obj]), auth_ids)
+        )].slot() == (obj, registered[obj]) && pending_take_caps[(obj, registered[obj])].auth_id()
+            == auth_ids[obj]
     &&& forall|slot: (ObjId, SeqNum)|
         pending_take_caps.contains_key(slot) ==> registered.contains_key(slot.0)
             && registered[slot.0] == slot.1 && auth_ids.contains_key(slot.0)
-            && pending_take_caps[slot] == take_cap_for_slot(slot, auth_ids)
+            && pending_take_caps[slot].slot() == slot && pending_take_caps[slot].auth_id()
+            == auth_ids[slot.0]
 }
 
 pub(crate) proof fn lemma_take_cap_seq_for_slots_len(

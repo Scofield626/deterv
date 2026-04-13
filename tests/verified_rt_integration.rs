@@ -2,10 +2,18 @@
 ///
 /// The `verified_rt` module is verified by the Verus CLI and compiled into
 /// a separate artifact; Cargo tests cannot directly link against it.
-/// These tests validate the same synchronization pattern using the same
-/// underlying primitives (`Mutex<bool>` + `Condvar` blocking signal,
-/// `RwLock<HashMap>`, thread pool + `mpsc`) to confirm the exec logic is
-/// correct.
+/// These tests are runtime smoke tests only. They validate the same
+/// synchronization pattern using the same underlying primitives
+/// (`Mutex<bool>` + `Condvar` blocking signal, `RwLock<HashMap>`, thread pool
+/// + `mpsc`) to confirm the exec logic is correct.
+///
+/// They do not exercise the tracked `TakeCap` / `PublishCap` API directly,
+/// because Cargo tests cannot call into the separate Verus artifact or
+/// construct tracked proof values. The cap-consuming path is covered by
+/// `./scripts/verus-check.sh` over:
+///   - `verified_rt/vdc/vdc_exec.rs`: pending-cap registration and threading
+///   - `verified_rt/task.rs`: waited-permit materialization and successor publication
+///   - `verified_rt/authority_cell.rs`: slot/auth binding on cap consumption
 ///
 /// Test coverage:
 ///   - `AuthorityCell` semantics: slot-local publish/wait behavior over the
@@ -51,6 +59,8 @@ impl TrustedNotify {
 }
 
 /// Mirror of `verified_rt::authority_cell::AuthorityCell`.
+/// This smoke-test mirror models only the blocking wakeup substrate.
+/// The tracked cap-consumption contract is verified in the Verus artifact.
 struct AuthorityCell {
     signal: TrustedNotify,
 }

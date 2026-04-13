@@ -31,14 +31,42 @@ pub struct AuthorityCell {
 
 /// One-shot authority to publish the advanced permit into one slot.
 pub tracked struct PublishCap {
-    pub ghost slot: (ObjId, SeqNum),
-    pub ghost auth_id: int,
+    ghost slot: (ObjId, SeqNum),
+    ghost auth_id: int,
 }
 
 /// One-shot authority to wait for and then receive the permit from one slot.
 pub tracked struct TakeCap {
-    pub ghost slot: (ObjId, SeqNum),
-    pub ghost auth_id: int,
+    ghost slot: (ObjId, SeqNum),
+    ghost auth_id: int,
+}
+
+impl PublishCap {
+    pub closed spec fn slot(self) -> (ObjId, SeqNum) {
+        self.slot
+    }
+
+    pub closed spec fn auth_id(self) -> int {
+        self.auth_id
+    }
+}
+
+impl TakeCap {
+    pub closed spec fn slot(self) -> (ObjId, SeqNum) {
+        self.slot
+    }
+
+    pub closed spec fn auth_id(self) -> int {
+        self.auth_id
+    }
+}
+
+pub(crate) closed spec fn issued_publish_cap(slot: (ObjId, SeqNum), auth_id: int) -> PublishCap {
+    PublishCap { slot, auth_id }
+}
+
+pub(crate) closed spec fn issued_take_cap(slot: (ObjId, SeqNum), auth_id: int) -> TakeCap {
+    TakeCap { slot, auth_id }
 }
 
 impl AuthorityCell {
@@ -68,11 +96,11 @@ impl AuthorityCell {
     pub proof fn take_waited_permit(&self, tracked take_cap: TakeCap) -> (tracked permit:
         WritePermit)
         requires
-            take_cap.slot == self.slot(),
+            take_cap.slot() == self.slot(),
         ensures
             permit.wf(),
             permit.obj == self.slot().0,
-            permit.auth_id == take_cap.auth_id,
+            permit.auth_id == take_cap.auth_id(),
             permit.version() == self.slot().1,
     {
         panic!("ghost-only waited authority receive")
@@ -90,8 +118,8 @@ impl AuthorityCell {
         Tracked(permit): Tracked<WritePermit>,
     )
         requires
-            publish_cap.slot == self.slot(),
-            publish_cap.auth_id == permit.auth_id,
+            publish_cap.slot() == self.slot(),
+            publish_cap.auth_id() == permit.auth_id,
             permit.wf(),
             permit.obj == self.slot().0,
             permit.version() == self.slot().1,
