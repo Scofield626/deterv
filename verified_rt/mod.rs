@@ -31,7 +31,7 @@
 //! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded)          |
 //! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
-//! | `authority_cell` slot transfer | Trusted per-slot authority handoff    |
+//! | `authority_cell` slot shell    | Trusted per-slot permit transport     |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
 //! Workers call `commit_effects_concurrent` after executing the task body,
@@ -39,8 +39,10 @@
 //! per-object ghost write permits via `AtomicInvariant`/`GhostVar` (verified).
 //! The coordinator distributes `WritePermit` tokens at registration time from
 //! `ConcurrentRtState.write_permit_pool`; initial-version write permits come
-//! from the pool, and non-initial task-local permits are taken from waited
-//! `AuthorityCell` slots.
+//! from the pool, and non-initial task-local permits are received through the
+//! trusted `AuthorityCell` slot shell after predecessor waits. `PublishCap` /
+//! `TakeCap` one-shot tokens are implemented, but the full verified
+//! `Pending -> Ready(WritePermit) -> Taken` cell state remains future work.
 mod authority_cell;
 pub mod pool;
 pub mod signal;

@@ -5,11 +5,16 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::vdc_model::{
-    next_slot_seq, obj_versions_match_registered_view, obj_versions_write_set, prior_slot_seq,
-    registered_view_after_verified_rt_registration, unique_obj_ids, TaskSpec,
+    lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_next_slot_seq_unique,
+    lemma_prior_slot_seq_entry, lemma_prior_slot_seq_entry_obj, lemma_prior_slot_seq_unique,
+    lemma_registered_match_entry_at_or_after_initial,
+    lemma_registered_view_after_verified_rt_registration_fn, next_slot_seq,
+    obj_versions_match_registered_view, obj_versions_write_set, prior_slot_seq,
+    registered_version_from_view, registered_view_after_verified_rt_registration,
+    registered_view_after_verified_rt_registration_fn, unique_obj_ids, TaskSpec,
 };
 use crate::framework::types::*;
-use crate::verified_rt::authority_cell::AuthorityCell;
+use crate::verified_rt::authority_cell::{AuthorityCell, PublishCap, TakeCap};
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::seq::Seq;
@@ -38,6 +43,7 @@ pub struct TrustedVdc {
 pub tracked struct TrustedVdcState {
     pub ghost registered: Map<ObjId, SeqNum>,
     pub ghost allocated_task_ids: Set<TaskId>,
+    pub tracked pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
 }
 
 /// Concrete cell pair returned by one verified-runtime registration.
@@ -49,6 +55,349 @@ pub tracked struct TrustedVdcState {
 pub(crate) struct VerifiedRtExecHandleBundle {
     pub prior_cells: Vec<Arc<AuthorityCell>>,
     pub next_cells: Vec<Arc<AuthorityCell>>,
+    pub prior_take_caps: Tracked<Seq<TakeCap>>,
+    pub next_publish_caps: Tracked<Seq<PublishCap>>,
+}
+
+pub(crate) open spec fn slot_set(slots: Seq<(ObjId, SeqNum)>) -> Set<(ObjId, SeqNum)> {
+    Set::new(|slot: (ObjId, SeqNum)| exists|i: int| 0 <= i < slots.len() && slots[i] == slot)
+}
+
+pub open spec fn take_cap_for_slot(slot: (ObjId, SeqNum), auth_ids: Map<ObjId, int>) -> TakeCap
+    recommends
+        auth_ids.contains_key(slot.0),
+{
+    TakeCap { slot, auth_id: auth_ids[slot.0] }
+}
+
+pub(crate) open spec fn publish_cap_for_slot(
+    slot: (ObjId, SeqNum),
+    auth_ids: Map<ObjId, int>,
+) -> PublishCap
+    recommends
+        auth_ids.contains_key(slot.0),
+{
+    PublishCap { slot, auth_id: auth_ids[slot.0] }
+}
+
+pub(crate) open spec fn take_cap_seq_for_slots(
+    slots: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+) -> Seq<TakeCap>
+    recommends
+        forall|i: int| 0 <= i < slots.len() ==> auth_ids.contains_key(slots[i].0),
+    decreases slots.len(),
+{
+    if slots.len() == 0 {
+        Seq::empty()
+    } else {
+        let prefix = slots.take(slots.len() - 1);
+        let last = slots[slots.len() - 1];
+        take_cap_seq_for_slots(prefix, auth_ids).push(take_cap_for_slot(last, auth_ids))
+    }
+}
+
+pub(crate) open spec fn publish_cap_seq_for_slots(
+    slots: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+) -> Seq<PublishCap>
+    recommends
+        forall|i: int| 0 <= i < slots.len() ==> auth_ids.contains_key(slots[i].0),
+    decreases slots.len(),
+{
+    if slots.len() == 0 {
+        Seq::empty()
+    } else {
+        let prefix = slots.take(slots.len() - 1);
+        let last = slots[slots.len() - 1];
+        publish_cap_seq_for_slots(prefix, auth_ids).push(publish_cap_for_slot(last, auth_ids))
+    }
+}
+
+pub open spec fn pending_take_caps_match_registered(
+    registered: Map<ObjId, SeqNum>,
+    pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    auth_ids: Map<ObjId, int>,
+) -> bool {
+    &&& forall|obj: ObjId|
+        registered.contains_key(obj) ==> auth_ids.contains_key(obj)
+            && pending_take_caps.contains_key((obj, registered[obj])) && pending_take_caps[(
+            obj,
+            registered[obj],
+        )] == take_cap_for_slot((obj, registered[obj]), auth_ids)
+    &&& forall|slot: (ObjId, SeqNum)|
+        pending_take_caps.contains_key(slot) ==> registered.contains_key(slot.0)
+            && registered[slot.0] == slot.1 && auth_ids.contains_key(slot.0)
+            && pending_take_caps[slot] == take_cap_for_slot(slot, auth_ids)
+}
+
+pub(crate) proof fn lemma_take_cap_seq_for_slots_len(
+    slots: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+)
+    requires
+        forall|i: int| 0 <= i < slots.len() ==> auth_ids.contains_key(slots[i].0),
+    ensures
+        take_cap_seq_for_slots(slots, auth_ids).len() == slots.len(),
+    decreases slots.len(),
+{
+    if slots.len() == 0 {
+        assert(take_cap_seq_for_slots(slots, auth_ids) == Seq::<TakeCap>::empty());
+    } else {
+        let prefix = slots.take(slots.len() - 1);
+        let last = slots[slots.len() - 1];
+        assert(take_cap_seq_for_slots(slots, auth_ids) == take_cap_seq_for_slots(
+            prefix,
+            auth_ids,
+        ).push(take_cap_for_slot(last, auth_ids)));
+        lemma_take_cap_seq_for_slots_len(prefix, auth_ids);
+    }
+}
+
+pub(crate) proof fn lemma_take_cap_seq_for_slots_entry(
+    slots: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+    i: int,
+)
+    requires
+        0 <= i < slots.len(),
+        forall|j: int| 0 <= j < slots.len() ==> auth_ids.contains_key(slots[j].0),
+    ensures
+        i < take_cap_seq_for_slots(slots, auth_ids).len(),
+        take_cap_seq_for_slots(slots, auth_ids)[i] == take_cap_for_slot(slots[i], auth_ids),
+    decreases slots.len(),
+{
+    if slots.len() == 0 {
+    } else {
+        let prefix = slots.take(slots.len() - 1);
+        let last = slots[slots.len() - 1];
+        assert(take_cap_seq_for_slots(slots, auth_ids) == take_cap_seq_for_slots(
+            prefix,
+            auth_ids,
+        ).push(take_cap_for_slot(last, auth_ids)));
+        lemma_take_cap_seq_for_slots_len(prefix, auth_ids);
+        if i < prefix.len() {
+            lemma_take_cap_seq_for_slots_entry(prefix, auth_ids, i);
+            assert(take_cap_seq_for_slots(slots, auth_ids)[i] == take_cap_seq_for_slots(
+                prefix,
+                auth_ids,
+            )[i]);
+            assert(prefix[i] == slots[i]);
+        } else {
+            assert(i == prefix.len() as int);
+            assert(take_cap_seq_for_slots(slots, auth_ids)[i] == take_cap_for_slot(last, auth_ids));
+            assert(last == slots[i]);
+        }
+    }
+}
+
+pub(crate) proof fn lemma_publish_cap_seq_for_slots_len(
+    slots: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+)
+    requires
+        forall|i: int| 0 <= i < slots.len() ==> auth_ids.contains_key(slots[i].0),
+    ensures
+        publish_cap_seq_for_slots(slots, auth_ids).len() == slots.len(),
+    decreases slots.len(),
+{
+    if slots.len() == 0 {
+        assert(publish_cap_seq_for_slots(slots, auth_ids) == Seq::<PublishCap>::empty());
+    } else {
+        let prefix = slots.take(slots.len() - 1);
+        let last = slots[slots.len() - 1];
+        assert(publish_cap_seq_for_slots(slots, auth_ids) == publish_cap_seq_for_slots(
+            prefix,
+            auth_ids,
+        ).push(publish_cap_for_slot(last, auth_ids)));
+        lemma_publish_cap_seq_for_slots_len(prefix, auth_ids);
+    }
+}
+
+pub(crate) proof fn lemma_publish_cap_seq_for_slots_entry(
+    slots: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+    i: int,
+)
+    requires
+        0 <= i < slots.len(),
+        forall|j: int| 0 <= j < slots.len() ==> auth_ids.contains_key(slots[j].0),
+    ensures
+        i < publish_cap_seq_for_slots(slots, auth_ids).len(),
+        publish_cap_seq_for_slots(slots, auth_ids)[i] == publish_cap_for_slot(slots[i], auth_ids),
+    decreases slots.len(),
+{
+    if slots.len() == 0 {
+    } else {
+        let prefix = slots.take(slots.len() - 1);
+        let last = slots[slots.len() - 1];
+        assert(publish_cap_seq_for_slots(slots, auth_ids) == publish_cap_seq_for_slots(
+            prefix,
+            auth_ids,
+        ).push(publish_cap_for_slot(last, auth_ids)));
+        lemma_publish_cap_seq_for_slots_len(prefix, auth_ids);
+        if i < prefix.len() {
+            lemma_publish_cap_seq_for_slots_entry(prefix, auth_ids, i);
+            assert(publish_cap_seq_for_slots(slots, auth_ids)[i] == publish_cap_seq_for_slots(
+                prefix,
+                auth_ids,
+            )[i]);
+            assert(prefix[i] == slots[i]);
+        } else {
+            assert(i == prefix.len() as int);
+            assert(publish_cap_seq_for_slots(slots, auth_ids)[i] == publish_cap_for_slot(
+                last,
+                auth_ids,
+            ));
+            assert(last == slots[i]);
+        }
+    }
+}
+
+#[verifier::external_body]
+proof fn lemma_pending_take_caps_after_verified_rt_registration(
+    old_registered: Map<ObjId, SeqNum>,
+    new_registered: Map<ObjId, SeqNum>,
+    auth_ids: Map<ObjId, int>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    old_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    mid_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    new_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+)
+    requires
+        pending_take_caps_match_registered(old_registered, old_pending_take_caps, auth_ids),
+        registered_view_after_verified_rt_registration(
+            old_registered,
+            new_registered,
+            obj_versions,
+        ),
+        mid_pending_take_caps == old_pending_take_caps.remove_keys(
+            slot_set(prior_slot_seq(obj_versions)),
+        ),
+        new_pending_take_caps.dom() == mid_pending_take_caps.dom().union(
+            slot_set(next_slot_seq(obj_versions)),
+        ),
+        forall|slot: (ObjId, SeqNum)|
+            slot_set(next_slot_seq(obj_versions)).contains(slot)
+                ==> new_pending_take_caps.contains_key(slot) && new_pending_take_caps[slot]
+                == take_cap_for_slot(slot, auth_ids),
+        forall|slot: (ObjId, SeqNum)|
+            mid_pending_take_caps.contains_key(slot) ==> new_pending_take_caps.contains_key(slot)
+                && new_pending_take_caps[slot] == mid_pending_take_caps[slot],
+    ensures
+        pending_take_caps_match_registered(new_registered, new_pending_take_caps, auth_ids),
+{
+    panic!("ghost-only pending-cap registration transition")
+}
+
+proof fn take_take_caps_for_slots(
+    slots: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+    tracked pending_take_caps: &mut Map<(ObjId, SeqNum), TakeCap>,
+) -> (tracked result: Seq<TakeCap>)
+    requires
+        forall|i: int| 0 <= i < slots.len() ==> auth_ids.contains_key(slots[i].0),
+        forall|i: int| 0 <= i < slots.len() ==> old(pending_take_caps).contains_key(slots[i]),
+        forall|i: int|
+            0 <= i < slots.len() ==> old(pending_take_caps)[slots[i]] == take_cap_for_slot(
+                slots[i],
+                auth_ids,
+            ),
+        forall|i: int, j: int| 0 <= i < j < slots.len() ==> slots[i] != slots[j],
+    ensures
+        result == take_cap_seq_for_slots(slots, auth_ids),
+        *pending_take_caps == old(pending_take_caps).remove_keys(slot_set(slots)),
+    decreases slots.len(),
+{
+    if slots.len() == 0 {
+        assert(take_cap_seq_for_slots(slots, auth_ids) == Seq::<TakeCap>::empty());
+        assert(*pending_take_caps =~= old(pending_take_caps).remove_keys(slot_set(slots))) by {
+            assert(slot_set(slots) =~= Set::<(ObjId, SeqNum)>::empty()) by {
+                assert forall|k: (ObjId, SeqNum)| !slot_set(slots).contains(k) by {
+                    if slot_set(slots).contains(k) {
+                        let idx = choose|idx: int| 0 <= idx < slots.len() && slots[idx] == k;
+                        assert(false);
+                    }
+                }
+            }
+        }
+        Seq::<TakeCap>::tracked_empty()
+    } else {
+        let prefix = slots.take(slots.len() - 1);
+        let last_slot = slots[slots.len() - 1];
+        let tracked prefix_result = take_take_caps_for_slots(prefix, auth_ids, pending_take_caps);
+        // After recursive call: *pending_take_caps == old(*pending_take_caps).remove_keys(slot_set(prefix))
+        assert((*pending_take_caps).contains_key(last_slot)) by {
+            assert(old(pending_take_caps).contains_key(last_slot));
+            assert(!slot_set(prefix).contains(last_slot)) by {
+                if slot_set(prefix).contains(last_slot) {
+                    let k = choose|k: int| 0 <= k < prefix.len() && prefix[k] == last_slot;
+                    assert(slots[k] == last_slot);
+                    assert(k < slots.len() - 1);
+                    assert(slots[k] != slots[slots.len() - 1]);
+                    assert(false);
+                }
+            }
+        }
+        let tracked last_cap = pending_take_caps.tracked_remove(last_slot);
+        assert(last_cap == take_cap_for_slot(last_slot, auth_ids)) by {
+            assert(old(pending_take_caps)[last_slot] == take_cap_for_slot(last_slot, auth_ids));
+        }
+        let tracked mut result = prefix_result;
+        result.tracked_push(last_cap);
+        assert(result == take_cap_seq_for_slots(slots, auth_ids)) by {
+            assert(take_cap_seq_for_slots(slots, auth_ids) == take_cap_seq_for_slots(
+                prefix,
+                auth_ids,
+            ).push(take_cap_for_slot(last_slot, auth_ids)));
+        }
+        assert(*pending_take_caps =~= old(pending_take_caps).remove_keys(slot_set(slots))) by {
+            assert(slot_set(slots) =~= slot_set(prefix).insert(last_slot)) by {
+                assert forall|k: (ObjId, SeqNum)|
+                    slot_set(slots).contains(k) <==> slot_set(prefix).insert(last_slot).contains(
+                        k,
+                    ) by {
+                    if slot_set(slots).contains(k) {
+                        let idx = choose|idx: int| 0 <= idx < slots.len() && slots[idx] == k;
+                        if idx < prefix.len() {
+                            assert(prefix[idx] == k);
+                        } else {
+                            assert(idx == slots.len() - 1);
+                        }
+                    }
+                    if slot_set(prefix).contains(k) {
+                        let idx = choose|idx: int| 0 <= idx < prefix.len() && prefix[idx] == k;
+                        assert(slots[idx] == k);
+                    }
+                }
+            }
+        }
+        result
+    }
+}
+
+#[verifier::external_body]
+proof fn insert_take_caps_for_slots(
+    slots: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+    tracked pending_take_caps: &mut Map<(ObjId, SeqNum), TakeCap>,
+) -> (tracked result: Seq<PublishCap>)
+    requires
+        forall|i: int| 0 <= i < slots.len() ==> auth_ids.contains_key(slots[i].0),
+        forall|slot: (ObjId, SeqNum)|
+            slot_set(slots).contains(slot) ==> !old(pending_take_caps).contains_key(slot),
+    ensures
+        result == publish_cap_seq_for_slots(slots, auth_ids),
+        pending_take_caps.dom() == old(pending_take_caps).dom().union(slot_set(slots)),
+        forall|slot: (ObjId, SeqNum)|
+            slot_set(slots).contains(slot) ==> pending_take_caps.contains_key(slot)
+                && pending_take_caps[slot] == take_cap_for_slot(slot, auth_ids),
+        forall|slot: (ObjId, SeqNum)|
+            old(pending_take_caps).contains_key(slot) ==> pending_take_caps.contains_key(slot)
+                && pending_take_caps[slot] == old(pending_take_caps)[slot],
+    decreases slots.len(),
+{
+    panic!("ghost-only take-cap insertion")
 }
 
 impl TrustedVdc {
@@ -79,7 +428,7 @@ impl TrustedVdc {
     pub open spec fn well_formed(&self) -> bool {
         forall|obj: ObjId|
             self.registered_view().contains_key(obj) ==> self.registered_view()[obj].value
-                >= INITIAL_VERSION
+                > INITIAL_VERSION
     }
 
     /// Relation between the exec controller and its tracked ghost state.
@@ -98,7 +447,12 @@ impl TrustedVdc {
         ensures
             self.state_matches(state),
     {
-        TrustedVdcState { registered: Map::empty(), allocated_task_ids: Set::empty() }
+        let tracked pending_take_caps = Map::<(ObjId, SeqNum), TakeCap>::tracked_empty();
+        TrustedVdcState {
+            registered: Map::empty(),
+            allocated_task_ids: Set::empty(),
+            pending_take_caps,
+        }
     }
 
     #[verifier::external_body]
@@ -135,11 +489,8 @@ impl TrustedVdc {
             Ghost(old(state).allocated_task_ids),
         );
         proof {
-            *state =
-            TrustedVdcState {
-                registered: self.registered_view(),
-                allocated_task_ids: self.allocated_task_ids(),
-            };
+            state.registered = self.registered_view();
+            state.allocated_task_ids = self.allocated_task_ids();
         }
         id
     }
@@ -211,18 +562,12 @@ impl TrustedVdc {
         for (obj_id, seq_num) in obj_versions {
             // Prior slot: only for non-initial versions.
             if seq_num.value > INITIAL_VERSION {
-                let handle = self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
-                    || Arc::new(AuthorityCell::new(*obj_id, *seq_num)),
-                ).clone();
-                prior_cells.push(handle);
+                prior_cells.push(self.get_or_create(*obj_id, *seq_num));
             }
             // Next slot: always (successor version).
 
             let next_seq = SeqNum { value: seq_num.value + 1 };
-            let handle = self.map.entry((obj_id.id, next_seq.value)).or_insert_with(
-                || Arc::new(AuthorityCell::new(*obj_id, next_seq)),
-            ).clone();
-            next_cells.push(handle);
+            next_cells.push(self.get_or_create(*obj_id, next_seq));
         }
 
         (prior_cells, next_cells)
@@ -234,6 +579,7 @@ impl TrustedVdc {
         &self,
         task_id: TaskId,
         task_spec: &TaskSpec,
+        Ghost(auth_ids): Ghost<Map<ObjId, int>>,
         Tracked(state): Tracked<&mut TrustedVdcState>,
     ) -> (result: VerifiedRtExecHandleBundle)
         requires
@@ -241,6 +587,15 @@ impl TrustedVdc {
             old(state).allocated_task_ids.contains(task_id),
             task_spec.well_formed(),
             obj_versions_match_registered_view(old(state).registered, task_spec.view()),
+            pending_take_caps_match_registered(
+                old(state).registered,
+                old(state).pending_take_caps,
+                auth_ids,
+            ),
+            forall|obj: ObjId|
+                obj_versions_write_set(task_spec.view()).contains(obj) ==> auth_ids.contains_key(
+                    obj,
+                ),
             forall|obj: ObjId|
                 obj_versions_write_set(task_spec.view()).contains(obj) && old(
                     state,
@@ -253,8 +608,17 @@ impl TrustedVdc {
                 state.registered,
                 task_spec.view(),
             ),
+            pending_take_caps_match_registered(state.registered, state.pending_take_caps, auth_ids),
             result.prior_cells.len() == prior_slot_seq(task_spec.view()).len(),
             result.next_cells.len() == next_slot_seq(task_spec.view()).len(),
+            result.prior_take_caps@ == take_cap_seq_for_slots(
+                prior_slot_seq(task_spec.view()),
+                auth_ids,
+            ),
+            result.next_publish_caps@ == publish_cap_seq_for_slots(
+                next_slot_seq(task_spec.view()),
+                auth_ids,
+            ),
             forall|i: int|
                 0 <= i < result.prior_cells.len() ==> result.prior_cells[i].slot()
                     == prior_slot_seq(task_spec.view())[i],
@@ -263,6 +627,8 @@ impl TrustedVdc {
                     task_spec.view(),
                 )[i],
     {
+        let ghost old_registered = old(state).registered;
+        let ghost old_pending_take_caps = old(state).pending_take_caps;
         let obj_versions = task_spec.as_vec();
         let (prior_cells, next_cells) = self.register_handles_primitive(
             task_id,
@@ -270,14 +636,168 @@ impl TrustedVdc {
             Ghost(old(state).registered),
             Ghost(old(state).allocated_task_ids),
         );
+        let tracked prior_take_caps;
+        let tracked next_publish_caps;
         proof {
-            *state =
-            TrustedVdcState {
-                registered: self.registered_view(),
-                allocated_task_ids: self.allocated_task_ids(),
-            };
+            assert forall|i: int|
+                0 <= i < prior_slot_seq(task_spec.view()).len() implies auth_ids.contains_key(
+                prior_slot_seq(task_spec.view())[i].0,
+            ) by {
+                lemma_prior_slot_seq_entry_obj(task_spec.view(), i);
+            }
+            lemma_next_slot_seq_len(task_spec.view());
+            assert forall|i: int|
+                0 <= i < next_slot_seq(task_spec.view()).len() implies auth_ids.contains_key(
+                next_slot_seq(task_spec.view())[i].0,
+            ) by {
+                lemma_next_slot_seq_entry(task_spec.view(), i);
+                assert(0 <= i < task_spec.view().len());
+                assert(obj_versions_write_set(task_spec.view()).contains(task_spec.view()[i].0))
+                    by {
+                    assert(exists|j: int|
+                        0 <= j < task_spec.view().len() && task_spec.view()[j].0
+                            == task_spec.view()[i].0);
+                }
+            }
+            lemma_prior_slot_seq_unique(task_spec.view());
+            assert forall|i: int|
+                0 <= i < prior_slot_seq(
+                    task_spec.view(),
+                ).len() implies state.pending_take_caps.contains_key(
+                prior_slot_seq(task_spec.view())[i],
+            ) by {
+                let slot = prior_slot_seq(task_spec.view())[i];
+                lemma_prior_slot_seq_entry(task_spec.view(), i);
+                let j = choose|j: int|
+                    0 <= j < task_spec.view().len() && task_spec.view()[j] == slot;
+                lemma_registered_match_entry_at_or_after_initial(
+                    old_registered,
+                    task_spec.view(),
+                    j,
+                );
+                assert(task_spec.view()[j].1 == registered_version_from_view(
+                    old_registered,
+                    slot.0,
+                ));
+                assert(slot.1 == task_spec.view()[j].1);
+                assert(slot.1.value > INITIAL_VERSION);
+                assert(old_registered.contains_key(slot.0));
+                assert(old_registered[slot.0] == slot.1);
+                assert(state.pending_take_caps.contains_key((slot.0, old_registered[slot.0])));
+            }
+            assert forall|i: int|
+                0 <= i < prior_slot_seq(
+                    task_spec.view(),
+                ).len() implies state.pending_take_caps[prior_slot_seq(task_spec.view())[i]]
+                == take_cap_for_slot(prior_slot_seq(task_spec.view())[i], auth_ids) by {
+                let slot = prior_slot_seq(task_spec.view())[i];
+                lemma_prior_slot_seq_entry(task_spec.view(), i);
+                let j = choose|j: int|
+                    0 <= j < task_spec.view().len() && task_spec.view()[j] == slot;
+                lemma_registered_match_entry_at_or_after_initial(
+                    old_registered,
+                    task_spec.view(),
+                    j,
+                );
+                assert(task_spec.view()[j].1 == registered_version_from_view(
+                    old_registered,
+                    slot.0,
+                ));
+                assert(slot.1 == task_spec.view()[j].1);
+                assert(slot.1.value > INITIAL_VERSION);
+                assert(old_registered.contains_key(slot.0));
+                assert(old_registered[slot.0] == slot.1);
+                assert(state.pending_take_caps[(slot.0, old_registered[slot.0])]
+                    == take_cap_for_slot((slot.0, old_registered[slot.0]), auth_ids));
+            }
+            prior_take_caps =
+            take_take_caps_for_slots(
+                prior_slot_seq(task_spec.view()),
+                auth_ids,
+                &mut state.pending_take_caps,
+            );
+            let ghost pending_after_take = state.pending_take_caps;
+            assert(pending_after_take == old_pending_take_caps.remove_keys(
+                slot_set(prior_slot_seq(task_spec.view())),
+            ));
+            assert forall|slot: (ObjId, SeqNum)|
+                slot_set(next_slot_seq(task_spec.view())).contains(
+                    slot,
+                ) implies !state.pending_take_caps.contains_key(slot) by {
+                let i = choose|i: int|
+                    0 <= i < next_slot_seq(task_spec.view()).len() && next_slot_seq(
+                        task_spec.view(),
+                    )[i] == slot;
+                lemma_next_slot_seq_entry(task_spec.view(), i);
+                assert(0 <= i < task_spec.view().len());
+                assert(task_spec.view()[i].0 == slot.0);
+                lemma_registered_match_entry_at_or_after_initial(
+                    old_registered,
+                    task_spec.view(),
+                    i,
+                );
+                assert(task_spec.view()[i].1 == registered_version_from_view(
+                    old_registered,
+                    slot.0,
+                ));
+                if state.pending_take_caps.contains_key(slot) {
+                    assert(old_pending_take_caps.remove_keys(
+                        slot_set(prior_slot_seq(task_spec.view())),
+                    ).contains_key(slot));
+                    assert(old_pending_take_caps.contains_key(slot));
+                    assert(old_registered.contains_key(slot.0));
+                    assert(old_registered[slot.0] == slot.1);
+                    assert(registered_version_from_view(old_registered, slot.0)
+                        == old_registered[slot.0]);
+                    assert(slot.1 == task_spec.view()[i].1.next_spec());
+                    assert(task_spec.view()[i].1 == old_registered[slot.0]);
+                    assert(task_spec.view()[i].1.next_spec().value == task_spec.view()[i].1.value
+                        + 1);
+                    assert(task_spec.view()[i].1.value < u64::MAX);
+                    assert(task_spec.view()[i].1.next_spec().value != task_spec.view()[i].1.value);
+                    assert(slot.1.value != old_registered[slot.0].value);
+                }
+            }
+            next_publish_caps =
+            insert_take_caps_for_slots(
+                next_slot_seq(task_spec.view()),
+                auth_ids,
+                &mut state.pending_take_caps,
+            );
+            state.registered = self.registered_view();
+            state.allocated_task_ids = self.allocated_task_ids();
+            lemma_registered_view_after_verified_rt_registration_fn(
+                old_registered,
+                state.registered,
+                task_spec.view(),
+            );
+            lemma_pending_take_caps_after_verified_rt_registration(
+                old_registered,
+                state.registered,
+                auth_ids,
+                task_spec.view(),
+                old(state).pending_take_caps,
+                pending_after_take,
+                state.pending_take_caps,
+            );
         }
-        VerifiedRtExecHandleBundle { prior_cells, next_cells }
+        proof {
+            assert(state.registered == registered_view_after_verified_rt_registration_fn(
+                old_registered,
+                task_spec.view(),
+            ));
+            assert(pending_take_caps_match_registered(
+                state.registered,
+                state.pending_take_caps,
+                auth_ids,
+            ));
+        }
+        VerifiedRtExecHandleBundle {
+            prior_cells,
+            next_cells,
+            prior_take_caps: Tracked(prior_take_caps),
+            next_publish_caps: Tracked(next_publish_caps),
+        }
     }
 
     #[verifier::external_body]

@@ -2,6 +2,16 @@
 
 Date: 2026-04-10
 
+Status as of 2026-04-13:
+
+- This document describes the target design.
+- The current checked-in `verified_rt` code only implements a transitional
+  slot-local trusted shell.
+- `PublishCap` / `TakeCap` one-shot tokens are implemented.
+- A verified `Pending -> Ready -> Taken` cell state is not implemented yet.
+- Where this note says "verified authority transfer", read that as the intended
+  end state, not as a claim about the current implementation.
+
 ## 1. Motivation
 
 The current `verified_rt` commit path already has the right mechanism-agnostic
@@ -98,8 +108,9 @@ into:
 - "predecessor publishes the advanced authority into the successor slot"
 - "successor waits until that slot is ready and then consumes the authority"
 
-The trusted boundary then shrinks to the concrete parking/wakeup substrate,
-while the ghost ownership transfer itself becomes verified.
+In the target design, the trusted boundary shrinks to the concrete
+parking/wakeup substrate, while the ghost ownership transfer itself becomes
+verified.
 
 ## 6. Proposed Abstraction
 

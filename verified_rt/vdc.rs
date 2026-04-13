@@ -13,14 +13,19 @@
 mod vdc_exec;
 mod vdc_model;
 
+pub use vdc_exec::pending_take_caps_match_registered;
 pub use vdc_exec::{TrustedVdc, TrustedVdcState};
 pub use vdc_model::{
     obj_versions_match_registered_view, obj_versions_write_set, registered_version_from_view,
     registered_view_after_verified_rt_registration, TaskSpec,
 };
 
-pub(crate) use vdc_exec::VerifiedRtExecHandleBundle;
+pub(crate) use vdc_exec::{
+    publish_cap_seq_for_slots, take_cap_seq_for_slots, VerifiedRtExecHandleBundle,
+};
 pub(crate) use vdc_model::{
-    lemma_registered_match_entry_at_or_after_initial, next_slot_seq, prior_slot_seq,
-    task_spec_well_formed, unique_obj_ids,
+    lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
+    lemma_registered_match_entry_at_or_after_initial,
+    lemma_registered_view_after_verified_rt_registration_fn, next_slot_seq, prior_slot_seq,
+    registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
 };
