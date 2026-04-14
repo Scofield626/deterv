@@ -200,6 +200,29 @@ proof fn lemma_task_invariant_seq_entry_matches_obj(
     assert(task_invariant_seq(invariants, obj_versions)[i] == invariants[obj]);
 }
 
+proof fn lemma_task_invariant_seq_entry_matches_auth_id(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    invariants: Map<ObjId, ObjInvariant>,
+    i: int,
+)
+    requires
+        0 <= i < obj_versions.len(),
+        forall|obj: ObjId|
+            obj_versions_write_set(obj_versions).contains(obj) ==> invariants.contains_key(obj)
+                && invariants[obj].constant().0 == obj,
+    ensures
+        invariants.contains_key(obj_versions[i].0),
+        task_invariant_seq(invariants, obj_versions)[i] == invariants[obj_versions[i].0],
+        task_invariant_seq(invariants, obj_versions)[i].constant().1 == invariant_auth_ids(
+            invariants,
+        )[obj_versions[i].0],
+{
+    let obj = obj_versions[i].0;
+    lemma_task_invariant_seq_entry_matches_obj(obj_versions, invariants, i);
+    assert(invariant_auth_ids(invariants).contains_key(obj));
+    assert(invariant_auth_ids(invariants)[obj] == invariants[obj].constant().1);
+}
+
 /// Trusted projection: build a positional `Seq<ObjInvariant>` from the map.
 ///
 /// **TCB justification:** `AtomicInvariant` is a tracked (linear) resource and
@@ -589,6 +612,8 @@ fn publish_successor_cells(
                 && permits.view()[i].version() == cells[i].slot().1,
         publish_caps.len() == cells.len(),
         forall|i: int| 0 <= i < publish_caps.len() ==> publish_caps[i].slot() == cells[i].slot(),
+        forall|i: int|
+            0 <= i < publish_caps.len() ==> publish_caps[i].auth_id() == permits.view()[i].auth_id,
 {
     let ghost old_view = permits.view();
     let cell_len = cells.len();
@@ -836,12 +861,16 @@ fn run_registered_task_concurrent<
             0 <= i < exec_bundle.next_cells.len() ==> exec_bundle.next_cells[i].slot()
                 == next_slot_seq(obj_versions@)[i],
 {
+    let ghost bundle_prior_take_caps = exec_bundle.prior_take_caps@;
+    let ghost bundle_next_publish_caps = exec_bundle.next_publish_caps@;
     proof {
-        lemma_exec_bundle_caps_match_task(
-            obj_versions@,
-            invariant_auth_ids(task_invariants),
-            &exec_bundle,
-        );
+        let ghost auth_ids = invariant_auth_ids(task_invariants);
+        lemma_exec_bundle_caps_match_task(obj_versions@, auth_ids, &exec_bundle);
+        assert forall|obj: ObjId|
+            obj_versions_write_set(obj_versions@).contains(obj) implies auth_ids[obj]
+            == task_invariants[obj].constant().1 by {}
+        assert(bundle_prior_take_caps == exec_bundle.prior_take_caps@);
+        assert(bundle_next_publish_caps == exec_bundle.next_publish_caps@);
     }
     let VerifiedRtExecHandleBundle {
         prior_cells,
@@ -849,12 +878,34 @@ fn run_registered_task_concurrent<
         prior_take_caps: Tracked(prior_take_caps),
         next_publish_caps: Tracked(next_publish_caps),
     } = exec_bundle;
+    let ghost worker_prior_take_caps = prior_take_caps;
+    let ghost worker_next_publish_caps = next_publish_caps;
+    proof {
+        assert(worker_prior_take_caps == bundle_prior_take_caps);
+        assert(worker_next_publish_caps == bundle_next_publish_caps);
+    }
     wait_on_prior_cells_untyped(&prior_cells);
 
     if prior_cells.len() > 0 {
         vdc.remove_prior(&obj_versions);
     }
     let (value, write_data) = invoke_task_body_with_store(&*store, body);
+    proof {
+        assert forall|i: int|
+            0 <= i < worker_prior_take_caps.len() implies worker_prior_take_caps[i].slot()
+            == prior_slot_seq(obj_versions@)[i] by {
+            assert(worker_prior_take_caps[i] == bundle_prior_take_caps[i]);
+            assert(bundle_prior_take_caps[i].slot() == prior_slot_seq(obj_versions@)[i]);
+        }
+        assert forall|i: int|
+            0 <= i < worker_prior_take_caps.len() implies worker_prior_take_caps[i].auth_id()
+            == invariant_auth_ids(task_invariants)[prior_slot_seq(obj_versions@)[i].0] by {
+            assert(worker_prior_take_caps[i] == bundle_prior_take_caps[i]);
+            assert(bundle_prior_take_caps[i].auth_id() == invariant_auth_ids(
+                task_invariants,
+            )[prior_slot_seq(obj_versions@)[i].0]);
+        }
+    }
     let tracked permit_seq = materialize_task_write_permits_rec(
         obj_versions@,
         task_invariants,
@@ -864,6 +915,7 @@ fn run_registered_task_concurrent<
     );
     let tracked invariant_seq = materialize_task_invariant_seq(obj_versions@, task_invariants);
     let permits = WritePermitList { len: obj_versions.len(), permits: Tracked(permit_seq) };
+    let ghost old_permits = permits.view();
     proof {
         assert(permits.wf());
         assert(permits.no_overflow()) by {
@@ -882,6 +934,10 @@ fn run_registered_task_concurrent<
             lemma_task_invariant_seq_entry_matches_obj(obj_versions@, task_invariants, i);
             assert(permits.view()[i].obj == invariant_seq[i].constant().0);
         }
+        assert(write_permit_seq_matches_invariants(
+            task_invariant_seq(task_invariants, obj_versions@),
+            old_permits,
+        ));
     }
     let advanced = commit_effects_concurrent(
         &*store,
@@ -904,9 +960,27 @@ fn run_registered_task_concurrent<
             assert(advanced.view()[i].obj == obj_versions@[i].0);
             assert(advanced.view()[i].version() == obj_versions@[i].1.next_spec());
         }
-        assert forall|i: int| 0 <= i < next_cells.len() implies next_publish_caps[i].slot()
+        assert forall|i: int|
+            0 <= i < worker_next_publish_caps.len() implies worker_next_publish_caps[i].slot()
             == next_cells[i].slot() by {
+            assert(worker_next_publish_caps[i] == bundle_next_publish_caps[i]);
             assert(next_cells[i].slot() == next_slot_seq(obj_versions@)[i]);
+        }
+        assert forall|i: int|
+            0 <= i < worker_next_publish_caps.len() implies worker_next_publish_caps[i].auth_id()
+            == advanced.view()[i].auth_id by {
+            assert(worker_next_publish_caps[i] == bundle_next_publish_caps[i]);
+            assert(bundle_next_publish_caps[i].auth_id() == invariant_auth_ids(
+                task_invariants,
+            )[next_slot_seq(obj_versions@)[i].0]);
+            lemma_next_slot_seq_entry(obj_versions@, i);
+            lemma_task_invariant_seq_entry_matches_auth_id(obj_versions@, task_invariants, i);
+            assert(next_slot_seq(obj_versions@)[i].0 == obj_versions@[i].0);
+            assert(advanced.view()[i].auth_id == old_permits[i].auth_id);
+            assert(old_permits[i].auth_id == task_invariant_seq(
+                task_invariants,
+                obj_versions@,
+            )[i].constant().1);
         }
     }
     publish_successor_cells(&next_cells, Tracked(next_publish_caps), advanced);
