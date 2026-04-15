@@ -44,6 +44,7 @@
 //! `TakeCap` one-shot tokens are implemented, but the full verified
 //! `Pending -> Ready(WritePermit) -> Taken` cell state remains future work.
 mod authority_cell;
+mod authority_protocol;
 pub mod pool;
 pub mod signal;
 mod state;
