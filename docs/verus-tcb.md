@@ -134,42 +134,39 @@ Scope notes:
 
 ### `verified_rt/authority_cell.rs`
 
-- `AuthorityCell` (`external_body`)
-  Trusted predicate: owns one per-slot authority-transfer shell.
-  Justification: concrete implementation is a trusted signal wrapper rather than
-  a verified `Pending -> Ready(WritePermit) -> Taken` state machine.
-  Downstream callers: `TrustedVdc`, task registration, and task execution.
-
-- `AuthorityCell::slot` (`uninterp spec`)
-  Trusted predicate: names the `(ObjId, SeqNum)` slot represented by the cell.
-  Justification: spec-only identity for an opaque runtime cell.
-  Downstream callers: slot-alignment predicates, publish/take preconditions, and
-  VDC handle correspondence proofs.
-
-- `AuthorityCell::new` (`external_body`)
-  Trusted predicate: constructs a cell whose spec slot equals the requested
-  `(obj, seq)`.
-  Justification: concrete signal allocation is trusted runtime code.
-  Downstream callers: `TrustedVdc::get_or_create`.
+| Item | Before | After |
+| --- | --- | --- |
+| `AuthorityCell` | `external_body` trusted shell | removed; verified struct with `CellInvariant` |
+| `AuthorityCell::slot` | uninterpreted spec identity | removed; derived from invariant constant |
+| `AuthorityCell::new` | `external_body` constructor | removed; verified constructor |
+| `AuthorityCell::take_waited_permit` | `external_body` permit fabricator | removed; verified extraction with one inline `assume(false)` |
+| `AuthorityCell::publish_permit` | `external_body` deposit + notify | removed; verified invariant deposit plus trusted `notify_one()` |
 
 - `AuthorityCell::wait` (`external_body`)
   Trusted predicate: blocks until the cell has been published.
   Justification: delegated directly to the trusted signal.
   Downstream callers: `wait_on_prior_cells_untyped`.
 
-- `AuthorityCell::take_waited_permit` (`external_body`)
-  Trusted predicate: after waiting, consuming the matching `TakeCap` yields a
-  `WritePermit` for the cell's slot and `auth_id`.
-  Justification: the wakeup-to-permit coupling is not yet represented by a
-  verified cell-owned state machine.
-  Downstream callers: `verified_rt/task.rs::materialize_task_write_permits_rec`.
+Residual inline trust note: `AuthorityCell` is now verified around a
+cell-local `AtomicInvariant` carrying the `Pending -> Ready(WritePermit) -> Taken` payload. Two targeted `assume(false)` statements remain inside verified
+code:
 
-- `AuthorityCell::publish_permit` (`external_body`)
-  Trusted predicate: consuming the matching `PublishCap` and `WritePermit`
-  publishes readiness for the cell's slot.
-  Justification: the permit is moved into a trusted shell instead of a verified
-  cell state.
-  Downstream callers: `verified_rt/task.rs::publish_successor_cells`.
+- `AuthorityCell::publish_permit` assumes the cell is still `Pending` when the
+  matching `PublishCap` is consumed.
+- `AuthorityCell::take_waited_permit` assumes the cell is `Ready` after
+  `AuthorityCell::wait` returns.
+
+These are no longer `external_body` or `uninterp spec` trust items, but they
+are the remaining non-verified facts in the authority-cell handoff path.
+
+Additional limitation note: `PublishCap` and `TakeCap` remain proof-fabricable
+from their spec forms. Their one-shot use is not enforced by the token type
+alone; it still depends on the surrounding VDC protocol and the cell-state
+checks above.
+
+Net reduction for Phase 5: 5 `external_body` items and 1 uninterpreted spec fn
+removed from the authority-cell handoff path, replaced by 2 targeted inline
+`assume(false)` statements with local justification.
 
 ### `verified_rt/vdc/vdc_exec.rs`
 
@@ -204,8 +201,12 @@ Scope notes:
 
 - `TrustedVdc::get_or_create` (`external_body`)
   Trusted predicate: returns the unique `AuthorityCell` for one slot, creating it
-  if absent.
-  Justification: wraps the raw `DashMap::entry(...).or_insert_with(...)` call.
+  if absent, with the cell's derived `slot()` / `auth_id()` matching the
+  requested slot metadata.
+  Justification: wraps the raw `DashMap::entry(...).or_insert_with(...)` call;
+  the `AuthorityCell::new` constructor it invokes is now verified, but the
+  auth-id alignment itself is still supplied by this trusted postcondition, not
+  by exec inspection of `DashMap` contents.
   Downstream callers: `register_handles_primitive`.
 
 - `TrustedVdc::debug_assert_fresh_task_id` (`external_body`)
@@ -217,9 +218,10 @@ Scope notes:
   Trusted predicate: performs the concrete per-slot handle lookups and establishes
   the post-state relation
   `registered_view_after_verified_rt_registration(...)`.
-  Justification: `get_or_create` already narrows the raw `DashMap` entry step, but
-  the logical transition on `registered_view()` and `allocated_task_ids()` still
-  depends on uninterpreted specs rather than a verified representation.
+  Justification: `get_or_create` already narrows the raw `DashMap` entry step,
+  but the returned cell/auth-id alignment and the logical transition on
+  `registered_view()` / `allocated_task_ids()` still depend on trusted
+  postconditions rather than a verified concrete representation.
   Downstream callers: `register_task_bundle_with_state`.
 
 - `TrustedVdc::remove_prior_primitive` (`external_body`)
@@ -248,8 +250,9 @@ Scope notes:
 
 ## Open trust-reduction work
 
-- Replace `TrustedNotify` / `AuthorityCell` with a verified slot-local state
-  machine if wakeup-to-permit coupling becomes a priority.
+- Replace the remaining `TrustedNotify` ordering assumption in
+  `AuthorityCell::{wait,take_waited_permit,publish_permit}` if wakeup-to-permit
+  coupling needs to be fully verified end to end.
 - Rework `TrustedVdc` so `registered_view()` and `allocated_task_ids()` are
   backed by verified state, which is the prerequisite for shrinking
   `register_handles_primitive`.

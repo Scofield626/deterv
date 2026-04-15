@@ -59,7 +59,7 @@ proof fn lemma_prefix_inputs(invariants: Seq<ObjInvariant>, permits: WritePermit
             #![auto]
             0 <= i < prefix_write_permits(permits.view()).len() ==> prefix_write_permits(
                 permits.view(),
-            )[i].version().value < u64::MAX,
+            )[i].version().value < MAX_VERSION,
         write_permit_seq_matches_invariants(
             invariants.take(invariants.len() - 1),
             prefix_write_permits(permits.view()),
@@ -78,7 +78,7 @@ proof fn lemma_prefix_inputs(invariants: Seq<ObjInvariant>, permits: WritePermit
     }
 
     assert forall|i: int| #![auto] 0 <= i < prefix.len() implies prefix[i].version().value
-        < u64::MAX by {
+        < MAX_VERSION by {
         assert(prefix[i] == permits.view()[i]);
     }
 
@@ -260,7 +260,7 @@ pub fn commit_one(
         write_permit.wf(),
         write_permit.obj == inv.constant().0,
         write_permit.auth_id == inv.constant().1,
-        write_permit.version().value < u64::MAX,
+        write_permit.version().value < MAX_VERSION,
     ensures
         result@.wf(),
         result@.obj == write_permit.obj,

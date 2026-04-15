@@ -5,28 +5,53 @@
 //! `AuthorityCell` narrows the trusted permit transport boundary from task-level
 //! bundle reconstruction to a per-slot shell. The concrete blocking substrate
 //! remains the same `Mutex<bool>` + `Condvar` one-shot signal.
-//!
-//! Current status: this module implements linear `PublishCap` / `TakeCap`
-//! tokens, but the cell still does not own a verified
-//! `Pending -> Ready(WritePermit) -> Taken` payload state. The concrete wakeup
-//! path remains trusted.
 use std::sync::Arc;
 use std::vec::Vec;
 
 use super::signal::TrustedNotify;
 use crate::framework::concurrent_ghost::WritePermit;
 use crate::framework::types::*;
+use vstd::invariant::{
+    create_open_invariant_credit, open_atomic_invariant_in_proof, AtomicInvariant,
+    InvariantPredicate, OpenInvariantCredit,
+};
 use vstd::prelude::*;
 
 verus! {
 
 /// One dependency-resolution slot for the corresponding `(obj, seq)` position.
 ///
-/// Today this is a trusted shell over the blocking substrate, not yet a
-/// verified `Pending -> Ready(WritePermit) -> Taken` state machine.
-#[verifier::external_body]
+/// The blocking substrate remains trusted, but the permit payload now moves
+/// through a verified `Pending -> Ready(WritePermit) -> Taken` ghost state.
+pub tracked enum CellState {
+    Pending,
+    Ready(WritePermit),
+    Taken,
+}
+
+pub struct CellPayloadPred;
+
+impl InvariantPredicate<(ObjId, SeqNum, int), CellState> for CellPayloadPred {
+    open spec fn inv(key: (ObjId, SeqNum, int), state: CellState) -> bool {
+        let (obj, seq, auth_id) = key;
+        match state {
+            CellState::Pending => true,
+            CellState::Ready(permit) => {
+                &&& permit.wf()
+                &&& permit.obj == obj
+                &&& permit.auth_id == auth_id
+                &&& permit.version() == seq
+            },
+            CellState::Taken => true,
+        }
+    }
+}
+
+pub type CellInvariant = AtomicInvariant<(ObjId, SeqNum, int), CellState, CellPayloadPred>;
+
 pub struct AuthorityCell {
     signal: TrustedNotify,
+    inv: Tracked<CellInvariant>,
 }
 
 /// One-shot authority to publish the advanced permit into one slot.
@@ -69,6 +94,11 @@ pub(crate) closed spec fn issued_take_cap(slot: (ObjId, SeqNum), auth_id: int) -
     TakeCap { slot, auth_id }
 }
 
+/// Reify the spec token in proof mode.
+///
+/// Note: this does not prove global uniqueness. Any proof-mode caller can
+/// materialize a cap for any `(slot, auth_id)` pair; uniqueness still comes
+/// from the surrounding VDC protocol plus the cell-state transition checks.
 pub(crate) proof fn materialize_issued_publish_cap(
     slot: (ObjId, SeqNum),
     auth_id: int,
@@ -79,6 +109,10 @@ pub(crate) proof fn materialize_issued_publish_cap(
     PublishCap { slot, auth_id }
 }
 
+/// Reify the spec token in proof mode.
+///
+/// Like `materialize_issued_publish_cap`, this is fabricable in proof mode and
+/// does not by itself establish one-shot uniqueness of `TakeCap`.
 pub(crate) proof fn materialize_issued_take_cap(
     slot: (ObjId, SeqNum),
     auth_id: int,
@@ -115,14 +149,23 @@ pub(crate) proof fn lemma_take_cap_extensionality(a: TakeCap, b: TakeCap)
 }
 
 impl AuthorityCell {
-    pub uninterp spec fn slot(&self) -> (ObjId, SeqNum);
+    pub closed spec fn slot(&self) -> (ObjId, SeqNum) {
+        (self.inv@.constant().0, self.inv@.constant().1)
+    }
 
-    #[verifier::external_body]
-    pub fn new(obj: ObjId, seq_num: SeqNum) -> (result: Self)
+    pub closed spec fn auth_id(&self) -> int {
+        self.inv@.constant().2
+    }
+
+    pub fn new(obj: ObjId, seq_num: SeqNum, Ghost(auth_id): Ghost<int>) -> (result: Self)
         ensures
             result.slot() == (obj, seq_num),
+            result.auth_id() == auth_id,
     {
-        AuthorityCell { signal: TrustedNotify::new(obj, seq_num) }
+        let signal = TrustedNotify::new(obj, seq_num);
+        let tracked init_state = CellState::Pending;
+        let tracked inv = CellInvariant::new((obj, seq_num, auth_id), init_state, auth_id);
+        AuthorityCell { signal, inv: Tracked(inv) }
     }
 
     #[verifier::external_body]
@@ -130,33 +173,53 @@ impl AuthorityCell {
         self.signal.wait();
     }
 
-    /// Trusted slot-local authority receive after the task has already waited on
-    /// the cell's readiness signal.
-    ///
-    /// This consumes the one-shot `TakeCap`, so callers cannot take from the
-    /// same cell twice through aliasing or choose the `auth_id` at the call
-    /// site. The cell still does not expose a verified `Ready(WritePermit)`
-    /// payload; the wakeup-to-permit coupling remains part of the trusted shell.
-    #[verifier::external_body]
-    pub proof fn take_waited_permit(&self, tracked take_cap: TakeCap) -> (tracked permit:
-        WritePermit)
+    pub fn borrow_inv(&self) -> (result: Tracked<&CellInvariant>)
+        ensures
+            result@.constant() == (self.slot().0, self.slot().1, self.auth_id()),
+    {
+        let tracked inv = self.inv.borrow();
+        Tracked(inv)
+    }
+
+    /// Verified slot-local authority receive after the task has already waited
+    /// on the cell's readiness signal.
+    pub proof fn take_waited_permit(
+        &self,
+        tracked take_cap: TakeCap,
+        tracked inv: &CellInvariant,
+        tracked credit: OpenInvariantCredit,
+    ) -> (tracked permit: WritePermit)
         requires
             take_cap.slot() == self.slot(),
+            take_cap.auth_id() == self.auth_id(),
+            inv.constant() == (self.slot().0, self.slot().1, self.auth_id()),
         ensures
             permit.wf(),
             permit.obj == self.slot().0,
             permit.auth_id == take_cap.auth_id(),
             permit.version() == self.slot().1,
+        opens_invariants [inv.namespace()]
     {
-        panic!("ghost-only waited authority receive")
+        let tracked permit;
+        open_atomic_invariant_in_proof!(credit => inv => state => {
+            // Residual trust: wait() only returns after publish_permit deposits
+            // the Ready payload and notifies the trusted blocking substrate.
+            permit = match state {
+                CellState::Ready(inner) => {
+                    state = CellState::Taken;
+                    inner
+                }
+                _ => {
+                    assume(false);
+                    proof_from_false()
+                }
+            };
+            let tracked _ = take_cap;
+        });
+        permit
     }
 
-    /// Trusted slot-local authority publish.
-    ///
-    /// This consumes the one-shot `PublishCap`, so callers cannot publish to
-    /// the same slot twice by convention alone. The permit is still consumed
-    /// into a trusted shell rather than a verified cell-owned payload.
-    #[verifier::external_body]
+    /// Verified slot-local authority publish into the cell-owned payload.
     pub fn publish_permit(
         &self,
         Tracked(publish_cap): Tracked<PublishCap>,
@@ -165,10 +228,28 @@ impl AuthorityCell {
         requires
             publish_cap.slot() == self.slot(),
             publish_cap.auth_id() == permit.auth_id,
+            publish_cap.auth_id() == self.auth_id(),
             permit.wf(),
             permit.obj == self.slot().0,
             permit.version() == self.slot().1,
     {
+        let Tracked(credit) = create_open_invariant_credit();
+        proof {
+            let tracked inv = self.inv.borrow();
+            open_atomic_invariant_in_proof!(credit => inv => state => {
+                // Residual trust: PublishCap uniqueness still comes from the VDC
+                // protocol, not from a cell-local linearity proof.
+                match state {
+                    CellState::Pending => {
+                        state = CellState::Ready(permit);
+                    }
+                    _ => {
+                        assume(false);
+                    }
+                }
+                let tracked _ = publish_cap;
+            });
+        }
         self.signal.notify_one();
     }
 }

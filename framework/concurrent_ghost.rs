@@ -95,7 +95,7 @@ impl WritePermitList {
     pub open spec fn no_overflow(self) -> bool {
         forall|i: int|
             #![auto]
-            0 <= i < self.view().len() ==> self.view()[i].version().value < u64::MAX
+            0 <= i < self.view().len() ==> self.view()[i].version().value < MAX_VERSION
     }
 
     /// The written objects represented by this list.

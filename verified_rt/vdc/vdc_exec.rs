@@ -27,6 +27,46 @@ use vstd::set::Set;
 
 verus! {
 
+#[cfg(debug_assertions)]
+#[verifier::external_body]
+struct DebugTaskIdTracker {
+    seen_ids: dashmap::DashMap<u64, ()>,
+}
+
+#[cfg(debug_assertions)]
+impl DebugTaskIdTracker {
+    #[verifier::external_body]
+    fn new() -> (result: Self) {
+        Self { seen_ids: dashmap::DashMap::new() }
+    }
+
+    #[verifier::external_body]
+    fn assert_fresh(&self, task_id: u64) {
+        let prev = self.seen_ids.insert(task_id, ());
+        debug_assert!(
+            prev.is_none(),
+            "duplicate task_id {task_id}: violates !completed_tasks.contains(task_id)"
+        );
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[verifier::external_body]
+struct DebugTaskIdTracker;
+
+#[cfg(not(debug_assertions))]
+impl DebugTaskIdTracker {
+    #[verifier::external_body]
+    fn new() -> (result: Self) {
+        Self
+    }
+
+    #[verifier::external_body]
+    fn assert_fresh(&self, task_id: u64) {
+        let _ = task_id;
+    }
+}
+
 /// Synchronous versioned dependency controller.
 ///
 /// Thread-safe: the slot map uses `DashMap` (sharded concurrent map) for
@@ -37,8 +77,7 @@ pub struct TrustedVdc {
     map: dashmap::DashMap<(u64, u64), Arc<AuthorityCell>>,
     initial_version: u64,
     next_id: AtomicU64,
-    #[cfg(debug_assertions)]
-    seen_ids: dashmap::DashMap<u64, ()>,
+    debug_task_ids: DebugTaskIdTracker,
 }
 
 /// Tracked ghost state for one `TrustedVdc` instance.
@@ -603,7 +642,7 @@ proof fn lemma_next_slots_are_fresh_after_take(
             assert(obj_versions[i].1 == old_registered[slot.0]);
             assert(slot.1 == obj_versions[i].1.next_spec());
             assert(obj_versions[i].1 == registered_version_from_view(old_registered, slot.0));
-            assert(obj_versions[i].1.value < u64::MAX);
+            assert(obj_versions[i].1.value < MAX_VERSION);
             assert(obj_versions[i].1.next_spec().value == obj_versions[i].1.value + 1);
             assert(obj_versions[i].1.next_spec().value != obj_versions[i].1.value);
             assert(false);
@@ -1243,8 +1282,7 @@ impl TrustedVdc {
             map: dashmap::DashMap::new(),
             initial_version: INITIAL_VERSION,
             next_id: AtomicU64::new(0),
-            #[cfg(debug_assertions)]
-            seen_ids: dashmap::DashMap::new(),
+            debug_task_ids: DebugTaskIdTracker::new(),
         }
     }
 
@@ -1331,23 +1369,24 @@ impl TrustedVdc {
     /// If the slot already has a cell (created by a predecessor), returns it.
     /// Otherwise, creates a fresh cell and inserts it.
     #[verifier::external_body]
-    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum) -> (result: Arc<AuthorityCell>)
+    fn get_or_create(&self, obj_id: ObjId, seq_num: SeqNum, Ghost(auth_id): Ghost<int>) -> (result:
+        Arc<AuthorityCell>)
         ensures
             result.slot() == (obj_id, seq_num),
+            result.auth_id() == auth_id,
     {
+        // `auth_id` is a spec-only parameter at this boundary. The exec body
+        // does not inspect ghost state from the `DashMap`; the postcondition is
+        // part of the trusted `external_body` contract for this lookup step.
         self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
-            || Arc::new(AuthorityCell::new(obj_id, seq_num)),
+            || Arc::new(AuthorityCell::new(obj_id, seq_num, Ghost::assume_new())),
         ).clone()
     }
 
     #[cfg(debug_assertions)]
     #[verifier::external_body]
     fn debug_assert_fresh_task_id(&self, task_id: u64) {
-        let prev = self.seen_ids.insert(task_id, ());
-        debug_assert!(
-            prev.is_none(),
-            "duplicate task_id {task_id}: violates !completed_tasks.contains(task_id)"
-        );
+        self.debug_task_ids.assert_fresh(task_id);
     }
 
     /// Fused slot computation + cell lookup.
@@ -1360,15 +1399,18 @@ impl TrustedVdc {
     /// logical `registered_view()` model.
     ///
     /// `get_or_create` already narrows the raw `DashMap::entry` interaction to
-    /// a per-slot shell. This method remains `external_body` because the
-    /// post-state relation on `registered_view()` / `allocated_task_ids()` is
-    /// carried by uninterpreted specs rather than a verified concrete
-    /// representation.
+    /// a per-slot shell. The `auth_ids` argument is threaded through the
+    /// trusted postconditions only; the exec body still performs opaque
+    /// `DashMap` lookups and uses `Ghost::assume_new()` at the constructor site.
+    /// This method remains `external_body` because the post-state relation on
+    /// `registered_view()` / `allocated_task_ids()` is carried by
+    /// uninterpreted specs rather than a verified concrete representation.
     #[verifier::external_body]
     pub(crate) fn register_handles_primitive(
         &self,
         task_id: u64,
         obj_versions: &Vec<(ObjId, SeqNum)>,
+        Ghost(auth_ids): Ghost<Map<ObjId, int>>,
         Ghost(registered_before): Ghost<Map<ObjId, SeqNum>>,
         Ghost(allocated_before): Ghost<Set<TaskId>>,
     ) -> (result: (Vec<Arc<AuthorityCell>>, Vec<Arc<AuthorityCell>>))
@@ -1376,9 +1418,12 @@ impl TrustedVdc {
             self.registered_view() == registered_before,
             self.allocated_task_ids() == allocated_before,
             unique_obj_ids(obj_versions@),
+            forall|obj: ObjId|
+                #![auto]
+                obj_versions_write_set(obj_versions@).contains(obj) ==> auth_ids.contains_key(obj),
             forall|i: int|
                 #![auto]
-                0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < u64::MAX,
+                0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < MAX_VERSION,
         ensures
             self.well_formed(),
             registered_view_after_verified_rt_registration(
@@ -1394,7 +1439,17 @@ impl TrustedVdc {
                 0 <= i < result.0.len() ==> result.0[i].slot() == prior_slot_seq(obj_versions@)[i],
             forall|i: int|
                 #![auto]
+                0 <= i < result.0.len() ==> result.0[i].auth_id() == auth_ids[prior_slot_seq(
+                    obj_versions@,
+                )[i].0],
+            forall|i: int|
+                #![auto]
                 0 <= i < result.1.len() ==> result.1[i].slot() == next_slot_seq(obj_versions@)[i],
+            forall|i: int|
+                #![auto]
+                0 <= i < result.1.len() ==> result.1[i].auth_id() == auth_ids[next_slot_seq(
+                    obj_versions@,
+                )[i].0],
     {
         #[cfg(debug_assertions)]
         self.debug_assert_fresh_task_id(task_id);
@@ -1405,12 +1460,12 @@ impl TrustedVdc {
         for (obj_id, seq_num) in obj_versions {
             // Prior slot: only for non-initial versions.
             if seq_num.value > INITIAL_VERSION {
-                prior_cells.push(self.get_or_create(*obj_id, *seq_num));
+                prior_cells.push(self.get_or_create(*obj_id, *seq_num, Ghost::assume_new()));
             }
             // Next slot: always (successor version).
 
             let next_seq = SeqNum { value: seq_num.value + 1 };
-            next_cells.push(self.get_or_create(*obj_id, next_seq));
+            next_cells.push(self.get_or_create(*obj_id, next_seq, Ghost::assume_new()));
         }
 
         (prior_cells, next_cells)
@@ -1444,7 +1499,7 @@ impl TrustedVdc {
                 #![auto]
                 obj_versions_write_set(task_spec.view()).contains(obj) && old(
                     state,
-                ).registered.contains_key(obj) ==> old(state).registered[obj].value < u64::MAX,
+                ).registered.contains_key(obj) ==> old(state).registered[obj].value < MAX_VERSION,
         ensures
             self.state_matches(*state),
             state.allocated_task_ids == old(state).allocated_task_ids,
@@ -1470,9 +1525,17 @@ impl TrustedVdc {
                     == prior_slot_seq(task_spec.view())[i],
             forall|i: int|
                 #![auto]
+                0 <= i < result.prior_cells.len() ==> result.prior_cells[i].auth_id()
+                    == auth_ids[prior_slot_seq(task_spec.view())[i].0],
+            forall|i: int|
+                #![auto]
                 0 <= i < result.next_cells.len() ==> result.next_cells[i].slot() == next_slot_seq(
                     task_spec.view(),
                 )[i],
+            forall|i: int|
+                #![auto]
+                0 <= i < result.next_cells.len() ==> result.next_cells[i].auth_id()
+                    == auth_ids[next_slot_seq(task_spec.view())[i].0],
     {
         let ghost old_registered = old(state).registered;
         let ghost old_pending_take_caps = old(state).pending_take_caps;
@@ -1483,6 +1546,7 @@ impl TrustedVdc {
         let (prior_cells, next_cells) = self.register_handles_primitive(
             task_id,
             obj_versions,
+            Ghost(auth_ids),
             Ghost(old(state).registered),
             Ghost(old(state).allocated_task_ids),
         );

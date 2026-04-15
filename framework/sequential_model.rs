@@ -187,7 +187,7 @@ pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, 
         forall|o: ObjId|
             #![auto]
             txn.write_set.contains(o) && state.object_versions.contains_key(o)
-                ==> state.object_versions[o].value < u64::MAX,
+                ==> state.object_versions[o].value < MAX_VERSION,
     ensures
         sequential_step(state, txn).well_formed(),
 {
@@ -304,11 +304,11 @@ pub proof fn lemma_transactions_commute(state: ExecutionState, t1: Transaction, 
         forall|obj: ObjId|
             #![auto]
             t1.write_set.contains(obj) && state.object_versions.contains_key(obj)
-                ==> state.object_versions[obj].value < u64::MAX,
+                ==> state.object_versions[obj].value < MAX_VERSION,
         forall|obj: ObjId|
             #![auto]
             t2.write_set.contains(obj) && state.object_versions.contains_key(obj)
-                ==> state.object_versions[obj].value < u64::MAX,
+                ==> state.object_versions[obj].value < MAX_VERSION,
     ensures
         sequential_step(sequential_step(state, t1), t2) == sequential_step(
             sequential_step(state, t2),

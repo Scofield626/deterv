@@ -3,8 +3,7 @@
 #![deny(unsafe_code)]
 //! Reusable, mechanism-agnostic verification framework.
 //!
-//! - types              — ObjId, SeqNum, TaskId
-//! - ghost_state        — DepState (spec-level abstraction target)
+//! - types              — ObjId, SeqNum, TaskId, DepState
 //! - store              — trusted runtime store abstraction
 //! - boundary           — advance_head, head_version, commutativity
 //! - concurrent_ghost   — per-object WritePermit, ObjInvariant
@@ -16,7 +15,6 @@ pub mod boundary;
 pub mod concurrent_boundary;
 pub mod concurrent_ghost;
 pub mod concurrent_refinement;
-pub mod ghost_state;
 pub mod refinement;
 pub mod sequential_model;
 pub mod store;
