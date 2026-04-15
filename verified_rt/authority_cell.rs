@@ -86,33 +86,18 @@ impl TakeCap {
     }
 }
 
-pub(crate) closed spec fn issued_publish_cap(slot: (ObjId, SeqNum), auth_id: int) -> PublishCap {
-    PublishCap { slot, auth_id }
-}
-
+/// Module-internal constructor bridge for `TakeCap`.
+/// Needed because `TakeCap` fields are `ghost`, making the struct literal opaque
+/// to `open spec fn` bodies outside this module.
 pub(crate) closed spec fn issued_take_cap(slot: (ObjId, SeqNum), auth_id: int) -> TakeCap {
     TakeCap { slot, auth_id }
 }
 
-/// Reify the spec token in proof mode.
-///
-/// Note: this does not prove global uniqueness. Any proof-mode caller can
-/// materialize a cap for any `(slot, auth_id)` pair; uniqueness still comes
-/// from the surrounding VDC protocol plus the cell-state transition checks.
-pub(crate) proof fn materialize_issued_publish_cap(
-    slot: (ObjId, SeqNum),
-    auth_id: int,
-) -> (tracked cap: PublishCap)
-    ensures
-        cap == issued_publish_cap(slot, auth_id),
-{
+/// Module-internal constructor bridge for `PublishCap`.
+pub(crate) closed spec fn issued_publish_cap(slot: (ObjId, SeqNum), auth_id: int) -> PublishCap {
     PublishCap { slot, auth_id }
 }
 
-/// Reify the spec token in proof mode.
-///
-/// Like `materialize_issued_publish_cap`, this is fabricable in proof mode and
-/// does not by itself establish one-shot uniqueness of `TakeCap`.
 pub(crate) proof fn materialize_issued_take_cap(
     slot: (ObjId, SeqNum),
     auth_id: int,
@@ -123,17 +108,27 @@ pub(crate) proof fn materialize_issued_take_cap(
     TakeCap { slot, auth_id }
 }
 
-pub(crate) proof fn lemma_issued_publish_cap_fields(slot: (ObjId, SeqNum), auth_id: int)
+pub(crate) proof fn materialize_issued_publish_cap(
+    slot: (ObjId, SeqNum),
+    auth_id: int,
+) -> (tracked cap: PublishCap)
     ensures
-        issued_publish_cap(slot, auth_id).slot() == slot,
-        issued_publish_cap(slot, auth_id).auth_id() == auth_id,
+        cap == issued_publish_cap(slot, auth_id),
 {
+    PublishCap { slot, auth_id }
 }
 
 pub(crate) proof fn lemma_issued_take_cap_fields(slot: (ObjId, SeqNum), auth_id: int)
     ensures
         issued_take_cap(slot, auth_id).slot() == slot,
         issued_take_cap(slot, auth_id).auth_id() == auth_id,
+{
+}
+
+pub(crate) proof fn lemma_issued_publish_cap_fields(slot: (ObjId, SeqNum), auth_id: int)
+    ensures
+        issued_publish_cap(slot, auth_id).slot() == slot,
+        issued_publish_cap(slot, auth_id).auth_id() == auth_id,
 {
 }
 

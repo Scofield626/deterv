@@ -1042,6 +1042,38 @@ proof fn lemma_pending_take_caps_after_verified_rt_registration(
     assert(pending_take_caps_match_registered(new_registered, new_pending_take_caps, auth_ids));
 }
 
+proof fn lemma_slot_set_empty_when_empty(slots: Seq<(ObjId, SeqNum)>)
+    requires
+        slots.len() == 0,
+    ensures
+        slot_set(slots) =~= Set::<(ObjId, SeqNum)>::empty(),
+{
+    assert forall|k: (ObjId, SeqNum)| #![auto] !slot_set(slots).contains(k) by {
+        if slot_set(slots).contains(k) {
+            let idx = choose|idx: int| 0 <= idx < slots.len() && #[trigger] slots[idx] == k;
+            assert(false);
+        }
+    }
+}
+
+proof fn lemma_last_slot_not_in_prefix(slots: Seq<(ObjId, SeqNum)>)
+    requires
+        slots.len() > 0,
+        forall|i: int, j: int| #![auto] 0 <= i < j < slots.len() ==> slots[i] != slots[j],
+    ensures
+        !slot_set(slots.take(slots.len() - 1)).contains(slots[slots.len() - 1]),
+{
+    let prefix = slots.take(slots.len() - 1);
+    let last_slot = slots[slots.len() - 1];
+    if slot_set(prefix).contains(last_slot) {
+        let k = choose|k: int| 0 <= k < prefix.len() && #[trigger] prefix[k] == last_slot;
+        assert(slots[k] == last_slot);
+        assert(k < slots.len() - 1);
+        assert(slots[k] != slots[slots.len() - 1]);
+        assert(false);
+    }
+}
+
 proof fn take_take_caps_for_slots(
     slots: Seq<(ObjId, SeqNum)>,
     auth_ids: Map<ObjId, int>,
@@ -1067,15 +1099,7 @@ proof fn take_take_caps_for_slots(
     if slots.len() == 0 {
         assert(take_cap_seq_for_slots(slots, auth_ids) == Seq::<TakeCap>::empty());
         assert(*pending_take_caps =~= old(pending_take_caps).remove_keys(slot_set(slots))) by {
-            assert(slot_set(slots) =~= Set::<(ObjId, SeqNum)>::empty()) by {
-                assert forall|k: (ObjId, SeqNum)| #![auto] !slot_set(slots).contains(k) by {
-                    if slot_set(slots).contains(k) {
-                        let idx = choose|idx: int|
-                            0 <= idx < slots.len() && #[trigger] slots[idx] == k;
-                        assert(false);
-                    }
-                }
-            }
+            lemma_slot_set_empty_when_empty(slots);
         }
         Seq::<TakeCap>::tracked_empty()
     } else {
@@ -1085,16 +1109,7 @@ proof fn take_take_caps_for_slots(
         // After recursive call: *pending_take_caps == old(*pending_take_caps).remove_keys(slot_set(prefix))
         assert((*pending_take_caps).contains_key(last_slot)) by {
             assert(old(pending_take_caps).contains_key(last_slot));
-            assert(!slot_set(prefix).contains(last_slot)) by {
-                if slot_set(prefix).contains(last_slot) {
-                    let k = choose|k: int|
-                        0 <= k < prefix.len() && #[trigger] prefix[k] == last_slot;
-                    assert(slots[k] == last_slot);
-                    assert(k < slots.len() - 1);
-                    assert(slots[k] != slots[slots.len() - 1]);
-                    assert(false);
-                }
-            }
+            lemma_last_slot_not_in_prefix(slots);
         }
         let tracked last_cap = pending_take_caps.tracked_remove(last_slot);
         assert(last_cap == take_cap_for_slot(last_slot, auth_ids)) by {
@@ -1163,15 +1178,7 @@ proof fn insert_take_caps_for_slots(
     if slots.len() == 0 {
         assert(publish_cap_seq_for_slots(slots, auth_ids) == Seq::<PublishCap>::empty());
         assert(pending_take_caps.dom() == old(pending_take_caps).dom().union(slot_set(slots))) by {
-            assert(slot_set(slots) =~= Set::<(ObjId, SeqNum)>::empty()) by {
-                assert forall|k: (ObjId, SeqNum)| #![auto] !slot_set(slots).contains(k) by {
-                    if slot_set(slots).contains(k) {
-                        let idx = choose|idx: int|
-                            0 <= idx < slots.len() && #[trigger] slots[idx] == k;
-                        assert(false);
-                    }
-                }
-            }
+            lemma_slot_set_empty_when_empty(slots);
         }
         assert forall|slot: (ObjId, SeqNum)|
             #![auto]
@@ -1194,16 +1201,7 @@ proof fn insert_take_caps_for_slots(
         );
         assert(!pending_take_caps.contains_key(last_slot)) by {
             assert(!old(pending_take_caps).contains_key(last_slot));
-            assert(!slot_set(prefix).contains(last_slot)) by {
-                if slot_set(prefix).contains(last_slot) {
-                    let k = choose|k: int|
-                        0 <= k < prefix.len() && #[trigger] prefix[k] == last_slot;
-                    assert(slots[k] == last_slot);
-                    assert(k < slots.len() - 1);
-                    assert(slots[k] != slots[slots.len() - 1]);
-                    assert(false);
-                }
-            }
+            lemma_last_slot_not_in_prefix(slots);
         }
         let tracked last_take_cap = materialize_issued_take_cap(last_slot, auth_ids[last_slot.0]);
         pending_take_caps.tracked_insert(last_slot, last_take_cap);

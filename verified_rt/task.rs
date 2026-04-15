@@ -233,19 +233,6 @@ proof fn lemma_invariants_cover_obj_versions(
     }
 }
 
-proof fn lemma_cells_align_with_slot_seq_entry(
-    cells: Seq<Arc<AuthorityCell>>,
-    slots: Seq<(ObjId, SeqNum)>,
-    i: int,
-)
-    requires
-        cells_align_with_slot_seq(cells, slots),
-        0 <= i < slots.len(),
-    ensures
-        cells[i].slot() == slots[i],
-{
-}
-
 proof fn lemma_cells_align_with_auth_ids_entry(
     cells: Seq<Arc<AuthorityCell>>,
     slots: Seq<(ObjId, SeqNum)>,
@@ -910,9 +897,10 @@ proof fn materialize_task_write_permits_rec(
                                 assert(prior_slot_seq(obj_versions) == prior_slot_seq(prefix));
                             }
                         }
-                        lemma_cells_align_with_slot_seq_entry(
+                        lemma_cells_align_with_auth_ids_entry(
                             prior_cells@,
                             prior_slot_seq(obj_versions),
+                            auth_ids,
                             i,
                         );
                         assert(0 <= i < prior_cells.len());
@@ -977,11 +965,6 @@ proof fn materialize_task_write_permits_rec(
             }
             assert(prior_prefix_idx == prior_slot_seq(prefix).len());
             assert(prior_prefix_idx < prior_slot_seq(obj_versions).len());
-            lemma_cells_align_with_slot_seq_entry(
-                prior_cells@,
-                prior_slot_seq(obj_versions),
-                prior_prefix_idx,
-            );
             lemma_cells_align_with_auth_ids_entry(
                 prior_cells@,
                 prior_slot_seq(obj_versions),
