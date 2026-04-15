@@ -21,6 +21,9 @@ pub use vdc_model::{
 };
 
 pub(crate) use vdc_exec::{
+    lemma_publish_cap_for_slot_fields, lemma_publish_cap_seq_for_slots_entry,
+    lemma_publish_cap_seq_for_slots_len, lemma_take_cap_for_slot_fields,
+    lemma_take_cap_seq_for_slots_entry, lemma_take_cap_seq_for_slots_len,
     publish_cap_seq_for_slots, take_cap_seq_for_slots, VerifiedRtExecHandleBundle,
 };
 pub(crate) use vdc_model::{

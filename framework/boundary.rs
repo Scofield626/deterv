@@ -60,7 +60,9 @@ proof fn lemma_head_version_preserved_by_disjoint_advance(
 )
     requires
         !writes.contains(obj),
-        forall|o: ObjId| writes.contains(o) && head.contains_key(o) ==> head[o].value < u64::MAX,
+        forall|o: ObjId|
+            #![auto]
+            writes.contains(o) && head.contains_key(o) ==> head[o].value < u64::MAX,
     ensures
         head_version(advance_head(head, writes), obj) == head_version(head, obj),
 {
@@ -97,8 +99,10 @@ pub proof fn lemma_advance_head_commutes(
     requires
         writes_a.disjoint(writes_b),
         forall|obj: ObjId|
+            #![auto]
             writes_a.contains(obj) && head.contains_key(obj) ==> head[obj].value < u64::MAX,
         forall|obj: ObjId|
+            #![auto]
             writes_b.contains(obj) && head.contains_key(obj) ==> head[obj].value < u64::MAX,
     ensures
         advance_head(advance_head(head, writes_a), writes_b) == advance_head(

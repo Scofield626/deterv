@@ -87,7 +87,7 @@ impl<S: CommitStore> StoreHandle<S, ReadOnly> {
 
 /// Project object IDs from runtime write data.
 pub open spec fn write_data_objs<V>(writes: Seq<(ObjId, V)>) -> Set<ObjId> {
-    Set::new(|obj: ObjId| exists|i: int| 0 <= i < writes.len() && writes[i].0 == obj)
+    Set::new(|obj: ObjId| exists|i: int| 0 <= i < writes.len() && #[trigger] writes[i].0 == obj)
 }
 
 } // verus!

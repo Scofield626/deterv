@@ -26,9 +26,11 @@ pub tracked struct ConcurrentRtState {
 impl ConcurrentRtState {
     pub open spec fn wf(self) -> bool {
         &&& forall|obj: ObjId|
+            #![auto]
             self.invariants.contains_key(obj) ==> self.invariants[obj].constant().0 == obj
         &&& self.write_permit_pool.dom().subset_of(self.invariants.dom())
         &&& forall|obj: ObjId|
+            #![auto]
             self.write_permit_pool.contains_key(obj) ==> self.invariants.contains_key(obj)
                 && self.invariants[obj].constant().0 == obj && self.invariants[obj].constant().1
                 == self.write_permit_pool[obj].auth_id && self.write_permit_pool[obj].obj == obj
@@ -46,10 +48,12 @@ proof fn lemma_insert_preserves_wf(
 )
     requires
         forall|inv_obj: ObjId|
+            #![auto]
             rest_invariants.contains_key(inv_obj) ==> rest_invariants[inv_obj].constant().0
                 == inv_obj,
         rest_write_permit_pool.dom().subset_of(rest_invariants.dom()),
         forall|pool_obj: ObjId|
+            #![auto]
             rest_write_permit_pool.contains_key(pool_obj) ==> rest_invariants.contains_key(pool_obj)
                 && rest_invariants[pool_obj].constant().0 == pool_obj
                 && rest_invariants[pool_obj].constant().1
@@ -64,6 +68,7 @@ proof fn lemma_insert_preserves_wf(
         ghost_var.wf(),
     ensures
         forall|inv_obj: ObjId|
+            #![auto]
             rest_invariants.insert(obj, inv).contains_key(inv_obj) ==> rest_invariants.insert(
                 obj,
                 inv,
@@ -72,6 +77,7 @@ proof fn lemma_insert_preserves_wf(
             rest_invariants.insert(obj, inv).dom(),
         ),
         forall|pool_obj: ObjId|
+            #![auto]
             rest_write_permit_pool.insert(obj, ghost_var).contains_key(pool_obj)
                 ==> rest_invariants.insert(obj, inv).contains_key(pool_obj)
                 && rest_invariants.insert(obj, inv)[pool_obj].constant().0 == pool_obj
@@ -84,6 +90,7 @@ proof fn lemma_insert_preserves_wf(
     broadcast use group_map_axioms;
 
     assert forall|inv_obj: ObjId|
+        #![auto]
         rest_invariants.insert(obj, inv).contains_key(inv_obj) implies rest_invariants.insert(
         obj,
         inv,
@@ -96,6 +103,7 @@ proof fn lemma_insert_preserves_wf(
         rest_invariants.insert(obj, inv).dom(),
     ));
     assert forall|pool_obj: ObjId|
+        #![auto]
         rest_write_permit_pool.insert(obj, ghost_var).contains_key(
             pool_obj,
         ) implies rest_invariants.insert(obj, inv).contains_key(pool_obj) && rest_invariants.insert(
@@ -119,12 +127,15 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked st
     ConcurrentRtState)
     requires
         init_head.dom().finite(),
-        forall|obj: ObjId| init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
+        forall|obj: ObjId|
+            #![auto]
+            init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
     ensures
         state.wf(),
         state.invariants.dom() == init_head.dom(),
         state.write_permit_pool.dom() == init_head.dom(),
         forall|obj: ObjId|
+            #![auto]
             init_head.contains_key(obj) ==> state.invariants.contains_key(obj)
                 && state.write_permit_pool.contains_key(obj) && state.invariants[obj].constant().0
                 == obj && state.invariants[obj].constant().1 == state.write_permit_pool[obj].auth_id
@@ -160,6 +171,7 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked st
         lemma_insert_preserves_wf(rest_invariants, rest_write_permit_pool, obj, inv, ghost_var);
         assert(state.wf());
         assert forall|head_obj: ObjId|
+            #![auto]
             init_head.contains_key(head_obj) implies state.invariants.contains_key(head_obj)
             && state.write_permit_pool.contains_key(head_obj)
             && state.invariants[head_obj].constant().0 == head_obj
@@ -184,12 +196,14 @@ impl TrustedVdc {
             self.well_formed(),
             init_head.dom().finite(),
             forall|obj: ObjId|
+                #![auto]
                 init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
         ensures
             state.wf(),
             state.invariants.dom() == init_head.dom(),
             state.write_permit_pool.dom() == init_head.dom(),
             forall|obj: ObjId|
+                #![auto]
                 init_head.contains_key(obj) ==> state.invariants.contains_key(obj)
                     && state.write_permit_pool.contains_key(obj)
                     && state.invariants[obj].constant().0 == obj

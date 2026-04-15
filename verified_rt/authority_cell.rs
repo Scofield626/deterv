@@ -69,6 +69,40 @@ pub(crate) closed spec fn issued_take_cap(slot: (ObjId, SeqNum), auth_id: int) -
     TakeCap { slot, auth_id }
 }
 
+pub(crate) proof fn materialize_issued_publish_cap(
+    slot: (ObjId, SeqNum),
+    auth_id: int,
+) -> (tracked cap: PublishCap)
+    ensures
+        cap == issued_publish_cap(slot, auth_id),
+{
+    PublishCap { slot, auth_id }
+}
+
+pub(crate) proof fn materialize_issued_take_cap(
+    slot: (ObjId, SeqNum),
+    auth_id: int,
+) -> (tracked cap: TakeCap)
+    ensures
+        cap == issued_take_cap(slot, auth_id),
+{
+    TakeCap { slot, auth_id }
+}
+
+pub(crate) proof fn lemma_issued_publish_cap_fields(slot: (ObjId, SeqNum), auth_id: int)
+    ensures
+        issued_publish_cap(slot, auth_id).slot() == slot,
+        issued_publish_cap(slot, auth_id).auth_id() == auth_id,
+{
+}
+
+pub(crate) proof fn lemma_issued_take_cap_fields(slot: (ObjId, SeqNum), auth_id: int)
+    ensures
+        issued_take_cap(slot, auth_id).slot() == slot,
+        issued_take_cap(slot, auth_id).auth_id() == auth_id,
+{
+}
+
 impl AuthorityCell {
     pub uninterp spec fn slot(&self) -> (ObjId, SeqNum);
 

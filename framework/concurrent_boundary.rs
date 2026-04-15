@@ -18,6 +18,7 @@ pub open spec fn write_permit_seq_matches_invariants(
 ) -> bool {
     &&& invariants.len() == permits.len()
     &&& forall|i: int|
+        #![auto]
         0 <= i < invariants.len() ==> permits[i].obj == invariants[i].constant().0
             && permits[i].auth_id == invariants[i].constant().1
 }
@@ -45,14 +46,17 @@ proof fn lemma_prefix_inputs(invariants: Seq<ObjInvariant>, permits: WritePermit
         permits.len > 0,
     ensures
         forall|i: int|
+            #![auto]
             0 <= i < prefix_write_permits(permits.view()).len() ==> prefix_write_permits(
                 permits.view(),
             )[i].wf(),
         forall|i: int, j: int|
+            #![auto]
             0 <= i < j < prefix_write_permits(permits.view()).len() ==> prefix_write_permits(
                 permits.view(),
             )[i].obj != prefix_write_permits(permits.view())[j].obj,
         forall|i: int|
+            #![auto]
             0 <= i < prefix_write_permits(permits.view()).len() ==> prefix_write_permits(
                 permits.view(),
             )[i].version().value < u64::MAX,
@@ -63,22 +67,24 @@ proof fn lemma_prefix_inputs(invariants: Seq<ObjInvariant>, permits: WritePermit
 {
     let prefix = prefix_write_permits(permits.view());
 
-    assert forall|i: int| 0 <= i < prefix.len() implies prefix[i].wf() by {
+    assert forall|i: int| #![auto] 0 <= i < prefix.len() implies prefix[i].wf() by {
         assert(prefix[i] == permits.view()[i]);
     }
 
-    assert forall|i: int, j: int| 0 <= i < j < prefix.len() implies prefix[i].obj
+    assert forall|i: int, j: int| #![auto] 0 <= i < j < prefix.len() implies prefix[i].obj
         != prefix[j].obj by {
         assert(prefix[i] == permits.view()[i]);
         assert(prefix[j] == permits.view()[j]);
     }
 
-    assert forall|i: int| 0 <= i < prefix.len() implies prefix[i].version().value < u64::MAX by {
+    assert forall|i: int| #![auto] 0 <= i < prefix.len() implies prefix[i].version().value
+        < u64::MAX by {
         assert(prefix[i] == permits.view()[i]);
     }
 
     assert(write_permit_seq_matches_invariants(invariants.take(invariants.len() - 1), prefix)) by {
         assert forall|i: int|
+            #![auto]
             0 <= i < invariants.take(invariants.len() - 1).len() implies prefix[i].obj
             == invariants.take(invariants.len() - 1)[i].constant().0 && prefix[i].auth_id
             == invariants.take(invariants.len() - 1)[i].constant().1 by {
@@ -96,10 +102,15 @@ proof fn lemma_reassemble_commit_step(
 )
     requires
         old_view.len() > 0,
-        forall|i: int| 0 <= i < old_view.len() ==> old_view[i].wf(),
-        forall|i: int, j: int| 0 <= i < j < old_view.len() ==> old_view[i].obj != old_view[j].obj,
-        forall|i: int| 0 <= i < advanced_prefix_view.len() ==> advanced_prefix_view[i].wf(),
+        forall|i: int| #![auto] 0 <= i < old_view.len() ==> old_view[i].wf(),
         forall|i: int, j: int|
+            #![auto]
+            0 <= i < j < old_view.len() ==> old_view[i].obj != old_view[j].obj,
+        forall|i: int|
+            #![auto]
+            0 <= i < advanced_prefix_view.len() ==> advanced_prefix_view[i].wf(),
+        forall|i: int, j: int|
+            #![auto]
             0 <= i < j < advanced_prefix_view.len() ==> advanced_prefix_view[i].obj
                 != advanced_prefix_view[j].obj,
         advanced_prefix_view.len() == prefix_write_permits(old_view).len(),
@@ -107,6 +118,7 @@ proof fn lemma_reassemble_commit_step(
             prefix_write_permits(old_view),
         ),
         forall|i: int|
+            #![auto]
             0 <= i < advanced_prefix_view.len() ==> advanced_prefix_view[i].obj
                 == prefix_write_permits(old_view)[i].obj && advanced_prefix_view[i].auth_id
                 == prefix_write_permits(old_view)[i].auth_id && advanced_prefix_view[i].version()
@@ -127,10 +139,12 @@ proof fn lemma_reassemble_commit_step(
         advanced.wf(),
         advanced.objs() == write_permit_objs(old_view),
         forall|i: int|
+            #![auto]
             0 <= i < advanced.view().len() ==> advanced.view()[i].obj == old_view[i].obj
                 && advanced.view()[i].auth_id == old_view[i].auth_id && advanced.view()[i].version()
                 == old_view[i].version().next_spec(),
         forall|obj: ObjId|
+            #![auto]
             write_permit_objs(old_view).contains(obj) ==> advanced.versions().contains_key(obj)
                 && advanced.versions()[obj] == write_permit_versions(old_view)[obj].next_spec(),
 {
@@ -148,18 +162,23 @@ proof fn lemma_reassemble_commit_step(
     lemma_write_permit_versions_push(advanced_prefix_view, advanced_last);
 
     assert(!prefix_objs.contains(last.obj)) by {
-        assert forall|i: int| 0 <= i < prefix_view.len() implies prefix_view[i].obj != last.obj by {
+        assert forall|i: int| #![auto] 0 <= i < prefix_view.len() implies prefix_view[i].obj
+            != last.obj by {
             assert(prefix_view[i] == old_view[i]);
         }
     }
 
-    assert forall|i: int| 0 <= i < advanced.view().len() implies advanced.view()[i].wf() by {
+    assert forall|i: int|
+        #![auto]
+        0 <= i < advanced.view().len() implies advanced.view()[i].wf() by {
         if i < advanced_prefix_view.len() {
             assert(advanced.view()[i] == advanced_prefix_view[i]);
         }
     }
 
-    assert forall|i: int, j: int| 0 <= i < j < advanced.view().len() implies advanced.view()[i].obj
+    assert forall|i: int, j: int|
+        #![auto]
+        0 <= i < j < advanced.view().len() implies advanced.view()[i].obj
         != advanced.view()[j].obj by {
         if j < advanced_prefix_view.len() {
             assert(advanced.view()[i] == advanced_prefix_view[i]);
@@ -170,24 +189,27 @@ proof fn lemma_reassemble_commit_step(
         }
     }
 
-    assert forall|obj: ObjId| advanced.objs().contains(obj) == old_objs.contains(obj) by {
+    assert forall|obj: ObjId| #![auto] advanced.objs().contains(obj) == old_objs.contains(obj) by {
         if advanced.objs().contains(obj) {
-            let i = choose|i: int| 0 <= i < advanced.view().len() && advanced.view()[i].obj == obj;
+            let i = choose|i: int|
+                0 <= i < advanced.view().len() && #[trigger] advanced.view()[i].obj == obj;
             if i < advanced_prefix_view.len() {
                 assert(advanced.view()[i] == advanced_prefix_view[i]);
                 assert(prefix_objs.contains(obj));
-                let k = choose|k: int| 0 <= k < prefix_view.len() && prefix_view[k].obj == obj;
+                let k = choose|k: int|
+                    0 <= k < prefix_view.len() && #[trigger] prefix_view[k].obj == obj;
                 assert(prefix_view[k] == old_view[k]);
             } else {
                 assert(obj == last.obj);
             }
         } else if old_objs.contains(obj) {
-            let i = choose|i: int| 0 <= i < old_view.len() && old_view[i].obj == obj;
+            let i = choose|i: int| 0 <= i < old_view.len() && #[trigger] old_view[i].obj == obj;
             if i < prefix_view.len() {
                 assert(prefix_view[i] == old_view[i]);
                 assert(prefix_objs.contains(obj));
                 let k = choose|k: int|
-                    0 <= k < advanced_prefix_view.len() && advanced_prefix_view[k].obj == obj;
+                    0 <= k < advanced_prefix_view.len() && #[trigger] advanced_prefix_view[k].obj
+                        == obj;
                 assert(advanced.view()[k] == advanced_prefix_view[k]);
             }
         }
@@ -195,12 +217,14 @@ proof fn lemma_reassemble_commit_step(
 
     lemma_write_permit_versions_domain_matches_objs(prefix_view);
 
-    assert forall|obj: ObjId| old_objs.contains(obj) implies advanced.versions().contains_key(obj)
+    assert forall|obj: ObjId|
+        #![auto]
+        old_objs.contains(obj) implies advanced.versions().contains_key(obj)
         && advanced.versions()[obj] == old_versions[obj].next_spec() by {
         if obj == last.obj {
             assert(old_versions[obj] == last.version());
         } else {
-            let i = choose|i: int| 0 <= i < old_view.len() && old_view[i].obj == obj;
+            let i = choose|i: int| 0 <= i < old_view.len() && #[trigger] old_view[i].obj == obj;
             assert(prefix_view[i] == old_view[i]);
             assert(prefix_objs.contains(obj));
             assert(advanced.versions()[obj] == write_permit_versions(advanced_prefix_view)[obj]);
@@ -208,7 +232,7 @@ proof fn lemma_reassemble_commit_step(
         }
     }
 
-    assert forall|i: int| 0 <= i < advanced.view().len() implies advanced.view()[i].obj
+    assert forall|i: int| #![auto] 0 <= i < advanced.view().len() implies advanced.view()[i].obj
         == old_view[i].obj && advanced.view()[i].auth_id == old_view[i].auth_id
         && advanced.view()[i].version() == old_view[i].version().next_spec() by {
         if i < advanced_prefix_view.len() {
@@ -269,10 +293,12 @@ pub fn commit_effects_concurrent_ghost(
         result.len == permits.len,
         result.objs() == permits.objs(),
         forall|i: int|
+            #![auto]
             0 <= i < result.view().len() ==> result.view()[i].obj == permits.view()[i].obj
                 && result.view()[i].auth_id == permits.view()[i].auth_id
                 && result.view()[i].version() == permits.view()[i].version().next_spec(),
         forall|obj: ObjId|
+            #![auto]
             permits.objs().contains(obj) ==> result.versions().contains_key(obj)
                 && result.versions()[obj] == permits.versions()[obj].next_spec(),
     decreases permits.len,
@@ -353,10 +379,12 @@ pub fn commit_effects_concurrent<S: CommitStore>(
         result.len == permits.len,
         result.objs() == permits.objs(),
         forall|i: int|
+            #![auto]
             0 <= i < result.view().len() ==> result.view()[i].obj == permits.view()[i].obj
                 && result.view()[i].auth_id == permits.view()[i].auth_id
                 && result.view()[i].version() == permits.view()[i].version().next_spec(),
         forall|obj: ObjId|
+            #![auto]
             permits.objs().contains(obj) ==> result.versions().contains_key(obj)
                 && result.versions()[obj] == permits.versions()[obj].next_spec(),
 {

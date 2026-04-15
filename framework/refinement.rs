@@ -47,10 +47,12 @@ pub open spec fn per_object_version_correct(
 /// Returns -1 if no such transaction exists.
 pub open spec fn last_writer_in_prefix(obj: ObjId, log: Seq<Transaction>, prefix_len: int) -> int {
     if exists|i: int|
-        0 <= i < prefix_len && log[i].write_set.contains(obj) && forall|j: int|
+        0 <= i < prefix_len && #[trigger] log[i].write_set.contains(obj) && forall|j: int|
+            #![auto]
             (i < j < prefix_len) ==> !log[j].write_set.contains(obj) {
         choose|i: int|
-            0 <= i < prefix_len && log[i].write_set.contains(obj) && forall|j: int|
+            0 <= i < prefix_len && #[trigger] log[i].write_set.contains(obj) && forall|j: int|
+                #![auto]
                 (i < j < prefix_len) ==> !log[j].write_set.contains(obj)
     } else {
         -1i64 as int
@@ -217,7 +219,7 @@ proof fn lemma_log_task_ids_push(log: Seq<Transaction>, txn: Transaction)
     assert forall|tid: TaskId| log_task_ids(pushed).contains(tid) implies log_task_ids(
         log,
     ).contains(tid) || tid == txn.task_id by {
-        let i = choose|i: int| 0 <= i < pushed.len() && pushed[i].task_id == tid;
+        let i = choose|i: int| 0 <= i < pushed.len() && #[trigger] pushed[i].task_id == tid;
         if i < log.len() {
             assert(pushed[i] == log[i]);
         } else {
@@ -230,7 +232,7 @@ proof fn lemma_log_task_ids_push(log: Seq<Transaction>, txn: Transaction)
         tid,
     ) by {
         if log_task_ids(log).contains(tid) {
-            let i = choose|i: int| 0 <= i < log.len() && log[i].task_id == tid;
+            let i = choose|i: int| 0 <= i < log.len() && #[trigger] log[i].task_id == tid;
             assert(0 <= i < pushed.len());
             assert(pushed[i] == log[i]);
         } else {
@@ -252,7 +254,9 @@ proof fn lemma_log_task_ids_take_step(log: Seq<Transaction>, n: int)
     let curr = log.take(n);
 
     assert(curr =~= prefix.push(last)) by {
-        assert forall|i: int| 0 <= i < curr.len() implies curr[i] == prefix.push(last)[i] by {
+        assert forall|i: int| #![auto] 0 <= i < curr.len() implies curr[i] == prefix.push(
+            last,
+        )[i] by {
             if i < n - 1 {
                 assert(curr[i] == log[i]);
                 assert(prefix[i] == log[i]);
@@ -265,13 +269,15 @@ proof fn lemma_log_task_ids_take_step(log: Seq<Transaction>, n: int)
     lemma_log_task_ids_push(prefix, last);
     assert(log_task_ids(curr) =~= log_task_ids(prefix.push(last))) by {
         assert forall|tid: TaskId|
+            #![auto]
             log_task_ids(curr).contains(tid) == log_task_ids(prefix.push(last)).contains(tid) by {
             if log_task_ids(curr).contains(tid) {
-                let i = choose|i: int| 0 <= i < curr.len() && curr[i].task_id == tid;
+                let i = choose|i: int| 0 <= i < curr.len() && #[trigger] curr[i].task_id == tid;
                 assert(prefix.push(last)[i] == curr[i]);
             } else if log_task_ids(prefix.push(last)).contains(tid) {
                 let i = choose|i: int|
-                    0 <= i < prefix.push(last).len() && prefix.push(last)[i].task_id == tid;
+                    0 <= i < prefix.push(last).len() && #[trigger] prefix.push(last)[i].task_id
+                        == tid;
                 assert(curr[i] == prefix.push(last)[i]);
             }
         }
@@ -329,6 +335,7 @@ pub proof fn lemma_trace_matches_prefix(trace: Seq<TraceEntry>, log: Seq<Transac
 
         // Per-object: both sides apply the same single-step version update.
         assert forall|obj: ObjId|
+            #![auto]
             abstraction(new_dep).get_version(obj) == new_seq.get_version(obj) by {
             assert(head_version(old_entry.head, obj) == abstraction(old_dep).get_version(obj));
             assert(abstraction(old_dep).get_version(obj) == old_seq.get_version(obj));
@@ -441,6 +448,7 @@ pub proof fn lemma_adjacent_swap_preserves_execution(log: Seq<Transaction>, i: i
         // Overflow guard: objects written by either transaction must have
         // version < u64::MAX in the state immediately before step i.
         forall|obj: ObjId|
+            #![auto]
             (log[i].write_set.contains(obj) || log[i + 1].write_set.contains(obj))
                 && sequential_execution(log.take(i)).object_versions.contains_key(obj)
                 ==> sequential_execution(log.take(i)).object_versions[obj].value < u64::MAX,

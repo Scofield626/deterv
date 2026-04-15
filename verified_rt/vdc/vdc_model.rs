@@ -12,7 +12,7 @@ verus! {
 
 pub open spec fn task_spec_well_formed(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
     &&& unique_obj_ids(obj_versions)
-    &&& forall|i: int| 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX
+    &&& forall|i: int| #![auto] 0 <= i < obj_versions.len() ==> obj_versions[i].1.value < u64::MAX
 }
 
 proof fn lemma_seqnum_max_entry_violates_task_spec(obj_versions: Seq<(ObjId, SeqNum)>, i: int)
@@ -22,7 +22,9 @@ proof fn lemma_seqnum_max_entry_violates_task_spec(obj_versions: Seq<(ObjId, Seq
     ensures
         !task_spec_well_formed(obj_versions),
 {
-    assert(!(forall|k: int| 0 <= k < obj_versions.len() ==> obj_versions[k].1.value < u64::MAX));
+    assert(!(forall|k: int|
+        #![auto]
+        0 <= k < obj_versions.len() ==> obj_versions[k].1.value < u64::MAX));
 }
 
 proof fn lemma_duplicate_obj_id_violates_task_spec(
@@ -66,11 +68,12 @@ impl TaskSpec {
         while i < obj_versions.len()
             invariant
                 i <= obj_versions.len(),
-                forall|k: int| 0 <= k < i ==> obj_versions@[k].1.value < u64::MAX,
+                forall|k: int| #![auto] 0 <= k < i ==> obj_versions@[k].1.value < u64::MAX,
                 forall|k: int, l: int|
+                    #![auto]
                     0 <= k < l < i ==> obj_versions@[k].0.id != obj_versions@[l].0.id,
                 seen@ == Set::new(
-                    |id: u64| exists|k: int| 0 <= k < i && obj_versions@[k].0.id == id,
+                    |id: u64| exists|k: int| 0 <= k < i && #[trigger] obj_versions@[k].0.id == id,
                 ),
             decreases obj_versions.len() - i,
         {
@@ -86,7 +89,8 @@ impl TaskSpec {
             let already_seen = seen.contains(&obj_i.id);
             if already_seen {
                 proof {
-                    let j = choose|j: int| 0 <= j < i && obj_versions@[j].0.id == obj_i.id;
+                    let j = choose|j: int|
+                        0 <= j < i && #[trigger] obj_versions@[j].0.id == obj_i.id;
                     lemma_duplicate_obj_id_violates_task_spec(obj_versions@, i as int, j);
                 }
                 return false;
@@ -97,14 +101,16 @@ impl TaskSpec {
                 assert(!seen_before.contains(obj_i.id));
                 assert(inserted);
                 assert(seen@ == seen_before.insert(obj_i.id));
-                assert forall|k: int| 0 <= k < (i + 1) as int implies obj_versions@[k].1.value
-                    < u64::MAX by {
+                assert forall|k: int|
+                    #![auto]
+                    0 <= k < (i + 1) as int implies obj_versions@[k].1.value < u64::MAX by {
                     if k == i as int {
                         assert(obj_versions@[k].1 == seq_i);
                         assert(seq_i.value < u64::MAX);
                     }
                 }
                 assert forall|k: int, l: int|
+                    #![auto]
                     0 <= k < l < (i + 1) as int implies obj_versions@[k].0.id
                     != obj_versions@[l].0.id by {
                     if l < i as int {
@@ -117,31 +123,38 @@ impl TaskSpec {
                     }
                 }
                 assert(seen@ == Set::new(
-                    |id: u64| exists|k: int| 0 <= k < (i + 1) as int && obj_versions@[k].0.id == id,
+                    |id: u64|
+                        exists|k: int|
+                            0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id == id,
                 )) by {
                     assert forall|id: u64|
+                        #![auto]
                         seen@.contains(id) == Set::new(
                             |id2: u64|
                                 exists|k: int|
-                                    0 <= k < (i + 1) as int && obj_versions@[k].0.id == id2,
+                                    0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id
+                                        == id2,
                         ).contains(id) by {
                         if seen@.contains(id) {
                             if id == obj_i.id {
                                 assert(exists|k: int|
-                                    0 <= k < (i + 1) as int && obj_versions@[k].0.id == id) by {
+                                    0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id
+                                        == id) by {
                                     assert(obj_versions@[i as int].0.id == id);
                                 }
                             } else {
-                                let k = choose|k: int| 0 <= k < i && obj_versions@[k].0.id == id;
+                                let k = choose|k: int|
+                                    0 <= k < i && #[trigger] obj_versions@[k].0.id == id;
                                 assert(0 <= k < (i + 1) as int);
                             }
                         } else if Set::new(
                             |id2: u64|
                                 exists|k: int|
-                                    0 <= k < (i + 1) as int && obj_versions@[k].0.id == id2,
+                                    0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id
+                                        == id2,
                         ).contains(id) {
                             let k = choose|k: int|
-                                0 <= k < (i + 1) as int && obj_versions@[k].0.id == id;
+                                0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id == id;
                             if k == i as int {
                                 assert(id == obj_i.id);
                                 assert(seen@.contains(id));
@@ -196,6 +209,7 @@ impl TaskSpec {
 /// Internal uniqueness predicate for normalized task input.
 pub open spec fn unique_obj_ids(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
     forall|i: int, j: int|
+        #![auto]
         0 <= i < j < obj_versions.len() ==> obj_versions[i].0.id != obj_versions[j].0.id
 }
 
@@ -204,7 +218,10 @@ pub open spec fn unique_obj_ids(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
 /// This intentionally collapses duplicate `(obj, seq)` entries to a pure object
 /// set, matching the write-set view used by the ghost `register_task` model.
 pub open spec fn obj_versions_write_set(obj_versions: Seq<(ObjId, SeqNum)>) -> Set<ObjId> {
-    Set::new(|obj: ObjId| exists|i: int| 0 <= i < obj_versions.len() && obj_versions[i].0 == obj)
+    Set::new(
+        |obj: ObjId|
+            exists|i: int| 0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == obj,
+    )
 }
 
 /// The sequence number associated with `obj` in `obj_versions`.
@@ -216,7 +233,8 @@ pub open spec fn first_seq_for_obj(obj_versions: Seq<(ObjId, SeqNum)>, obj: ObjI
         obj_versions_write_set(obj_versions).contains(obj),
 {
     let i = choose|i: int|
-        0 <= i < obj_versions.len() && obj_versions[i].0 == obj && forall|j: int|
+        0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == obj && forall|j: int|
+            #![auto]
             0 <= j < i ==> obj_versions[j].0 != obj;
     obj_versions[i].1
 }
@@ -239,6 +257,7 @@ pub open spec fn obj_versions_match_registered_view(
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
     forall|obj: ObjId|
+        #![auto]
         obj_versions_write_set(obj_versions).contains(obj) ==> first_occurrence_map(
             obj_versions,
         )[obj] == registered_version_from_view(registered, obj)
@@ -254,6 +273,7 @@ pub(crate) proof fn lemma_registered_match_entry_at_or_after_initial(
         obj_versions_match_registered_view(registered, obj_versions),
         0 <= i < obj_versions.len(),
         forall|obj: ObjId|
+            #![auto]
             registered.contains_key(obj) ==> registered[obj].value >= INITIAL_VERSION,
     ensures
         obj_versions[i].1 == registered_version_from_view(registered, obj_versions[i].0),
@@ -261,7 +281,7 @@ pub(crate) proof fn lemma_registered_match_entry_at_or_after_initial(
 {
     let obj = obj_versions[i].0;
     assert(obj_versions_write_set(obj_versions).contains(obj)) by {
-        assert(exists|j: int| 0 <= j < obj_versions.len() && obj_versions[j].0 == obj);
+        assert(exists|j: int| 0 <= j < obj_versions.len() && #[trigger] obj_versions[j].0 == obj);
     }
     assert(first_occurrence_map(obj_versions)[obj] == registered_version_from_view(
         registered,
@@ -270,7 +290,7 @@ pub(crate) proof fn lemma_registered_match_entry_at_or_after_initial(
     assert(first_occurrence_map(obj_versions)[obj] == obj_versions[i].1) by {
         assert(first_seq_for_obj(obj_versions, obj) == obj_versions[i].1) by {
             assert(0 <= i < obj_versions.len() && obj_versions[i].0 == obj);
-            assert forall|j: int| 0 <= j < i implies obj_versions[j].0 != obj by {
+            assert forall|j: int| #![auto] 0 <= j < i implies obj_versions[j].0 != obj by {
                 assert(obj_versions[j].0.id != obj_versions[i].0.id);
             }
         }
@@ -290,6 +310,7 @@ pub open spec fn registered_view_after_verified_rt_registration(
 ) -> bool
     recommends
         forall|obj: ObjId|
+            #![auto]
             obj_versions_write_set(obj_versions).contains(obj) ==> registered_version_from_view(
                 old_registered,
                 obj,
@@ -297,9 +318,11 @@ pub open spec fn registered_view_after_verified_rt_registration(
 {
     &&& new_registered.dom() == old_registered.dom().union(obj_versions_write_set(obj_versions))
     &&& forall|obj: ObjId|
+        #![auto]
         obj_versions_write_set(obj_versions).contains(obj) ==> new_registered.contains_key(obj)
             && new_registered[obj] == registered_version_from_view(old_registered, obj).next_spec()
     &&& forall|obj: ObjId|
+        #![auto]
         !obj_versions_write_set(obj_versions).contains(obj) && old_registered.contains_key(obj)
             ==> new_registered.contains_key(obj) && new_registered[obj] == old_registered[obj]
 }
@@ -340,19 +363,20 @@ pub(crate) proof fn lemma_registered_view_after_verified_rt_registration_fn(
 {
     let fn_map = registered_view_after_verified_rt_registration_fn(old_registered, obj_versions);
     assert(new_registered =~= fn_map) by {
-        assert forall|obj: ObjId| fn_map.contains_key(obj) implies new_registered.contains_key(
-            obj,
-        ) by {
+        assert forall|obj: ObjId|
+            #![auto]
+            fn_map.contains_key(obj) implies new_registered.contains_key(obj) by {
             // fn_map.dom() == old_registered.dom().union(write_set)
             // new_registered.dom() == old_registered.dom().union(write_set) (from predicate clause 1)
         }
-        assert forall|obj: ObjId| new_registered.contains_key(obj) implies fn_map.contains_key(
-            obj,
-        ) by {
+        assert forall|obj: ObjId|
+            #![auto]
+            new_registered.contains_key(obj) implies fn_map.contains_key(obj) by {
             // new_registered.dom() == old_registered.dom().union(write_set) == fn_map.dom()
         }
-        assert forall|obj: ObjId| new_registered.contains_key(obj) implies new_registered[obj]
-            == fn_map[obj] by {
+        assert forall|obj: ObjId|
+            #![auto]
+            new_registered.contains_key(obj) implies new_registered[obj] == fn_map[obj] by {
             if obj_versions_write_set(obj_versions).contains(obj) {
                 assert(new_registered[obj] == registered_version_from_view(
                     old_registered,
@@ -414,7 +438,7 @@ pub(crate) proof fn lemma_prior_slot_seq_entry_obj(obj_versions: Seq<(ObjId, Seq
                 // write_set(prefix) ⊆ write_set(obj_versions)
                 let obj = prior_slot_seq(prefix)[i].0;
                 assert(obj_versions_write_set(prefix).contains(obj));
-                let j = choose|j: int| 0 <= j < prefix.len() && prefix[j].0 == obj;
+                let j = choose|j: int| 0 <= j < prefix.len() && #[trigger] prefix[j].0 == obj;
                 assert(0 <= j < prefix.len());
                 assert(prefix[j] == obj_versions[j]);
                 assert(obj_versions_write_set(obj_versions).contains(obj));
@@ -430,7 +454,7 @@ pub(crate) proof fn lemma_prior_slot_seq_entry_obj(obj_versions: Seq<(ObjId, Seq
                 assert(last == obj_versions[n]);
                 assert(obj_versions_write_set(obj_versions).contains(last.0)) by {
                     assert(exists|j: int|
-                        0 <= j < obj_versions.len() && obj_versions[j].0 == last.0) by {
+                        0 <= j < obj_versions.len() && #[trigger] obj_versions[j].0 == last.0) by {
                         assert(0 <= n < obj_versions.len() && obj_versions[n].0 == last.0);
                     }
                 }
@@ -443,7 +467,7 @@ pub(crate) proof fn lemma_prior_slot_seq_entry_obj(obj_versions: Seq<(ObjId, Seq
             // write_set(prefix) ⊆ write_set(obj_versions)
             let obj = prior_slot_seq(prefix)[i].0;
             assert(obj_versions_write_set(prefix).contains(obj));
-            let j = choose|j: int| 0 <= j < prefix.len() && prefix[j].0 == obj;
+            let j = choose|j: int| 0 <= j < prefix.len() && #[trigger] prefix[j].0 == obj;
             assert(prefix[j] == obj_versions[j]);
             assert(obj_versions_write_set(obj_versions).contains(obj));
         }
@@ -576,6 +600,7 @@ pub(crate) proof fn lemma_prior_slot_seq_unique(obj_versions: Seq<(ObjId, SeqNum
         unique_obj_ids(obj_versions),
     ensures
         forall|i: int, j: int|
+            #![auto]
             0 <= i < j < prior_slot_seq(obj_versions).len() ==> prior_slot_seq(obj_versions)[i]
                 != prior_slot_seq(obj_versions)[j],
     decreases obj_versions.len(),
@@ -586,7 +611,7 @@ pub(crate) proof fn lemma_prior_slot_seq_unique(obj_versions: Seq<(ObjId, SeqNum
         let prefix = obj_versions.take(obj_versions.len() - 1);
         let last = obj_versions[obj_versions.len() - 1];
         assert(unique_obj_ids(prefix)) by {
-            assert forall|i: int, j: int| 0 <= i < j < prefix.len() implies prefix[i].0.id
+            assert forall|i: int, j: int| #![auto] 0 <= i < j < prefix.len() implies prefix[i].0.id
                 != prefix[j].0.id by {
                 assert(prefix[i] == obj_versions[i]);
                 assert(prefix[j] == obj_versions[j]);
@@ -597,6 +622,7 @@ pub(crate) proof fn lemma_prior_slot_seq_unique(obj_versions: Seq<(ObjId, SeqNum
             assert(prior_slot_seq(obj_versions) == prior_slot_seq(prefix).push(last));
             let n = prior_slot_seq(prefix).len();
             assert forall|i: int, j: int|
+                #![auto]
                 0 <= i < j < prior_slot_seq(obj_versions).len() implies prior_slot_seq(
                 obj_versions,
             )[i] != prior_slot_seq(obj_versions)[j] by {
@@ -610,7 +636,7 @@ pub(crate) proof fn lemma_prior_slot_seq_unique(obj_versions: Seq<(ObjId, SeqNum
                     lemma_prior_slot_seq_entry_obj(prefix, i);
                     let obj_i = prior_slot_seq(prefix)[i].0;
                     assert(obj_versions_write_set(prefix).contains(obj_i));
-                    let k = choose|k: int| 0 <= k < prefix.len() && prefix[k].0 == obj_i;
+                    let k = choose|k: int| 0 <= k < prefix.len() && #[trigger] prefix[k].0 == obj_i;
                     assert(prefix[k] == obj_versions[k]);
                     assert(k < obj_versions.len() - 1);
                     assert(obj_versions[k].0.id != obj_versions[obj_versions.len() - 1].0.id);
@@ -631,11 +657,13 @@ pub(crate) proof fn lemma_next_slot_seq_unique(obj_versions: Seq<(ObjId, SeqNum)
         unique_obj_ids(obj_versions),
     ensures
         forall|i: int, j: int|
+            #![auto]
             0 <= i < j < next_slot_seq(obj_versions).len() ==> next_slot_seq(obj_versions)[i]
                 != next_slot_seq(obj_versions)[j],
 {
     lemma_next_slot_seq_len(obj_versions);
     assert forall|i: int, j: int|
+        #![auto]
         0 <= i < j < next_slot_seq(obj_versions).len() implies next_slot_seq(obj_versions)[i]
         != next_slot_seq(obj_versions)[j] by {
         lemma_next_slot_seq_entry(obj_versions, i);

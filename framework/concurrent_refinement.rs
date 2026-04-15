@@ -41,6 +41,7 @@ pub proof fn lemma_advance_write_permits_refines_head(permits: WritePermitList)
     }
 
     assert forall|obj: ObjId|
+        #![auto]
         advance_write_permit_versions(permits).contains_key(
             obj,
         ) implies advance_write_permit_versions(permits)[obj] == advance_head(

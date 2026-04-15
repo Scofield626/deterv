@@ -60,6 +60,7 @@ impl ExecutionState {
     /// State invariant: all tracked versions are above initial.
     pub open spec fn well_formed(self) -> bool {
         forall|obj: ObjId|
+            #![auto]
             self.object_versions.contains_key(obj) ==> self.object_versions[obj].value
                 > INITIAL_VERSION
     }
@@ -77,6 +78,7 @@ pub proof fn lemma_execution_state_ext_eq(a: ExecutionState, b: ExecutionState)
 {
     assert(a.object_versions =~= b.object_versions) by {
         assert forall|obj: ObjId|
+            #![auto]
             a.object_versions.contains_key(obj) implies b.object_versions.contains_key(obj)
             && b.object_versions[obj] == a.object_versions[obj] by {
             assert(a.get_version(obj) == a.object_versions[obj]);
@@ -87,6 +89,7 @@ pub proof fn lemma_execution_state_ext_eq(a: ExecutionState, b: ExecutionState)
             assert(b.object_versions[obj] == a.object_versions[obj]);
         }
         assert forall|obj: ObjId|
+            #![auto]
             b.object_versions.contains_key(obj) implies a.object_versions.contains_key(obj)
             && a.object_versions[obj] == b.object_versions[obj] by {
             assert(b.get_version(obj) == b.object_versions[obj]);
@@ -182,14 +185,16 @@ pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, 
     requires
         state.well_formed(),
         forall|o: ObjId|
+            #![auto]
             txn.write_set.contains(o) && state.object_versions.contains_key(o)
                 ==> state.object_versions[o].value < u64::MAX,
     ensures
         sequential_step(state, txn).well_formed(),
 {
     let new_versions = advance_head(state.object_versions, txn.write_set);
-    assert forall|obj: ObjId| new_versions.contains_key(obj) implies new_versions[obj].value
-        > INITIAL_VERSION by {
+    assert forall|obj: ObjId|
+        #![auto]
+        new_versions.contains_key(obj) implies new_versions[obj].value > INITIAL_VERSION by {
         if txn.write_set.contains(obj) {
             assert(new_versions[obj] == head_version(state.object_versions, obj).next_spec());
             if state.object_versions.contains_key(obj) {
@@ -215,7 +220,7 @@ pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, 
 // =============================================================================
 /// Set of task IDs appearing in a log.
 pub open spec fn log_task_ids(log: Seq<Transaction>) -> Set<TaskId> {
-    Set::new(|tid: TaskId| exists|i: int| 0 <= i < log.len() && log[i].task_id == tid)
+    Set::new(|tid: TaskId| exists|i: int| 0 <= i < log.len() && #[trigger] log[i].task_id == tid)
 }
 
 /// Sequential execution's executed_tasks equals the set of log task IDs.
@@ -241,21 +246,24 @@ pub proof fn lemma_sequential_execution_executed_tasks(log: Seq<Transaction>)
         assert(final_state.executed_tasks == prefix_state.executed_tasks.insert(last.task_id));
 
         assert(log_task_ids(log) =~= log_task_ids(prefix).insert(last.task_id)) by {
-            assert forall|tid: TaskId| log_task_ids(log).contains(tid) implies log_task_ids(
-                prefix,
-            ).contains(tid) || tid == last.task_id by {
-                let i = choose|i: int| 0 <= i < log.len() && log[i].task_id == tid;
+            assert forall|tid: TaskId|
+                #![auto]
+                log_task_ids(log).contains(tid) implies log_task_ids(prefix).contains(tid) || tid
+                == last.task_id by {
+                let i = choose|i: int| 0 <= i < log.len() && #[trigger] log[i].task_id == tid;
                 if i < prefix.len() {
                     vstd::seq_lib::lemma_seq_take_index(log, n, i);
                     assert(prefix[i] == log[i]);
                 }
             }
             assert forall|tid: TaskId|
+                #![auto]
                 log_task_ids(prefix).contains(tid) || tid == last.task_id implies log_task_ids(
                 log,
             ).contains(tid) by {
                 if log_task_ids(prefix).contains(tid) {
-                    let i = choose|i: int| 0 <= i < prefix.len() && prefix[i].task_id == tid;
+                    let i = choose|i: int|
+                        0 <= i < prefix.len() && #[trigger] prefix[i].task_id == tid;
                     vstd::seq_lib::lemma_seq_take_index(log, n, i);
                     assert(log[i] == prefix[i]);
                     assert(0 <= i < log.len());
@@ -294,9 +302,11 @@ pub proof fn lemma_transactions_commute(state: ExecutionState, t1: Transaction, 
     requires
         transactions_independent(t1, t2),
         forall|obj: ObjId|
+            #![auto]
             t1.write_set.contains(obj) && state.object_versions.contains_key(obj)
                 ==> state.object_versions[obj].value < u64::MAX,
         forall|obj: ObjId|
+            #![auto]
             t2.write_set.contains(obj) && state.object_versions.contains_key(obj)
                 ==> state.object_versions[obj].value < u64::MAX,
     ensures
@@ -316,7 +326,7 @@ pub proof fn lemma_transactions_commute(state: ExecutionState, t1: Transaction, 
 
 /// All transactions in log have unique task IDs.
 pub open spec fn log_has_unique_task_ids(log: Seq<Transaction>) -> bool {
-    forall|i: int, j: int| (0 <= i < j < log.len()) ==> log[i].task_id != log[j].task_id
+    forall|i: int, j: int| #![auto] (0 <= i < j < log.len()) ==> log[i].task_id != log[j].task_id
 }
 
 /// Log is well-formed (unique task IDs).

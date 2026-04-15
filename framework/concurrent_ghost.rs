@@ -57,7 +57,7 @@ pub struct WritePermitList {
 
 /// The objects referenced by a write permit sequence.
 pub open spec fn write_permit_objs(permits: Seq<WritePermit>) -> Set<ObjId> {
-    Set::new(|obj: ObjId| exists|i: int| 0 <= i < permits.len() && permits[i].obj == obj)
+    Set::new(|obj: ObjId| exists|i: int| 0 <= i < permits.len() && #[trigger] permits[i].obj == obj)
 }
 
 /// The current per-object versions carried by a write permit sequence.
@@ -85,14 +85,17 @@ impl WritePermitList {
     /// Every write permit is well-formed and each object appears at most once.
     pub open spec fn wf(self) -> bool {
         &&& self.len == self.view().len()
-        &&& forall|i: int| 0 <= i < self.view().len() ==> self.view()[i].wf()
+        &&& forall|i: int| #![auto] 0 <= i < self.view().len() ==> self.view()[i].wf()
         &&& forall|i: int, j: int|
+            #![auto]
             0 <= i < j < self.view().len() ==> self.view()[i].obj != self.view()[j].obj
     }
 
     /// Every write permit can still be advanced by one step.
     pub open spec fn no_overflow(self) -> bool {
-        forall|i: int| 0 <= i < self.view().len() ==> self.view()[i].version().value < u64::MAX
+        forall|i: int|
+            #![auto]
+            0 <= i < self.view().len() ==> self.view()[i].version().value < u64::MAX
     }
 
     /// The written objects represented by this list.
@@ -161,7 +164,8 @@ pub(crate) proof fn lemma_write_permit_versions_domain_matches_objs(permits: Seq
                     prefix,
                 ).contains_key(obj));
                 if write_permit_objs(permits).contains(obj) {
-                    let i = choose|i: int| 0 <= i < permits.len() && permits[i].obj == obj;
+                    let i = choose|i: int|
+                        0 <= i < permits.len() && #[trigger] permits[i].obj == obj;
                     if i < prefix.len() {
                         assert(prefix[i].obj == permits[i].obj);
                         assert(write_permit_objs(prefix).contains(obj));
@@ -171,7 +175,7 @@ pub(crate) proof fn lemma_write_permit_versions_domain_matches_objs(permits: Seq
                         assert(obj == last.obj);
                     }
                 } else if write_permit_objs(prefix).contains(obj) {
-                    let i = choose|i: int| 0 <= i < prefix.len() && prefix[i].obj == obj;
+                    let i = choose|i: int| 0 <= i < prefix.len() && #[trigger] prefix[i].obj == obj;
                     assert(permits[i].obj == prefix[i].obj);
                     assert(write_permit_objs(permits).contains(obj));
                 }
