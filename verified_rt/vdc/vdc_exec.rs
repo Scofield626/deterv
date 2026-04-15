@@ -17,8 +17,8 @@ use super::vdc_model::{
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{
     issued_publish_cap, issued_take_cap, lemma_issued_publish_cap_fields,
-    lemma_issued_take_cap_fields, materialize_issued_publish_cap, materialize_issued_take_cap,
-    AuthorityCell, PublishCap, TakeCap,
+    lemma_issued_take_cap_fields, lemma_take_cap_extensionality, materialize_issued_publish_cap,
+    materialize_issued_take_cap, AuthorityCell, PublishCap, TakeCap,
 };
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -382,6 +382,484 @@ proof fn lemma_prior_slot_seq_contains_entry(obj_versions: Seq<(ObjId, SeqNum)>,
     }
 }
 
+proof fn lemma_registered_values_above_initial(vdc: &TrustedVdc, registered: Map<ObjId, SeqNum>)
+    requires
+        vdc.well_formed(),
+        vdc.registered_view() == registered,
+    ensures
+        forall|obj: ObjId|
+            #![auto]
+            registered.contains_key(obj) ==> registered[obj].value > INITIAL_VERSION,
+{
+    assert forall|obj: ObjId| #![auto] registered.contains_key(obj) implies registered[obj].value
+        > INITIAL_VERSION by {
+        assert(vdc.registered_view().contains_key(obj));
+        assert(vdc.registered_view()[obj].value > INITIAL_VERSION);
+    }
+}
+
+proof fn lemma_auth_ids_cover_task_slot_seqs(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+)
+    requires
+        forall|obj: ObjId|
+            #![auto]
+            obj_versions_write_set(obj_versions).contains(obj) ==> auth_ids.contains_key(obj),
+    ensures
+        forall|i: int|
+            #![auto]
+            0 <= i < prior_slot_seq(obj_versions).len() ==> auth_ids.contains_key(
+                prior_slot_seq(obj_versions)[i].0,
+            ),
+        forall|i: int|
+            #![auto]
+            0 <= i < next_slot_seq(obj_versions).len() ==> auth_ids.contains_key(
+                next_slot_seq(obj_versions)[i].0,
+            ),
+{
+    assert forall|i: int|
+        #![auto]
+        0 <= i < prior_slot_seq(obj_versions).len() ==> auth_ids.contains_key(
+            prior_slot_seq(obj_versions)[i].0,
+        ) by {
+        if 0 <= i < prior_slot_seq(obj_versions).len() {
+            lemma_prior_slot_seq_entry_obj(obj_versions, i);
+        }
+    }
+    lemma_next_slot_seq_len(obj_versions);
+    assert forall|i: int|
+        #![auto]
+        0 <= i < next_slot_seq(obj_versions).len() ==> auth_ids.contains_key(
+            next_slot_seq(obj_versions)[i].0,
+        ) by {
+        if 0 <= i < next_slot_seq(obj_versions).len() {
+            lemma_next_slot_seq_entry(obj_versions, i);
+            assert(obj_versions_write_set(obj_versions).contains(obj_versions[i].0)) by {
+                assert(exists|j: int|
+                    0 <= j < obj_versions.len() && #[trigger] obj_versions[j].0
+                        == obj_versions[i].0);
+            }
+        }
+    }
+}
+
+proof fn lemma_prior_slots_match_pending_take_caps(
+    old_registered: Map<ObjId, SeqNum>,
+    old_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    auth_ids: Map<ObjId, int>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+)
+    requires
+        pending_take_caps_match_registered(old_registered, old_pending_take_caps, auth_ids),
+        task_spec_well_formed(obj_versions),
+        obj_versions_match_registered_view(old_registered, obj_versions),
+        forall|obj: ObjId|
+            #![auto]
+            old_registered.contains_key(obj) ==> old_registered[obj].value > INITIAL_VERSION,
+    ensures
+        forall|i: int|
+            #![auto]
+            0 <= i < prior_slot_seq(obj_versions).len() ==> old_pending_take_caps.contains_key(
+                prior_slot_seq(obj_versions)[i],
+            ),
+        forall|i: int|
+            #![auto]
+            0 <= i < prior_slot_seq(obj_versions).len() ==> old_pending_take_caps[prior_slot_seq(
+                obj_versions,
+            )[i]] == take_cap_for_slot(prior_slot_seq(obj_versions)[i], auth_ids),
+{
+    assert forall|i: int|
+        #![auto]
+        0 <= i < prior_slot_seq(obj_versions).len() ==> old_pending_take_caps.contains_key(
+            prior_slot_seq(obj_versions)[i],
+        ) by {
+        if 0 <= i < prior_slot_seq(obj_versions).len() {
+            let slot = prior_slot_seq(obj_versions)[i];
+            lemma_prior_slot_seq_entry(obj_versions, i);
+            let j = choose|j: int|
+                0 <= j < obj_versions.len() && #[trigger] obj_versions[j] == slot;
+            lemma_registered_match_entry_at_or_after_initial(old_registered, obj_versions, j);
+            assert(slot.1 == obj_versions[j].1);
+            assert(slot.1.value > INITIAL_VERSION);
+            if !old_registered.contains_key(slot.0) {
+                assert(registered_version_from_view(old_registered, slot.0).value
+                    == INITIAL_VERSION);
+                assert(obj_versions[j].1 == registered_version_from_view(old_registered, slot.0));
+                assert(false);
+            }
+            assert(old_registered[slot.0] == slot.1);
+            lemma_pending_take_caps_match_registered_obj(
+                old_registered,
+                old_pending_take_caps,
+                auth_ids,
+                slot.0,
+            );
+            assert(old_pending_take_caps.contains_key(slot));
+        }
+    }
+    assert forall|i: int|
+        #![auto]
+        0 <= i < prior_slot_seq(obj_versions).len() ==> old_pending_take_caps[prior_slot_seq(
+            obj_versions,
+        )[i]] == take_cap_for_slot(prior_slot_seq(obj_versions)[i], auth_ids) by {
+        if 0 <= i < prior_slot_seq(obj_versions).len() {
+            let slot = prior_slot_seq(obj_versions)[i];
+            lemma_prior_slot_seq_entry(obj_versions, i);
+            let j = choose|j: int|
+                0 <= j < obj_versions.len() && #[trigger] obj_versions[j] == slot;
+            lemma_registered_match_entry_at_or_after_initial(old_registered, obj_versions, j);
+            assert(slot.1 == obj_versions[j].1);
+            assert(slot.1.value > INITIAL_VERSION);
+            if !old_registered.contains_key(slot.0) {
+                assert(registered_version_from_view(old_registered, slot.0).value
+                    == INITIAL_VERSION);
+                assert(obj_versions[j].1 == registered_version_from_view(old_registered, slot.0));
+                assert(false);
+            }
+            assert(old_registered[slot.0] == slot.1);
+            lemma_pending_take_caps_match_registered_obj(
+                old_registered,
+                old_pending_take_caps,
+                auth_ids,
+                slot.0,
+            );
+            assert(old_pending_take_caps[slot].slot() == slot);
+            assert(old_pending_take_caps[slot].auth_id() == auth_ids[slot.0]);
+            lemma_take_cap_for_slot_fields(slot, auth_ids);
+            assert(slot == (slot.0, old_registered[slot.0]));
+            lemma_take_cap_extensionality(
+                old_pending_take_caps[(slot.0, old_registered[slot.0])],
+                take_cap_for_slot((slot.0, old_registered[slot.0]), auth_ids),
+            );
+        }
+    }
+}
+
+proof fn lemma_generated_slot_sequences_are_unique(obj_versions: Seq<(ObjId, SeqNum)>)
+    requires
+        task_spec_well_formed(obj_versions),
+    ensures
+        forall|i: int, j: int|
+            #![auto]
+            0 <= i < j < prior_slot_seq(obj_versions).len() ==> prior_slot_seq(obj_versions)[i]
+                != prior_slot_seq(obj_versions)[j],
+        forall|i: int, j: int|
+            #![auto]
+            0 <= i < j < next_slot_seq(obj_versions).len() ==> next_slot_seq(obj_versions)[i]
+                != next_slot_seq(obj_versions)[j],
+{
+    assert(unique_obj_ids(obj_versions));
+    lemma_prior_slot_seq_unique(obj_versions);
+    lemma_next_slot_seq_unique(obj_versions);
+}
+
+proof fn lemma_next_slots_are_fresh_after_take(
+    old_registered: Map<ObjId, SeqNum>,
+    old_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    auth_ids: Map<ObjId, int>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    pending_after_take: Map<(ObjId, SeqNum), TakeCap>,
+)
+    requires
+        pending_take_caps_match_registered(old_registered, old_pending_take_caps, auth_ids),
+        task_spec_well_formed(obj_versions),
+        obj_versions_match_registered_view(old_registered, obj_versions),
+        forall|obj: ObjId|
+            #![auto]
+            old_registered.contains_key(obj) ==> old_registered[obj].value > INITIAL_VERSION,
+        pending_after_take == old_pending_take_caps.remove_keys(
+            slot_set(prior_slot_seq(obj_versions)),
+        ),
+    ensures
+        forall|slot: (ObjId, SeqNum)|
+            #![auto]
+            slot_set(next_slot_seq(obj_versions)).contains(slot)
+                ==> !pending_after_take.contains_key(slot),
+{
+    lemma_next_slot_seq_len(obj_versions);
+    assert forall|slot: (ObjId, SeqNum)|
+        #![auto]
+        slot_set(next_slot_seq(obj_versions)).contains(
+            slot,
+        ) implies !pending_after_take.contains_key(slot) by {
+        if pending_after_take.contains_key(slot) {
+            assert(old_pending_take_caps.contains_key(slot));
+            lemma_pending_take_caps_match_registered_slot(
+                old_registered,
+                old_pending_take_caps,
+                auth_ids,
+                slot,
+            );
+            let i = choose|i: int|
+                0 <= i < next_slot_seq(obj_versions).len() && #[trigger] next_slot_seq(
+                    obj_versions,
+                )[i] == slot;
+            lemma_next_slot_seq_entry(obj_versions, i);
+            assert(0 <= i < obj_versions.len());
+            lemma_registered_match_entry_at_or_after_initial(old_registered, obj_versions, i);
+            assert(old_registered.contains_key(slot.0));
+            assert(slot.1 == old_registered[slot.0]);
+            assert(obj_versions[i].1 == old_registered[slot.0]);
+            assert(slot.1 == obj_versions[i].1.next_spec());
+            assert(obj_versions[i].1 == registered_version_from_view(old_registered, slot.0));
+            assert(obj_versions[i].1.value < u64::MAX);
+            assert(obj_versions[i].1.next_spec().value == obj_versions[i].1.value + 1);
+            assert(obj_versions[i].1.next_spec().value != obj_versions[i].1.value);
+            assert(false);
+        }
+    }
+}
+
+proof fn lemma_inserted_next_caps_match_auth_ids(
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    auth_ids: Map<ObjId, int>,
+    mid_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    new_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+)
+    requires
+        forall|i: int|
+            #![auto]
+            0 <= i < next_slot_seq(obj_versions).len() ==> auth_ids.contains_key(
+                next_slot_seq(obj_versions)[i].0,
+            ),
+        forall|slot: (ObjId, SeqNum)|
+            #![auto]
+            slot_set(next_slot_seq(obj_versions)).contains(slot)
+                ==> new_pending_take_caps.contains_key(slot) && new_pending_take_caps[slot]
+                == take_cap_for_slot(slot, auth_ids),
+    ensures
+        forall|slot: (ObjId, SeqNum)|
+            #![auto]
+            slot_set(next_slot_seq(obj_versions)).contains(slot) ==> auth_ids.contains_key(slot.0)
+                && new_pending_take_caps.contains_key(slot) && new_pending_take_caps[slot].slot()
+                == slot && new_pending_take_caps[slot].auth_id() == auth_ids[slot.0],
+{
+    assert forall|slot: (ObjId, SeqNum)|
+        #![auto]
+        slot_set(next_slot_seq(obj_versions)).contains(slot) implies auth_ids.contains_key(slot.0)
+        && new_pending_take_caps.contains_key(slot) && new_pending_take_caps[slot].slot() == slot
+        && new_pending_take_caps[slot].auth_id() == auth_ids[slot.0] by {
+        lemma_take_cap_for_slot_fields(slot, auth_ids);
+        assert(new_pending_take_caps[slot] == take_cap_for_slot(slot, auth_ids));
+    }
+}
+
+proof fn lemma_old_registered_transition_facts(
+    old_registered: Map<ObjId, SeqNum>,
+    old_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    auth_ids: Map<ObjId, int>,
+)
+    requires
+        pending_take_caps_match_registered(old_registered, old_pending_take_caps, auth_ids),
+    ensures
+        forall|obj: ObjId| #![auto] old_registered.contains_key(obj) ==> auth_ids.contains_key(obj),
+        forall|obj: ObjId|
+            #![auto]
+            old_registered.contains_key(obj) ==> old_pending_take_caps.contains_key(
+                (obj, old_registered[obj]),
+            ) && old_pending_take_caps[(obj, old_registered[obj])].slot() == (
+                obj,
+                old_registered[obj],
+            ) && old_pending_take_caps[(obj, old_registered[obj])].auth_id() == auth_ids[obj],
+{
+    assert forall|obj: ObjId|
+        #![auto]
+        old_registered.contains_key(obj) implies auth_ids.contains_key(obj) by {
+        lemma_pending_take_caps_match_registered_obj(
+            old_registered,
+            old_pending_take_caps,
+            auth_ids,
+            obj,
+        );
+    }
+    assert forall|obj: ObjId|
+        #![auto]
+        old_registered.contains_key(obj) implies old_pending_take_caps.contains_key(
+        (obj, old_registered[obj]),
+    ) && old_pending_take_caps[(obj, old_registered[obj])].slot() == (obj, old_registered[obj])
+        && old_pending_take_caps[(obj, old_registered[obj])].auth_id() == auth_ids[obj] by {
+        lemma_pending_take_caps_match_registered_obj(
+            old_registered,
+            old_pending_take_caps,
+            auth_ids,
+            obj,
+        );
+    }
+}
+
+proof fn lemma_registered_domain_after_verified_rt_registration(
+    old_registered: Map<ObjId, SeqNum>,
+    new_registered: Map<ObjId, SeqNum>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+)
+    requires
+        registered_view_after_verified_rt_registration(
+            old_registered,
+            new_registered,
+            obj_versions,
+        ),
+    ensures
+        new_registered.dom() == old_registered.dom().union(obj_versions_write_set(obj_versions)),
+{
+}
+
+/// Preservation of an untouched object's take-cap in the forward direction.
+///
+/// When `obj` is in `new_registered` but was *not* in the task's write set, its
+/// registered version is unchanged and its take-cap propagates from
+/// `old_pending_take_caps` through `mid_pending_take_caps` to `new_pending_take_caps`.
+/// This is plan cut-point (b): preservation of untouched registered slots.
+proof fn lemma_untouched_obj_forward(
+    old_registered: Map<ObjId, SeqNum>,
+    new_registered: Map<ObjId, SeqNum>,
+    old_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    mid_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    new_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    auth_ids: Map<ObjId, int>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    obj: ObjId,
+)
+    requires
+        pending_take_caps_match_registered(old_registered, old_pending_take_caps, auth_ids),
+        registered_view_after_verified_rt_registration(
+            old_registered,
+            new_registered,
+            obj_versions,
+        ),
+        mid_pending_take_caps == old_pending_take_caps.remove_keys(
+            slot_set(prior_slot_seq(obj_versions)),
+        ),
+        forall|slot: (ObjId, SeqNum)|
+            #![auto]
+            mid_pending_take_caps.contains_key(slot) ==> new_pending_take_caps.contains_key(slot)
+                && new_pending_take_caps[slot] == mid_pending_take_caps[slot],
+        new_registered.contains_key(obj),
+        !obj_versions_write_set(obj_versions).contains(obj),
+    ensures
+        auth_ids.contains_key(obj),
+        new_pending_take_caps.contains_key((obj, new_registered[obj])),
+        new_pending_take_caps[(obj, new_registered[obj])].slot() == (obj, new_registered[obj]),
+        new_pending_take_caps[(obj, new_registered[obj])].auth_id() == auth_ids[obj],
+{
+    assert(old_registered.dom().contains(obj));
+    assert(old_registered.contains_key(obj));
+    lemma_pending_take_caps_match_registered_obj(
+        old_registered,
+        old_pending_take_caps,
+        auth_ids,
+        obj,
+    );
+    assert(new_registered[obj] == old_registered[obj]);
+    let slot = (obj, old_registered[obj]);
+    assert(!slot_set(prior_slot_seq(obj_versions)).contains((obj, old_registered[obj]))) by {
+        if slot_set(prior_slot_seq(obj_versions)).contains((obj, old_registered[obj])) {
+            let i = choose|i: int|
+                0 <= i < prior_slot_seq(obj_versions).len() && prior_slot_seq(obj_versions)[i] == (
+                    obj,
+                    old_registered[obj],
+                );
+            lemma_prior_slot_seq_entry(obj_versions, i);
+            let j = choose|j: int|
+                0 <= j < obj_versions.len() && #[trigger] obj_versions[j] == prior_slot_seq(
+                    obj_versions,
+                )[i];
+            assert(obj_versions[j].0 == obj);
+            assert(obj_versions[j].1 == old_registered[obj]);
+            assert(obj_versions_write_set(obj_versions).contains(obj));
+        }
+    }
+    assert(mid_pending_take_caps.contains_key(slot));
+    assert(mid_pending_take_caps[slot] == old_pending_take_caps[slot]);
+    assert(new_pending_take_caps.contains_key(slot));
+    assert(new_pending_take_caps[slot] == mid_pending_take_caps[slot]);
+}
+
+/// Preservation of a slot's registration in the backward direction.
+///
+/// When `slot` is in `new_pending_take_caps` but was *not* among the freshly
+/// inserted `next_slot_seq` slots, it must have survived through `mid` from the
+/// old map; therefore its object was not written by this task and the registration
+/// invariant is inherited from the old state.
+/// This is plan cut-point (b): preservation of untouched registered slots.
+proof fn lemma_preserved_slot_backward(
+    old_registered: Map<ObjId, SeqNum>,
+    new_registered: Map<ObjId, SeqNum>,
+    old_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    mid_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    new_pending_take_caps: Map<(ObjId, SeqNum), TakeCap>,
+    auth_ids: Map<ObjId, int>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+    slot: (ObjId, SeqNum),
+)
+    requires
+        pending_take_caps_match_registered(old_registered, old_pending_take_caps, auth_ids),
+        task_spec_well_formed(obj_versions),
+        obj_versions_match_registered_view(old_registered, obj_versions),
+        forall|obj: ObjId|
+            #![auto]
+            old_registered.contains_key(obj) ==> old_registered[obj].value > INITIAL_VERSION,
+        registered_view_after_verified_rt_registration(
+            old_registered,
+            new_registered,
+            obj_versions,
+        ),
+        mid_pending_take_caps == old_pending_take_caps.remove_keys(
+            slot_set(prior_slot_seq(obj_versions)),
+        ),
+        new_pending_take_caps.dom() == mid_pending_take_caps.dom().union(
+            slot_set(next_slot_seq(obj_versions)),
+        ),
+        forall|s: (ObjId, SeqNum)|
+            #![auto]
+            mid_pending_take_caps.contains_key(s) ==> new_pending_take_caps.contains_key(s)
+                && new_pending_take_caps[s] == mid_pending_take_caps[s],
+        new_pending_take_caps.contains_key(slot),
+        !slot_set(next_slot_seq(obj_versions)).contains(slot),
+    ensures
+        new_registered.contains_key(slot.0),
+        new_registered[slot.0] == slot.1,
+        auth_ids.contains_key(slot.0),
+        new_pending_take_caps[slot].slot() == slot,
+        new_pending_take_caps[slot].auth_id() == auth_ids[slot.0],
+{
+    assert(mid_pending_take_caps.contains_key(slot)) by {
+        assert(new_pending_take_caps.dom().contains(slot));
+        if !mid_pending_take_caps.contains_key(slot) {
+            assert(!mid_pending_take_caps.dom().contains(slot));
+            assert(slot_set(next_slot_seq(obj_versions)).contains(slot));
+        }
+    }
+    assert(new_pending_take_caps[slot] == mid_pending_take_caps[slot]);
+    assert(old_pending_take_caps.remove_keys(slot_set(prior_slot_seq(obj_versions))).contains_key(
+        slot,
+    ));
+    assert(old_pending_take_caps.contains_key(slot));
+    lemma_pending_take_caps_match_registered_slot(
+        old_registered,
+        old_pending_take_caps,
+        auth_ids,
+        slot,
+    );
+    assert(!obj_versions_write_set(obj_versions).contains(slot.0)) by {
+        if obj_versions_write_set(obj_versions).contains(slot.0) {
+            let i = choose|i: int|
+                0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == slot.0;
+            lemma_registered_match_entry_at_or_after_initial(old_registered, obj_versions, i);
+            assert(obj_versions[i].1 == old_registered[slot.0]);
+            assert(obj_versions[i].1.value > INITIAL_VERSION);
+            assert(obj_versions[i] == slot);
+            lemma_prior_slot_seq_contains_entry(obj_versions, i);
+            assert(slot_set(prior_slot_seq(obj_versions)).contains(slot));
+            assert(!old_pending_take_caps.remove_keys(
+                slot_set(prior_slot_seq(obj_versions)),
+            ).contains_key(slot));
+            assert(false);
+        }
+    }
+    assert(new_registered[slot.0] == old_registered[slot.0]);
+}
+
 proof fn lemma_pending_take_caps_after_verified_rt_registration(
     old_registered: Map<ObjId, SeqNum>,
     new_registered: Map<ObjId, SeqNum>,
@@ -434,9 +912,11 @@ proof fn lemma_pending_take_caps_after_verified_rt_registration(
         pending_take_caps_match_registered(new_registered, new_pending_take_caps, auth_ids),
 {
     lemma_next_slot_seq_len(obj_versions);
-    assert(new_registered.dom() == old_registered.dom().union(
-        obj_versions_write_set(obj_versions),
-    ));
+    lemma_registered_domain_after_verified_rt_registration(
+        old_registered,
+        new_registered,
+        obj_versions,
+    );
     assert forall|obj: ObjId| #[trigger]
         new_registered.contains_key(obj) implies auth_ids.contains_key(obj)
         && new_pending_take_caps.contains_key((obj, new_registered[obj])) && new_pending_take_caps[(
@@ -467,37 +947,16 @@ proof fn lemma_pending_take_caps_after_verified_rt_registration(
             ));
             assert(new_pending_take_caps[(obj, new_registered[obj])].auth_id() == auth_ids[obj]);
         } else {
-            assert(old_registered.dom().contains(obj));
-            assert(old_registered.contains_key(obj));
-            lemma_pending_take_caps_match_registered_obj(
+            lemma_untouched_obj_forward(
                 old_registered,
+                new_registered,
                 old_pending_take_caps,
+                mid_pending_take_caps,
+                new_pending_take_caps,
                 auth_ids,
+                obj_versions,
                 obj,
             );
-            assert(new_registered[obj] == old_registered[obj]);
-            let slot = (obj, old_registered[obj]);
-            assert(!slot_set(prior_slot_seq(obj_versions)).contains((obj, old_registered[obj])))
-                by {
-                if slot_set(prior_slot_seq(obj_versions)).contains((obj, old_registered[obj])) {
-                    let i = choose|i: int|
-                        0 <= i < prior_slot_seq(obj_versions).len() && prior_slot_seq(
-                            obj_versions,
-                        )[i] == (obj, old_registered[obj]);
-                    lemma_prior_slot_seq_entry(obj_versions, i);
-                    let j = choose|j: int|
-                        0 <= j < obj_versions.len() && #[trigger] obj_versions[j] == prior_slot_seq(
-                            obj_versions,
-                        )[i];
-                    assert(obj_versions[j].0 == obj);
-                    assert(obj_versions[j].1 == old_registered[obj]);
-                    assert(obj_versions_write_set(obj_versions).contains(obj));
-                }
-            }
-            assert(mid_pending_take_caps.contains_key(slot));
-            assert(mid_pending_take_caps[slot] == old_pending_take_caps[slot]);
-            assert(new_pending_take_caps.contains_key(slot));
-            assert(new_pending_take_caps[slot] == mid_pending_take_caps[slot]);
         }
     }
     assert forall|slot: (ObjId, SeqNum)| #[trigger]
@@ -529,45 +988,16 @@ proof fn lemma_pending_take_caps_after_verified_rt_registration(
             assert(obj_versions[i].1 == registered_version_from_view(old_registered, slot.0));
             assert(slot == (slot.0, new_registered[slot.0]));
         } else {
-            assert(mid_pending_take_caps.contains_key(slot)) by {
-                assert(new_pending_take_caps.dom().contains(slot));
-                if !mid_pending_take_caps.contains_key(slot) {
-                    assert(!mid_pending_take_caps.dom().contains(slot));
-                    assert(slot_set(next_slot_seq(obj_versions)).contains(slot));
-                }
-            }
-            assert(new_pending_take_caps[slot] == mid_pending_take_caps[slot]);
-            assert(old_pending_take_caps.remove_keys(
-                slot_set(prior_slot_seq(obj_versions)),
-            ).contains_key(slot));
-            assert(old_pending_take_caps.contains_key(slot));
-            lemma_pending_take_caps_match_registered_slot(
+            lemma_preserved_slot_backward(
                 old_registered,
+                new_registered,
                 old_pending_take_caps,
+                mid_pending_take_caps,
+                new_pending_take_caps,
                 auth_ids,
+                obj_versions,
                 slot,
             );
-            assert(!obj_versions_write_set(obj_versions).contains(slot.0)) by {
-                if obj_versions_write_set(obj_versions).contains(slot.0) {
-                    let i = choose|i: int|
-                        0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == slot.0;
-                    lemma_registered_match_entry_at_or_after_initial(
-                        old_registered,
-                        obj_versions,
-                        i,
-                    );
-                    assert(obj_versions[i].1 == old_registered[slot.0]);
-                    assert(obj_versions[i].1.value > INITIAL_VERSION);
-                    assert(obj_versions[i] == slot);
-                    lemma_prior_slot_seq_contains_entry(obj_versions, i);
-                    assert(slot_set(prior_slot_seq(obj_versions)).contains(slot));
-                    assert(!old_pending_take_caps.remove_keys(
-                        slot_set(prior_slot_seq(obj_versions)),
-                    ).contains_key(slot));
-                    assert(false);
-                }
-            }
-            assert(new_registered[slot.0] == old_registered[slot.0]);
         }
     }
     assert(pending_take_caps_match_registered(new_registered, new_pending_take_caps, auth_ids));
@@ -926,6 +1356,14 @@ impl TrustedVdc {
     /// looking up or creating the corresponding `AuthorityCell`s.
     /// No intermediate slot vectors are allocated. Each entry access goes
     /// through `dashmap::DashMap`'s per-shard locking.
+    /// Trusted registration bridge from concrete `DashMap` slots to the
+    /// logical `registered_view()` model.
+    ///
+    /// `get_or_create` already narrows the raw `DashMap::entry` interaction to
+    /// a per-slot shell. This method remains `external_body` because the
+    /// post-state relation on `registered_view()` / `allocated_task_ids()` is
+    /// carried by uninterpreted specs rather than a verified concrete
+    /// representation.
     #[verifier::external_body]
     pub(crate) fn register_handles_primitive(
         &self,
@@ -1038,6 +1476,9 @@ impl TrustedVdc {
     {
         let ghost old_registered = old(state).registered;
         let ghost old_pending_take_caps = old(state).pending_take_caps;
+        proof {
+            lemma_registered_values_above_initial(self, old_registered);
+        }
         let obj_versions = task_spec.as_vec();
         let (prior_cells, next_cells) = self.register_handles_primitive(
             task_id,
@@ -1048,199 +1489,49 @@ impl TrustedVdc {
         let tracked prior_take_caps;
         let tracked next_publish_caps;
         proof {
-            assert forall|i: int|
-                #![auto]
-                0 <= i < prior_slot_seq(task_spec.view()).len() implies auth_ids.contains_key(
-                prior_slot_seq(task_spec.view())[i].0,
-            ) by {
-                lemma_prior_slot_seq_entry_obj(task_spec.view(), i);
-            }
-            lemma_next_slot_seq_len(task_spec.view());
-            assert forall|i: int|
-                #![auto]
-                0 <= i < next_slot_seq(task_spec.view()).len() implies auth_ids.contains_key(
-                next_slot_seq(task_spec.view())[i].0,
-            ) by {
-                lemma_next_slot_seq_entry(task_spec.view(), i);
-                assert(0 <= i < task_spec.view().len());
-                assert(obj_versions_write_set(task_spec.view()).contains(task_spec.view()[i].0))
-                    by {
-                    assert(exists|j: int|
-                        0 <= j < task_spec.view().len() && #[trigger] task_spec.view()[j].0
-                            == task_spec.view()[i].0);
-                }
-            }
-            lemma_prior_slot_seq_unique(task_spec.view());
-            assert forall|i: int|
-                #![auto]
-                0 <= i < prior_slot_seq(
-                    task_spec.view(),
-                ).len() implies state.pending_take_caps.contains_key(
-                prior_slot_seq(task_spec.view())[i],
-            ) by {
-                let slot = prior_slot_seq(task_spec.view())[i];
-                lemma_prior_slot_seq_entry(task_spec.view(), i);
-                let j = choose|j: int|
-                    0 <= j < task_spec.view().len() && #[trigger] task_spec.view()[j] == slot;
-                lemma_registered_match_entry_at_or_after_initial(
-                    old_registered,
-                    task_spec.view(),
-                    j,
-                );
-                assert(task_spec.view()[j].1 == registered_version_from_view(
-                    old_registered,
-                    slot.0,
-                ));
-                assert(slot.1 == task_spec.view()[j].1);
-                assert(slot.1.value > INITIAL_VERSION);
-                assert(old_registered.contains_key(slot.0));
-                assert(old_registered[slot.0] == slot.1);
-                assert(state.pending_take_caps.contains_key((slot.0, old_registered[slot.0])));
-            }
-            assert forall|i: int|
-                #![auto]
-                0 <= i < prior_slot_seq(
-                    task_spec.view(),
-                ).len() implies state.pending_take_caps[prior_slot_seq(task_spec.view())[i]]
-                == take_cap_for_slot(prior_slot_seq(task_spec.view())[i], auth_ids) by {
-                let slot = prior_slot_seq(task_spec.view())[i];
-                lemma_prior_slot_seq_entry(task_spec.view(), i);
-                let j = choose|j: int|
-                    0 <= j < task_spec.view().len() && #[trigger] task_spec.view()[j] == slot;
-                lemma_registered_match_entry_at_or_after_initial(
-                    old_registered,
-                    task_spec.view(),
-                    j,
-                );
-                assert(task_spec.view()[j].1 == registered_version_from_view(
-                    old_registered,
-                    slot.0,
-                ));
-                assert(slot.1 == task_spec.view()[j].1);
-                assert(slot.1.value > INITIAL_VERSION);
-                assert(old_registered.contains_key(slot.0));
-                assert(old_registered[slot.0] == slot.1);
-                assert(state.pending_take_caps[(slot.0, old_registered[slot.0])]
-                    == take_cap_for_slot((slot.0, old_registered[slot.0]), auth_ids));
-            }
+            let ghost task_view = task_spec.view();
+            let ghost prior_slots = prior_slot_seq(task_view);
+            let ghost next_slots = next_slot_seq(task_view);
+            lemma_auth_ids_cover_task_slot_seqs(task_view, auth_ids);
+            lemma_generated_slot_sequences_are_unique(task_view);
+            lemma_prior_slots_match_pending_take_caps(
+                old_registered,
+                old_pending_take_caps,
+                auth_ids,
+                task_view,
+            );
             prior_take_caps =
-            take_take_caps_for_slots(
-                prior_slot_seq(task_spec.view()),
-                auth_ids,
-                &mut state.pending_take_caps,
-            );
+            take_take_caps_for_slots(prior_slots, auth_ids, &mut state.pending_take_caps);
             let ghost pending_after_take = state.pending_take_caps;
-            assert(pending_after_take == old_pending_take_caps.remove_keys(
-                slot_set(prior_slot_seq(task_spec.view())),
-            ));
-            assert forall|slot: (ObjId, SeqNum)|
-                #![auto]
-                slot_set(next_slot_seq(task_spec.view())).contains(
-                    slot,
-                ) implies !state.pending_take_caps.contains_key(slot) by {
-                let i = choose|i: int|
-                    0 <= i < next_slot_seq(task_spec.view()).len() && #[trigger] next_slot_seq(
-                        task_spec.view(),
-                    )[i] == slot;
-                lemma_next_slot_seq_entry(task_spec.view(), i);
-                assert(0 <= i < task_spec.view().len());
-                assert(task_spec.view()[i].0 == slot.0);
-                lemma_registered_match_entry_at_or_after_initial(
-                    old_registered,
-                    task_spec.view(),
-                    i,
-                );
-                assert(task_spec.view()[i].1 == registered_version_from_view(
-                    old_registered,
-                    slot.0,
-                ));
-                if state.pending_take_caps.contains_key(slot) {
-                    assert(old_pending_take_caps.remove_keys(
-                        slot_set(prior_slot_seq(task_spec.view())),
-                    ).contains_key(slot));
-                    assert(old_pending_take_caps.contains_key(slot));
-                    assert(old_registered.contains_key(slot.0));
-                    assert(old_registered[slot.0] == slot.1);
-                    assert(registered_version_from_view(old_registered, slot.0)
-                        == old_registered[slot.0]);
-                    assert(slot.1 == task_spec.view()[i].1.next_spec());
-                    assert(task_spec.view()[i].1 == old_registered[slot.0]);
-                    assert(task_spec.view()[i].1.next_spec().value == task_spec.view()[i].1.value
-                        + 1);
-                    assert(task_spec.view()[i].1.value < u64::MAX);
-                    assert(task_spec.view()[i].1.next_spec().value != task_spec.view()[i].1.value);
-                    assert(slot.1.value != old_registered[slot.0].value);
-                }
-            }
-            lemma_next_slot_seq_unique(task_spec.view());
-            assert forall|i: int, j: int|
-                #![auto]
-                0 <= i < j < next_slot_seq(task_spec.view()).len() implies next_slot_seq(
-                task_spec.view(),
-            )[i] != next_slot_seq(task_spec.view())[j] by {
-                assert(next_slot_seq(task_spec.view())[i] != next_slot_seq(task_spec.view())[j]);
-            }
-            next_publish_caps =
-            insert_take_caps_for_slots(
-                next_slot_seq(task_spec.view()),
+            assert(pending_after_take == old_pending_take_caps.remove_keys(slot_set(prior_slots)));
+            lemma_next_slots_are_fresh_after_take(
+                old_registered,
+                old_pending_take_caps,
                 auth_ids,
-                &mut state.pending_take_caps,
+                task_view,
+                pending_after_take,
             );
+            next_publish_caps =
+            insert_take_caps_for_slots(next_slots, auth_ids, &mut state.pending_take_caps);
             state.registered = self.registered_view();
             state.allocated_task_ids = self.allocated_task_ids();
             lemma_registered_view_after_verified_rt_registration_fn(
                 old_registered,
                 state.registered,
-                task_spec.view(),
+                task_view,
             );
-            assert forall|obj: ObjId|
-                #![auto]
-                old_registered.contains_key(obj) implies old_pending_take_caps.contains_key(
-                (obj, old_registered[obj]),
-            ) && old_pending_take_caps[(obj, old_registered[obj])].slot() == (
-                obj,
-                old_registered[obj],
-            ) && old_pending_take_caps[(obj, old_registered[obj])].auth_id() == auth_ids[obj] by {
-                lemma_pending_take_caps_match_registered_obj(
-                    old_registered,
-                    old_pending_take_caps,
-                    auth_ids,
-                    obj,
-                );
-            }
-            assert forall|obj: ObjId|
-                #![auto]
-                old_registered.contains_key(obj) implies auth_ids.contains_key(obj) by {
-                lemma_pending_take_caps_match_registered_obj(
-                    old_registered,
-                    old_pending_take_caps,
-                    auth_ids,
-                    obj,
-                );
-            }
-            assert forall|obj: ObjId|
-                #![auto]
-                old_registered.contains_key(obj) implies old_registered[obj].value
-                > INITIAL_VERSION by {
-                assert(self.registered_view().contains_key(obj));
-                assert(self.registered_view()[obj].value > INITIAL_VERSION);
-            }
-            assert forall|slot: (ObjId, SeqNum)|
-                #![auto]
-                slot_set(next_slot_seq(task_spec.view())).contains(
-                    slot,
-                ) implies auth_ids.contains_key(slot.0) && state.pending_take_caps.contains_key(
-                slot,
-            ) && state.pending_take_caps[slot].slot() == slot
-                && state.pending_take_caps[slot].auth_id() == auth_ids[slot.0] by {
-                lemma_take_cap_for_slot_fields(slot, auth_ids);
-                assert(state.pending_take_caps[slot] == take_cap_for_slot(slot, auth_ids));
-            }
+            lemma_old_registered_transition_facts(old_registered, old_pending_take_caps, auth_ids);
+            lemma_inserted_next_caps_match_auth_ids(
+                task_view,
+                auth_ids,
+                pending_after_take,
+                state.pending_take_caps,
+            );
             lemma_pending_take_caps_after_verified_rt_registration(
                 old_registered,
                 state.registered,
                 auth_ids,
-                task_spec.view(),
+                task_view,
                 old(state).pending_take_caps,
                 pending_after_take,
                 state.pending_take_caps,

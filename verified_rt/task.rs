@@ -37,19 +37,19 @@ use vstd::set::Set;
 
 verus! {
 
+/// Trusted user-closure invocation over a read-only store view.
+///
+/// The closure body itself is opaque to Verus. The typestate-only store cast is
+/// narrowed to `StoreHandle::as_read_only`, so this boundary is only
+/// responsible for invoking the user-supplied exec closure once with that
+/// borrowed read-only handle.
 #[verifier::external_body]
 fn invoke_task_body_with_store<
     S: CommitStore + 'static,
     F: FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
 >(store: &StoreHandle<S, ReadWrite>, body: F) -> (result: (T, Vec<(ObjId, S::Value)>)) {
-    // Safety: ReadOnly and ReadWrite have identical layout (PhantomData marker).
-    // The body receives a read-only view; apply() is structurally unavailable.
-    #[allow(unsafe_code)]
-    let read_only: &StoreHandle<S, ReadOnly> = unsafe {
-        &*(store as *const StoreHandle<S, ReadWrite> as *const StoreHandle<S, ReadOnly>)
-    };
-    body(read_only)
+    body(store.as_read_only())
 }
 
 pub(crate) struct ConcurrentTaskRegistration {

@@ -103,6 +103,17 @@ pub(crate) proof fn lemma_issued_take_cap_fields(slot: (ObjId, SeqNum), auth_id:
 {
 }
 
+pub(crate) proof fn lemma_take_cap_extensionality(a: TakeCap, b: TakeCap)
+    requires
+        a.slot() == b.slot(),
+        a.auth_id() == b.auth_id(),
+    ensures
+        a == b,
+{
+    assert(a == TakeCap { slot: a.slot(), auth_id: a.auth_id() });
+    assert(b == TakeCap { slot: b.slot(), auth_id: b.auth_id() });
+}
+
 impl AuthorityCell {
     pub uninterp spec fn slot(&self) -> (ObjId, SeqNum);
 
