@@ -107,6 +107,21 @@ impl TrustedVdc {
             .clone()
     }
 
+    /// Pre-publish the initial-version cell for each object in `objs`.
+    ///
+    /// Mirrors `TrustedVdc::pre_publish_initial_cells`: inserts an already-notified
+    /// `AuthorityCell` for `(obj, INITIAL_VERSION)` so that tasks whose prior slot
+    /// is the initial version acquire it through `wait_and_take` like any other slot
+    /// (the wait returns immediately because the signal is already set).
+    fn pre_publish_initial(&self, objs: &[u64]) {
+        let mut guard = self.map.write().unwrap();
+        for obj_id in objs {
+            let cell = Arc::new(AuthorityCell::new());
+            cell.publish_permit(); // pre-notified — wait returns immediately
+            guard.insert((*obj_id, self.initial_version), cell);
+        }
+    }
+
     fn get_prior_and_update(
         &self,
         obj_versions: &[(u64, u64)],
@@ -116,15 +131,15 @@ impl TrustedVdc {
 
         // Single lock acquisition for all slot lookups/insertions,
         // mirroring the fused register_handles_primitive.
+        // All prior slots are included (initial-version cells are pre-published
+        // via pre_publish_initial, so wait_and_take returns immediately for them).
         let mut guard = self.map.write().unwrap();
         for (obj_id, seq_num) in obj_versions {
-            if *seq_num > self.initial_version {
-                let handle = guard
-                    .entry((*obj_id, *seq_num))
-                    .or_insert_with(|| Arc::new(AuthorityCell::new()))
-                    .clone();
-                prior_cells.push(handle);
-            }
+            let handle = guard
+                .entry((*obj_id, *seq_num))
+                .or_insert_with(|| Arc::new(AuthorityCell::new()))
+                .clone();
+            prior_cells.push(handle);
             let handle = guard
                 .entry((*obj_id, *seq_num + 1))
                 .or_insert_with(|| Arc::new(AuthorityCell::new()))
@@ -369,6 +384,9 @@ fn sync_vdc_linear_chain() {
     let pool = TrustedPool::new(4);
     let vdc = Arc::new(TrustedVdc::new());
     let obj = 42u64;
+    // Pre-publish the initial-version cell so that T1's prior slot is already
+    // notified when it calls wait_and_take.
+    vdc.pre_publish_initial(&[obj]);
     let counter = Arc::new(AtomicU64::new(0));
     let order = Arc::new([const { AtomicU64::new(0) }; 3]);
 
@@ -412,6 +430,8 @@ fn sync_vdc_diamond_dag() {
     let vdc = Arc::new(TrustedVdc::new());
     let obj_a = 1u64;
     let obj_b = 2u64;
+    // Pre-publish initial-version cells for both objects touched by T1.
+    vdc.pre_publish_initial(&[obj_a, obj_b]);
 
     let counter = Arc::new(AtomicU64::new(0));
     let order = Arc::new([const { AtomicU64::new(0) }; 4]);
@@ -469,12 +489,15 @@ fn sync_vdc_diamond_dag() {
 fn sync_vdc_independent_tasks() {
     let pool = TrustedPool::new(4);
     let vdc = Arc::new(TrustedVdc::new());
+    // Pre-publish initial-version cells for all 10 unique objects.
+    let init_objs: Vec<u64> = (0u64..10).map(|i| 100 + i).collect();
+    vdc.pre_publish_initial(&init_objs);
     let completed = Arc::new(AtomicU64::new(0));
     let mut handles = Vec::new();
 
     for i in 0u64..10 {
         let c = completed.clone();
-        // Each task writes a unique object at version 2 (initial) — no priors.
+        // Each task writes a unique object at version 2 (initial).
         let h = spawn_task_verified_concurrent(&pool, vdc.clone(), vec![(100 + i, 2)], move || {
             c.fetch_add(1, Ordering::SeqCst);
         });
@@ -500,6 +523,8 @@ fn sync_vdc_concurrent_linear_chain() {
     let pool = TrustedPool::new(4);
     let vdc = Arc::new(TrustedVdc::new());
     let obj = 42u64;
+    // Pre-publish the initial-version cell so T1's prior slot is already notified.
+    vdc.pre_publish_initial(&[obj]);
     let counter = Arc::new(AtomicU64::new(0));
     let order = Arc::new([const { AtomicU64::new(0) }; 3]);
 

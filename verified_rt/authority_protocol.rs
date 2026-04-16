@@ -10,14 +10,14 @@
 //! Pending  --[publish]--> Ready  --[take]--> Taken
 //! ```
 //!
-//! The phase is *derived* from the linear option tokens — no separate `variable`
-//! field is needed:
+//! The phase is tracked explicitly and tied to the token/storage shape by
+//! invariants:
 //!
-//! | publish_cap | take_cap | authority  | interpretation |
-//! |-------------|----------|------------|----------------|
-//! | Some        | Some     | None       | Pending        |
-//! | None        | Some     | Some(p)    | Ready          |
-//! | None        | None     | None       | Taken          |
+//! | phase | publish_cap | take_cap | authority  |
+//! |-------|-------------|----------|------------|
+//! | 0     | Some        | Some     | None       |
+//! | 1     | None        | Some     | Some(p)    |
+//! | 2     | None        | None     | None       |
 //!
 //! # Trust surface
 //!
@@ -42,6 +42,10 @@ tokenized_state_machine! { AuthorityProtocol {
         #[sharding(constant)]
         pub auth_id: int,
 
+        /// Explicit lifecycle phase: `0 = Pending`, `1 = Ready`, `2 = Taken`.
+        #[sharding(variable)]
+        pub phase: int,
+
         /// The write permit held in the cell.  Present iff the publisher has
         /// deposited it and the taker has not yet withdrawn it.
         #[sharding(storage_option)]
@@ -64,6 +68,7 @@ tokenized_state_machine! { AuthorityProtocol {
         new(slot: (ObjId, SeqNum), auth_id: int) {
             init slot        = slot;
             init auth_id     = auth_id;
+            init phase       = 0int;
             init authority   = Option::None;
             init publish_cap = Option::Some(());
             init take_cap    = Option::Some(());
@@ -78,12 +83,14 @@ tokenized_state_machine! { AuthorityProtocol {
     transition! {
         publish(p: WritePermit) {
             // Permit must be well-formed and match this slot.
+            require pre.phase == 0int;
             require p.wf();
             require p.obj    == pre.slot.0;
             require p.version() == pre.slot.1;
             require p.auth_id   == pre.auth_id;
 
             remove publish_cap -= Some(());
+            update phase        = 1int;
             deposit authority   += Some(p);
         }
     }
@@ -91,31 +98,12 @@ tokenized_state_machine! { AuthorityProtocol {
     /// Taker withdraws the write permit.  Consumes the `take_cap` token.
     ///
     /// The `wf_phase_storage` invariant proves `authority is Some` given that
-    /// `take_cap is Some` (provided by token) and `publish_cap is None`
-    /// (provable from the pre-state invariants — see `take_inductive`).
+    /// `phase == Ready` (enforced directly by the transition precondition).
     transition! {
         take() {
+            require pre.phase == 1int;
             remove take_cap -= Some(());
-            // wf_phase_storage + wf_ordering prove: if take_cap was Some and
-            // publish_cap is None, then authority is Some. Since we just removed
-            // take_cap (proving it was Some), and publish_cap must be None
-            // (otherwise wf_ordering + wf_phase_storage would allow take only
-            // after publish), we can assert authority is Some here.
-            assert(pre.authority is Some) by {
-                // Take can only happen after publish:
-                // wf_ordering: publish_cap is Some => take_cap is Some
-                // Contrapositive: take_cap is None => publish_cap is None
-                // But we ARE removing take_cap so pre.take_cap is Some.
-                // wf_phase_storage: authority is Some <==> (publish_cap is None && take_cap is Some)
-                // We need publish_cap is None. If publish_cap were Some,
-                // then take could not have been called while authority is None.
-                // The only consistent state with take_cap=Some is either
-                //   (a) publish_cap=Some, authority=None  [Pending]
-                //   (b) publish_cap=None, authority=Some  [Ready]
-                // Case (a): withdraw would fail (authority is None), but
-                // take is only callable when authority is Some (by invariant).
-                // Therefore we must be in case (b).
-            };
+            update phase     = 2int;
             withdraw authority -= Some(let _p);
         }
     }
@@ -124,16 +112,30 @@ tokenized_state_machine! { AuthorityProtocol {
     // Invariants
     // -------------------------------------------------------------------------
 
-    /// Ordering: the taker cannot fire before the publisher.
+    /// Phase stays within the three legal lifecycle states.
     #[invariant]
-    pub fn wf_ordering(&self) -> bool {
-        self.publish_cap is Some ==> self.take_cap is Some
+    pub fn wf_phase_bounds(&self) -> bool {
+        self.phase == 0int
+            || self.phase == 1int
+            || self.phase == 2int
     }
 
-    /// Phase-storage agreement: authority is present iff in the Ready phase.
+    /// Publish authority is present iff the slot is still pending.
+    #[invariant]
+    pub fn wf_publish_phase(&self) -> bool {
+        (self.phase == 0int) <==> self.publish_cap is Some
+    }
+
+    /// Take authority is present until the slot has been consumed.
+    #[invariant]
+    pub fn wf_take_phase(&self) -> bool {
+        (self.phase != 2int) <==> self.take_cap is Some
+    }
+
+    /// Storage agreement: authority is present iff the slot is ready.
     #[invariant]
     pub fn wf_phase_storage(&self) -> bool {
-        self.authority is Some <==> (self.publish_cap is None && self.take_cap is Some)
+        (self.phase == 1int) <==> self.authority is Some
     }
 
     /// Permit content well-formedness when authority is present.
@@ -152,64 +154,130 @@ tokenized_state_machine! { AuthorityProtocol {
 
     #[inductive(new)]
     fn new_inductive(post: Self, slot: (ObjId, SeqNum), auth_id: int) {
-        // post: publish_cap=Some, take_cap=Some, authority=None
-        // wf_ordering:       Some is Some ==> Some is Some  ✓
-        // wf_phase_storage:  None is Some <==> (Some is None && Some is Some)
-        //                    false <==> false  ✓
+        // post: phase=Pending, publish_cap=Some, take_cap=Some, authority=None
+        // All four phase-shape invariants hold by direct evaluation.
         // wf_authority_content: None is Some ==> ...  (vacuously true) ✓
     }
 
     #[inductive(publish)]
     fn publish_inductive(pre: Self, post: Self, p: WritePermit) {
-        // pre.publish_cap is Some (we're removing it), so from wf_ordering:
-        // pre.take_cap is Some.
-        assert(pre.take_cap is Some) by {
-            assert(pre.publish_cap is Some);
-        }
-        // post: publish_cap=None, take_cap=pre.take_cap=Some, authority=Some(p)
-        // wf_ordering:       None is Some ==> ...  (vacuously true) ✓
-        // wf_phase_storage:  Some(p) is Some <==> (None is None && Some is Some)
-        //                    true <==> true  ✓
+        // pre.phase=Pending, so pre.publish_cap is Some and pre.take_cap is Some.
+        assert(pre.publish_cap is Some);
+        assert(pre.take_cap is Some);
+        // post: phase=Ready, publish_cap=None, take_cap=Some, authority=Some(p)
+        // The phase-shape invariants follow by direct evaluation.
         // wf_authority_content: Some(p) is Some ==> p.wf() && p.obj==slot.0 && ...
         //   follows from transition requires ✓
     }
 
     #[inductive(take)]
     fn take_inductive(pre: Self, post: Self) {
-        // pre: publish_cap=None (explicit require), take_cap=Some (removing it)
-        // From wf_phase_storage: pre.authority is Some <==> (None is None && Some is Some)
-        //   = true <==> true → pre.authority is Some  (needed for withdraw) ✓
-        // post: take_cap=None, publish_cap=None (unchanged), authority=None
-        // wf_ordering:       None is Some ==> ...  (vacuously true) ✓
-        // wf_phase_storage:  None is Some <==> (None is None && None is Some)
-        //                    false <==> false  ✓
+        // pre.phase=Ready, so pre.publish_cap is None, pre.take_cap is Some,
+        // and pre.authority is Some.
+        assert(pre.publish_cap is None);
+        assert(pre.take_cap is Some);
+        // post: phase=Taken, take_cap=None, publish_cap=None, authority=None
+        // The phase-shape invariants follow by direct evaluation.
         // wf_authority_content: None is Some ==> ...  (vacuously true) ✓
     }
 }}
 
 verus! {
 
+/// Tracked owner for one protocol instance plus its phase token.
+pub tracked struct AuthorityInstance {
+    tracked inst: AuthorityProtocol::Instance,
+    tracked phase: AuthorityProtocol::phase,
+}
+
+impl AuthorityInstance {
+    pub closed spec fn wf(self) -> bool {
+        self.phase.instance_id() == self.inst.id()
+    }
+
+    pub closed spec fn id(self) -> InstanceId {
+        self.inst.id()
+    }
+
+    pub closed spec fn slot(self) -> (ObjId, SeqNum) {
+        self.inst.slot()
+    }
+
+    pub closed spec fn auth_id(self) -> int {
+        self.inst.auth_id()
+    }
+
+    pub closed spec fn phase_value(self) -> int {
+        self.phase.value()
+    }
+
+    pub proof fn publish(
+        tracked &mut self,
+        tracked publish_cap: AuthorityProtocol::publish_cap,
+        tracked permit: WritePermit,
+    )
+        requires
+            old(self).wf(),
+            old(self).phase_value() == 0int,
+            publish_cap.instance_id() == old(self).id(),
+            permit.wf(),
+            permit.obj == old(self).slot().0,
+            permit.version() == old(self).slot().1,
+            permit.auth_id == old(self).auth_id(),
+        ensures
+            self.wf(),
+            self.id() == old(self).id(),
+            self.slot() == old(self).slot(),
+            self.auth_id() == old(self).auth_id(),
+            self.phase_value() == 1int,
+    {
+        self.inst.publish(permit, &mut self.phase, permit, publish_cap);
+    }
+
+    pub proof fn take(
+        tracked &mut self,
+        tracked take_cap: AuthorityProtocol::take_cap,
+    ) -> (tracked permit: WritePermit)
+        requires
+            old(self).wf(),
+            old(self).phase_value() == 1int,
+            take_cap.instance_id() == old(self).id(),
+        ensures
+            self.wf(),
+            self.id() == old(self).id(),
+            self.slot() == old(self).slot(),
+            self.auth_id() == old(self).auth_id(),
+            self.phase_value() == 2int,
+    {
+        self.inst.take(&mut self.phase, take_cap)
+    }
+}
+
 /// Create a fresh protocol instance and return the two linear cap tokens.
 ///
 /// The `publish_cap` goes to whoever will call `publish_permit`.
 /// The `take_cap` goes to whoever will call `wait_and_take`.
 pub proof fn new_authority_instance(slot: (ObjId, SeqNum), auth_id: int) -> (tracked result: (
-    AuthorityProtocol::Instance,
+    AuthorityInstance,
     AuthorityProtocol::publish_cap,
     AuthorityProtocol::take_cap,
 ))
     ensures
+        result.0.wf(),
         result.0.slot() == slot,
         result.0.auth_id() == auth_id,
+        result.0.phase_value() == 0int,
         result.1.instance_id() == result.0.id(),
         result.2.instance_id() == result.0.id(),
 {
-    // Instance::new returns tokens as Option-wrapped per sharding(option) fields.
-    let tracked (Tracked(inst), Tracked(pub_cap_opt), Tracked(take_cap_opt)) =
+    // Instance::new returns the variable token plus Option-wrapped tokens for
+    // each `sharding(option)` field.
+    let tracked (Tracked(inst), Tracked(phase), Tracked(pub_cap_opt), Tracked(take_cap_opt)) =
         AuthorityProtocol::Instance::new(slot, auth_id, Option::None);
     let tracked pub_cap = pub_cap_opt.tracked_unwrap();
     let tracked take_cap = take_cap_opt.tracked_unwrap();
-    (inst, pub_cap, take_cap)
+    let tracked authority_inst = AuthorityInstance { inst, phase };
+    (authority_inst, pub_cap, take_cap)
 }
 
 } // verus!

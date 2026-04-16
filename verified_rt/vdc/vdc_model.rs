@@ -432,22 +432,10 @@ pub open spec fn first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>) -> Map
     )
 }
 
-/// The concrete prior-slot sequence contains exactly the non-initial
-/// `(obj, seq)` entries from `obj_versions`.
-pub(crate) open spec fn prior_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)>
-    decreases obj_versions.len(),
-{
-    if obj_versions.len() == 0 {
-        Seq::empty()
-    } else {
-        let prefix = obj_versions.take(obj_versions.len() - 1);
-        let last = obj_versions[obj_versions.len() - 1];
-        if last.1.value > INITIAL_VERSION {
-            prior_slot_seq(prefix).push(last)
-        } else {
-            prior_slot_seq(prefix)
-        }
-    }
+/// All task slots are prior slots — initial-version cells are pre-published
+/// at init time and acquired via `wait_and_take` the same as any other slot.
+pub(crate) open spec fn prior_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)> {
+    obj_versions
 }
 
 pub(crate) proof fn lemma_prior_slot_seq_entry_obj(obj_versions: Seq<(ObjId, SeqNum)>, i: int)
@@ -455,56 +443,11 @@ pub(crate) proof fn lemma_prior_slot_seq_entry_obj(obj_versions: Seq<(ObjId, Seq
         0 <= i < prior_slot_seq(obj_versions).len(),
     ensures
         obj_versions_write_set(obj_versions).contains(prior_slot_seq(obj_versions)[i].0),
-    decreases obj_versions.len(),
 {
-    if obj_versions.len() == 0 {
-        // prior_slot_seq of empty is empty, so 0 <= i < 0 is vacuously false
-        assert(prior_slot_seq(obj_versions).len() == 0);
-    } else {
-        let prefix = obj_versions.take(obj_versions.len() - 1);
-        let last = obj_versions[obj_versions.len() - 1];
-        if last.1.value > INITIAL_VERSION {
-            // prior_slot_seq(obj_versions) == prior_slot_seq(prefix).push(last)
-            assert(prior_slot_seq(obj_versions) == prior_slot_seq(prefix).push(last));
-            if i < prior_slot_seq(prefix).len() {
-                // Recurse: prior_slot_seq(prefix)[i].0 is in write_set(prefix)
-                lemma_prior_slot_seq_entry_obj(prefix, i);
-                // write_set(prefix) ⊆ write_set(obj_versions)
-                let obj = prior_slot_seq(prefix)[i].0;
-                assert(obj_versions_write_set(prefix).contains(obj));
-                let j = choose|j: int| 0 <= j < prefix.len() && #[trigger] prefix[j].0 == obj;
-                assert(0 <= j < prefix.len());
-                assert(prefix[j] == obj_versions[j]);
-                assert(obj_versions_write_set(obj_versions).contains(obj));
-                // prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix).push(last)[i]
-                // == prior_slot_seq(prefix)[i] since i < prior_slot_seq(prefix).len()
-                assert(prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix)[i]);
-            } else {
-                // i == prior_slot_seq(prefix).len(), so the entry is last
-                assert(i == prior_slot_seq(prefix).len());
-                assert(prior_slot_seq(obj_versions)[i] == last);
-                // last == obj_versions[obj_versions.len() - 1]
-                let n = obj_versions.len() - 1;
-                assert(last == obj_versions[n]);
-                assert(obj_versions_write_set(obj_versions).contains(last.0)) by {
-                    assert(exists|j: int|
-                        0 <= j < obj_versions.len() && #[trigger] obj_versions[j].0 == last.0) by {
-                        assert(0 <= n < obj_versions.len() && obj_versions[n].0 == last.0);
-                    }
-                }
-            }
-        } else {
-            // prior_slot_seq(obj_versions) == prior_slot_seq(prefix)
-            assert(prior_slot_seq(obj_versions) == prior_slot_seq(prefix));
-            // Recurse
-            lemma_prior_slot_seq_entry_obj(prefix, i);
-            // write_set(prefix) ⊆ write_set(obj_versions)
-            let obj = prior_slot_seq(prefix)[i].0;
-            assert(obj_versions_write_set(prefix).contains(obj));
-            let j = choose|j: int| 0 <= j < prefix.len() && #[trigger] prefix[j].0 == obj;
-            assert(prefix[j] == obj_versions[j]);
-            assert(obj_versions_write_set(obj_versions).contains(obj));
-        }
+    // prior_slot_seq == obj_versions, so prior_slot_seq(obj_versions)[i] == obj_versions[i]
+    let obj = obj_versions[i].0;
+    assert(obj_versions_write_set(obj_versions).contains(obj)) by {
+        assert(exists|j: int| 0 <= j < obj_versions.len() && #[trigger] obj_versions[j].0 == obj);
     }
 }
 
@@ -514,46 +457,9 @@ pub(crate) proof fn lemma_prior_slot_seq_entry(obj_versions: Seq<(ObjId, SeqNum)
     ensures
         exists|j: int|
             0 <= j < obj_versions.len() && obj_versions[j] == prior_slot_seq(obj_versions)[i],
-        prior_slot_seq(obj_versions)[i].1.value > INITIAL_VERSION,
-    decreases obj_versions.len(),
 {
-    if obj_versions.len() == 0 {
-        assert(prior_slot_seq(obj_versions).len() == 0);
-    } else {
-        let prefix = obj_versions.take(obj_versions.len() - 1);
-        let last = obj_versions[obj_versions.len() - 1];
-        if last.1.value > INITIAL_VERSION {
-            assert(prior_slot_seq(obj_versions) == prior_slot_seq(prefix).push(last));
-            if i < prior_slot_seq(prefix).len() {
-                lemma_prior_slot_seq_entry(prefix, i);
-                let j = choose|j: int|
-                    0 <= j < prefix.len() && prefix[j] == prior_slot_seq(prefix)[i];
-                assert(0 <= j < prefix.len());
-                assert(prefix[j] == prior_slot_seq(prefix)[i]);
-                assert(prefix[j] == obj_versions[j]);
-                assert(prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix)[i]);
-                assert(0 <= j < obj_versions.len());
-                assert(prior_slot_seq(obj_versions)[i].1.value > INITIAL_VERSION);
-            } else {
-                assert(i == prior_slot_seq(prefix).len());
-                assert(prior_slot_seq(obj_versions)[i] == last);
-                let j = obj_versions.len() - 1;
-                assert(0 <= j < obj_versions.len());
-                assert(obj_versions[j] == last);
-                assert(prior_slot_seq(obj_versions)[i].1.value > INITIAL_VERSION);
-            }
-        } else {
-            assert(prior_slot_seq(obj_versions) == prior_slot_seq(prefix));
-            lemma_prior_slot_seq_entry(prefix, i);
-            let j = choose|j: int| 0 <= j < prefix.len() && prefix[j] == prior_slot_seq(prefix)[i];
-            assert(0 <= j < prefix.len());
-            assert(prefix[j] == prior_slot_seq(prefix)[i]);
-            assert(prefix[j] == obj_versions[j]);
-            assert(prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix)[i]);
-            assert(0 <= j < obj_versions.len());
-            assert(prior_slot_seq(obj_versions)[i].1.value > INITIAL_VERSION);
-        }
-    }
+    // prior_slot_seq == obj_versions; witnessed by j = i
+    assert(0 <= i < obj_versions.len() && obj_versions[i] == prior_slot_seq(obj_versions)[i]);
 }
 
 /// The concrete successor-slot sequence for `obj_versions`.
@@ -637,52 +543,11 @@ pub(crate) proof fn lemma_prior_slot_seq_unique(obj_versions: Seq<(ObjId, SeqNum
             #![auto]
             0 <= i < j < prior_slot_seq(obj_versions).len() ==> prior_slot_seq(obj_versions)[i]
                 != prior_slot_seq(obj_versions)[j],
-    decreases obj_versions.len(),
 {
-    if obj_versions.len() == 0 {
-        assert(prior_slot_seq(obj_versions).len() == 0);
-    } else {
-        let prefix = obj_versions.take(obj_versions.len() - 1);
-        let last = obj_versions[obj_versions.len() - 1];
-        assert(unique_obj_ids(prefix)) by {
-            assert forall|i: int, j: int| #![auto] 0 <= i < j < prefix.len() implies prefix[i].0.id
-                != prefix[j].0.id by {
-                assert(prefix[i] == obj_versions[i]);
-                assert(prefix[j] == obj_versions[j]);
-            }
-        }
-        lemma_prior_slot_seq_unique(prefix);
-        if last.1.value > INITIAL_VERSION {
-            assert(prior_slot_seq(obj_versions) == prior_slot_seq(prefix).push(last));
-            let n = prior_slot_seq(prefix).len();
-            assert forall|i: int, j: int|
-                #![auto]
-                0 <= i < j < prior_slot_seq(obj_versions).len() implies prior_slot_seq(
-                obj_versions,
-            )[i] != prior_slot_seq(obj_versions)[j] by {
-                if j < n {
-                    assert(prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix)[i]);
-                    assert(prior_slot_seq(obj_versions)[j] == prior_slot_seq(prefix)[j]);
-                } else {
-                    assert(j == n);
-                    assert(prior_slot_seq(obj_versions)[j] == last);
-                    assert(prior_slot_seq(obj_versions)[i] == prior_slot_seq(prefix)[i]);
-                    lemma_prior_slot_seq_entry_obj(prefix, i);
-                    let obj_i = prior_slot_seq(prefix)[i].0;
-                    assert(obj_versions_write_set(prefix).contains(obj_i));
-                    let k = choose|k: int| 0 <= k < prefix.len() && #[trigger] prefix[k].0 == obj_i;
-                    assert(prefix[k] == obj_versions[k]);
-                    assert(k < obj_versions.len() - 1);
-                    assert(obj_versions[k].0.id != obj_versions[obj_versions.len() - 1].0.id);
-                    assert(obj_i.id != last.0.id);
-                    assert(prior_slot_seq(obj_versions)[i].0.id != prior_slot_seq(
-                        obj_versions,
-                    )[j].0.id);
-                }
-            }
-        } else {
-            assert(prior_slot_seq(obj_versions) == prior_slot_seq(prefix));
-        }
+    // prior_slot_seq == obj_versions; distinct entries from unique_obj_ids
+    assert forall|i: int, j: int| #![auto] 0 <= i < j < obj_versions.len() implies obj_versions[i]
+        != obj_versions[j] by {
+        assert(obj_versions[i].0.id != obj_versions[j].0.id);
     }
 }
 

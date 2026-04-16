@@ -20,10 +20,10 @@
 | Phase | Status | Notes |
 |---|---|---|
 | Phase 0 — Branch + baseline | ✅ | Branch: `verified-permit-pass-tsm` |
-| Phase 1 — Protocol definition | ☐ | |
-| Phase 2 — Cell wrapper on SM | ☐ | |
-| Phase 3 — VDC integration | ☐ | |
-| Phase 4 — Task integration | ☐ | |
+| Phase 1 — Protocol definition | ✅ | `authority_protocol.rs` verifies crate-wide; explicit phase token wrapped by `AuthorityInstance` for Phase 2 |
+| Phase 2 — Cell wrapper on SM | ✅ | `authority_cell.rs` 160 LOC, 0 `assume(false)` |
+| Phase 3 — VDC integration | ✅ | `vdc_exec.rs` 453 LOC, `pending_take_caps` deleted |
+| Phase 4 — Task integration | ✅ | `task.rs` 894 LOC (≤1100), 84 verified, 0 errors |
 | Phase 5 — Unify initial/non-initial | ☐ | |
 | Phase 6 — Verify register_handles_primitive (stretch) | ☐ | |
 | Phase 7 — Cleanup + final metrics | ☐ | |
