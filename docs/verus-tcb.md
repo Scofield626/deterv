@@ -8,8 +8,8 @@ verified call paths depend on it.
 
 Scope notes:
 
-- This inventory covers the TSM-refactored code on branch
-  `verified-permit-pass-tsm` after Phase 5 completion.
+- This inventory covers the current TSM-refactored `verified_rt/` design after
+  the authority-cell rollout.
 - `#[verifier::external_trait_specification]` items are not listed because the
   inventory focuses on `external_body`, `assume_specification`, and `uninterp spec`.
 - User-supplied task bodies and `CommitStore` implementations remain trusted

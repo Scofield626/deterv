@@ -540,7 +540,8 @@ fn run_registered_task_concurrent<
     let (value, write_data) = invoke_task_body_with_store(&*store, body);
 
     // --- Step 4: prior_permits_ghost IS the full permit seq ---
-    // After Phase 5, prior_slot_seq == obj_versions, so the collected permits
+    // With initial permits pre-published into authority cells,
+    // prior_slot_seq == obj_versions, so the collected permits
     // cover every entry in obj_versions order — no assembly needed.
     let tracked permit_seq = prior_permits_ghost;
     proof {

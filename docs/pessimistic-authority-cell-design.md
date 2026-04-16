@@ -1,398 +1,316 @@
 # Verified Authority Cells for Pessimistic Runtimes
 
 Date: 2026-04-10
+Updated: 2026-04-16
 
-Status as of 2026-04-16 (branch `verified-permit-pass-tsm`, Phase 5 complete):
+## Status
 
-- The target design described in this document is **fully implemented**.
-- `AuthorityCell` is a verified struct backed by the `AuthorityProtocol`
-  tokenized state machine (`authority_protocol.rs`).
-- `PublishCap` / `TakeCap` one-shot tokens are SM-generated linear tokens;
-  their one-shot discipline is enforced by the SM, not by surrounding protocol.
-- The `Pending → Ready(WritePermit) → Taken` cell lifecycle is encoded in the
-  SM phase invariant.
-- Zero `assume(false)` remain in `authority_cell.rs`.
-- Initial-version authority is pre-published at init time via
-  `TrustedVdc::pre_publish_initial_cells`; all acquisition paths (initial and
-  non-initial) go through `wait_and_take`.
-- Residual trust: `publish_permit` and `wait_and_take` are `external_body`
-  because `WritePermit` has no exec representation; the blocking ordering
-  guarantee still comes from `TrustedNotify` (Mutex+Condvar).
-- See `docs/verus-tcb.md` for the full trust inventory.
+This design is implemented in the current `verified_rt/` runtime.
 
-## 1. Motivation
+- `AuthorityProtocol` (`verified_rt/authority_protocol.rs`) is a verified
+  `tokenized_state_machine!` protocol.
+- `AuthorityCell` (`verified_rt/authority_cell.rs`) is a verified wrapper that
+  combines that protocol with a concrete `TrustedNotify` blocking primitive.
+- The lifecycle `Pending -> Ready(WritePermit) -> Taken` is enforced by the SM,
+  not by ad hoc proof code.
+- Initial-version authority is pre-published into `(obj, INITIAL_VERSION)` cells
+  during runtime setup, so initial and non-initial acquisition use the same
+  `wait_and_take` path.
+- The old `pending_take_caps` bookkeeping and the `assume(false)`-based cap
+  fabrication holes are gone.
 
-The current `verified_rt` commit path already has the right mechanism-agnostic
-core:
+The remaining trust is intentional and concentrated in the exec substrate:
+`TrustedNotify`, `TrustedVdc`, the pool/store wrappers, and the `external_body`
+bridge points that move ghost-only `WritePermit` values through the concrete
+runtime. See [verus-tcb.md](verus-tcb.md) for the full inventory.
+
+## 1. Why This Exists
+
+The framework-level deterministic-execution story is already mechanism-agnostic:
 
 - per-object authority is represented by `WritePermit`
-- a task crosses the shared effects boundary via `commit_effects_concurrent`
+- tasks cross the shared effects boundary through
+  `commit_effects_concurrent`
 - the postcondition returns the same authority advanced by one version
 
-That core lives in:
+That part lives in:
 
 - `framework/concurrent_ghost.rs`
 - `framework/concurrent_boundary.rs`
+- `framework/concurrent_refinement.rs`
 
-The remaining awkward part is permit transport in the pessimistic runtime.
-Today, `verified_rt/task.rs` still relies on trusted task-level shells to:
+What pessimistic runtimes still need is a verified way to move the exact
+`WritePermit` from one writer to the next.
 
-1. construct the task-local `WritePermit` bundle after predecessor waits
-1. hand the advanced `WritePermitList` to successor tasks after commit
+Without a dedicated substrate, a runtime ends up trusting some higher-level
+story like:
 
-This is better than the older "synthesize permit from expected version" shape,
-but it still trusts the runtime to move ghost authority correctly between tasks.
+1. wait on the predecessor's readiness object
+1. reconstruct the permit bundle that ought to be available now
+1. commit
+1. forward the advanced bundle to successor tasks
 
-That trust boundary is too high-level for two reasons:
+That shape is logically plausible, but it trusts too much. The question is not
+just whether a successor is "ready"; the question is whether it receives the
+exact unique authority token that allows the next commit. For pessimistic
+schedule-execute runtimes, readiness and write authority should be represented
+by the same protocol object.
 
-- it makes the active protocol less explicit than it should be
-- it does not package a reusable substrate for other pessimistic runtimes
+## 2. Core Idea
 
-As a systems project, we want a smaller and more reusable abstraction: trust
-the blocking substrate, not the permit-passing protocol step.
+Each `(obj, seq)` slot owns both:
 
-## 2. Problem Statement
+- the readiness state for the next writer
+- the `WritePermit` authorizing that exact version transition
 
-For pessimistic `schedule-execute` runtimes, each writable `(obj, seq)` has a
-single correct owner at any moment:
+So the protocol is not:
 
-- initially: the runtime pool owns the initial authority
-- before a task commits: the task owns the authority for its write set
-- after the task commits: the advanced authority must live somewhere until the
-  next writer acquires it
+- predecessor notifies successor
 
-In the current `verified_rt` design, that "somewhere" is not represented as an
-explicit verified state machine. Instead, the runtime:
+It is:
 
-- waits on predecessor signal slots
-- trustedly materializes the task-local bundle
-- commits
-- trustedly forwards the advanced bundle to successor slots
+- predecessor publishes the advanced permit into the successor slot
+- successor waits for that slot and takes the exact published permit
 
-The issue is not that this is logically wrong. The issue is that the ownership
-transfer is not itself the verified abstraction. The runtime refinement story
-still depends on trusted task-level bundle assembly.
+That is the key design decision. The runtime no longer needs a trusted helper
+that "reconstructs what the permit should have been after waiting". The waited
+slot is itself the unique logical owner of that permit while the slot is ready.
 
-## 3. Design Goals
+## 3. Protocol Model
 
-We want a design that:
+`AuthorityProtocol` is one SM instance per `(obj, seq)` slot.
 
-- keeps `commit_effects_concurrent` unchanged as the shared effects boundary
-- verifies authority transfer between tasks instead of trusting task-level
-  shells
-- is reusable across pessimistic runtime designs, not only the current VDC
-  worker pipeline
-- keeps tracked proof transport internal and out of user-facing APIs
-- does not introduce a second semantically independent lifecycle story
+### State
 
-## 4. Non-Goals
+- `slot: (ObjId, SeqNum)` identifies which transition the cell covers
+- `auth_id: int` ties the slot to the matching per-object invariant authority
+- `phase: int` encodes `Pending`, `Ready`, or `Taken`
+- `authority: Option<WritePermit>` stores the actual permit while the slot is
+  ready
+- `publish_cap: Option<()>` and `take_cap: Option<()>` are the one-shot SM
+  tokens
 
-This design does not:
+### State transitions
 
-- replace the mechanism-agnostic framework boundary
-- make `WritePermit` a public runtime API for ordinary deterv users
-- unify pessimistic and optimistic transport under one concrete runtime
-  primitive
-- verify `Mutex`, `Condvar`, thread pools, or other native runtime internals
-
-The aim is narrower: reduce trust in pessimistic authority movement by giving
-that movement a verified substrate.
-
-## 5. Key Idea
-
-The dependency-resolution slot should own the authority state.
-
-More concretely: for pessimistic runtimes, readiness and write authority should
-be the same protocol object. A successor should not get a permit because a
-trusted helper reconstructs it after a wait. It should get the permit by taking
-the exact `WritePermit` out of the slot it waited on.
-
-This turns:
-
-- "predecessor notifies successor"
-
-into:
-
-- "predecessor publishes the advanced authority into the successor slot"
-- "successor waits until that slot is ready and then consumes the authority"
-
-In the target design, the trusted boundary shrinks to the concrete
-parking/wakeup substrate, while the ghost ownership transfer itself becomes
-verified.
-
-## 6. Proposed Abstraction
-
-### 6.1 `AuthorityCell`
-
-Introduce a reusable pessimistic substrate for one object/version authority
-handoff.
-
-Conceptually:
-
-```rust
-pub struct AuthorityCell {
-    // concrete readiness / wakeup substrate
-    // ghost invariant describing the logical owner
-}
-
-pub tracked struct PublishCap;
-pub tracked struct TakeCap;
+```text
+Pending --publish(p)--> Ready --take()--> Taken
 ```
 
-Each cell corresponds to one logical authority location for one `(obj, seq)`.
+`publish(p)` requires:
 
-Logical cell state:
+- the slot is still pending
+- `p.wf()`
+- `p.obj == slot.0`
+- `p.version() == slot.1`
+- `p.auth_id == auth_id`
 
-- `Pending`
-- `Ready(WritePermit)`
-- `Taken`
+`take()` requires:
 
-The key invariant is:
+- the slot is ready
+- the one-shot `take_cap` for this exact SM instance
 
-- if the cell is `Ready(p)`, then `p.wf()`
-- `p.obj` is the cell's object
-- `p.version()` is the cell's version
-- there is at most one live owner among:
-  - producer task local state
-  - cell payload
-  - consumer task local state
+### Invariants
 
-`Pending` means the producer has not deposited the authority yet.
-`Ready` means the cell currently owns it.
-`Taken` means the consumer already acquired it.
+The important invariants are:
 
-The `PublishCap`/`TakeCap` split makes the one-shot ownership discipline
-explicit and prevents "publish twice" or "take twice" from being hidden inside
-the implementation.
+- `publish_cap` exists iff the slot is still pending
+- `take_cap` exists iff the slot has not yet been consumed
+- `authority` exists iff the slot is in the ready phase
+- whenever `authority` exists, the stored `WritePermit` is well formed and
+  matches the slot's `(obj, seq, auth_id)`
 
-### 6.2 Core Operations
+Those invariants are what let the runtime trust only the blocking substrate and
+the ghost/exec bridge, rather than trusting protocol facts like one-shot
+linearity or slot/permit alignment.
 
-The reusable API should be small:
+## 4. `AuthorityCell`
+
+`AuthorityCell` is the runtime-facing wrapper for one protocol instance.
+
+Conceptually it contains:
+
+- a `TrustedNotify` for concrete blocking and wakeup
+- a tracked `AuthorityInstance`, which holds the SM instance and phase token
+
+The public API is intentionally small:
 
 ```rust
-fn new_pending(obj: ObjId, seq: SeqNum)
-    -> (cell: Arc<AuthorityCell>, Tracked(pub_cap): PublishCap, Tracked(take_cap): TakeCap)
-
-fn new_ready(
+pub fn new(
     obj: ObjId,
-    seq: SeqNum,
-    Tracked(permit): Tracked<WritePermit>,
-) -> (cell: Arc<AuthorityCell>, Tracked(take_cap): TakeCap)
+    seq_num: SeqNum,
+    Ghost(auth_id): Ghost<int>,
+) -> (
+    AuthorityCell,
+    Tracked<AuthorityProtocol::publish_cap>,
+    Tracked<AuthorityProtocol::take_cap>,
+)
 
-fn publish(
-    cell: &AuthorityCell,
-    Tracked(pub_cap): Tracked<PublishCap>,
+pub fn publish_permit(
+    &self,
+    Tracked(publish_cap): Tracked<AuthorityProtocol::publish_cap>,
     Tracked(permit): Tracked<WritePermit>,
 )
 
-fn try_take(
-    cell: &AuthorityCell,
-    Tracked(take_cap): Tracked<TakeCap>,
-) -> Option<Tracked<WritePermit>>
-
-fn wait_and_take(
-    cell: &AuthorityCell,
-    Tracked(take_cap): Tracked<TakeCap>,
+pub fn wait_and_take(
+    &self,
+    Tracked(take_cap): Tracked<AuthorityProtocol::take_cap>,
 ) -> Tracked<WritePermit>
 ```
 
-`try_take` and `wait_and_take` are both useful:
+The split is deliberate:
 
-- scheduler-driven pessimistic runtimes may prefer polling / readiness tests
-- worker-blocking runtimes may prefer a direct blocking `wait_and_take`
+- the SM proves the linear one-shot facts and the slot/permit alignment facts
+- `TrustedNotify` provides the exec-level blocking primitive
+- the wrapper exposes exactly the operations the runtime needs, and nothing more
 
-The abstraction should support both without changing the ghost protocol.
+`publish_permit` and `wait_and_take` are still `external_body`, but for a much
+smaller reason than before: `WritePermit` has no exec representation, so the
+actual ghost handoff cannot be implemented as ordinary runtime code. What is no
+longer trusted is the protocol discipline around that handoff.
 
-## 7. Task-Level Packaging
+## 5. Runtime Integration in `verified_rt`
 
-`AuthorityCell` is the reusable per-slot building block. A task still needs a
-normalized way to acquire and publish a full bundle.
+The current runtime uses the cell protocol in three places.
 
-Add a task-local packaging layer:
+### Registration
 
-```rust
-pub struct TaskAuthorityPlan {
-    pub prior_cells: Vec<Arc<AuthorityCell>>,
-    pub next_cells: Vec<Arc<AuthorityCell>>,
-}
+`TrustedVdc::register_handles_primitive` walks the task's `(obj, seq)` list once
+and returns:
+
+- `prior_cells`: one cell for each required prior slot
+- `next_cells`: one cell for each successor slot
+- `prior_take_caps`: the matching SM take tokens
+- `next_publish_caps`: the matching SM publish tokens
+
+The important property is structural: the returned token sequences are aligned
+with the returned cell sequences by SM instance ID. That replaces the older
+proof apparatus that tried to keep a parallel ghost map of pending take caps in
+sync with the concrete dependency table.
+
+### Worker acquisition
+
+In `run_registered_task_concurrent`, the worker now acquires authority directly
+from cells:
+
+1. iterate `prior_cells` in task order
+1. call `wait_and_take` with the corresponding `take_cap`
+1. collect the returned `WritePermit`s into the exact `WritePermitList` passed
+   to `commit_effects_concurrent`
+
+There is no separate trusted reconstruction step. The collected permits are the
+permits that were actually published into those slots.
+
+### Successor publication
+
+After `commit_effects_concurrent` returns the advanced permits, the worker walks
+`next_cells` and calls `publish_permit` with the matching `publish_cap` and the
+advanced per-object permit.
+
+So the runtime-level lifecycle is now:
+
+```text
+wait_and_take -> commit_effects_concurrent -> publish_permit
 ```
 
-with two internal operations:
+That is the concrete manifestation of the SM lifecycle.
 
-```rust
-proof fn acquire_task_write_permits(...)
-    -> Seq<WritePermit>
+## 6. Initial-Version Authority
 
-fn publish_task_write_permits(
-    plan: &TaskAuthorityPlan,
-    advanced: WritePermitList,
-)
-```
+The runtime no longer has one acquisition story for initial writes and another
+for non-initial writes.
 
-The important point is that these helpers would no longer be trusted
-"construct/forward the right permits somehow" adapters. They would be thin
-wrappers around verified cell operations.
+At setup time:
 
-## 8. Initial Authority
+1. `TrustedVdc::init_concurrent_state` creates the per-object invariants and the
+   initial `WritePermit`s
+1. `TrustedVdc::pre_publish_initial_cells` creates one
+   `(obj, INITIAL_VERSION)` cell per object
+1. each initial permit is immediately published into that cell
 
-The current runtime treats initial-version writes specially by pulling them from
-`ConcurrentRtState.write_permit_pool`.
+After that, every task uses the same authority-acquisition path:
 
-The cleaner long-term design is to unify initial and non-initial acquisition:
+- look up the relevant prior cells
+- call `wait_and_take`
+- commit
+- publish the advanced permit to the next cells
 
-- `(obj, INITIAL_VERSION)` starts in a `Ready(initial_permit)` cell
-- every task, initial or non-initial, acquires authority from cells
+This unification matters because it removes a special case from both the proof
+story and the runtime story. "Where task authority comes from" now has exactly
+one answer: it comes from authority cells.
 
-This removes the current split between:
+## 7. Trust Boundary
 
-- initial permits from the coordinator pool
-- non-initial permits from predecessor resolution
+What is verified:
 
-and leaves only one story: task authority comes from authority cells.
+- the SM phase machine and its invariants
+- one-shot token linearity for publish/take
+- alignment between a ready slot and the stored `WritePermit`
+- per-object commit correctness in `commit_effects_concurrent`
+- the fact that initial and non-initial writes share the same ghost protocol
 
-If the initial pool remains useful for bootstrapping or storage layout, that is
-still fine, but the runtime-facing acquisition model should be cell-based.
+What remains trusted:
 
-## 9. Why This Generalizes Across Pessimistic Runtimes
+- `TrustedNotify`, because `Mutex`/`Condvar` blocking semantics are outside
+  Verus
+- `AuthorityCell::publish_permit` and `AuthorityCell::wait_and_take`, because
+  they bridge ghost-only `WritePermit` values into the exec runtime
+- `TrustedVdc`, because the concrete `DashMap` state is not reified as a fully
+  verified concurrent map
+- the pool/store wrappers and the user task body, which are orthogonal runtime
+  trust boundaries
 
-The important generalization target is the protocol, not the exact data
+This is a better trust shape than the pre-TSM design. The remaining trust is in
+concrete runtime substrate and ghost/exec boundaries, not in a protocol-level
+story about who is allowed to publish or take authority.
+
+## 8. Why This Is Reusable
+
+The reusable part is the authority-transfer protocol, not the exact VDC data
 structure.
 
-All pessimistic designs share the same authority lifecycle:
+All pessimistic runtimes share the same logical sequence:
 
-1. authority becomes ready for a task
-1. the task acquires the exact `WritePermitList` it is allowed to commit
-1. the task crosses `commit_effects_concurrent`
-1. the advanced authority is published for future writers
+1. a writer becomes eligible to own authority for `(obj, seq)`
+1. that writer takes the exact permit for `(obj, seq)`
+1. it crosses the shared commit boundary
+1. it publishes the advanced permit for `(obj, seq + 1)`
 
-Different pessimistic runtimes differ in:
+Different runtimes may vary in:
 
 - how they compute dependencies
-- how they store / index readiness objects
 - whether workers block directly or a scheduler dispatches only ready tasks
-- whether authority is tracked per edge, per object, or via a coarser grouping
+- how cells are indexed or grouped in concrete runtime state
 
-Those differences should remain runtime-specific. The reusable piece is the
-verified authority-transfer substrate that preserves unique ownership and
-alignment with `(obj, seq)`.
+But the protocol object that preserves unique ownership and exact slot/permit
+alignment can stay the same.
 
-For example:
+This is also why the abstraction is intentionally pessimistic-specific.
+Optimistic runtimes do not become ready by waiting on predecessor slots; they
+validate snapshots and then cross the commit boundary. They should reuse the
+shared framework boundary, not the pessimistic authority-cell substrate.
 
-- current `verified_rt`: one cell per `(obj, seq)` slot, naturally aligned with
-  VDC handles
-- centralized scheduler runtime: scheduler polls cells and only dispatches
-  tasks whose required cells are all ready
-- lock-based pessimistic runtime: the lock table may drive readiness, but the
-  same authority-cell protocol can still model who owns the next valid permit
+## 9. Remaining Open Work
 
-## 10. Relationship to Optimistic Designs
+Three items remain explicitly out of the "fully verified" set:
 
-This proposal is intentionally pessimistic-specific.
+- `register_handles_primitive` still trusts the concrete `DashMap` bookkeeping
+  that pairs cells with returned SM tokens
+- `TrustedNotify` still supplies the wakeup ordering guarantee used by
+  `wait_and_take`
+- reuse across a second pessimistic backend has not yet been validated in code
 
-Optimistic `execute-validate-commit` runtimes do not naturally move authority by
-waiting on predecessor slots. They execute speculatively, validate, and only
-then become ready to cross the commit boundary.
+These are real limitations, but they are narrower than the older design's
+trusted permit-transport shell.
 
-So `AuthorityCell` should not be treated as the universal runtime abstraction
-for all backends.
+## 10. Summary
 
-The correct split is:
+The key points are:
 
-- shared framework abstraction:
-  `WritePermit` / `WritePermitList` + `commit_effects_concurrent`
-- pessimistic reusable substrate:
-  `AuthorityCell`
-- optimistic reusable substrate:
-  a different authority source, likely validator-owned
+- readiness and exact write authority are represented by the same slot object
+- the one-shot discipline is enforced by a verified state machine
+- workers take the actual published permit, rather than reconstructing one
+- initial and non-initial writes share the same acquisition path
+- the shared framework boundary stays mechanism-agnostic, while pessimistic
+  authority transfer gets its own reusable verified substrate
 
-The modularity claim is therefore:
-
-- one shared verified effects boundary for all runtimes
-- one reusable pessimistic authority-transfer substrate for schedule-execute
-  runtimes
-
-## 11. Migration Plan
-
-### Phase 1: Introduce the cell protocol
-
-Add an internal pessimistic module containing:
-
-- `AuthorityCell`
-- `PublishCap`
-- `TakeCap`
-- the per-cell invariant and one-shot operations
-
-Keep the trusted boundary narrow: only the concrete wakeup / parking substrate
-should remain `external_body`.
-
-### Phase 2: Integrate with `verified_rt`
-
-Replace `TrustedNotify`-only task transport with `AuthorityCell`-backed slots.
-
-Registration should return a normalized task authority plan rather than raw
-"wait here / notify there" handles with separate trusted bundle movement.
-
-### Phase 3: Remove task-level trusted transport
-
-Delete the current trusted task-level permit materialization / successor
-publication shells once they are replaced by verified cell operations.
-
-At that point, the runtime no longer needs to trust "who got which permit" at
-task granularity.
-
-### Phase 4: Validate reuse with a second pessimistic backend
-
-Before claiming the abstraction is broadly reusable, implement or sketch a
-second pessimistic runtime organization against the same substrate:
-
-- scheduler-driven ready-task dispatch, or
-- a different dependency controller shape
-
-If both backends can share `AuthorityCell`, then the abstraction is doing real
-work rather than merely renaming `verified_rt` internals.
-
-## 12. Trust Impact
-
-This design does not try to verify native concurrency internals. It improves the
-shape of the trust boundary.
-
-Before:
-
-- trust the blocking substrate
-- trust task-level authority reconstruction and forwarding
-
-After:
-
-- trust the blocking substrate
-- verify authority publication / acquisition as part of the cell protocol
-
-That is the main value: the remaining trust is concentrated in concrete runtime
-primitives, while the logical permit movement becomes part of the
-machine-checked protocol.
-
-## 13. Recommended Placement
-
-Do not expose this as a public deterv user API.
-
-The recommended layering is:
-
-- `framework/*`: mechanism-agnostic commit semantics
-- `pessimistic/*` or `verified_rt/substrate/*`: reusable authority-transfer
-  substrate for pessimistic backends
-- concrete runtime modules: scheduling, worker execution, dependency indexing
-
-This keeps the public story simple while still giving backend authors a useful,
-auditable building block.
-
-## 14. Summary
-
-The proposed abstraction is not "put ghost state into notify" in the narrow
-sense. The more precise takeaway is:
-
-- embody authority into the dependency-resolution cell
-- make readiness and exact permit ownership part of one verified protocol
-- keep `commit_effects_concurrent` as the shared, mechanism-agnostic effects
-  boundary
-
-If adopted, this would turn pessimistic permit movement from a runtime-specific
-trusted shell into a reusable verified substrate.
+That is the architectural win of the authority-cell refactor.

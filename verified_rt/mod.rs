@@ -41,8 +41,9 @@
 //! init time via `pre_publish_initial_cells`; all acquisition paths go through
 //! `wait_and_take`.  Non-initial permits are received through the trusted
 //! `AuthorityCell` slot shell after predecessor waits. `PublishCap` /
-//! `TakeCap` one-shot tokens are implemented, but the full verified
-//! `Pending -> Ready(WritePermit) -> Taken` cell state remains future work.
+//! `TakeCap` one-shot tokens come from the verified `AuthorityProtocol`
+//! state machine, which enforces the full
+//! `Pending -> Ready(WritePermit) -> Taken` lifecycle.
 mod authority_cell;
 mod authority_protocol;
 pub mod pool;
