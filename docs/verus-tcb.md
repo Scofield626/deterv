@@ -1,32 +1,30 @@
 # Verified Runtime TCB Inventory
 
 This file is the repo-specific trust inventory for the current Verus proof
-surface. It lists every `external_body`, `assume_specification`, and `uninterp spec` in `framework/` and `verified_rt/`, along with the exact predicate each
-trusted item contributes, why it is still trusted, and which verified call
-paths depend on it.
+surface. It lists every `external_body`, `assume_specification`, and
+`uninterp spec` in `framework/` and `verified_rt/`, along with the exact
+predicate each trusted item contributes, why it is still trusted, and which
+verified call paths depend on it.
 
 Scope notes:
 
-- This inventory covers the current checked-in proof boundary, not hypothetical
-  future refactors.
-- `#[verifier::external_trait_specification]` items are not listed below because
-  Phase 4 asked specifically for `external_body`, `assume_specification`, and
-  `uninterp spec`.
+- This inventory covers the TSM-refactored code on branch
+  `verified-permit-pass-tsm` after Phase 5 completion.
+- `#[verifier::external_trait_specification]` items are not listed because the
+  inventory focuses on `external_body`, `assume_specification`, and `uninterp spec`.
 - User-supplied task bodies and `CommitStore` implementations remain trusted
-  runtime code, but they are not part of this Verus annotation inventory.
+  runtime code but are not part of this annotation inventory.
 
-## Phase 4 status
+## Summary of TSM-refactor trust changes
 
-- Narrowed: the raw `StoreHandle<ReadWrite>` -> `StoreHandle<ReadOnly>` cast now
-  lives in `framework/store.rs::StoreHandle::as_read_only`, instead of inside
-  `verified_rt/task.rs`.
-- Kept trusted: `verified_rt/vdc/vdc_exec.rs::register_handles_primitive`
-  remains the bridge from concrete `DashMap` slot population to the logical
-  `registered_view()` / `allocated_task_ids()` model, because those views are
-  still represented by uninterpreted specs.
-- Kept trusted: `verified_rt/task.rs::materialize_task_invariant_seq` still
-  bridges a tracked `Map<ObjId, ObjInvariant>` to a tracked positional `Seq`;
-  there is not yet a verified tracked projection pattern that removes this seam.
+| Item | Before | After |
+|---|---|---|
+| `assume(false)` in `authority_cell.rs` | 2 | 0 |
+| `materialize_issued_*` escape hatches | 2 | 0 |
+| `pending_take_caps` ghost-map apparatus | ~600 LOC | deleted |
+| `AuthorityCell` outer struct | `external_body` trusted shell | verified struct with SM instance |
+| `AuthorityCell::new` | `external_body` constructor | verified constructor |
+| `ConcurrentRtState.write_permit_pool` | ghost permit pool | deleted; initial permits go through `pre_publish_initial_cells` |
 
 ## Inventory
 
@@ -125,7 +123,7 @@ Scope notes:
 - `TrustedNotify::wait` (`external_body`)
   Trusted predicate: blocks until the signal fires.
   Justification: concrete blocking semantics live in `std::sync`.
-  Downstream callers: `AuthorityCell::wait`.
+  Downstream callers: `AuthorityCell::wait`, `AuthorityCell::wait_and_take`.
 
 - `TrustedNotify::notify_one` (`external_body`)
   Trusted predicate: wakes one waiter on the signal.
@@ -134,58 +132,53 @@ Scope notes:
 
 ### `verified_rt/authority_cell.rs`
 
-| Item | Before | After |
-| --- | --- | --- |
-| `AuthorityCell` | `external_body` trusted shell | removed; verified struct with `CellInvariant` |
-| `AuthorityCell::slot` | uninterpreted spec identity | removed; derived from invariant constant |
-| `AuthorityCell::new` | `external_body` constructor | removed; verified constructor |
-| `AuthorityCell::take_waited_permit` | `external_body` permit fabricator | removed; verified extraction with one inline `assume(false)` |
-| `AuthorityCell::publish_permit` | `external_body` deposit + notify | removed; verified invariant deposit plus trusted `notify_one()` |
+`AuthorityCell` is now a **verified struct** wrapping a
+`Tracked<AuthorityInstance>` (the SM bundle) and a `TrustedNotify` signal.
+`AuthorityCell::new` is a verified constructor that calls the verified
+`new_authority_instance` proof function and returns the two one-shot SM tokens.
+Zero `assume(false)` in this module.
 
 - `AuthorityCell::wait` (`external_body`)
-  Trusted predicate: blocks until the cell has been published.
-  Justification: delegated directly to the trusted signal.
+  Trusted predicate: blocks until the predecessor calls `publish_permit` on this
+  cell.
+  Justification: delegates directly to `TrustedNotify::wait`; the one-shot
+  ordering guarantee comes from the trusted signal.
   Downstream callers: `wait_on_prior_cells_untyped`.
 
-Residual inline trust note: `AuthorityCell` is now verified around a
-cell-local `AtomicInvariant` carrying the `Pending -> Ready(WritePermit) -> Taken` payload. Two targeted `assume(false)` statements remain inside verified
-code:
+- `AuthorityCell::publish_permit` (`external_body`)
+  Trusted predicate: given a `publish_cap` token (proving the publisher has not
+  published before) and a matching `WritePermit` (ghost-only), calls
+  `TrustedNotify::notify_one` to wake the successor.
+  Justification: `WritePermit` has no exec representation; the ghost hand-off
+  cannot be expressed as exec code. SM token linearity (`publish_cap` consumed
+  at most once) replaces the prior inline `assume(false)`.
+  Downstream callers: `publish_successor_cells` in `task.rs`,
+  `pre_publish_initial_cells` in `vdc_exec.rs`.
 
-- `AuthorityCell::publish_permit` assumes the cell is still `Pending` when the
-  matching `PublishCap` is consumed.
-- `AuthorityCell::take_waited_permit` assumes the cell is `Ready` after
-  `AuthorityCell::wait` returns.
-
-These are no longer `external_body` or `uninterp spec` trust items, but they
-are the remaining non-verified facts in the authority-cell handoff path.
-
-Additional limitation note: `PublishCap` and `TakeCap` remain proof-fabricable
-from their spec forms. Their one-shot use is not enforced by the token type
-alone; it still depends on the surrounding VDC protocol and the cell-state
-checks above.
-
-Net reduction for Phase 5: 5 `external_body` items and 1 uninterpreted spec fn
-removed from the authority-cell handoff path, replaced by 2 targeted inline
-`assume(false)` statements with local justification.
+- `AuthorityCell::wait_and_take` (`external_body`)
+  Trusted predicate: given a `take_cap` token, waits on the signal and returns a
+  `WritePermit` whose `(obj, version, auth_id)` match the cell's slot and
+  `auth_id()`.
+  Justification: `WritePermit` has no exec representation; the postcondition
+  establishes the permit properties from the SM invariant and
+  `publish_permit`'s precondition. SM token linearity (`take_cap` consumed at
+  most once) replaces the prior inline `assume(false)`.
+  Downstream callers: `wait_and_take_cell` in `task.rs`.
 
 ### `verified_rt/vdc/vdc_exec.rs`
 
 - `TrustedVdc` (`external_body`)
-  Trusted predicate: owns the concrete dependency-controller runtime state,
-  currently a `DashMap` plus debug bookkeeping.
+  Trusted predicate: owns the concrete dependency-controller runtime state —
+  a `DashMap` plus atomic task-ID counter and optional debug bookkeeping.
   Justification: the concrete concurrent map is outside Verus.
   Downstream callers: all verified-runtime registration and cleanup paths.
-
-- `TrustedVdc::new` (`external_body`)
-  Trusted predicate: constructs an empty controller whose logical view is empty.
-  Justification: concrete `DashMap` allocation is outside Verus.
-  Downstream callers: runtime setup and tests.
 
 - `TrustedVdc::registered_view` (`uninterp spec`)
   Trusted predicate: logical map from object IDs to their current registered
   version.
-  Justification: there is not yet a verified concrete/ghost representation tying
-  the `DashMap` contents to this logical view.
+  Justification: no verified concrete/ghost representation ties the `DashMap`
+  contents to this logical view. The view is kept consistent through
+  `state_matches` and `TrustedVdcState.registered`.
   Downstream callers: all VDC registration, state-matching, and task contracts.
 
 - `TrustedVdc::allocated_task_ids` (`uninterp spec`)
@@ -193,36 +186,37 @@ removed from the authority-cell handoff path, replaced by 2 targeted inline
   Justification: debug/runtime bookkeeping is not represented by verified state.
   Downstream callers: task-ID allocation and `state_matches`.
 
-- `TrustedVdc::allocate_task_id` (`external_body`)
+- `TrustedVdc::new` (`external_body`)
+  Trusted predicate: constructs an empty controller whose logical view is empty.
+  Justification: concrete `DashMap` allocation is outside Verus.
+  Downstream callers: runtime setup and tests.
+
+- `TrustedVdc::next_task_id_primitive` (`external_body`)
   Trusted predicate: returns a fresh task ID and advances the logical allocated
   set accordingly.
-  Justification: backed by `AtomicU64` and optional debug state.
-  Downstream callers: `spawn_task_verified_concurrent`.
-
-- `TrustedVdc::get_or_create` (`external_body`)
-  Trusted predicate: returns the unique `AuthorityCell` for one slot, creating it
-  if absent, with the cell's derived `slot()` / `auth_id()` matching the
-  requested slot metadata.
-  Justification: wraps the raw `DashMap::entry(...).or_insert_with(...)` call;
-  the `AuthorityCell::new` constructor it invokes is now verified, but the
-  auth-id alignment itself is still supplied by this trusted postcondition, not
-  by exec inspection of `DashMap` contents.
-  Downstream callers: `register_handles_primitive`.
-
-- `TrustedVdc::debug_assert_fresh_task_id` (`external_body`)
-  Trusted predicate: checks the debug-only duplicate-task-ID condition.
-  Justification: debug bookkeeping is concrete runtime state only.
-  Downstream callers: `register_handles_primitive` in debug builds.
+  Justification: backed by `AtomicU64` fetch-add; the postcondition that the
+  returned ID is not in `allocated_before` is a trusted claim about the
+  monotone counter.
+  Downstream callers: `next_task_id_with_state`.
 
 - `TrustedVdc::register_handles_primitive` (`external_body`)
-  Trusted predicate: performs the concrete per-slot handle lookups and establishes
-  the post-state relation
-  `registered_view_after_verified_rt_registration(...)`.
-  Justification: `get_or_create` already narrows the raw `DashMap` entry step,
-  but the returned cell/auth-id alignment and the logical transition on
-  `registered_view()` / `allocated_task_ids()` still depend on trusted
-  postconditions rather than a verified concrete representation.
+  Trusted predicate: given `obj_versions`, iterates each entry once to look up
+  or create `(obj, seq)` and `(obj, seq+1)` cells in the DashMap, returns the
+  cell vectors and SM one-shot tokens, and establishes
+  `registered_view_after_verified_rt_registration(...)` on `registered_view()`.
+  Justification: the concrete DashMap entry operations and the cell–auth-id
+  alignment are outside Verus; the returned SM tokens are trusted to link to the
+  correct cells via the postconditions.
   Downstream callers: `register_task_bundle_with_state`.
+
+- `TrustedVdc::pre_publish_initial_cells` (`external_body`)
+  Trusted predicate: for each object in `init_objs`, creates an
+  `(obj, INITIAL_VERSION)` cell, calls `publish_permit` on it immediately (so
+  the signal fires before any task waits), and inserts it into the DashMap.
+  Consumes the ghost `Map<ObjId, WritePermit>` argument (proof-only).
+  Justification: the DashMap insert and immediate publish are concrete runtime
+  effects; the ghost permit consumption cannot be verified at exec level.
+  Downstream callers: runtime init path, called once before any tasks are spawned.
 
 - `TrustedVdc::remove_prior_primitive` (`external_body`)
   Trusted predicate: removes already-waited prior slots from the concrete map
@@ -236,25 +230,31 @@ removed from the authority-cell handoff path, replaced by 2 targeted inline
 - `invoke_task_body_with_store` (`external_body`)
   Trusted predicate: invokes the user-supplied task closure once with a borrowed
   `ReadOnly` store handle and returns its value plus write set.
-  Justification: the closure body is opaque exec code to Verus. The typestate-only
-  store cast was narrowed out to `StoreHandle::as_read_only`.
+  Justification: the closure body is opaque exec code to Verus. The typestate
+  store cast lives in `StoreHandle::as_read_only`.
   Downstream callers: `run_registered_task_concurrent`.
 
 - `materialize_task_invariant_seq` (`external_body`)
   Trusted predicate: reifies the spec sequence
   `task_invariant_seq(invariants, obj_versions)` as a tracked `Seq<ObjInvariant>`.
   Justification: this is the current bridge from a tracked ghost `Map` to a
-  positional tracked `Seq`; the tracked projection is not yet expressible as a
-  verified local transformation.
+  positional tracked `Seq`; no verified tracked map-to-sequence projection
+  pattern is available in vstd.
   Downstream callers: `run_registered_task_concurrent`.
 
 ## Open trust-reduction work
 
-- Replace the remaining `TrustedNotify` ordering assumption in
-  `AuthorityCell::{wait,take_waited_permit,publish_permit}` if wakeup-to-permit
-  coupling needs to be fully verified end to end.
-- Rework `TrustedVdc` so `registered_view()` and `allocated_task_ids()` are
-  backed by verified state, which is the prerequisite for shrinking
-  `register_handles_primitive`.
-- Replace `materialize_task_invariant_seq` if a verified tracked map-to-sequence
-  projection pattern becomes available.
+- **`register_handles_primitive` ghost-map backing (Phase 6, deferred).**
+  Back `registered_view()` with a ghost variable inside `TrustedVdcState` rather
+  than `uninterp spec`, so the logical registered-map transition is verified and
+  only the DashMap cell lookups remain trusted. Deferred because the
+  DashMap/ghost-map sync still requires a trusted postcondition and no
+  `rw_lock_map`-style Verus primitive is available.
+
+- **`TrustedNotify` wakeup ordering.**
+  Replace the `TrustedNotify` ordering assumption in `wait_and_take` if
+  wakeup-to-permit coupling needs to be fully verified end to end.
+
+- **`materialize_task_invariant_seq` elimination.**
+  Replace once a verified tracked map-to-sequence projection pattern is
+  available in vstd.

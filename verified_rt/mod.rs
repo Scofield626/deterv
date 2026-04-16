@@ -20,7 +20,7 @@
 //! | `vdc`     | `TrustedVdc` (`DashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
-//! | `state`   | `ConcurrentRtState` (per-object invariants + ghost_var pool) |
+//! | `state`   | `ConcurrentRtState` (per-object invariants)                  |
 //! | `task`    | `spawn_task_verified_concurrent` orchestration       |
 //!
 //! # Trust surface
@@ -37,13 +37,14 @@
 //! Workers call `commit_effects_concurrent` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
 //! per-object ghost write permits via `AtomicInvariant`/`GhostVar` (verified).
-//! The coordinator distributes `WritePermit` tokens at registration time from
-//! `ConcurrentRtState.write_permit_pool`; initial-version write permits come
-//! from the pool, and non-initial task-local permits are received through the
-//! trusted `AuthorityCell` slot shell after predecessor waits. `PublishCap` /
+//! Initial-version write permits are pre-published into `AuthorityCell`s at
+//! init time via `pre_publish_initial_cells`; all acquisition paths go through
+//! `wait_and_take`.  Non-initial permits are received through the trusted
+//! `AuthorityCell` slot shell after predecessor waits. `PublishCap` /
 //! `TakeCap` one-shot tokens are implemented, but the full verified
 //! `Pending -> Ready(WritePermit) -> Taken` cell state remains future work.
 mod authority_cell;
+mod authority_protocol;
 pub mod pool;
 pub mod signal;
 mod state;
