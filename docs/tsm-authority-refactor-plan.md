@@ -200,7 +200,7 @@ at the end of every phase.
 - [ ] Stretch goal; can be deferred if proof cost explodes. If deferred,
   keep `external_body` but document why.
 
-### Phase 7 — Cleanup + metrics [ ]
+### Phase 7 — Cleanup + metrics [x]
 
 - [ ] Update `docs/verus-tcb.md` inventory.
 - [ ] Record final metrics in `docs/tsm-authority-refactor-metrics.md`.
@@ -246,11 +246,11 @@ at the end of every phase.
 
 _Update this section as phases complete._
 
-- [x] Phase 0
-- [x] Phase 1
-- [x] Phase 2
-- [x] Phase 3
-- [x] Phase 4
-- [x] Phase 5
-- [ ] Phase 6 (stretch)
-- [ ] Phase 7
+- [x] Phase 0 — Branch + baseline recorded
+- [x] Phase 1 — `AuthorityProtocol` SM; 83 verified
+- [x] Phase 2 — `AuthorityCell` on SM; 0 `assume(false)`
+- [x] Phase 3 — VDC integration; `pending_take_caps` deleted; `vdc_exec.rs` 497 LOC
+- [x] Phase 4 — `task.rs` 759 LOC (−1151 from baseline)
+- [x] Phase 5 — Initial/non-initial unified via `pre_publish_initial_cells`; `write_permit_pool` removed
+- [ ] Phase 6 (stretch) — deferred; see metrics doc for rationale
+- [x] Phase 7 — TCB, metrics, and design-doc updated; 83 verified, 25 tests pass

@@ -2,15 +2,23 @@
 
 Date: 2026-04-10
 
-Status as of 2026-04-13:
+Status as of 2026-04-16 (branch `verified-permit-pass-tsm`, Phase 5 complete):
 
-- This document describes the target design.
-- The current checked-in `verified_rt` code only implements a transitional
-  slot-local trusted shell.
-- `PublishCap` / `TakeCap` one-shot tokens are implemented.
-- A verified `Pending -> Ready -> Taken` cell state is not implemented yet.
-- Where this note says "verified authority transfer", read that as the intended
-  end state, not as a claim about the current implementation.
+- The target design described in this document is **fully implemented**.
+- `AuthorityCell` is a verified struct backed by the `AuthorityProtocol`
+  tokenized state machine (`authority_protocol.rs`).
+- `PublishCap` / `TakeCap` one-shot tokens are SM-generated linear tokens;
+  their one-shot discipline is enforced by the SM, not by surrounding protocol.
+- The `Pending → Ready(WritePermit) → Taken` cell lifecycle is encoded in the
+  SM phase invariant.
+- Zero `assume(false)` remain in `authority_cell.rs`.
+- Initial-version authority is pre-published at init time via
+  `TrustedVdc::pre_publish_initial_cells`; all acquisition paths (initial and
+  non-initial) go through `wait_and_take`.
+- Residual trust: `publish_permit` and `wait_and_take` are `external_body`
+  because `WritePermit` has no exec representation; the blocking ordering
+  guarantee still comes from `TrustedNotify` (Mutex+Condvar).
+- See `docs/verus-tcb.md` for the full trust inventory.
 
 ## 1. Motivation
 
