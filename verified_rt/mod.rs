@@ -58,4 +58,4 @@ pub use signal::TrustedNotify;
 pub use state::ConcurrentRtState;
 pub use store::InMemoryStore;
 pub use task::spawn_task_verified_concurrent;
-pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState};
+pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState, VTaskId};

@@ -14,7 +14,8 @@ use super::vdc::{
     lemma_registered_match_entry_at_or_after_initial, next_slot_seq,
     obj_versions_match_registered_view, obj_versions_write_set, prior_slot_seq,
     registered_version_from_view, registered_view_after_verified_rt_registration,
-    task_spec_well_formed, TaskSpec, TrustedVdc, TrustedVdcState, VerifiedRtExecHandleBundle,
+    task_spec_well_formed, TaskSpec, TrustedVdc, TrustedVdcState, VTaskId,
+    VerifiedRtExecHandleBundle,
 };
 use crate::framework::concurrent_boundary::{
     commit_effects_concurrent, write_permit_seq_matches_invariants, write_permits_match_invariants,
@@ -283,13 +284,13 @@ fn publish_successor_cells(
 fn register_task_concurrent(
     vdc: &TrustedVdc,
     task_spec: &TaskSpec,
-    task_id: TaskId,
+    task: VTaskId,
     Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
 ) -> (result: ConcurrentTaskRegistration)
     requires
         vdc.state_matches(*old(vdc_state)),
-        old(vdc_state).allocated_task_ids.contains(task_id),
+        old(vdc_state).allocated_task_ids.contains(task.id),
         obj_versions_match_registered_view(old(vdc_state).registered, task_spec.view()),
         forall|obj: ObjId|
             #![auto]
@@ -341,7 +342,7 @@ fn register_task_concurrent(
     let ghost old_conc_state = *conc_state;
     let ghost auth_ids = invariant_auth_ids(old_conc_state.invariants@);
     let exec_bundle = vdc.register_task_bundle_with_state(
-        task_id,
+        task,
         task_spec,
         Ghost(auth_ids),
         Tracked(vdc_state),
@@ -678,14 +679,14 @@ pub fn spawn_task_verified_concurrent<
     store: Arc<StoreHandle<S, ReadWrite>>,
     vdc: Arc<TrustedVdc>,
     task_spec: TaskSpec,
-    task_id: TaskId,
+    task: VTaskId,
     Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
 ) -> (result: PoolHandle<T>)
     requires
         vdc.state_matches(*old(vdc_state)),
-        old(vdc_state).allocated_task_ids.contains(task_id),
+        old(vdc_state).allocated_task_ids.contains(task.id),
         obj_versions_match_registered_view(old(vdc_state).registered, task_spec.view()),
         forall|obj: ObjId|
             #![auto]
@@ -712,14 +713,9 @@ pub fn spawn_task_verified_concurrent<
     proof {
         use_type_invariant(&task_spec);
     }
+    let task_id: TaskId = task.id;
     let ConcurrentTaskRegistration { exec_bundle, task_invariants: Ghost(task_invariants) } =
-        register_task_concurrent(
-        &vdc,
-        &task_spec,
-        task_id,
-        Tracked(vdc_state),
-        Tracked(conc_state),
-    );
+        register_task_concurrent(&vdc, &task_spec, task, Tracked(vdc_state), Tracked(conc_state));
     proof {
         assert(vdc.state_matches(*vdc_state));
         assert forall|i: int|

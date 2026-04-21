@@ -13,7 +13,7 @@
 mod vdc_exec;
 mod vdc_model;
 
-pub use vdc_exec::{TrustedVdc, TrustedVdcState};
+pub use vdc_exec::{TrustedVdc, TrustedVdcState, VTaskId};
 pub use vdc_model::{
     obj_versions_match_registered_view, obj_versions_write_set, registered_version_from_view,
     registered_view_after_verified_rt_registration, TaskSpec,

@@ -160,41 +160,9 @@ Zero `assume(false)` in this module.
 
 ### `verified_rt/vdc/vdc_exec.rs`
 
-- `DebugTaskIdTracker` (`external_body`, both `cfg(debug_assertions)` and
-  `cfg(not(debug_assertions))` variants)
-  Trusted predicate: opaque helper struct whose concrete layout Verus does not
-  inspect. Debug build owns a `DashMap<u64, ()>` of task IDs seen by
-  `register_handles_primitive`; release build is a ZST.
-  Justification: bookkeeping scaffold for the `debug_assert!` inside
-  `assert_fresh`; the field is unused in release builds.
-  Downstream callers: `TrustedVdc::new`, `TrustedVdc::debug_assert_fresh_task_id`.
-
-- `DebugTaskIdTracker::new` (`external_body`, both cfg variants)
-  Trusted predicate: constructs the tracker (empty `DashMap` in debug, unit in
-  release).
-  Justification: concrete `DashMap` allocation is outside Verus; no Verus-visible
-  postcondition is asserted.
-  Downstream callers: `TrustedVdc::new`.
-
-- `DebugTaskIdTracker::assert_fresh` (`external_body`, both cfg variants)
-  Trusted predicate: in debug, inserts `task_id` into the seen set and panics
-  via `debug_assert!` if it was already present; in release, a no-op.
-  Justification: this is a defensive runtime check layered on top of the
-  Verus-enforced `!allocated_before.contains(id)` postcondition of
-  `next_task_id_primitive` and carries no Verus-visible claim.
-  Downstream callers: `TrustedVdc::debug_assert_fresh_task_id`, called from
-  `register_handles_primitive` under `cfg(debug_assertions)`.
-
-- `TrustedVdc::debug_assert_fresh_task_id` (`external_body`,
-  `cfg(debug_assertions)` only)
-  Trusted predicate: thin wrapper forwarding to `DebugTaskIdTracker::assert_fresh`.
-  Justification: release builds omit the call entirely; debug builds surface the
-  runtime check without any Verus postcondition.
-  Downstream callers: `register_handles_primitive`.
-
 - `TrustedVdc` (`external_body`)
   Trusted predicate: owns the concrete dependency-controller runtime state —
-  a `DashMap` plus atomic task-ID counter and optional debug bookkeeping.
+  a `DashMap` plus atomic task-ID counter.
   Justification: the concrete concurrent map is outside Verus.
   Downstream callers: all verified-runtime registration and cleanup paths.
 

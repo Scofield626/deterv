@@ -25,64 +25,26 @@ use vstd::set::Set;
 
 verus! {
 
-/// Debug-only belt-and-suspenders check for task-ID freshness.
+/// Crate-private witness type used to seal `VTaskId` construction.
 ///
-/// Task-ID freshness is already a Verus postcondition on
-/// `next_task_id_primitive` (`!allocated_before.contains(id)`), which every
-/// verified caller flows through.  This tracker is a cheap runtime
-/// cross-check that catches three residual risks Verus alone cannot:
+/// The inner `()` is a positional private field, so external crates cannot
+/// name or construct a `VTaskIdSeal` — they can only receive one indirectly
+/// as part of a `VTaskId` minted by this module.
+pub struct VTaskIdSeal(());
+
+/// Typestate token proving a task ID was minted by `TrustedVdc`.
 ///
-/// 1. Unverified / future callers that fabricate a `task_id` without going
-///    through `next_task_id_primitive` (new entry points, tests that pass a
-///    hand-picked `u64`).
-/// 2. `AtomicU64` wraparound on `next_id` (far, but the freshness claim is
-///    trusted, not proven).
-/// 3. Bugs in the trusted postcondition itself — `next_task_id_primitive` is
-///    `external_body`, so its claim is asserted, not verified.
-///
-/// The tracker is wrapped in its own struct (rather than a `cfg`-gated field
-/// on `TrustedVdc`) so that `TrustedVdc`'s layout is cfg-uniform.  In release
-/// builds it compiles to a ZST + no-op and adds no overhead.
-#[cfg(debug_assertions)]
-#[verifier::external_body]
-struct DebugTaskIdTracker {
-    seen_ids: dashmap::DashMap<u64, ()>,
-}
-
-#[cfg(debug_assertions)]
-impl DebugTaskIdTracker {
-    #[verifier::external_body]
-    fn new() -> (result: Self) {
-        Self { seen_ids: dashmap::DashMap::new() }
-    }
-
-    #[verifier::external_body]
-    fn assert_fresh(&self, task_id: u64) {
-        let prev = self.seen_ids.insert(task_id, ());
-        debug_assert!(
-            prev.is_none(),
-            "duplicate task_id {task_id}: violates !completed_tasks.contains(task_id)"
-        );
-    }
-}
-
-/// Release-build ZST variant of `DebugTaskIdTracker`: `assert_fresh` is a
-/// no-op, so the freshness check compiles out entirely.
-#[cfg(not(debug_assertions))]
-#[verifier::external_body]
-struct DebugTaskIdTracker;
-
-#[cfg(not(debug_assertions))]
-impl DebugTaskIdTracker {
-    #[verifier::external_body]
-    fn new() -> (result: Self) {
-        Self
-    }
-
-    #[verifier::external_body]
-    fn assert_fresh(&self, task_id: u64) {
-        let _ = task_id;
-    }
+/// Task-ID freshness is a Verus postcondition on `next_task_id_primitive`
+/// (`!allocated_before.contains(id)`).  `VTaskId` lifts that discipline to
+/// the Rust type system: the `_seal` field's type (`VTaskIdSeal`) is
+/// unconstructable outside this module, so the only way an external caller
+/// can produce a `VTaskId` is through `next_task_id_with_state`, and the
+/// non-`Copy` representation forces it to be consumed linearly by
+/// `register_handles_primitive`.  This replaces the former runtime
+/// `DebugTaskIdTracker` side channel with a zero-cost compile-time check.
+pub struct VTaskId {
+    pub id: u64,
+    pub _seal: VTaskIdSeal,
 }
 
 /// Synchronous versioned dependency controller.
@@ -101,7 +63,6 @@ pub struct TrustedVdc {
     map: dashmap::DashMap<(u64, u64), AuthorityCellEntry>,
     initial_version: u64,
     next_id: AtomicU64,
-    debug_task_ids: DebugTaskIdTracker,
 }
 
 /// Tracked ghost state for one `TrustedVdc` instance.
@@ -143,7 +104,6 @@ impl TrustedVdc {
             map: dashmap::DashMap::new(),
             initial_version: INITIAL_VERSION,
             next_id: AtomicU64::new(0),
-            debug_task_ids: DebugTaskIdTracker::new(),
         }
     }
 
@@ -185,31 +145,31 @@ impl TrustedVdc {
         &self,
         Ghost(registered_before): Ghost<Map<ObjId, SeqNum>>,
         Ghost(allocated_before): Ghost<Set<TaskId>>,
-    ) -> (id: u64)
+    ) -> (task: VTaskId)
         requires
             self.registered_view() == registered_before,
             self.allocated_task_ids() == allocated_before,
         ensures
             self.well_formed(),
             self.registered_view() == registered_before,
-            self.allocated_task_ids() == allocated_before.insert(id),
-            !allocated_before.contains(id),
+            self.allocated_task_ids() == allocated_before.insert(task.id),
+            !allocated_before.contains(task.id),
     {
-        self.next_id.fetch_add(1, Ordering::Relaxed)
+        VTaskId { id: self.next_id.fetch_add(1, Ordering::Relaxed), _seal: VTaskIdSeal(()) }
     }
 
     /// Allocate a task ID while updating the tracked controller state.
-    pub fn next_task_id_with_state(&self, Tracked(state): Tracked<&mut TrustedVdcState>) -> (id:
-        u64)
+    pub fn next_task_id_with_state(&self, Tracked(state): Tracked<&mut TrustedVdcState>) -> (task:
+        VTaskId)
         requires
             self.state_matches(*old(state)),
         ensures
             self.state_matches(*state),
             state.registered == old(state).registered,
-            state.allocated_task_ids == old(state).allocated_task_ids.insert(id),
-            !old(state).allocated_task_ids.contains(id),
+            state.allocated_task_ids == old(state).allocated_task_ids.insert(task.id),
+            !old(state).allocated_task_ids.contains(task.id),
     {
-        let id = self.next_task_id_primitive(
+        let task = self.next_task_id_primitive(
             Ghost(old(state).registered),
             Ghost(old(state).allocated_task_ids),
         );
@@ -217,16 +177,7 @@ impl TrustedVdc {
             state.registered = self.registered_view();
             state.allocated_task_ids = self.allocated_task_ids();
         }
-        id
-    }
-
-    /// Runtime cross-check on `next_task_id_primitive`'s trusted
-    /// `!allocated_before.contains(id)` postcondition.  See
-    /// `DebugTaskIdTracker` for why we keep this in debug builds.
-    #[cfg(debug_assertions)]
-    #[verifier::external_body]
-    fn debug_assert_fresh_task_id(&self, task_id: u64) {
-        self.debug_task_ids.assert_fresh(task_id);
+        task
     }
 
     /// Fused slot computation + cell lookup + SM cap distribution.
@@ -265,7 +216,7 @@ impl TrustedVdc {
     #[verifier::external_body]
     pub(crate) fn register_handles_primitive(
         &self,
-        task_id: u64,
+        task: VTaskId,
         obj_versions: &Vec<(ObjId, SeqNum)>,
         Ghost(auth_ids): Ghost<Map<ObjId, int>>,
         Ghost(registered_before): Ghost<Map<ObjId, SeqNum>>,
@@ -339,9 +290,7 @@ impl TrustedVdc {
                 #![auto]
                 0 <= i < result.1.len() ==> result.3@[i].instance_id() == result.1[i].inst_id(),
     {
-        #[cfg(debug_assertions)]
-        self.debug_assert_fresh_task_id(task_id);
-
+        let _ = task;
         let mut prior_cells: Vec<Arc<AuthorityCell>> = Vec::new();
         let mut next_cells: Vec<Arc<AuthorityCell>> = Vec::with_capacity(obj_versions.len());
         let tracked mut prior_take_caps = Seq::<AuthorityProtocol::take_cap>::tracked_empty();
@@ -460,14 +409,14 @@ impl TrustedVdc {
     /// provide the same authority guarantee through structural linearity.
     pub(crate) fn register_task_bundle_with_state(
         &self,
-        task_id: TaskId,
+        task: VTaskId,
         task_spec: &TaskSpec,
         Ghost(auth_ids): Ghost<Map<ObjId, int>>,
         Tracked(state): Tracked<&mut TrustedVdcState>,
     ) -> (result: VerifiedRtExecHandleBundle)
         requires
             self.state_matches(*old(state)),
-            old(state).allocated_task_ids.contains(task_id),
+            old(state).allocated_task_ids.contains(task.id),
             obj_versions_match_registered_view(old(state).registered, task_spec.view()),
             forall|obj: ObjId|
                 #![auto]
@@ -539,7 +488,7 @@ impl TrustedVdc {
         }
         let (prior_cells, next_cells, Tracked(prior_take_caps), Tracked(next_publish_caps)) =
             self.register_handles_primitive(
-            task_id,
+            task,
             obj_versions,
             Ghost(auth_ids),
             Ghost(old(state).registered),
