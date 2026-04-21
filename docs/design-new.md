@@ -129,7 +129,9 @@ proof fn lemma_advance_write_permits_refines_head(permits: WritePermitList)
         advance_write_permit_versions(permits) == advance_head(permits.versions(), permits.objs()),
 ```
 
-This bridges the concurrent mechanism (N independent `commit_one` calls) to the sequential specification (`advance_head` over the write set), allowing the determinism theorem to be stated purely in terms of `DepState`.
+This bridges one task's concurrent mechanism (N independent `commit_one` calls) to a single `advance_head` step over its write set.
+Across tasks, the write permit is itself the serialization witness: each `commit_one` produces the unique permit at version v + 1 that the next writer to that object must consume before its own `commit_one`, so Verus's linear `tracked` mode makes the per-object commit chain a type-level invariant rather than a proof obligation.
+Concurrent schedules interleave freely across disjoint objects while each object's commit sequence remains structurally serialized, allowing the determinism theorem to be stated purely in terms of per-object version agreement with the reference log.
 
 The abstraction function that maps `DepState` to the sequential model is a direct projection: `head` *is* the committed state, requiring no extra computation:
 
@@ -227,6 +229,32 @@ The only runtime cost is the store call itself; the ordering proof adds zero ove
 
 We instantiate the framework as a pessimistic, signal-based concurrent runtime with 103 verified functions and 0 verification errors.
 The coordinator processes tasks in reference order (sequential spawn); workers execute concurrently.
+
+### Authority transfer via token state machines
+
+A pessimistic runtime must hand each object's write permit from one writer to the next.
+We present this transfer as an instance of Verus's *token state machine* pattern (`tokenized_state_machine!`): each `(obj, seq)` slot carries its own one-shot SM whose lifecycle `Pending → Ready → Taken` matches the permit's own publish/take lifecycle, and whose transitions consume exactly the capabilities the runtime exchanges.
+
+```rust
+tokenized_state_machine! { AuthorityProtocol {
+    field phase: Phase,                      // Pending | Ready | Taken
+    field authority: Option<WritePermit>,    // stored while phase == Ready
+    field publish_cap: Option<()>,           // one-shot capability for publisher
+    field take_cap: Option<()>,              // one-shot capability for successor
+
+    transition!{ publish(p: WritePermit) { /* Pending → Ready, store p */ } }
+    transition!{ take() -> WritePermit    { /* Ready → Taken, yield authority */ } }
+}}
+```
+
+The alignment between SM lifecycle and permit lifecycle is the design's leverage point.
+Each transition fires at most once because `publish_cap` and `take_cap` are linear tokens consumed on use, and the SM invariants, derived mechanically from the transition definitions, tie the stored `authority` to the slot's `(obj, seq, auth_id)` whenever the slot is `Ready`.
+A successor therefore withdraws the exact `WritePermit` that the predecessor deposited, never a reconstruction, so no trusted step bridges wait-and-commit at the task boundary.
+Per-slot SM instances compose with the per-object ghost authority of §Ghost State and Boundary Contract through the `auth_id` field: a taken permit is immediately proof-ready for `commit_one`, and the runtime's `wait_and_take → commit_effects_concurrent → publish_permit` sequence realizes one step of the authority chain without any intermediate lemma.
+
+**Reusability boundary.**
+All pessimistic runtimes share the same permit-passing shape (become eligible for `(obj, seq)`, take the permit, cross the commit boundary, publish the advanced permit for `(obj, seq + 1)`), so the authority-transfer SM stays constant across runtime variants that differ only in how they compute dependencies or index slots.
+Optimistic runtimes become eligible by snapshot validation rather than slot waiting, so they should reuse the shared framework boundary (`commit_effects_concurrent`) but not this per-slot SM.
 
 **Lifecycle.**
 Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), distributes write permits from a permit pool, and submits the task to a thread pool.
