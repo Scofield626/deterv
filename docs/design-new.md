@@ -129,7 +129,9 @@ proof fn lemma_advance_write_permits_refines_head(permits: WritePermitList)
         advance_write_permit_versions(permits) == advance_head(permits.versions(), permits.objs()),
 ```
 
-This bridges the concurrent mechanism (N independent `commit_one` calls) to the sequential specification (`advance_head` over the write set), allowing the determinism theorem to be stated purely in terms of `DepState`.
+This bridges one task's concurrent mechanism (N independent `commit_one` calls) to a single `advance_head` step over its write set.
+Across tasks, the write permit is itself the serialization witness: each `commit_one` produces the unique permit at version v + 1 that the next writer to that object must consume before its own `commit_one`, so Verus's linear `tracked` mode makes the per-object commit chain a type-level invariant rather than a proof obligation.
+Concurrent schedules interleave freely across disjoint objects while each object's commit sequence remains structurally serialized, allowing the determinism theorem to be stated purely in terms of per-object version agreement with the reference log.
 
 The abstraction function that maps `DepState` to the sequential model is a direct projection: `head` *is* the committed state, requiring no extra computation:
 
@@ -228,6 +230,32 @@ The only runtime cost is the store call itself; the ordering proof adds zero ove
 We instantiate the framework as a pessimistic, signal-based concurrent runtime with 103 verified functions and 0 verification errors.
 The coordinator processes tasks in reference order (sequential spawn); workers execute concurrently.
 
+### Authority transfer via token state machines
+
+A pessimistic runtime must hand each object's write permit from one writer to the next.
+We present this transfer as an instance of Verus's *token state machine* pattern (`tokenized_state_machine!`): each `(obj, seq)` slot carries its own one-shot SM whose lifecycle `Pending → Ready → Taken` matches the permit's own publish/take lifecycle, and whose transitions consume exactly the capabilities the runtime exchanges.
+
+```rust
+tokenized_state_machine! { AuthorityProtocol {
+    field phase: Phase,                      // Pending | Ready | Taken
+    field authority: Option<WritePermit>,    // stored while phase == Ready
+    field publish_cap: Option<()>,           // one-shot capability for publisher
+    field take_cap: Option<()>,              // one-shot capability for successor
+
+    transition!{ publish(p: WritePermit) { /* Pending → Ready, store p */ } }
+    transition!{ take() -> WritePermit    { /* Ready → Taken, yield authority */ } }
+}}
+```
+
+The alignment between SM lifecycle and permit lifecycle is the design's leverage point.
+Each transition fires at most once because `publish_cap` and `take_cap` are linear tokens consumed on use, and the SM invariants, derived mechanically from the transition definitions, tie the stored `authority` to the slot's `(obj, seq, auth_id)` whenever the slot is `Ready`.
+A successor therefore withdraws the exact `WritePermit` that the predecessor deposited, never a reconstruction, so no trusted step bridges wait-and-commit at the task boundary.
+Per-slot SM instances compose with the per-object ghost authority of §Ghost State and Boundary Contract through the `auth_id` field: a taken permit is immediately proof-ready for `commit_one`, and the runtime's `wait_and_take → commit_effects_concurrent → publish_permit` sequence realizes one step of the authority chain without any intermediate lemma.
+
+**Reusability boundary.**
+All pessimistic runtimes share the same permit-passing shape (become eligible for `(obj, seq)`, take the permit, cross the commit boundary, publish the advanced permit for `(obj, seq + 1)`), so the authority-transfer SM stays constant across runtime variants that differ only in how they compute dependencies or index slots.
+Optimistic runtimes become eligible by snapshot validation rather than slot waiting, so they should reuse the shared framework boundary (`commit_effects_concurrent`) but not this per-slot SM.
+
 **Lifecycle.**
 Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), distributes write permits from a permit pool, and submits the task to a thread pool.
 The worker waits on one-shot blocking signals from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing write permits), and signals successor tasks.
@@ -238,27 +266,32 @@ fn spawn_task_verified_concurrent(pool, store, vdc, task_spec, task_id,
     Tracked(vdc_state), Tracked(conc_state), body)
 {
     let reg = register_task_concurrent(vdc, task_spec, task_id,
-        Tracked(vdc_state), Tracked(conc_state));       // distribute write permits
+        Tracked(vdc_state), Tracked(conc_state));       // register cells + caps
     pool.submit(move || run_registered_task_concurrent(
         store, vdc, task_id, obj_versions, reg, body))  // submit to pool
 }
 
 // Worker (concurrent, parallel execution)
-fn run_registered_task_concurrent(store, vdc, task_id, obj_versions,
-    exec_bundle, Ghost(invariants), Tracked(initial_permits), body)
+fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_bundle,
+    Ghost(invariants), body)
 {
-    wait_on_prior_handles(exec_bundle.prior_handles);    // block on deps
-    let (value, writes) = invoke_task_body(&store, body);// body sees ReadOnly view
-    commit_effects_concurrent(&store, task_id, &writes,
+    let permits = wait_and_take_prior_permits(exec_bundle); // exact published permits
+    let (value, writes) = invoke_task_body(&store, body);   // body sees ReadOnly view
+    let advanced = commit_effects_concurrent(&store, task_id, &writes,
         Tracked(invariants), permits);                     // store + ghost commit
-    notify_successors(exec_bundle.next_handles);         // unblock successors
+    publish_successor_permits(exec_bundle, advanced);      // publish next authority
     value
 }
 ```
 
 **Ghost state at each phase.**
-At registration, the coordinator distributes initial-version write permits from the pool for first writers; subsequent writers receive advanced write permits transferred through predecessor signals.
-At commit, each object's write permit is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
+At registration, the coordinator computes the prior and next authority slots and
+returns the matching `AuthorityCell`s plus their one-shot SM tokens.
+Initial-version permits are pre-published into `(obj, INITIAL_VERSION)` cells at
+setup time, so every worker acquires authority the same way: by waiting on and
+taking the exact permit from its prior cells.
+At commit, each object's write permit is advanced through its `ObjInvariant`
+via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**
 The framework guarantees safety (if all tasks commit, the result is deterministic) but not liveness (every task eventually commits), which depends on the runtime.
@@ -267,9 +300,16 @@ A task waits only on signals from predecessors that are strictly earlier in the 
 No cycle is possible, so deadlock is excluded as long as the thread pool can make progress on at least one ready task.
 
 **Trust surface.**
-The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic protocol invariants (fully verified), (3) the per-object concurrent commit and signal-fact protocol (fully verified), and (4) the exec substrate (thread pool, concurrent map, blocking signals, and store), which is trusted.
-The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::sync`, `crossbeam-channel`, `DashMap`) and the user-provided `CommitStore`.
-This follows the standard Verus systems pattern: verify the ghost protocol end-to-end, trust the OS and concurrency substrate.
+The verification boundary separates four layers: (1) the framework contract and
+refinement theorem (fully verified), (2) the pessimistic authority-cell
+protocol (fully verified), (3) the per-object concurrent commit mechanism
+(fully verified), and (4) the exec substrate (thread pool, concurrent map,
+blocking signals, and store), which is trusted.
+The trusted substrate consists of `external_body` wrappers around standard
+concurrency primitives (`std::sync`, `crossbeam-channel`, `DashMap`) and the
+user-provided `CommitStore`.
+This follows the standard Verus systems pattern: verify the ghost protocol
+end-to-end, trust the OS and concurrency substrate.
 
 **Verification chain.**
 The end-to-end proof connects worker-level commits to the determinism theorem.

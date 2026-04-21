@@ -294,16 +294,15 @@ The framework separates two concerns that operate at different times:
 ```
 SEQUENTIAL SPAWN (coordinator, reference ordering):
   for each task in reference order:
-    register VDC slots + signal handles  ← runtime ordering mechanism
-    advance_for_spawn (ghost head += 1)  ← ghost records the ordering decision
-    distribute WritePermit from pool       ← ghost tokens for worker-side proof
+    register VDC slots + authority cells   ← runtime ordering mechanism
+    return SM caps aligned with those cells← ghost tokens for worker-side proof
     submit to thread pool
 
 CONCURRENT EXECUTION (workers, parallel):
-  wait_on_prior_handles                  ← block until deps resolved
+  wait_and_take prior permits            ← block until deps resolved
   body(store)  →  (value, write_data)    ← pure computation
   commit_effects_concurrent(store, permits)← store.apply + ghost write permit commits
-  notify_successors                      ← unblock dependents
+  publish successor permits              ← unblock dependents
 ```
 
 The sequential spawn **is** the reference order — removing it or making it
@@ -328,9 +327,9 @@ write permits that refine to `advance_head`:
 
 | | `spawn_task_verified_concurrent` |
 |---|---|
-| Registration ghost | distributes `WritePermit` from `ConcurrentRtState.write_permit_pool` |
-| Worker ghost | `commit_effects_concurrent` (write permit commits) |
-| Ghost state | `ConcurrentRtState` (invariants, write_permit_pool) |
+| Registration ghost | returns prior/next `AuthorityCell`s plus matching one-shot SM tokens |
+| Worker ghost | `wait_and_take` collects permits, `commit_effects_concurrent` advances them, `publish_permit` republishes them |
+| Ghost state | `ConcurrentRtState` (invariants) plus per-slot `AuthorityProtocol` instances carried by `AuthorityCell` |
 
 The worker calls `commit_effects_concurrent(store, permits)` which bundles
 `store.apply()` (runtime writes) with per-object ghost write permit advancement.
@@ -378,35 +377,34 @@ fn run_registered_task_concurrent<S, F, T>(
     obj_versions: Vec<(ObjId, SeqNum)>,
     exec_bundle: VerifiedRtExecHandleBundle,
     Ghost(task_invariants): Ghost<Map<ObjId, ObjInvariant>>,
-    Tracked(initial_permits): Tracked<Map<ObjId, WritePermit>>,
     body: F,
 ) -> (value: T)
     requires /* same as current */
 {
-    let VerifiedRtExecHandleBundle { prior_handles, next_handles } = exec_bundle;
-    wait_on_prior_handles_untyped(&prior_handles);
+    let VerifiedRtExecHandleBundle {
+        prior_cells,
+        next_cells,
+        prior_take_caps,
+        next_publish_caps,
+    } = exec_bundle;
 
-    if prior_handles.len() > 0 {
+    let permits = wait_and_take_prior_permits(&prior_cells, prior_take_caps);
+
+    if prior_cells.len() > 0 {
         vdc.remove_prior(&obj_versions);
     }
 
     // ── pure computation ──
-    let (value, write_data) = invoke_task_body(&store, body);
-
-    // ── materialize task-local ghost tokens after predecessor waits ──
-    let tracked permit_seq = materialize_task_write_permits_from_waited_handles(
-        obj_versions@, task_invariants, initial_permits, &prior_handles);
+    let (value, write_data) = invoke_task_body_with_store(&store, body);
     let tracked invariant_seq = materialize_task_invariant_seq(
         obj_versions@, task_invariants);
-    let permits = WritePermitList { len: obj_versions.len(), permits: Tracked(permit_seq) };
-    // ... proof obligations same as current ...
 
     // ── commit: store.apply + ghost write permit advances ──
     let advanced = commit_effects_concurrent(
         &store, task_id, &write_data,
         Tracked(invariant_seq), permits);
 
-    notify_successors_with_permits(&next_handles, advanced);
+    publish_successor_cells(&next_cells, next_publish_caps, advanced);
     value
 }
 ```
@@ -435,38 +433,35 @@ pub fn spawn_task_verified_concurrent<S, F, T>(
 ) -> PoolHandle<T>
     requires /* same as current */
 {
-    let ConcurrentTaskRegistration { exec_bundle, task_invariants, initial_permits }
+    let ConcurrentTaskRegistration { exec_bundle, task_invariants }
         = register_task_concurrent(&vdc, &task_spec, task_id,
             Tracked(vdc_state), Tracked(conc_state));
     let obj_versions = task_spec.into_vec();
     let store_clone = store.clone();
     pool.submit(move ||
         run_registered_task_concurrent(store_clone, vdc, task_id, obj_versions,
-            exec_bundle, task_invariants, initial_permits, body))
+            exec_bundle, task_invariants, body))
 }
 ```
 
-### 8f. Write permit distribution: runtime-owned bundle construction
+### 8f. Authority-cell-based write permit distribution
 
-The coordinator distributes per-object `WritePermit` tokens from
-`ConcurrentRtState.write_permit_pool` at spawn time. A constraint: the coordinator
-can't give T2 a write permit for object A if T1 hasn't committed yet (T1 holds
-the current write permit). Two approaches exist:
+The current runtime no longer distributes per-object `WritePermit`s from a
+coordinator-owned pool at spawn time.
 
-- **Eager distribution:** Pre-create write permits for ALL versions at init time
-  (one per task in the reference schedule). Works when the full schedule is
-  known upfront.
-- **Runtime-owned bundle construction:** the worker waits on predecessor slots,
-  then a trusted runtime shell materializes the exact task-local
-  `WritePermit` bundle from `initial_permits` plus those waited slots. After
-  `commit_effects_concurrent`, the advanced bundle is handed to successor
-  slots by `notify_successors_with_permits`.
+Instead:
 
-For `verified_rt` (pessimistic scheduling), runtime-owned bundle construction is
-the cleaner fit because tasks already wait on predecessors before committing.
-Initial-version write permits come from `write_permit_pool`; non-initial ones
-are part of the task-local bundle that the runtime materializes only after the
-matching predecessor slots have been waited on.
+- setup creates the initial per-object permits once
+- `pre_publish_initial_cells` deposits those initial permits into
+  `(obj, INITIAL_VERSION)` authority cells
+- registration returns the exact prior and next cells needed by the task,
+  together with the matching SM tokens
+- the worker waits on prior cells, takes the permits from those cells, commits,
+  then publishes the advanced permits into successor cells
+
+This is still worker-time proof construction, but the authority now lives in
+the cells themselves rather than in a trusted "materialize the bundle after
+waiting" adapter.
 
 ### 8g. Architecture summary
 
@@ -475,14 +470,14 @@ matching predecessor slots have been waited on.
 │  Coordinator (sequential — IS the reference order)               │
 │                                                                  │
 │  register_task_concurrent                                        │
-│    distribute WritePermit from ConcurrentRtState.write_permit_pool (ghost) │
 │    register VDC slots (exec)                                     │
+│    return authority cells + SM caps (ghost/exec boundary)        │
 ├──────────────────────────────────────────────────────────────────┤
 │  Workers (concurrent — parallel execution)                       │
 │                                                                  │
 │  run_registered_task_concurrent:                                 │
-│    wait → body(store) → materialize permits                      │
-│      → commit_effects_concurrent → notify_successors_with_permits│
+│    wait_and_take permits → body(store)                           │
+│      → commit_effects_concurrent → publish successor permits     │
 ├──────────────────────────────────────────────────────────────────┤
 │  Store (user-provided, trusted)                                  │
 │                                                                  │
@@ -496,6 +491,7 @@ Key properties:
 - Sequential coordinator spawn (reference ordering)
 - Pure computation task body: `FnOnce(&StoreHandle<S>) -> (T, writes)`
 - `store.apply()` bundled with ghost write permit commits at worker time
+- initial and non-initial authority use the same `AuthorityCell` path
 - Ghost ordering proof constructed at commit time via per-object `ObjInvariant`
 
 ### 8h. Verus constraint: external trait bounds

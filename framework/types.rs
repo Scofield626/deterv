@@ -3,8 +3,11 @@
 //! Abstract types for Verus verification.
 //!
 //! These types model the behavior of external types (ObjectID, SequenceNumber)
-//! that are used in the dependency controller.
+//! that are used in the dependency controller, plus the small spec-level
+//! framework state shared across the refinement proofs.
+use vstd::map::Map;
 use vstd::prelude::*;
+use vstd::set::Set;
 
 verus! {
 
@@ -38,11 +41,16 @@ impl View for SeqNum {
 }
 
 impl SeqNum {
+    /// Whether this sequence number can advance without overflowing.
+    pub open spec fn can_advance(self) -> bool {
+        self.value < MAX_VERSION
+    }
+
     /// Returns the next sequence number (value + 1) - spec version
-    /// Recommends value < u64::MAX to match executable semantics
+    /// Recommends `can_advance` to match executable semantics.
     pub open spec fn next_spec(self) -> SeqNum
         recommends
-            self.value < u64::MAX,
+            self.can_advance(),
     {
         SeqNum { value: (self.value + 1) as u64 }
     }
@@ -68,7 +76,7 @@ impl SeqNum {
     /// Get the next sequence number (executable version)
     pub fn next_exec(self) -> (result: Self)
         requires
-            self.value < u64::MAX,
+            self.can_advance(),
         ensures
             result.value == self.value + 1,
     {
@@ -81,6 +89,19 @@ pub type TaskId = u64;
 
 /// Object key is a tuple of (ObjectId, SequenceNumber)
 pub type ObjKey = (ObjId, SeqNum);
+
+/// Maximum concrete sequence number before overflow.
+pub const MAX_VERSION: u64 = u64::MAX;
+
+/// Spec-level ghost state tracking per-object committed versions.
+///
+/// Used by the refinement/determinism theorem as the abstraction target.
+/// In the concurrent path, this state is distributed across per-object
+/// `ObjInvariant`s — `DepState` exists only at the spec level for proofs.
+pub tracked struct DepState {
+    pub ghost head: Map<ObjId, SeqNum>,
+    pub ghost completed_tasks: Set<TaskId>,
+}
 
 /// The initial version constant (matching production code)
 pub const INITIAL_VERSION: u64 = 2;

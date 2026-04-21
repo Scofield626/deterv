@@ -64,6 +64,18 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
 
+    /// Trusted typestate-only borrow from `ReadWrite` to `ReadOnly`.
+    ///
+    /// `Mode` is represented only by `PhantomData`, so this reuses the same
+    /// concrete store object while narrowing the exposed API surface to
+    /// `read()` only. The cast remains trusted because Verus does not verify
+    /// Rust layout compatibility across typestate instantiations.
+    #[verifier::external_body]
+    pub fn as_read_only(&self) -> (result: &StoreHandle<S, ReadOnly>) {
+        #[allow(unsafe_code)]
+        unsafe { &*(self as *const StoreHandle<S, ReadWrite> as *const StoreHandle<S, ReadOnly>) }
+    }
+
     /// Trusted runtime apply call.  Only available on `ReadWrite` handles.
     #[verifier::external_body]
     pub fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>) {
@@ -87,7 +99,7 @@ impl<S: CommitStore> StoreHandle<S, ReadOnly> {
 
 /// Project object IDs from runtime write data.
 pub open spec fn write_data_objs<V>(writes: Seq<(ObjId, V)>) -> Set<ObjId> {
-    Set::new(|obj: ObjId| exists|i: int| 0 <= i < writes.len() && writes[i].0 == obj)
+    Set::new(|obj: ObjId| exists|i: int| 0 <= i < writes.len() && #[trigger] writes[i].0 == obj)
 }
 
 } // verus!

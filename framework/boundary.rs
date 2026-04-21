@@ -43,7 +43,7 @@ pub open spec fn advance_head(head: Map<ObjId, SeqNum>, writes: Set<ObjId>) -> M
 proof fn lemma_advance_head_writes_value(head: Map<ObjId, SeqNum>, writes: Set<ObjId>, obj: ObjId)
     requires
         writes.contains(obj),
-        head_version(head, obj).value < u64::MAX,
+        head_version(head, obj).value < MAX_VERSION,
     ensures
         advance_head(head, writes).contains_key(obj),
         advance_head(head, writes)[obj] == head_version(head, obj).next_spec(),
@@ -60,7 +60,9 @@ proof fn lemma_head_version_preserved_by_disjoint_advance(
 )
     requires
         !writes.contains(obj),
-        forall|o: ObjId| writes.contains(o) && head.contains_key(o) ==> head[o].value < u64::MAX,
+        forall|o: ObjId|
+            #![auto]
+            writes.contains(o) && head.contains_key(o) ==> head[o].value < MAX_VERSION,
     ensures
         head_version(advance_head(head, writes), obj) == head_version(head, obj),
 {
@@ -80,6 +82,55 @@ proof fn lemma_head_version_preserved_by_disjoint_advance(
 // =========================================================================
 // Schedule independence
 // =========================================================================
+/// One direction of the commutativity proof: for a single `obj` known to be in
+/// `writes_first` and disjoint from `writes_second`, show that
+/// `(first ∘ second)[obj] == (second ∘ first)[obj]`.
+///
+/// Called twice by `lemma_advance_head_commutes` — once with roles of A/B
+/// swapped — covering both "obj in writes_a" and "obj in writes_b" branches.
+proof fn lemma_one_sided_commute(
+    head: Map<ObjId, SeqNum>,
+    writes_first: Set<ObjId>,
+    writes_second: Set<ObjId>,
+    obj: ObjId,
+)
+    requires
+        writes_first.disjoint(writes_second),
+        writes_first.contains(obj),
+        forall|o: ObjId|
+            #![auto]
+            writes_first.contains(o) && head.contains_key(o) ==> head[o].value < MAX_VERSION,
+        forall|o: ObjId|
+            #![auto]
+            writes_second.contains(o) && head.contains_key(o) ==> head[o].value < MAX_VERSION,
+    ensures
+        advance_head(advance_head(head, writes_first), writes_second)[obj] == advance_head(
+            advance_head(head, writes_second),
+            writes_first,
+        )[obj],
+{
+    let h_first = advance_head(head, writes_first);
+    let h_second = advance_head(head, writes_second);
+    let first_then_second = advance_head(h_first, writes_second);
+    let second_then_first = advance_head(h_second, writes_first);
+
+    assert(!writes_second.contains(obj));
+    assert(head_version(head, obj).value < MAX_VERSION) by {
+        if head.contains_key(obj) {
+            assert(head_version(head, obj) == head[obj]);
+            assert(head[obj].value < MAX_VERSION);
+        } else {
+            assert(head_version(head, obj).value == INITIAL_VERSION);
+        }
+    }
+    lemma_advance_head_writes_value(head, writes_first, obj);
+    lemma_head_version_preserved_by_disjoint_advance(head, writes_second, obj);
+    assert(head_version(h_second, obj).value < MAX_VERSION);
+    lemma_advance_head_writes_value(h_second, writes_first, obj);
+    assert(first_then_second[obj] == h_first[obj]);
+    assert(second_then_first[obj] == head_version(h_second, obj).next_spec());
+}
+
 /// `advance_head` commutes for disjoint write sets.
 ///
 /// If tasks A and B touch non-overlapping objects, applying them in either
@@ -97,9 +148,11 @@ pub proof fn lemma_advance_head_commutes(
     requires
         writes_a.disjoint(writes_b),
         forall|obj: ObjId|
-            writes_a.contains(obj) && head.contains_key(obj) ==> head[obj].value < u64::MAX,
+            #![auto]
+            writes_a.contains(obj) && head.contains_key(obj) ==> head[obj].value < MAX_VERSION,
         forall|obj: ObjId|
-            writes_b.contains(obj) && head.contains_key(obj) ==> head[obj].value < u64::MAX,
+            #![auto]
+            writes_b.contains(obj) && head.contains_key(obj) ==> head[obj].value < MAX_VERSION,
     ensures
         advance_head(advance_head(head, writes_a), writes_b) == advance_head(
             advance_head(head, writes_b),
@@ -118,41 +171,9 @@ pub proof fn lemma_advance_head_commutes(
         // Value equality: case-split on which write set (if any) contains obj
         assert forall|obj: ObjId| ab.contains_key(obj) implies #[trigger] ab[obj] == ba[obj] by {
             if writes_a.contains(obj) {
-                assert(!writes_b.contains(obj));
-                assert(head_version(head, obj).value < u64::MAX) by {
-                    if head.contains_key(obj) {
-                        assert(head_version(head, obj) == head[obj]);
-                        assert(head[obj].value < u64::MAX);
-                    } else {
-                        assert(head_version(head, obj).value == INITIAL_VERSION);
-                    }
-                }
-                lemma_advance_head_writes_value(head, writes_a, obj);
-                assert(h_a.contains_key(obj));
-                assert(h_a[obj] == head_version(head, obj).next_spec());
-                lemma_head_version_preserved_by_disjoint_advance(head, writes_b, obj);
-                assert(head_version(h_b, obj).value < u64::MAX);
-                lemma_advance_head_writes_value(h_b, writes_a, obj);
-                assert(ba[obj] == head_version(h_b, obj).next_spec());
-                assert(ab[obj] == h_a[obj]);
+                lemma_one_sided_commute(head, writes_a, writes_b, obj);
             } else if writes_b.contains(obj) {
-                assert(!writes_a.contains(obj));
-                assert(head_version(head, obj).value < u64::MAX) by {
-                    if head.contains_key(obj) {
-                        assert(head_version(head, obj) == head[obj]);
-                        assert(head[obj].value < u64::MAX);
-                    } else {
-                        assert(head_version(head, obj).value == INITIAL_VERSION);
-                    }
-                }
-                lemma_advance_head_writes_value(head, writes_b, obj);
-                assert(h_b.contains_key(obj));
-                assert(h_b[obj] == head_version(head, obj).next_spec());
-                lemma_head_version_preserved_by_disjoint_advance(head, writes_a, obj);
-                assert(head_version(h_a, obj).value < u64::MAX);
-                lemma_advance_head_writes_value(h_a, writes_b, obj);
-                assert(ab[obj] == head_version(h_a, obj).next_spec());
-                assert(ba[obj] == h_b[obj]);
+                lemma_one_sided_commute(head, writes_b, writes_a, obj);
             } else {
                 assert(head.contains_key(obj));
                 assert(h_a[obj] == head[obj]);

@@ -15,11 +15,12 @@
 //!
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
+//! | `authority_cell` | Internal per-slot authority-transfer substrate |
 //! | `signal`  | `TrustedNotify` (one-shot blocking signal)             |
 //! | `vdc`     | `TrustedVdc` (`DashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
-//! | `state`   | `ConcurrentRtState` (per-object invariants + ghost_var pool) |
+//! | `state`   | `ConcurrentRtState` (per-object invariants)                  |
 //! | `task`    | `spawn_task_verified_concurrent` orchestration       |
 //!
 //! # Trust surface
@@ -30,16 +31,21 @@
 //! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded)          |
 //! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
-//! | `task` permit bundle shells    | Trusted task-local/next-slot transfer |
+//! | `authority_cell` slot shell    | Trusted per-slot permit transport     |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
 //! Workers call `commit_effects_concurrent` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
 //! per-object ghost write permits via `AtomicInvariant`/`GhostVar` (verified).
-//! The coordinator distributes `WritePermit` tokens at registration time from
-//! `ConcurrentRtState.write_permit_pool`; initial-version write permits come
-//! from the pool, and non-initial task-local permits are materialized by the
-//! trusted runtime shell after predecessor slots have been waited on.
+//! Initial-version write permits are pre-published into `AuthorityCell`s at
+//! init time via `pre_publish_initial_cells`; all acquisition paths go through
+//! `wait_and_take`.  Non-initial permits are received through the trusted
+//! `AuthorityCell` slot shell after predecessor waits. `PublishCap` /
+//! `TakeCap` one-shot tokens come from the verified `AuthorityProtocol`
+//! state machine, which enforces the full
+//! `Pending -> Ready(WritePermit) -> Taken` lifecycle.
+mod authority_cell;
+mod authority_protocol;
 pub mod pool;
 pub mod signal;
 mod state;
@@ -52,4 +58,4 @@ pub use signal::TrustedNotify;
 pub use state::ConcurrentRtState;
 pub use store::InMemoryStore;
 pub use task::spawn_task_verified_concurrent;
-pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState};
+pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState, VTaskId};

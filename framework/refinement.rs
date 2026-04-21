@@ -7,7 +7,6 @@
 //! directly.  The lifting lemma and determinism theorem compose per-object
 //! properties into the global result.
 use super::boundary::{advance_head, head_version};
-use super::ghost_state::*;
 use super::sequential_model::*;
 use super::types::*;
 use vstd::map::Map;
@@ -44,16 +43,24 @@ pub open spec fn per_object_version_correct(
 // HELPER: last_writer_in_prefix
 // =============================================================================
 /// Index of the last transaction writing to `obj` in `log[0..prefix_len]`.
-/// Returns -1 if no such transaction exists.
-pub open spec fn last_writer_in_prefix(obj: ObjId, log: Seq<Transaction>, prefix_len: int) -> int {
+/// Returns `None` if no such transaction exists.
+pub open spec fn last_writer_in_prefix(
+    obj: ObjId,
+    log: Seq<Transaction>,
+    prefix_len: int,
+) -> Option<int> {
     if exists|i: int|
-        0 <= i < prefix_len && log[i].write_set.contains(obj) && forall|j: int|
+        0 <= i < prefix_len && #[trigger] log[i].write_set.contains(obj) && forall|j: int|
+            #![auto]
             (i < j < prefix_len) ==> !log[j].write_set.contains(obj) {
-        choose|i: int|
-            0 <= i < prefix_len && log[i].write_set.contains(obj) && forall|j: int|
-                (i < j < prefix_len) ==> !log[j].write_set.contains(obj)
+        Some(
+            choose|i: int|
+                0 <= i < prefix_len && #[trigger] log[i].write_set.contains(obj) && forall|j: int|
+                    #![auto]
+                    (i < j < prefix_len) ==> !log[j].write_set.contains(obj),
+        )
     } else {
-        -1i64 as int
+        None
     }
 }
 
@@ -63,7 +70,7 @@ pub proof fn lemma_last_writer_in_prefix_step(obj: ObjId, log: Seq<Transaction>,
         0 < prefix_len <= log.len(),
     ensures
         if log[prefix_len - 1].write_set.contains(obj) {
-            last_writer_in_prefix(obj, log, prefix_len) == prefix_len - 1
+            last_writer_in_prefix(obj, log, prefix_len) == Some(prefix_len - 1)
         } else {
             last_writer_in_prefix(obj, log, prefix_len) == last_writer_in_prefix(
                 obj,
@@ -159,11 +166,11 @@ pub open spec fn valid_execution_trace(trace: Seq<TraceEntry>, log: Seq<Transact
         ) && trace[i + 1].completed_tasks == trace[i].completed_tasks.insert(log[i].task_id)
 }
 
-/// u64::MAX guard at every step: existing written objects have head < u64::MAX.
+/// MAX_VERSION guard at every step: existing written objects have head < MAX_VERSION.
 pub open spec fn trace_no_overflow(trace: Seq<TraceEntry>, log: Seq<Transaction>) -> bool {
     forall|i: int, obj: ObjId|
         0 <= i < log.len() && log[i].write_set.contains(obj)
-            && #[trigger] trace[i].head.contains_key(obj) ==> trace[i].head[obj].value < u64::MAX
+            && #[trigger] trace[i].head.contains_key(obj) ==> trace[i].head[obj].can_advance()
 }
 
 /// Helper: lift a `TraceEntry` to a `DepState` for use with abstraction/specs.
@@ -217,7 +224,7 @@ proof fn lemma_log_task_ids_push(log: Seq<Transaction>, txn: Transaction)
     assert forall|tid: TaskId| log_task_ids(pushed).contains(tid) implies log_task_ids(
         log,
     ).contains(tid) || tid == txn.task_id by {
-        let i = choose|i: int| 0 <= i < pushed.len() && pushed[i].task_id == tid;
+        let i = choose|i: int| 0 <= i < pushed.len() && #[trigger] pushed[i].task_id == tid;
         if i < log.len() {
             assert(pushed[i] == log[i]);
         } else {
@@ -230,7 +237,7 @@ proof fn lemma_log_task_ids_push(log: Seq<Transaction>, txn: Transaction)
         tid,
     ) by {
         if log_task_ids(log).contains(tid) {
-            let i = choose|i: int| 0 <= i < log.len() && log[i].task_id == tid;
+            let i = choose|i: int| 0 <= i < log.len() && #[trigger] log[i].task_id == tid;
             assert(0 <= i < pushed.len());
             assert(pushed[i] == log[i]);
         } else {
@@ -252,7 +259,9 @@ proof fn lemma_log_task_ids_take_step(log: Seq<Transaction>, n: int)
     let curr = log.take(n);
 
     assert(curr =~= prefix.push(last)) by {
-        assert forall|i: int| 0 <= i < curr.len() implies curr[i] == prefix.push(last)[i] by {
+        assert forall|i: int| #![auto] 0 <= i < curr.len() implies curr[i] == prefix.push(
+            last,
+        )[i] by {
             if i < n - 1 {
                 assert(curr[i] == log[i]);
                 assert(prefix[i] == log[i]);
@@ -265,13 +274,15 @@ proof fn lemma_log_task_ids_take_step(log: Seq<Transaction>, n: int)
     lemma_log_task_ids_push(prefix, last);
     assert(log_task_ids(curr) =~= log_task_ids(prefix.push(last))) by {
         assert forall|tid: TaskId|
+            #![auto]
             log_task_ids(curr).contains(tid) == log_task_ids(prefix.push(last)).contains(tid) by {
             if log_task_ids(curr).contains(tid) {
-                let i = choose|i: int| 0 <= i < curr.len() && curr[i].task_id == tid;
+                let i = choose|i: int| 0 <= i < curr.len() && #[trigger] curr[i].task_id == tid;
                 assert(prefix.push(last)[i] == curr[i]);
             } else if log_task_ids(prefix.push(last)).contains(tid) {
                 let i = choose|i: int|
-                    0 <= i < prefix.push(last).len() && prefix.push(last)[i].task_id == tid;
+                    0 <= i < prefix.push(last).len() && #[trigger] prefix.push(last)[i].task_id
+                        == tid;
                 assert(curr[i] == prefix.push(last)[i]);
             }
         }
@@ -329,6 +340,7 @@ pub proof fn lemma_trace_matches_prefix(trace: Seq<TraceEntry>, log: Seq<Transac
 
         // Per-object: both sides apply the same single-step version update.
         assert forall|obj: ObjId|
+            #![auto]
             abstraction(new_dep).get_version(obj) == new_seq.get_version(obj) by {
             assert(head_version(old_entry.head, obj) == abstraction(old_dep).get_version(obj));
             assert(abstraction(old_dep).get_version(obj) == old_seq.get_version(obj));
@@ -427,6 +439,10 @@ proof fn lemma_execution_prefix_same(log1: Seq<Transaction>, log2: Seq<Transacti
 /// disjoint objects can execute in any order and still match the canonical
 /// sequential execution.
 ///
+/// This lemma is currently quarantined: no top-level theorem in the active
+/// refinement path depends on it yet, so it remains private to avoid implying
+/// that schedule-independence is already wired into the main proof story.
+///
 /// # Proof sketch
 ///
 /// 1. First `i` steps are identical → same intermediate state `state_i`
@@ -434,16 +450,17 @@ proof fn lemma_execution_prefix_same(log1: Seq<Transaction>, log2: Seq<Transacti
 ///    state after two steps, regardless of which transaction runs first
 /// 3. Elements from position `i+2` onward are identical in both logs
 /// 4. `lemma_execution_prefix_same` concludes the full executions agree
-pub proof fn lemma_adjacent_swap_preserves_execution(log: Seq<Transaction>, i: int)
+proof fn lemma_adjacent_swap_preserves_execution(log: Seq<Transaction>, i: int)
     requires
         0 <= i < log.len() - 1,
         transactions_independent(log[i], log[i + 1]),
         // Overflow guard: objects written by either transaction must have
-        // version < u64::MAX in the state immediately before step i.
+        // version < MAX_VERSION in the state immediately before step i.
         forall|obj: ObjId|
+            #![auto]
             (log[i].write_set.contains(obj) || log[i + 1].write_set.contains(obj))
                 && sequential_execution(log.take(i)).object_versions.contains_key(obj)
-                ==> sequential_execution(log.take(i)).object_versions[obj].value < u64::MAX,
+                ==> sequential_execution(log.take(i)).object_versions[obj].can_advance(),
     ensures
         sequential_execution(log) == sequential_execution(adjacent_swap(log, i)),
 {

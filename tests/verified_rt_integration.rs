@@ -2,14 +2,23 @@
 ///
 /// The `verified_rt` module is verified by the Verus CLI and compiled into
 /// a separate artifact; Cargo tests cannot directly link against it.
-/// These tests validate the same synchronization pattern using the same
-/// underlying primitives (`Mutex<bool>` + `Condvar` blocking signal,
-/// `RwLock<HashMap>`, thread pool + `mpsc`) to confirm the exec logic is
-/// correct.
+/// These tests are runtime smoke tests only. They validate the same
+/// synchronization pattern using the same underlying primitives
+/// (`Mutex<bool>` + `Condvar` blocking signal, `RwLock<HashMap>`, thread pool
+/// + `mpsc`) to confirm the exec logic is correct.
+///
+/// They do not exercise the tracked `TakeCap` / `PublishCap` API directly,
+/// because Cargo tests cannot call into the separate Verus artifact or
+/// construct tracked proof values. The cap-consuming path is covered by
+/// `./scripts/verus-check.sh` over:
+///   - `verified_rt/vdc/vdc_exec.rs`: pending-cap registration and threading
+///   - `verified_rt/task.rs`: waited-permit materialization and successor publication
+///   - `verified_rt/authority_cell.rs`: slot/auth binding on cap consumption
 ///
 /// Test coverage:
-///   - `TrustedNotify` semantics: one-shot blocking signal via `Mutex` + `Condvar`
-///   - `TrustedVdc` semantics: prior/next handle creation matching the async VDC
+///   - `AuthorityCell` semantics: slot-local publish/wait behavior over the
+///     one-shot blocking substrate
+///   - `TrustedVdc` semantics: prior/next cell creation matching the async VDC
 ///   - `TrustedPool` semantics: fixed-size thread pool with MPSC work queue
 ///   - Ordering guarantees: linear chain, diamond DAG, independent tasks
 use std::collections::HashMap;
@@ -49,10 +58,33 @@ impl TrustedNotify {
     }
 }
 
+/// Mirror of `verified_rt::authority_cell::AuthorityCell`.
+/// This smoke-test mirror models only the blocking wakeup substrate.
+/// The tracked cap-consumption contract is verified in the Verus artifact.
+struct AuthorityCell {
+    signal: TrustedNotify,
+}
+
+impl AuthorityCell {
+    fn new() -> Self {
+        AuthorityCell {
+            signal: TrustedNotify::new(),
+        }
+    }
+
+    fn wait(&self) {
+        self.signal.wait();
+    }
+
+    fn publish_permit(&self) {
+        self.signal.notify_one();
+    }
+}
+
 /// Mirror of `verified_rt::vdc::TrustedVdc`.
 /// Versioned dependency controller using `RwLock<HashMap>`.
 struct TrustedVdc {
-    map: RwLock<HashMap<(u64, u64), Arc<TrustedNotify>>>,
+    map: RwLock<HashMap<(u64, u64), Arc<AuthorityCell>>>,
     initial_version: u64,
 }
 
@@ -67,40 +99,55 @@ impl TrustedVdc {
     }
 
     #[allow(dead_code)]
-    fn get_or_create(&self, obj_id: u64, seq_num: u64) -> Arc<TrustedNotify> {
+    fn get_or_create(&self, obj_id: u64, seq_num: u64) -> Arc<AuthorityCell> {
         let mut guard = self.map.write().unwrap();
         guard
             .entry((obj_id, seq_num))
-            .or_insert_with(|| Arc::new(TrustedNotify::new()))
+            .or_insert_with(|| Arc::new(AuthorityCell::new()))
             .clone()
+    }
+
+    /// Pre-publish the initial-version cell for each object in `objs`.
+    ///
+    /// Mirrors `TrustedVdc::pre_publish_initial_cells`: inserts an already-notified
+    /// `AuthorityCell` for `(obj, INITIAL_VERSION)` so that tasks whose prior slot
+    /// is the initial version acquire it through `wait_and_take` like any other slot
+    /// (the wait returns immediately because the signal is already set).
+    fn pre_publish_initial(&self, objs: &[u64]) {
+        let mut guard = self.map.write().unwrap();
+        for obj_id in objs {
+            let cell = Arc::new(AuthorityCell::new());
+            cell.publish_permit(); // pre-notified — wait returns immediately
+            guard.insert((*obj_id, self.initial_version), cell);
+        }
     }
 
     fn get_prior_and_update(
         &self,
         obj_versions: &[(u64, u64)],
-    ) -> (Vec<Arc<TrustedNotify>>, Vec<Arc<TrustedNotify>>) {
-        let mut prior_handles = Vec::new();
-        let mut next_handles = Vec::with_capacity(obj_versions.len());
+    ) -> (Vec<Arc<AuthorityCell>>, Vec<Arc<AuthorityCell>>) {
+        let mut prior_cells = Vec::new();
+        let mut next_cells = Vec::with_capacity(obj_versions.len());
 
         // Single lock acquisition for all slot lookups/insertions,
         // mirroring the fused register_handles_primitive.
+        // All prior slots are included (initial-version cells are pre-published
+        // via pre_publish_initial, so wait_and_take returns immediately for them).
         let mut guard = self.map.write().unwrap();
         for (obj_id, seq_num) in obj_versions {
-            if *seq_num > self.initial_version {
-                let handle = guard
-                    .entry((*obj_id, *seq_num))
-                    .or_insert_with(|| Arc::new(TrustedNotify::new()))
-                    .clone();
-                prior_handles.push(handle);
-            }
+            let handle = guard
+                .entry((*obj_id, *seq_num))
+                .or_insert_with(|| Arc::new(AuthorityCell::new()))
+                .clone();
+            prior_cells.push(handle);
             let handle = guard
                 .entry((*obj_id, *seq_num + 1))
-                .or_insert_with(|| Arc::new(TrustedNotify::new()))
+                .or_insert_with(|| Arc::new(AuthorityCell::new()))
                 .clone();
-            next_handles.push(handle);
+            next_cells.push(handle);
         }
 
-        (prior_handles, next_handles)
+        (prior_cells, next_cells)
     }
 
     fn remove_prior(&self, obj_versions: &[(u64, u64)]) {
@@ -111,9 +158,9 @@ impl TrustedVdc {
     }
 }
 
-fn notify_successors(handles: &[Arc<TrustedNotify>]) {
-    for s in handles {
-        s.notify_one();
+fn publish_successors(cells: &[Arc<AuthorityCell>]) {
+    for cell in cells {
+        cell.publish_permit();
     }
 }
 
@@ -213,12 +260,12 @@ fn spawn_task_verified_concurrent<F: FnOnce() -> T + Send + 'static, T: Send + '
     obj_versions: Vec<(u64, u64)>,
     body: F,
 ) -> PoolHandle<T> {
-    let (prior_handles, next_handles) = vdc.get_prior_and_update(&obj_versions);
+    let (prior_cells, next_cells) = vdc.get_prior_and_update(&obj_versions);
 
     pool.submit(move || {
         // Phase 1: wait on predecessors
-        for handle in prior_handles.iter() {
-            handle.wait();
+        for cell in prior_cells.iter() {
+            cell.wait();
         }
         vdc.remove_prior(&obj_versions);
 
@@ -228,14 +275,33 @@ fn spawn_task_verified_concurrent<F: FnOnce() -> T + Send + 'static, T: Send + '
         // Phase 3: commit (ghost in verified code — no-op here)
 
         // Phase 4: signal successors
-        notify_successors(&next_handles);
+        publish_successors(&next_cells);
         value
     })
 }
 
 // ============================================================================
-// TrustedNotify unit tests
+// AuthorityCell / TrustedNotify unit tests
 // ============================================================================
+
+#[test]
+fn authority_cell_wait_single_thread() {
+    let cell = AuthorityCell::new();
+    cell.publish_permit();
+    cell.wait(); // should return immediately
+}
+
+#[test]
+fn authority_cell_wait_across_threads() {
+    let cell = Arc::new(AuthorityCell::new());
+    let c = cell.clone();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        c.publish_permit();
+    });
+    cell.wait();
+    t.join().unwrap();
+}
 
 #[test]
 fn notify_wait_single_thread() {
@@ -318,6 +384,9 @@ fn sync_vdc_linear_chain() {
     let pool = TrustedPool::new(4);
     let vdc = Arc::new(TrustedVdc::new());
     let obj = 42u64;
+    // Pre-publish the initial-version cell so that T1's prior slot is already
+    // notified when it calls wait_and_take.
+    vdc.pre_publish_initial(&[obj]);
     let counter = Arc::new(AtomicU64::new(0));
     let order = Arc::new([const { AtomicU64::new(0) }; 3]);
 
@@ -361,6 +430,8 @@ fn sync_vdc_diamond_dag() {
     let vdc = Arc::new(TrustedVdc::new());
     let obj_a = 1u64;
     let obj_b = 2u64;
+    // Pre-publish initial-version cells for both objects touched by T1.
+    vdc.pre_publish_initial(&[obj_a, obj_b]);
 
     let counter = Arc::new(AtomicU64::new(0));
     let order = Arc::new([const { AtomicU64::new(0) }; 4]);
@@ -418,12 +489,15 @@ fn sync_vdc_diamond_dag() {
 fn sync_vdc_independent_tasks() {
     let pool = TrustedPool::new(4);
     let vdc = Arc::new(TrustedVdc::new());
+    // Pre-publish initial-version cells for all 10 unique objects.
+    let init_objs: Vec<u64> = (0u64..10).map(|i| 100 + i).collect();
+    vdc.pre_publish_initial(&init_objs);
     let completed = Arc::new(AtomicU64::new(0));
     let mut handles = Vec::new();
 
     for i in 0u64..10 {
         let c = completed.clone();
-        // Each task writes a unique object at version 2 (initial) — no priors.
+        // Each task writes a unique object at version 2 (initial).
         let h = spawn_task_verified_concurrent(&pool, vdc.clone(), vec![(100 + i, 2)], move || {
             c.fetch_add(1, Ordering::SeqCst);
         });
@@ -449,6 +523,8 @@ fn sync_vdc_concurrent_linear_chain() {
     let pool = TrustedPool::new(4);
     let vdc = Arc::new(TrustedVdc::new());
     let obj = 42u64;
+    // Pre-publish the initial-version cell so T1's prior slot is already notified.
+    vdc.pre_publish_initial(&[obj]);
     let counter = Arc::new(AtomicU64::new(0));
     let order = Arc::new([const { AtomicU64::new(0) }; 3]);
 

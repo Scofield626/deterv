@@ -60,7 +60,7 @@ fn generate_requests() -> Vec<RequestPattern> {
 
 #[inline(always)]
 fn task_work() {
-    for _ in 0..TASK_SPIN_ITERS {
+    for _ in std::iter::repeat_n((), TASK_SPIN_ITERS as usize) {
         std::hint::spin_loop();
     }
 }
@@ -186,7 +186,6 @@ fn bench_unverified(requests: &[RequestPattern]) -> f64 {
 // ============================================================================
 
 mod verified_rt_mirror {
-    use crossbeam_channel;
     use dashmap::DashMap;
     use std::sync::{Arc, Condvar, Mutex};
     use std::thread;
@@ -291,10 +290,9 @@ mod verified_rt_mirror {
             let mut workers = Vec::with_capacity(n);
             for _ in 0..n {
                 let rx = receiver.clone();
-                workers.push(thread::spawn(move || loop {
-                    match rx.recv() {
-                        Ok(f) => f(),
-                        Err(_) => break,
+                workers.push(thread::spawn(move || {
+                    while let Ok(f) = rx.recv() {
+                        f()
                     }
                 }));
             }
@@ -388,7 +386,7 @@ fn bench_verified(requests: &[RequestPattern]) -> f64 {
 fn median(mut vals: Vec<f64>) -> f64 {
     vals.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let mid = vals.len() / 2;
-    if vals.len() % 2 == 0 {
+    if vals.len().is_multiple_of(2) {
         (vals[mid - 1] + vals[mid]) / 2.0
     } else {
         vals[mid]
