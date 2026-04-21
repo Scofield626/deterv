@@ -13,13 +13,9 @@
 //! |-----------------------|---------------------------------------------------|
 //! | `publish_permit`      | `WritePermit` is ghost; hand-off is ghost-level    |
 //! | `wait_and_take`       | Relies on `TrustedNotify` ordering guarantee       |
-//! | `wait`                | Thin delegate to `TrustedNotify::wait`             |
 //!
 //! Zero `assume(false)` in this module.  The residual trust is the standard
 //! `TrustedNotify` trust (Mutex+Condvar).
-use std::sync::Arc;
-use std::vec::Vec;
-
 use super::authority_protocol::{new_authority_instance, AuthorityInstance, AuthorityProtocol};
 use super::signal::TrustedNotify;
 use crate::framework::concurrent_ghost::WritePermit;
@@ -83,14 +79,6 @@ impl AuthorityCell {
         (cell, Tracked(pub_cap), Tracked(take_cap))
     }
 
-    /// Block until the predecessor signals readiness (no permit extraction).
-    ///
-    /// Used by `wait_on_prior_cells_untyped` for batch pre-waiting.
-    #[verifier::external_body]
-    pub fn wait(&self) {
-        self.signal.wait();
-    }
-
     /// Deposit the write permit and wake the successor.
     ///
     /// # Trust boundary
@@ -137,17 +125,6 @@ impl AuthorityCell {
     {
         self.signal.wait();
         Tracked::assume_new()
-    }
-}
-
-/// Wait (without taking) on every cell in the slice.
-pub fn wait_on_prior_cells_untyped(cells: &Vec<Arc<AuthorityCell>>) {
-    let mut i = 0usize;
-    while i < cells.len()
-        decreases cells.len() - i,
-    {
-        cells[i].wait();
-        i += 1;
     }
 }
 

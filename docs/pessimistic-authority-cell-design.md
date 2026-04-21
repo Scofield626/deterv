@@ -3,6 +3,19 @@
 Date: 2026-04-10
 Updated: 2026-04-16
 
+## Paper-level description
+
+Each object's write authority is represented by a linear ghost token — a write permit — carrying an object identifier, a sequence number, and an authority identifier.
+The runtime maintains a per-object atomic invariant that binds the authority identifier to the current ground-truth sequence number through a ghost variable (GhostVar<SeqNum>).
+The sole operation that advances this variable is commit_effects_concurrent, which atomically consumes a write permit at version v and yields one at version v + 1.
+
+To transfer write authority between successive tasks without a trusted reconstruction step, each (object, version) slot is governed
+by a one-shot state machine instance (AuthorityProtocol).
+The SM holds a storage_option field for the permit and issues two linear capability tokens at creation: a publish capability and a take capability.
+A predecessor task deposits its advanced permit into the successor slot via the SM's publish transition — consuming the publish capability — and notifies a blocking signal.
+The successor blocks on that signal and withdraws the permit via the take transition — consuming the take capability.
+The SM invariants, proven inductively, guarantee that the withdrawn permit carries the correct (object, version, authority identifier) matching the per-object invariant, so no trusted reconstruction is required at the task boundary.
+
 ## Status
 
 This design is implemented in the current `verified_rt/` runtime.

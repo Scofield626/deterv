@@ -32,6 +32,20 @@ use crate::framework::concurrent_ghost::WritePermit;
 use crate::framework::types::*;
 use vstd::prelude::*;
 
+verus! {
+
+/// Lifecycle phase of a single `AuthorityProtocol` instance.
+///
+/// The SM guarantees the progression `Pending → Ready → Taken`; no other
+/// transitions exist, so `wf_phase_bounds` (previously needed when `phase`
+/// was `int`) is now enforced by the type.
+pub enum AuthorityPhase {
+    Pending,
+    Ready,
+    Taken,
+}
+
+} // verus!
 tokenized_state_machine! { AuthorityProtocol {
     fields {
         /// Slot identity — constant for the lifetime of the instance.
@@ -42,9 +56,9 @@ tokenized_state_machine! { AuthorityProtocol {
         #[sharding(constant)]
         pub auth_id: int,
 
-        /// Explicit lifecycle phase: `0 = Pending`, `1 = Ready`, `2 = Taken`.
+        /// Explicit lifecycle phase.
         #[sharding(variable)]
-        pub phase: int,
+        pub phase: AuthorityPhase,
 
         /// The write permit held in the cell.  Present iff the publisher has
         /// deposited it and the taker has not yet withdrawn it.
@@ -68,7 +82,7 @@ tokenized_state_machine! { AuthorityProtocol {
         new(slot: (ObjId, SeqNum), auth_id: int) {
             init slot        = slot;
             init auth_id     = auth_id;
-            init phase       = 0int;
+            init phase       = AuthorityPhase::Pending;
             init authority   = Option::None;
             init publish_cap = Option::Some(());
             init take_cap    = Option::Some(());
@@ -83,14 +97,14 @@ tokenized_state_machine! { AuthorityProtocol {
     transition! {
         publish(p: WritePermit) {
             // Permit must be well-formed and match this slot.
-            require pre.phase == 0int;
+            require pre.phase is Pending;
             require p.wf();
             require p.obj    == pre.slot.0;
             require p.version() == pre.slot.1;
             require p.auth_id   == pre.auth_id;
 
             remove publish_cap -= Some(());
-            update phase        = 1int;
+            update phase        = AuthorityPhase::Ready;
             deposit authority   += Some(p);
         }
     }
@@ -101,9 +115,9 @@ tokenized_state_machine! { AuthorityProtocol {
     /// `phase == Ready` (enforced directly by the transition precondition).
     transition! {
         take() {
-            require pre.phase == 1int;
+            require pre.phase is Ready;
             remove take_cap -= Some(());
-            update phase     = 2int;
+            update phase     = AuthorityPhase::Taken;
             withdraw authority -= Some(let _p);
         }
     }
@@ -112,30 +126,22 @@ tokenized_state_machine! { AuthorityProtocol {
     // Invariants
     // -------------------------------------------------------------------------
 
-    /// Phase stays within the three legal lifecycle states.
-    #[invariant]
-    pub fn wf_phase_bounds(&self) -> bool {
-        self.phase == 0int
-            || self.phase == 1int
-            || self.phase == 2int
-    }
-
     /// Publish authority is present iff the slot is still pending.
     #[invariant]
     pub fn wf_publish_phase(&self) -> bool {
-        (self.phase == 0int) <==> self.publish_cap is Some
+        self.phase is Pending <==> self.publish_cap is Some
     }
 
     /// Take authority is present until the slot has been consumed.
     #[invariant]
     pub fn wf_take_phase(&self) -> bool {
-        (self.phase != 2int) <==> self.take_cap is Some
+        !(self.phase is Taken) <==> self.take_cap is Some
     }
 
     /// Storage agreement: authority is present iff the slot is ready.
     #[invariant]
     pub fn wf_phase_storage(&self) -> bool {
-        (self.phase == 1int) <==> self.authority is Some
+        self.phase is Ready <==> self.authority is Some
     }
 
     /// Permit content well-formedness when authority is present.
@@ -208,7 +214,11 @@ impl AuthorityInstance {
     }
 
     pub closed spec fn phase_value(self) -> int {
-        self.phase.value()
+        match self.phase.value() {
+            AuthorityPhase::Pending => 0int,
+            AuthorityPhase::Ready => 1int,
+            AuthorityPhase::Taken => 2int,
+        }
     }
 
     pub proof fn publish(

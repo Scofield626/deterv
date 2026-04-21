@@ -1,6 +1,8 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 #![deny(unsafe_code)]
+use std::sync::Arc;
+
 use super::vdc::TrustedVdc;
 use crate::framework::concurrent_ghost::{init_obj_invariant, ObjInvariant, WritePermit};
 use crate::framework::types::*;
@@ -19,22 +21,22 @@ verus! {
 /// `invariants` are shared and never consumed.  Initial-version write permits
 /// are pre-published into `AuthorityCell`s at init time rather than held in a
 /// pool here; all acquisition paths go through `wait_and_take`.
-pub tracked struct ConcurrentRtState {
-    pub ghost invariants: Map<ObjId, ObjInvariant>,
+pub struct ConcurrentRtState {
+    pub invariants: Tracked<Map<ObjId, Arc<ObjInvariant>>>,
 }
 
 impl ConcurrentRtState {
     pub open spec fn wf(self) -> bool {
         forall|obj: ObjId|
             #![auto]
-            self.invariants.contains_key(obj) ==> self.invariants[obj].constant().0 == obj
+            self.invariants@.contains_key(obj) ==> self.invariants@[obj].constant().0 == obj
     }
 }
 
 proof fn lemma_insert_preserves_wf(
-    rest_invariants: Map<ObjId, ObjInvariant>,
+    rest_invariants: Map<ObjId, Arc<ObjInvariant>>,
     obj: ObjId,
-    inv: ObjInvariant,
+    inv: Arc<ObjInvariant>,
 )
     requires
         forall|inv_obj: ObjId|
@@ -76,20 +78,21 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
             init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
     ensures
         result.0.wf(),
-        result.0.invariants.dom() == init_head.dom(),
+        result.0.invariants@.dom() == init_head.dom(),
         result.1.dom() == init_head.dom(),
         forall|obj: ObjId|
             #![auto]
-            init_head.contains_key(obj) ==> result.0.invariants.contains_key(obj)
-                && result.1.contains_key(obj) && result.0.invariants[obj].constant().0 == obj
-                && result.0.invariants[obj].constant().1 == result.1[obj].auth_id
+            init_head.contains_key(obj) ==> result.0.invariants@.contains_key(obj)
+                && result.1.contains_key(obj) && result.0.invariants@[obj].constant().0 == obj
+                && result.0.invariants@[obj].constant().1 == result.1[obj].auth_id
                 && result.1[obj].obj == obj && result.1[obj].version() == init_head[obj]
                 && result.1[obj].wf(),
     decreases init_head.len(),
 {
     if init_head.len() == 0 {
         let tracked write_permits = Map::<ObjId, WritePermit>::tracked_empty();
-        let tracked state = ConcurrentRtState { invariants: Map::empty() };
+        let tracked invariants = Map::<ObjId, Arc<ObjInvariant>>::tracked_empty();
+        let tracked state = ConcurrentRtState { invariants: Tracked(invariants) };
         broadcast use group_map_axioms;
 
         (state, write_permits)
@@ -102,19 +105,22 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
         let rest = init_head.remove(obj);
         init_head.lemma_remove_key_len(obj);
         let tracked (mut sub_state, mut sub_permits) = init_concurrent_state_rec(rest);
-        let ghost rest_invariants = sub_state.invariants;
+        let tracked mut invariants = sub_state.invariants.get();
+        let ghost rest_invariants = invariants;
         let tracked (inv, ghost_var) = init_obj_invariant(obj, version, obj.id as int);
-        let ghost invariants = sub_state.invariants.insert(obj, inv);
+        let tracked inv = Arc::new(inv);
+        let tracked inv_for_map = inv.clone();
+        invariants.tracked_insert(obj, inv_for_map);
         sub_permits.tracked_insert(obj, ghost_var);
-        let tracked state = ConcurrentRtState { invariants };
+        let tracked state = ConcurrentRtState { invariants: Tracked(invariants) };
         assert(!rest_invariants.contains_key(obj));
         lemma_insert_preserves_wf(rest_invariants, obj, inv);
         assert(state.wf());
         assert forall|head_obj: ObjId|
             #![auto]
-            init_head.contains_key(head_obj) implies state.invariants.contains_key(head_obj)
-            && sub_permits.contains_key(head_obj) && state.invariants[head_obj].constant().0
-            == head_obj && state.invariants[head_obj].constant().1 == sub_permits[head_obj].auth_id
+            init_head.contains_key(head_obj) implies state.invariants@.contains_key(head_obj)
+            && sub_permits.contains_key(head_obj) && state.invariants@[head_obj].constant().0
+            == head_obj && state.invariants@[head_obj].constant().1 == sub_permits[head_obj].auth_id
             && sub_permits[head_obj].obj == head_obj && sub_permits[head_obj].version()
             == init_head[head_obj] && sub_permits[head_obj].wf() by {
             if head_obj != obj {
@@ -145,13 +151,13 @@ impl TrustedVdc {
                 init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
         ensures
             result.0.wf(),
-            result.0.invariants.dom() == init_head.dom(),
+            result.0.invariants@.dom() == init_head.dom(),
             result.1.dom() == init_head.dom(),
             forall|obj: ObjId|
                 #![auto]
-                init_head.contains_key(obj) ==> result.0.invariants.contains_key(obj)
-                    && result.1.contains_key(obj) && result.0.invariants[obj].constant().0 == obj
-                    && result.0.invariants[obj].constant().1 == result.1[obj].auth_id
+                init_head.contains_key(obj) ==> result.0.invariants@.contains_key(obj)
+                    && result.1.contains_key(obj) && result.0.invariants@[obj].constant().0 == obj
+                    && result.0.invariants@[obj].constant().1 == result.1[obj].auth_id
                     && result.1[obj].obj == obj && result.1[obj].version() == init_head[obj]
                     && result.1[obj].wf(),
     {

@@ -25,6 +25,24 @@ use vstd::set::Set;
 
 verus! {
 
+/// Debug-only belt-and-suspenders check for task-ID freshness.
+///
+/// Task-ID freshness is already a Verus postcondition on
+/// `next_task_id_primitive` (`!allocated_before.contains(id)`), which every
+/// verified caller flows through.  This tracker is a cheap runtime
+/// cross-check that catches three residual risks Verus alone cannot:
+///
+/// 1. Unverified / future callers that fabricate a `task_id` without going
+///    through `next_task_id_primitive` (new entry points, tests that pass a
+///    hand-picked `u64`).
+/// 2. `AtomicU64` wraparound on `next_id` (far, but the freshness claim is
+///    trusted, not proven).
+/// 3. Bugs in the trusted postcondition itself — `next_task_id_primitive` is
+///    `external_body`, so its claim is asserted, not verified.
+///
+/// The tracker is wrapped in its own struct (rather than a `cfg`-gated field
+/// on `TrustedVdc`) so that `TrustedVdc`'s layout is cfg-uniform.  In release
+/// builds it compiles to a ZST + no-op and adds no overhead.
 #[cfg(debug_assertions)]
 #[verifier::external_body]
 struct DebugTaskIdTracker {
@@ -48,6 +66,8 @@ impl DebugTaskIdTracker {
     }
 }
 
+/// Release-build ZST variant of `DebugTaskIdTracker`: `assert_fresh` is a
+/// no-op, so the freshness check compiles out entirely.
 #[cfg(not(debug_assertions))]
 #[verifier::external_body]
 struct DebugTaskIdTracker;
@@ -70,9 +90,15 @@ impl DebugTaskIdTracker {
 /// Thread-safe: the slot map uses `DashMap` (sharded concurrent map) for
 /// fine-grained locking. Tasks touching different objects contend on
 /// different shards.
+struct AuthorityCellEntry {
+    cell: Arc<AuthorityCell>,
+    publish_cap: Option<Tracked<AuthorityProtocol::publish_cap>>,
+    take_cap: Option<Tracked<AuthorityProtocol::take_cap>>,
+}
+
 #[verifier::external_body]
 pub struct TrustedVdc {
-    map: dashmap::DashMap<(u64, u64), Arc<AuthorityCell>>,
+    map: dashmap::DashMap<(u64, u64), AuthorityCellEntry>,
     initial_version: u64,
     next_id: AtomicU64,
     debug_task_ids: DebugTaskIdTracker,
@@ -194,6 +220,9 @@ impl TrustedVdc {
         id
     }
 
+    /// Runtime cross-check on `next_task_id_primitive`'s trusted
+    /// `!allocated_before.contains(id)` postcondition.  See
+    /// `DebugTaskIdTracker` for why we keep this in debug builds.
     #[cfg(debug_assertions)]
     #[verifier::external_body]
     fn debug_assert_fresh_task_id(&self, task_id: u64) {
@@ -215,6 +244,24 @@ impl TrustedVdc {
     /// are all managed internally.  The postconditions assert token–cell
     /// instance-ID linking, which is a trusted claim replacing the 600-line
     /// `pending_take_caps` apparatus.
+    ///
+    /// # Cap-availability contract
+    ///
+    /// The `slot_aligned_with_registered` precondition below (each
+    /// `obj_versions[i].1 == registered_version_from_view(registered_before,
+    /// obj_versions[i].0)`) makes the internal `Option::take()` calls on
+    /// `publish_cap` / `take_cap` formally unreachable for any Verus-verified
+    /// caller:
+    ///
+    /// * Prior slot `(obj, seq)`: at this point `registered[obj] == seq`, so
+    ///   no earlier task has claimed `take_cap` on `(obj, seq)` (that would
+    ///   have advanced `registered[obj]` past `seq`).
+    /// * Next slot `(obj, seq + 1)`: again `registered[obj] == seq`, so no
+    ///   earlier task has claimed `publish_cap` on `(obj, seq + 1)` (that
+    ///   would have advanced `registered[obj]` to `seq + 1`).
+    ///
+    /// The `.expect()` sites below are therefore defensive runtime checks on
+    /// a Verus-enforced contract, not silent DAG-misuse landmines.
     #[verifier::external_body]
     pub(crate) fn register_handles_primitive(
         &self,
@@ -239,6 +286,20 @@ impl TrustedVdc {
             forall|i: int|
                 #![auto]
                 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < MAX_VERSION,
+            // Cap-availability contract: each slot we're about to claim sits
+            // at the current `registered` head, so no earlier task has
+            // consumed the corresponding one-shot caps.  See the doc block
+            // above for the full argument.
+            forall|i: int|
+                #![auto]
+                0 <= i < obj_versions@.len() ==> obj_versions@[i].1 == registered_version_from_view(
+                    registered_before,
+                    obj_versions@[i].0,
+                ),
+            forall|obj: ObjId|
+                #![auto]
+                registered_before.contains_key(obj) ==> registered_before[obj].value
+                    >= INITIAL_VERSION,
         ensures
             self.well_formed(),
             registered_view_after_verified_rt_registration(
@@ -283,42 +344,63 @@ impl TrustedVdc {
 
         let mut prior_cells: Vec<Arc<AuthorityCell>> = Vec::new();
         let mut next_cells: Vec<Arc<AuthorityCell>> = Vec::with_capacity(obj_versions.len());
+        let tracked mut prior_take_caps = Seq::<AuthorityProtocol::take_cap>::tracked_empty();
+        let tracked mut next_publish_caps = Seq::<AuthorityProtocol::publish_cap>::tracked_empty();
 
         for (obj_id, seq_num) in obj_versions {
             // All slots have prior cells; initial-version cells are pre-published at init time.
-            prior_cells.push(
-                self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
-                    ||
-                        {
-                            let (cell, _pub_cap, _take_cap) = AuthorityCell::new(
-                                *obj_id,
-                                *seq_num,
-                                Ghost::assume_new(),
-                            );
-                            Arc::new(cell)
-                        },
-                ).clone(),
+            let mut prior_entry = self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
+                ||
+                    {
+                        let (cell, pub_cap, take_cap) = AuthorityCell::new(
+                            *obj_id,
+                            *seq_num,
+                            Ghost(auth_ids[*obj_id]),
+                        );
+                        AuthorityCellEntry {
+                            cell: Arc::new(cell),
+                            publish_cap: Some(pub_cap),
+                            take_cap: Some(take_cap),
+                        }
+                    },
             );
+            prior_cells.push(prior_entry.cell.clone());
+            let taken_take_cap = prior_entry.take_cap.take().expect(
+                "take_cap missing: violates cap-availability precondition \
+                 (registered_version_from_view == obj_versions[i].1)",
+            );
+            proof {
+                let Tracked(take_cap) = taken_take_cap;
+                prior_take_caps.tracked_push(take_cap);
+            }
+
             let next_seq = SeqNum { value: seq_num.value + 1 };
-            next_cells.push(
-                self.map.entry((obj_id.id, next_seq.value)).or_insert_with(
-                    ||
-                        {
-                            let (cell, _pub_cap, _take_cap) = AuthorityCell::new(
-                                *obj_id,
-                                next_seq,
-                                Ghost::assume_new(),
-                            );
-                            Arc::new(cell)
-                        },
-                ).clone(),
+            let mut next_entry = self.map.entry((obj_id.id, next_seq.value)).or_insert_with(
+                ||
+                    {
+                        let (cell, pub_cap, take_cap) = AuthorityCell::new(
+                            *obj_id,
+                            next_seq,
+                            Ghost(auth_ids[*obj_id]),
+                        );
+                        AuthorityCellEntry {
+                            cell: Arc::new(cell),
+                            publish_cap: Some(pub_cap),
+                            take_cap: Some(take_cap),
+                        }
+                    },
             );
+            next_cells.push(next_entry.cell.clone());
+            let taken_pub_cap = next_entry.publish_cap.take().expect(
+                "publish_cap missing: violates cap-availability precondition \
+                 (registered_version_from_view == obj_versions[i].1)",
+            );
+            proof {
+                let Tracked(pub_cap) = taken_pub_cap;
+                next_publish_caps.tracked_push(pub_cap);
+            }
         }
 
-        // Ghost-only: return trusted token sequences.
-        // At exec level these are unit values.
-        let tracked prior_take_caps = Seq::<AuthorityProtocol::take_cap>::tracked_empty();
-        let tracked next_publish_caps = Seq::<AuthorityProtocol::publish_cap>::tracked_empty();
         (prior_cells, next_cells, Tracked(prior_take_caps), Tracked(next_publish_caps))
     }
 
@@ -351,14 +433,21 @@ impl TrustedVdc {
     {
         for obj_id in init_objs {
             let initial_seq = SeqNum { value: INITIAL_VERSION };
-            let (cell, pub_cap, _take_cap) = AuthorityCell::new(
+            let (cell, pub_cap, take_cap) = AuthorityCell::new(
                 *obj_id,
                 initial_seq,
-                Ghost::assume_new(),
+                Ghost(_initial_permits[*obj_id].auth_id),
             );
             // At exec level, publish_permit just notifies the signal.
             cell.publish_permit(pub_cap, Tracked::assume_new());
-            let _ = self.map.insert((obj_id.id, INITIAL_VERSION), Arc::new(cell));
+            let _ = self.map.insert(
+                (obj_id.id, INITIAL_VERSION),
+                AuthorityCellEntry {
+                    cell: Arc::new(cell),
+                    publish_cap: None,
+                    take_cap: Some(take_cap),
+                },
+            );
         }
     }
 
@@ -379,7 +468,6 @@ impl TrustedVdc {
         requires
             self.state_matches(*old(state)),
             old(state).allocated_task_ids.contains(task_id),
-            task_spec.well_formed(),
             obj_versions_match_registered_view(old(state).registered, task_spec.view()),
             forall|obj: ObjId|
                 #![auto]
@@ -429,7 +517,26 @@ impl TrustedVdc {
                 0 <= i < result.next_cells.len() ==> result.next_publish_caps@[i].instance_id()
                     == result.next_cells[i].inst_id(),
     {
+        proof {
+            use_type_invariant(task_spec);
+        }
         let obj_versions = task_spec.as_vec();
+        proof {
+            // Discharge the cap-availability precondition of
+            // `register_handles_primitive`: each obj_versions entry must
+            // sit at the current registered head.  Follows per-index from
+            // `lemma_registered_match_entry_at_or_after_initial` given
+            // `obj_versions_match_registered_view` and
+            // `task_spec.well_formed()` (both in hand).
+            assert forall|i: int| #![auto] 0 <= i < obj_versions@.len() implies obj_versions@[i].1
+                == registered_version_from_view(old(state).registered, obj_versions@[i].0) by {
+                lemma_registered_match_entry_at_or_after_initial(
+                    old(state).registered,
+                    obj_versions@,
+                    i,
+                );
+            }
+        }
         let (prior_cells, next_cells, Tracked(prior_take_caps), Tracked(next_publish_caps)) =
             self.register_handles_primitive(
             task_id,

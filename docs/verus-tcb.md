@@ -123,7 +123,7 @@ Scope notes:
 - `TrustedNotify::wait` (`external_body`)
   Trusted predicate: blocks until the signal fires.
   Justification: concrete blocking semantics live in `std::sync`.
-  Downstream callers: `AuthorityCell::wait`, `AuthorityCell::wait_and_take`.
+  Downstream callers: `AuthorityCell::wait_and_take`.
 
 - `TrustedNotify::notify_one` (`external_body`)
   Trusted predicate: wakes one waiter on the signal.
@@ -137,13 +137,6 @@ Scope notes:
 `AuthorityCell::new` is a verified constructor that calls the verified
 `new_authority_instance` proof function and returns the two one-shot SM tokens.
 Zero `assume(false)` in this module.
-
-- `AuthorityCell::wait` (`external_body`)
-  Trusted predicate: blocks until the predecessor calls `publish_permit` on this
-  cell.
-  Justification: delegates directly to `TrustedNotify::wait`; the one-shot
-  ordering guarantee comes from the trusted signal.
-  Downstream callers: `wait_on_prior_cells_untyped`.
 
 - `AuthorityCell::publish_permit` (`external_body`)
   Trusted predicate: given a `publish_cap` token (proving the publisher has not
@@ -166,6 +159,38 @@ Zero `assume(false)` in this module.
   Downstream callers: `wait_and_take_cell` in `task.rs`.
 
 ### `verified_rt/vdc/vdc_exec.rs`
+
+- `DebugTaskIdTracker` (`external_body`, both `cfg(debug_assertions)` and
+  `cfg(not(debug_assertions))` variants)
+  Trusted predicate: opaque helper struct whose concrete layout Verus does not
+  inspect. Debug build owns a `DashMap<u64, ()>` of task IDs seen by
+  `register_handles_primitive`; release build is a ZST.
+  Justification: bookkeeping scaffold for the `debug_assert!` inside
+  `assert_fresh`; the field is unused in release builds.
+  Downstream callers: `TrustedVdc::new`, `TrustedVdc::debug_assert_fresh_task_id`.
+
+- `DebugTaskIdTracker::new` (`external_body`, both cfg variants)
+  Trusted predicate: constructs the tracker (empty `DashMap` in debug, unit in
+  release).
+  Justification: concrete `DashMap` allocation is outside Verus; no Verus-visible
+  postcondition is asserted.
+  Downstream callers: `TrustedVdc::new`.
+
+- `DebugTaskIdTracker::assert_fresh` (`external_body`, both cfg variants)
+  Trusted predicate: in debug, inserts `task_id` into the seen set and panics
+  via `debug_assert!` if it was already present; in release, a no-op.
+  Justification: this is a defensive runtime check layered on top of the
+  Verus-enforced `!allocated_before.contains(id)` postcondition of
+  `next_task_id_primitive` and carries no Verus-visible claim.
+  Downstream callers: `TrustedVdc::debug_assert_fresh_task_id`, called from
+  `register_handles_primitive` under `cfg(debug_assertions)`.
+
+- `TrustedVdc::debug_assert_fresh_task_id` (`external_body`,
+  `cfg(debug_assertions)` only)
+  Trusted predicate: thin wrapper forwarding to `DebugTaskIdTracker::assert_fresh`.
+  Justification: release builds omit the call entirely; debug builds surface the
+  runtime check without any Verus postcondition.
+  Downstream callers: `register_handles_primitive`.
 
 - `TrustedVdc` (`external_body`)
   Trusted predicate: owns the concrete dependency-controller runtime state —
@@ -207,6 +232,12 @@ Zero `assume(false)` in this module.
   Justification: the concrete DashMap entry operations and the cell–auth-id
   alignment are outside Verus; the returned SM tokens are trusted to link to the
   correct cells via the postconditions.
+  Cap-availability contract: the precondition
+  `obj_versions[i].1 == registered_version_from_view(registered_before, obj_versions[i].0)` (discharged at the caller via
+  `lemma_registered_match_entry_at_or_after_initial`) makes the internal
+  `Option::take()` calls on `publish_cap` / `take_cap` formally unreachable for
+  Verus-verified callers — the `.expect()` sites are defensive runtime checks
+  on a Verus-enforced contract, not DAG-misuse landmines.
   Downstream callers: `register_task_bundle_with_state`.
 
 - `TrustedVdc::pre_publish_initial_cells` (`external_body`)
@@ -216,6 +247,13 @@ Zero `assume(false)` in this module.
   Consumes the ghost `Map<ObjId, WritePermit>` argument (proof-only).
   Justification: the DashMap insert and immediate publish are concrete runtime
   effects; the ghost permit consumption cannot be verified at exec level.
+  Internal trust note: the body at `vdc_exec.rs:417` calls
+  `cell.publish_permit(pub_cap, Tracked::assume_new())` to forge the
+  `Tracked<WritePermit>` argument to `publish_permit`. Because
+  `pre_publish_initial_cells` is itself `external_body`, Verus does not inspect
+  this call, so `assume_new()` does not add trust beyond what the enclosing
+  `external_body` already grants; the permit-per-object precondition on
+  `_initial_permits` is the abstract obligation callers discharge.
   Downstream callers: runtime init path, called once before any tasks are spawned.
 
 - `TrustedVdc::remove_prior_primitive` (`external_body`)
@@ -234,13 +272,9 @@ Zero `assume(false)` in this module.
   store cast lives in `StoreHandle::as_read_only`.
   Downstream callers: `run_registered_task_concurrent`.
 
-- `materialize_task_invariant_seq` (`external_body`)
-  Trusted predicate: reifies the spec sequence
-  `task_invariant_seq(invariants, obj_versions)` as a tracked `Seq<ObjInvariant>`.
-  Justification: this is the current bridge from a tracked ghost `Map` to a
-  positional tracked `Seq`; no verified tracked map-to-sequence projection
-  pattern is available in vstd.
-  Downstream callers: `run_registered_task_concurrent`.
+(`materialize_task_invariant_seq` is now verified — it is a recursive proof
+function that clones task-local `Arc<ObjInvariant>` handles into positional
+order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 
 ## Open trust-reduction work
 
@@ -254,7 +288,3 @@ Zero `assume(false)` in this module.
 - **`TrustedNotify` wakeup ordering.**
   Replace the `TrustedNotify` ordering assumption in `wait_and_take` if
   wakeup-to-permit coupling needs to be fully verified end to end.
-
-- **`materialize_task_invariant_seq` elimination.**
-  Replace once a verified tracked map-to-sequence projection pattern is
-  available in vstd.

@@ -8,8 +8,7 @@
 //!
 //! The implementation uses `Mutex<bool>` + `Condvar` for parking instead of
 //! spin-waiting, so waiting threads do not burn CPU.
-use std::sync::{Arc, Condvar, Mutex};
-use std::vec::Vec;
+use std::sync::{Condvar, Mutex};
 
 use crate::framework::types::*;
 use vstd::prelude::*;
@@ -51,17 +50,6 @@ impl TrustedNotify {
         while !*guard {
             guard = self.cvar.wait(guard).unwrap();
         }
-    }
-}
-
-pub fn wait_on_prior_handles_untyped(handles: &Vec<Arc<TrustedNotify>>) {
-    let mut i = 0usize;
-    while i < handles.len()
-        decreases handles.len() - i,
-    {
-        let handle = &handles[i];
-        handle.wait();
-        i += 1;
     }
 }
 

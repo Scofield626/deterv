@@ -1,7 +1,5 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::HashSet;
-
 use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -18,16 +16,40 @@ pub open spec fn task_spec_well_formed(obj_versions: Seq<(ObjId, SeqNum)>) -> bo
 pub open spec fn validate_obj_versions_prefix(
     obj_versions: Seq<(ObjId, SeqNum)>,
     prefix_len: int,
-    seen: Set<u64>,
+    seen: Seq<u64>,
 ) -> bool {
     &&& 0 <= prefix_len <= obj_versions.len()
     &&& forall|k: int| #![auto] 0 <= k < prefix_len ==> obj_versions[k].1.can_advance()
     &&& forall|k: int, l: int|
         #![auto]
         0 <= k < l < prefix_len ==> obj_versions[k].0.id != obj_versions[l].0.id
-    &&& seen == Set::new(
-        |id: u64| exists|k: int| 0 <= k < prefix_len && #[trigger] obj_versions[k].0.id == id,
-    )
+    &&& seen.len() == prefix_len
+    &&& forall|k: int| #![auto] 0 <= k < prefix_len ==> seen[k] == obj_versions[k].0.id
+}
+
+/// Linear membership scan over a small `Vec<u64>`.  Used by
+/// `validate_obj_versions`; `obj_versions` per task is bounded (≈≤10 in
+/// practice), so linear is faster than hashing in this regime.
+fn seen_contains(seen: &Vec<u64>, id: u64) -> (found: bool)
+    ensures
+        found == (exists|k: int| 0 <= k < seen@.len() && #[trigger] seen@[k] == id),
+{
+    let mut j = 0usize;
+    while j < seen.len()
+        invariant
+            j <= seen.len(),
+            forall|k: int| #![auto] 0 <= k < j as int ==> seen@[k] != id,
+        decreases seen.len() - j,
+    {
+        if seen[j] == id {
+            proof {
+                assert(seen@[j as int] == id);
+            }
+            return true;
+        }
+        j += 1;
+    }
+    false
 }
 
 proof fn lemma_seqnum_max_entry_violates_task_spec(obj_versions: Seq<(ObjId, SeqNum)>, i: int)
@@ -70,6 +92,7 @@ impl TaskSpec {
         self.obj_versions@
     }
 
+    #[verifier::type_invariant]
     pub open spec fn well_formed(&self) -> bool {
         task_spec_well_formed(self.view())
     }
@@ -78,26 +101,11 @@ impl TaskSpec {
         ensures
             ok == task_spec_well_formed(obj_versions@),
     {
-        let mut seen: HashSet<u64> = HashSet::with_capacity(obj_versions.len());
+        let mut seen: Vec<u64> = Vec::with_capacity(obj_versions.len());
         let mut i = 0usize;
-        proof {
-            assert(validate_obj_versions_prefix(obj_versions@, 0, seen@)) by {
-                assert(0 <= 0 <= obj_versions@.len());
-                assert(seen@ == Set::new(
-                    |id: u64| exists|k: int| 0 <= k < 0 && #[trigger] obj_versions@[k].0.id == id,
-                )) by {
-                    assert forall|id: u64|
-                        #![auto]
-                        seen@.contains(id) == Set::new(
-                            |id2: u64|
-                                exists|k: int|
-                                    0 <= k < 0 && #[trigger] obj_versions@[k].0.id == id2,
-                        ).contains(id) by {}
-                }
-            }
-        }
         while i < obj_versions.len()
             invariant
+                i <= obj_versions.len(),
                 validate_obj_versions_prefix(obj_versions@, i as int, seen@),
             decreases obj_versions.len() - i,
         {
@@ -109,89 +117,43 @@ impl TaskSpec {
                 }
                 return false;
             }
-            let ghost seen_before = seen@;
-            let already_seen = seen.contains(&obj_i.id);
+            let already_seen = seen_contains(&seen, obj_i.id);
             if already_seen {
                 proof {
-                    let j = choose|j: int|
-                        0 <= j < i && #[trigger] obj_versions@[j].0.id == obj_i.id;
+                    let j = choose|j: int| 0 <= j < seen@.len() && #[trigger] seen@[j] == obj_i.id;
+                    assert(seen@[j] == obj_versions@[j].0.id);
                     lemma_duplicate_obj_id_violates_task_spec(obj_versions@, i as int, j);
                 }
                 return false;
             }
-            let inserted = seen.insert(obj_i.id);
-
+            let ghost seen_before = seen@;
+            seen.push(obj_i.id);
             proof {
-                assert(!seen_before.contains(obj_i.id));
-                assert(inserted);
-                assert(seen@ == seen_before.insert(obj_i.id));
-                assert(validate_obj_versions_prefix(obj_versions@, (i + 1) as int, seen@)) by {
-                    assert(0 <= (i + 1) as int <= obj_versions@.len());
-                    assert forall|k: int|
-                        #![auto]
-                        0 <= k < (i + 1) as int implies obj_versions@[k].1.can_advance() by {
-                        if k == i as int {
-                            assert(obj_versions@[k].1 == seq_i);
-                            assert(seq_i.can_advance());
-                        }
+                assert(seen@ == seen_before.push(obj_i.id));
+                assert forall|k: int|
+                    #![auto]
+                    0 <= k < (i + 1) as int implies obj_versions@[k].1.can_advance() by {
+                    if k == i as int {
+                        assert(obj_versions@[k].1 == seq_i);
                     }
-                    assert forall|k: int, l: int|
-                        #![auto]
-                        0 <= k < l < (i + 1) as int implies obj_versions@[k].0.id
-                        != obj_versions@[l].0.id by {
-                        if l < i as int {
-                        } else {
-                            assert(l == i as int);
-                            assert(seen_before.contains(obj_versions@[k].0.id)) by {
-                                assert(0 <= k < i);
-                            }
-                            assert(obj_versions@[k].0.id != obj_i.id);
-                        }
+                }
+                assert forall|k: int, l: int|
+                    #![auto]
+                    0 <= k < l < (i + 1) as int implies obj_versions@[k].0.id
+                    != obj_versions@[l].0.id by {
+                    if l == i as int {
+                        assert(seen_before[k] == obj_versions@[k].0.id);
+                        assert(seen_before[k] != obj_i.id);
+                        assert(obj_versions@[l].0.id == obj_i.id);
                     }
-                    assert(seen@ == Set::new(
-                        |id: u64|
-                            exists|k: int|
-                                0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id == id,
-                    )) by {
-                        assert forall|id: u64|
-                            #![auto]
-                            seen@.contains(id) == Set::new(
-                                |id2: u64|
-                                    exists|k: int|
-                                        0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id
-                                            == id2,
-                            ).contains(id) by {
-                            if seen@.contains(id) {
-                                if id == obj_i.id {
-                                    assert(exists|k: int|
-                                        0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id
-                                            == id) by {
-                                        assert(obj_versions@[i as int].0.id == id);
-                                    }
-                                } else {
-                                    let k = choose|k: int|
-                                        0 <= k < i && #[trigger] obj_versions@[k].0.id == id;
-                                    assert(0 <= k < (i + 1) as int);
-                                }
-                            } else if Set::new(
-                                |id2: u64|
-                                    exists|k: int|
-                                        0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id
-                                            == id2,
-                            ).contains(id) {
-                                let k = choose|k: int|
-                                    0 <= k < (i + 1) as int && #[trigger] obj_versions@[k].0.id
-                                        == id;
-                                if k == i as int {
-                                    assert(id == obj_i.id);
-                                    assert(seen@.contains(id));
-                                } else {
-                                    assert(0 <= k < i);
-                                    assert(seen_before.contains(id));
-                                    assert(seen@.contains(id));
-                                }
-                            }
-                        }
+                }
+                assert forall|k: int| #![auto] 0 <= k < (i + 1) as int implies seen@[k]
+                    == obj_versions@[k].0.id by {
+                    if k < i as int {
+                        assert(seen@[k] == seen_before[k]);
+                    } else {
+                        assert(k == i as int);
+                        assert(seen@[k] == obj_i.id);
                     }
                 }
             }
@@ -200,12 +162,7 @@ impl TaskSpec {
 
         proof {
             assert(i == obj_versions.len());
-            assert(unique_obj_ids(obj_versions@)) by {
-                assert forall|k: int, l: int|
-                    #![auto]
-                    0 <= k < l < obj_versions@.len() implies obj_versions@[k].0.id
-                    != obj_versions@[l].0.id by {}
-            }
+            assert(unique_obj_ids(obj_versions@));
             assert(task_spec_well_formed(obj_versions@));
         }
         true
