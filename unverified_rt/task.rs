@@ -1,11 +1,10 @@
-use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
 use tokio::task::JoinHandle;
 
 use super::types::{ObjId, SeqNum, TaskID};
-use super::versioned_dependency_controller::VersionedDependencyController;
+use super::versioned_dependency_controller::{dedup_obj_versions, VersionedDependencyController};
 
 /// Spawn a task that awaits its prior dependencies, executes `body`, then
 /// signals its successors.
@@ -67,15 +66,11 @@ where
     // (e.g. [(obj,2),(obj,3)]) would cause remove_dependency to delete
     // slots it never awaited — including the task's own next slot —
     // leading to successor deadlocks.
-    let mut seen_objs: HashSet<ObjId> = HashSet::with_capacity(obj_versions.len());
-    let deduped: Vec<(ObjId, SeqNum)> = obj_versions
-        .into_iter()
-        .filter(|(obj, _)| seen_objs.insert(*obj))
-        .collect();
+    let deduped = dedup_obj_versions(obj_versions);
 
     // Ghost: VDC registration (distributes WritePermit tokens)
     let (prior_handles, next_handles) =
-        controller.get_prior_dependency_and_update(task_id, deduped.clone(), false, false);
+        controller.get_prior_dependency_and_update_unique(task_id, &deduped, false, false);
 
     tokio::spawn(async move {
         // Ghost: wait on signals (write permits become available)

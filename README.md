@@ -215,7 +215,7 @@ scripts/verus-check.sh
 Expected output:
 
 ```text
-verification results:: 66 verified, 0 errors
+verification results:: 83 verified, 0 errors
 ```
 
 ### Test (Runtime)
@@ -225,3 +225,45 @@ cargo test
 ```
 
 Expected output: 23 tests passing.
+
+### Test (Direct Verified Runtime)
+
+Run a smoke suite against the real `verified_rt` implementation compiled by
+Verus:
+
+```bash
+scripts/verus-test.sh
+```
+
+This uses a Verus-compiled binary (`verified_smoke.rs`) rather than the Cargo
+mirror tests.
+
+### Benchmark (Direct Verified Runtime)
+
+Run a direct throughput measurement against the real verified runtime:
+
+```bash
+scripts/verus-bench.sh
+```
+
+Useful flags:
+
+```bash
+scripts/verus-bench.sh --workers 4 --requests 30 --objs-per-req 2 --obj-store-size 10000 --rounds 3 --seed 7
+```
+
+The direct benchmark defaults are intentionally conservative. Larger or wider
+workloads currently risk stalling the direct verified runtime, so scale them up
+gradually.
+
+### Benchmark (Mirror / Control)
+
+The Cargo benchmark remains useful as a fast control path and for side-by-side
+variant comparisons:
+
+```bash
+cargo bench --bench throughput
+```
+
+This benchmark uses plain-Rust mirrors and controls in `benches/throughput.rs`;
+it is not the direct measurement path for `verified_rt`.

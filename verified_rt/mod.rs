@@ -22,6 +22,7 @@
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `state`   | `ConcurrentRtState` (per-object invariants)                  |
 //! | `task`    | `spawn_task_verified_concurrent` orchestration       |
+//! | `direct`  | Direct smoke/bench harnesses over the verified impl  |
 //!
 //! # Trust surface
 //!
@@ -46,6 +47,7 @@
 //! `Pending -> Ready(WritePermit) -> Taken` lifecycle.
 mod authority_cell;
 mod authority_protocol;
+pub mod direct;
 pub mod pool;
 pub mod signal;
 mod state;

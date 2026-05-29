@@ -5,12 +5,18 @@ use dashmap::DashMap;
 
 use crate::framework::store::CommitStore;
 use crate::framework::types::ObjId;
+use vstd::prelude::*;
+
+verus! {
 
 /// Concurrent in-memory store backed by `DashMap`.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(V)]
 pub struct InMemoryStore<V: Clone + Send + Sync> {
     data: DashMap<ObjId, V>,
 }
 
+} // verus!
 impl<V: Clone + Send + Sync> InMemoryStore<V> {
     pub fn new() -> Self {
         Self {

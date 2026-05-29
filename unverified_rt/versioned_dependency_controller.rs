@@ -12,6 +12,14 @@ pub type TaskHandle = (TaskID, Arc<Notify>);
 pub type TaskEntry = Option<TaskHandle>;
 pub type ObjectTaskMap = DashMap<(ObjId, SeqNum), TaskEntry>;
 
+pub(crate) fn dedup_obj_versions(obj_versions: Vec<(ObjId, SeqNum)>) -> Vec<(ObjId, SeqNum)> {
+    let mut seen_objs: HashSet<ObjId> = HashSet::with_capacity(obj_versions.len());
+    obj_versions
+        .into_iter()
+        .filter(|(obj, _)| seen_objs.insert(*obj))
+        .collect()
+}
+
 /// The dependency controller dynamically maintains inter-task dependency
 /// graphs due to overlapped resource accesses.
 ///
@@ -56,6 +64,19 @@ impl VersionedDependencyController {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
+    #[inline]
+    fn debug_check_task_id_fresh(&self, _task_id: TaskID) {
+        #[cfg(debug_assertions)]
+        {
+            let prev = self.seen_task_ids.insert(_task_id, ());
+            debug_assert!(
+                prev.is_none(),
+                "duplicate task_id {_task_id}: the ghost model requires \
+                 !completed_tasks.contains(task_id)"
+            );
+        }
+    }
+
     /// Checks if a given `(ObjId, SeqNum)` has an associated task.
     pub fn has_task_for_object(&self, obj_id: &ObjId, seq_num: SeqNum) -> bool {
         self.obj_task_map.contains_key(&(*obj_id, seq_num))
@@ -87,39 +108,19 @@ impl VersionedDependencyController {
     ///
     /// Panics if `task_id` was already used with this controller, catching
     /// violations of the ghost model's uniqueness precondition early.
-    pub fn get_prior_dependency_and_update(
+    pub(crate) fn get_prior_dependency_and_update_unique(
         &self,
         task_id: TaskID,
-        obj_versions: Vec<(ObjId, SeqNum)>,
+        obj_versions: &[(ObjId, SeqNum)],
         ignore_prior: bool,
         ignore_next: bool,
     ) -> (Vec<Arc<Notify>>, Vec<Arc<Notify>>) {
-        #[cfg(debug_assertions)]
-        {
-            let prev = self.seen_task_ids.insert(task_id, ());
-            debug_assert!(
-                prev.is_none(),
-                "duplicate task_id {task_id}: the ghost model requires \
-                 !completed_tasks.contains(task_id)"
-            );
-        }
+        self.debug_check_task_id_fresh(task_id);
 
-        // Deduplicate by ObjId: the same object must not appear twice in a
-        // write set.  Duplicate entries would register two prior-handles for
-        // the same Notify but only call notify_one() once, causing a permanent
-        // deadlock in the second notified().await.  Use a HashSet for O(1)
-        // lookup while filtering, preserving insertion order so that the
-        // returned handle vectors stay in a deterministic, caller-visible order.
-        let mut seen_objs: HashSet<ObjId> = HashSet::with_capacity(obj_versions.len());
-        let deduped: Vec<(ObjId, SeqNum)> = obj_versions
-            .into_iter()
-            .filter(|(obj, _)| seen_objs.insert(*obj))
-            .collect();
+        let mut current_handles = Vec::with_capacity(obj_versions.len());
+        let mut next_handles = Vec::with_capacity(obj_versions.len());
 
-        let mut current_handles = Vec::with_capacity(deduped.len());
-        let mut next_handles = Vec::with_capacity(deduped.len());
-
-        for (obj_id, seq_num) in deduped {
+        for &(obj_id, seq_num) in obj_versions {
             if seq_num > self.initial_version && !ignore_prior {
                 current_handles.push(self.entry_helper(obj_id, seq_num, task_id));
             }
@@ -129,6 +130,22 @@ impl VersionedDependencyController {
         }
 
         (current_handles, next_handles)
+    }
+
+    pub fn get_prior_dependency_and_update(
+        &self,
+        task_id: TaskID,
+        obj_versions: Vec<(ObjId, SeqNum)>,
+        ignore_prior: bool,
+        ignore_next: bool,
+    ) -> (Vec<Arc<Notify>>, Vec<Arc<Notify>>) {
+        // Deduplicate by ObjId: the same object must not appear twice in a
+        // write set. Duplicate entries would register two prior-handles for
+        // the same Notify but only call notify_one() once, causing a permanent
+        // deadlock in the second notified().await. Preserve insertion order so
+        // caller-visible handle order stays deterministic.
+        let deduped = dedup_obj_versions(obj_versions);
+        self.get_prior_dependency_and_update_unique(task_id, &deduped, ignore_prior, ignore_next)
     }
 
     /// Removes dependencies for the given object versions.
