@@ -123,8 +123,154 @@ undischarged input is one explicit premise (`head_matches_write_counts`),
 instead of `theorem_deterministic_execution`'s two free-floating hypotheses.
 Corrections B and C are baked into the statements.
 
-### Next: correction A (counted ObjVersionPred)
+### Correction A — verified harvest kernel (landed) + counter-field analysis
 
-Attempt to discharge the `head == INITIAL + commit_count` half of the premise as
-a theorem (strengthen `ObjVersionPred` with a ghost commit count). Residual
-`commit_count == write_count` stays a premise (no log carrier — see audit).
+**Counter-field re-analysis (why the plan's `ObjVersionInner.commits` field is
+redundant).** The plan proposes adding a ghost `k` with invariant
+`auth@.value == INITIAL + k`. But `auth@.value` *is* the committed version, and
+each `commit_one` does exactly `+1` from `INITIAL`, so `k` is *definitionally*
+`auth@.value - INITIAL`. A separate field mirrors an existing quantity and adds
+no provable content. The real missing piece is not a counter but the **harvest**:
+getting the authoritative version out of the `AtomicInvariant` into a durable
+`DepState`. So I did **not** add the field; I built the harvest instead.
+
+**Verified harvest kernel (landed, `5426dbc`)** —
+`framework/concurrent_boundary.rs:87 lemma_permits_agree_on_authority`:
+`opens_invariants any`; one open of the `ObjInvariant` + two `GhostVarAuth::agree`
+prove any two write permits for the same authority carry the **same** version.
+The conclusion constrains the persistent permit params, so it survives the
+invariant close. This is the plan's "single `agree` per object against the
+invariant opened as in commit_one" — **verified, no `external_body` drain, no new
+trust.** It certifies the terminal permit's version is THE authoritative version.
+
+Why the agree-result can't simply export `head == auth` directly: the authority
+lives *inside* the `AtomicInvariant` and the credit to open is `exec`-only
+(`vstd/invariant.rs:271`), so the in-invariant value is only observable
+transiently; the durable witness is the held `WritePermit` (a `GhostVar`). The
+kernel's two-permit agreement is the strongest fact that *escapes* the open.
+
+### Top theorem (landed, `2e39e95`)
+
+`framework/refinement.rs:534 theorem_runtime_refines_sequential` — harvests a
+`DepState` from the dispatcher-held terminal permits
+(`harvested_dep_state`, :497) and chains `lemma_runtime_refines_sequential`
+(:458) ⇒ `theorem_deterministic_execution`. Green at 84 verified.
+
+## FINAL SUMMARY
+
+### What is mechanized (verified in Verus, 84 verified / 0 errors, 25 tests pass)
+
+| Fact | Location |
+|---|---|
+| `sequential_execution(log).get_version(obj).value == INITIAL + write_count(log,obj)` | `sequential_model.rs:326 lemma_seq_exec_version_is_write_count` |
+| One task's commit batch = one `advance_head` step (L1 now **used**) | `concurrent_refinement.rs:75 lemma_commit_batch_refines_advance_head` → calls L1 |
+| Verified harvest: terminal permit's version is THE authoritative version (single `agree`) | `concurrent_boundary.rs:87 lemma_permits_agree_on_authority` |
+| Version determinism: per-object harvested version == sequential version (needs only the version premise, not reader completion) | `refinement.rs:428 lemma_runtime_version_refines_sequential` |
+| Full `ExecutionState` equality from the runtime↔log premise + completion | `refinement.rs:458 lemma_runtime_refines_sequential` |
+| **Top theorem:** harvested runtime state refines `sequential_execution(log)` | `refinement.rs:534 theorem_runtime_refines_sequential` |
+
+### What the top theorem proves (precise)
+
+`theorem_runtime_refines_sequential(terminal_permits, completed_tasks, log)`:
+
+```
+abstraction(harvested_dep_state(terminal_permits, completed_tasks))
+    == sequential_execution(log)
+```
+
+i.e. the `DepState` harvested by reading each object's committed version from the
+dispatcher-held terminal `WritePermit` equals, **per object version and per
+executed-task**, the result of executing `log` sequentially.
+
+**Remaining premises (all explicit `requires`; NONE added to the TCB):**
+
+1. `log_well_formed(log)` — unique task ids.
+1. `completed_tasks == log_task_ids(log)` — reader-inclusive completion
+   (correction C carrier; the *version-only* lemma at :428 does not need it).
+1. `sequential_execution(log).well_formed()` and
+   `abstraction(harvested_dep_state(..)).well_formed()` — version floors.
+1. `INITIAL + write_count(log,obj) <= MAX_VERSION` — no `u64` overflow.
+1. **`terminal_permits[obj].version().value == INITIAL + write_count(log,obj)`** —
+   THE single residual sequential fact: the **runtime↔log correspondence**.
+1. `write_count(log,obj) > 0 ==> terminal_permits.contains_key(obj)` — coverage
+   (dispatcher retains one terminal permit per written object).
+
+### What is trusted / assumed (unchanged from baseline)
+
+- **TCB unchanged.** `external_body`/`assume_specification`/`external`/`assume`
+  counts are byte-identical between baseline `f2e3985` and HEAD
+  (`external_body` 37 lines, `assume_specification` 3, `external` 2, no new
+  `assume(`/`admit(`). I introduced **zero** new trust markers. The string
+  "external_body" appears in my diff only inside doc comments and the one
+  `opens_invariants any` mask (a verified open, not trust).
+- Pre-existing trust (in `docs/verus-tcb.md`): `store.apply` (values out of
+  scope — correction B), `wait_and_take`/`publish_permit` mid-chain handoff,
+  `TrustedNotify`, `TrustedPool`, `TrustedVdc`/`registered_view`,
+  `pre_publish_initial_cells`.
+
+### The honest boundary — what is NOT mechanized and WHY (the blocker)
+
+Premise (5), `terminal_permit.version() == INITIAL + write_count(log,obj)`, is the
+**runtime↔log correspondence** and is **not** mechanizable with the current
+runtime — it is a *premise*, not a theorem. Reason (decisive audit):
+
+- The runtime materializes **no `Seq<Transaction>` log**. `Transaction`,
+  `write_count`, `chain_length` appear nowhere in `verified_rt/`. The "log" is a
+  pure spec artifact in `framework/`.
+- The VDC tracks per-object registration counts (`registered_view`, advanced
+  `+1` per registration) but `registered_view` is `uninterp spec` (trusted) and
+  is never tied to a `Seq<Transaction>`.
+- Fundamentally, "the runtime was driven by exactly the transactions in `log`" is
+  an **input assumption about the caller's intent**, not a runtime invariant: the
+  spawn/register exec API takes per-task `obj_versions`, with no `Transaction`/
+  `log` type threaded through it. The runtime cannot constrain which tasks the
+  caller submits, so the correspondence can never become a theorem at the current
+  API boundary.
+
+**The verified harvest discharges the *concurrent* half** of what used to be one
+opaque premise: `head[obj] == terminal_permit.version()` (the live authoritative
+value, certified by `lemma_permits_agree_on_authority`). **What remains is purely
+the *sequential* half**: `terminal_permit.version() == INITIAL + write_count`.
+This is exactly the plan's "single residual, purely sequential" item — now
+isolated and explicit, and (per ground rule 1) stated as a `requires` premise
+rather than a new `assume`/`external_body`.
+
+### To fully close premise (5) in future work (out of scope tonight)
+
+Thread a `Transaction`/`log` through the verified-runtime exec API
+(`spawn_task_verified_concurrent` / VDC registration), and prove each task's
+registration corresponds to `log[i]` — i.e. give the runtime a *materialized log*
+and a verified `registration-count == write_count` lemma. This is the "large new
+design" flagged in the audit; it is the only path to making premise (5) a
+theorem without new trust. The counter-field/retained-terminal-cap machinery of
+the plan does not avoid this: it still bottoms out on the same missing
+runtime↔log carrier.
+
+### Files changed (vs baseline `f2e3985`)
+
+- `framework/sequential_model.rs` — `write_count` (:298), `lemma_write_count_drop_last`
+  (:313), `lemma_seq_exec_version_is_write_count` (:326).
+- `framework/concurrent_refinement.rs` — `lemma_commit_batch_refines_advance_head`
+  (:75), which calls the previously-dead L1.
+- `framework/concurrent_boundary.rs` — `OpenInvariantCredit` import (:9);
+  `lemma_permits_agree_on_authority` (:87).
+- `framework/refinement.rs` — `WritePermit` import (:10);
+  `head_matches_write_counts` (:407), `lemma_runtime_version_refines_sequential`
+  (:428), `lemma_runtime_refines_sequential` (:458), `harvested_head` (:489),
+  `harvested_dep_state` (:497), `theorem_runtime_refines_sequential` (:534).
+- `NOTES.md` (this file). No runtime/exec code changed; no spec or invariant
+  weakened.
+
+### Ledger (plan's "Honesty ledger", updated to actual state)
+
+| Claim | Status now |
+|---|---|
+| Per-object monotone increment under `AtomicInvariant` (`commit_one`) | mechanized (pre-existing) |
+| One-shot handoff serializes per-object commits (`AuthorityProtocol`) | mechanized SM (pre-existing); exec use trusted `external_body` (pre-existing) |
+| One task's batch = one `advance_head` (L1) | mechanized **and now used** (`concurrent_refinement.rs:75`) |
+| `valid_execution_trace ⇒ per_object_version_correct` (L2) | mechanized (pre-existing) |
+| `version == INITIAL + write_count` (sequential side) | **mechanized** (`sequential_model.rs:326`) |
+| Verified harvest of authoritative version (single `agree`, no drain) | **mechanized** (`concurrent_boundary.rs:87`) — discharges `head == permit.version` |
+| `runtime ⇒ sequential_execution(log)` top theorem | **mechanized as a lemma** (`refinement.rs:534`), with premise (5) explicit |
+| `commit_count == write_count` (runtime↔log) | **premise, not theorem** — no carrier (runtime emits no log); ground rule 1 forbids an `assume` |
+| Object *values* (not versions) | out of scope (`store.apply` `external_body`; correction B) |
