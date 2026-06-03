@@ -6,7 +6,9 @@ use super::store::{CommitStore, ReadWrite, StoreHandle};
 use super::types::*;
 use std::sync::Arc;
 use std::vec::Vec;
-use vstd::invariant::{create_open_invariant_credit, open_atomic_invariant_in_proof};
+use vstd::invariant::{
+    create_open_invariant_credit, open_atomic_invariant_in_proof, OpenInvariantCredit,
+};
 use vstd::prelude::*;
 use vstd::seq::{group_seq_axioms, Seq};
 
@@ -61,6 +63,49 @@ pub fn commit_one(
         });
     }
     Tracked(WritePermit { obj, auth_id, ghost_var })
+}
+
+/// VERIFIED HARVEST KERNEL (correction A).
+///
+/// Any two write permits for the same object authority carry the **same**
+/// version. Proven by a *single* open of the object's `ObjInvariant` followed by
+/// two `agree`s against the in-invariant authority (`commit_one`'s exact pattern,
+/// line 58-60): both permits agree with the live authority, hence with each
+/// other. The conclusion constrains the persistent parameters, so it survives the
+/// invariant close.
+///
+/// This is the verified form of the plan's "harvest" (Decision 4.2 / Phase 2):
+/// the authoritative committed version is unique and observable through any held
+/// permit, established by a single `agree` per object against an invariant opened
+/// exactly as `commit_one` does — **no `external_body` drain, no new trust.** The
+/// open credit is supplied by the (exec) caller via
+/// `create_open_invariant_credit()`, just as `commit_one` does at line 54.
+///
+/// Concretely this lets a shutdown harvest treat the terminal `WritePermit` it
+/// holds for `obj` as *the* authoritative committed version of `obj`: any other
+/// witness of that authority necessarily reports the same version.
+pub proof fn lemma_permits_agree_on_authority(
+    tracked credit: OpenInvariantCredit,
+    tracked inv: &ObjInvariant,
+    tracked permit_a: &WritePermit,
+    tracked permit_b: &WritePermit,
+)
+    requires
+        permit_a.wf(),
+        permit_b.wf(),
+        permit_a.auth_id == inv.constant().1,
+        permit_b.auth_id == inv.constant().1,
+    ensures
+        permit_a.version() == permit_b.version(),
+    opens_invariants any
+{
+    open_atomic_invariant_in_proof!(credit => inv => inner => {
+        // inner satisfies ObjVersionPred: inner.auth.id() == inv.constant().1.
+        inner.auth.agree(&permit_a.ghost_var);
+        inner.auth.agree(&permit_b.ghost_var);
+        // inner.auth@ == permit_a.ghost_var@ and == permit_b.ghost_var@, so the
+        // two ghost vars agree; this is a fact about the persistent params.
+    });
 }
 
 /// Advance every write permit independently, one invariant per object.
