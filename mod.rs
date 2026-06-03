@@ -7,7 +7,7 @@
 //!      - types              — ObjId, SeqNum, TaskId
 //!      - ghost_state        — DepState (spec-level abstraction target)
 //!      - store              — trusted runtime store abstraction
-//!      - boundary           — advance_head, commutativity
+//!      - boundary           — advance_head, head_version
 //!      - concurrent_ghost / concurrent_boundary / concurrent_refinement
 //!                           — per-object concurrent commit API
 //!      - sequential_model   — Transaction, ExecutionState

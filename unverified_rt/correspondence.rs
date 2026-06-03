@@ -35,7 +35,7 @@
 //! ┌──────────────────────────────────────────────────────────┐
 //! │  Ghost Model (Verus)                                    │
 //! │                                                         │
-//! │  framework/boundary.rs         advance_head, commute    │
+//! │  framework/boundary.rs         advance_head, head_version │
 //! │  framework/ghost_state.rs      DepState                 │
 //! │  framework/concurrent_ghost.rs WritePermit, ObjInvariant│
 //! │  framework/concurrent_boundary.rs commit_effects_concurrent │
@@ -83,7 +83,6 @@
 //! The following operations are **verified** (machine-checked by Verus):
 //! - `commit_effects_concurrent` (framework/concurrent_boundary.rs)
 //! - `commit_one` (framework/concurrent_boundary.rs)
-//! - `lemma_advance_head_commutes` (framework/boundary.rs)
 //! - `lemma_advance_write_permits_refines_head` (framework/concurrent_refinement.rs)
 //! - `theorem_deterministic_execution` (framework/refinement.rs)
 //!

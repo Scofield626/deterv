@@ -5,7 +5,7 @@
 //!
 //! - types              — ObjId, SeqNum, TaskId, DepState
 //! - store              — trusted runtime store abstraction
-//! - boundary           — advance_head, head_version, commutativity
+//! - boundary           — advance_head, head_version
 //! - concurrent_ghost   — per-object WritePermit, ObjInvariant
 //! - concurrent_boundary — commit_one, commit_effects_concurrent
 //! - concurrent_refinement — WritePermitList ↔ advance_head bridge

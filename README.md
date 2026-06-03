@@ -9,7 +9,7 @@ Formal verification of deterministic concurrent execution using
 ## Overview
 
 DeterV proves that concurrent task execution produces the same result as
-sequential execution, regardless of scheduling order. It combines:
+the sequential reference execution of the committed log. It combines:
 
 1. **Machine-checked proofs** (Verus) — the determinism framework and
    `verified_rt/` runtime refinement are mechanically checked.
@@ -33,7 +33,7 @@ final state as the sequential reference model.
 │  framework/                 Mechanism-agnostic core          │
 │    types.rs                  ObjId, SeqNum, TaskId           │
 │    ghost_state.rs            DepState (spec-level target)    │
-│    boundary.rs               advance_head + commutativity    │
+│    boundary.rs               advance_head, head_version       │
 │    concurrent_ghost.rs       WritePermit, ObjInvariant       │
 │    concurrent_boundary.rs    commit_one, commit_effects_conc │
 │    concurrent_refinement.rs  WritePermitList ↔ advance_head  │
@@ -118,10 +118,6 @@ proof fn lemma_advance_write_permits_refines_head(permits: WritePermitList)
         advance_write_permit_versions(permits) == advance_head(permits.versions(), permits.objs()),
 ```
 
-Schedule independence is proved by `lemma_advance_head_commutes`: disjoint
-write sets commute under `advance_head`, so independent tasks can execute in
-any order.
-
 ### Layer 3: Implementations
 
 `verified_rt/` is the verified implementation. Its lifecycle proof checks the
@@ -147,7 +143,7 @@ See `unverified_rt/correspondence.rs` for its structural correspondence note.
 |------|-------------|
 | `types.rs` | `ObjId`, `SeqNum`, `TaskId`, `INITIAL_VERSION` |
 | `ghost_state.rs` | `DepState` — spec-level abstraction target |
-| `boundary.rs` | `advance_head`, `head_version`, `lemma_advance_head_commutes` |
+| `boundary.rs` | `advance_head`, `head_version` |
 | `concurrent_ghost.rs` | `WritePermit`, `ObjInvariant`, `WritePermitList` |
 | `concurrent_boundary.rs` | `commit_one`, `commit_effects_concurrent` |
 | `concurrent_refinement.rs` | `lemma_advance_write_permits_refines_head` |
