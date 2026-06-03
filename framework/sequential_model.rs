@@ -287,4 +287,70 @@ pub open spec fn log_well_formed(log: Seq<Transaction>) -> bool {
     log_has_unique_task_ids(log)
 }
 
+// =============================================================================
+// PER-OBJECT WRITE COUNT (Phase 0)
+// =============================================================================
+/// Number of transactions in `log` whose write set contains `obj`.
+///
+/// This is the abstract "how many times was `obj` written" count. The crux of
+/// the version-refinement is that the committed version of `obj` equals
+/// `INITIAL_VERSION + write_count(log, obj)`.
+pub open spec fn write_count(log: Seq<Transaction>, obj: ObjId) -> nat
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        0
+    } else {
+        write_count(log.drop_last(), obj) + if log.last().write_set.contains(obj) {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// `write_count` is monotone under `drop_last` (prefix has no more writes).
+pub proof fn lemma_write_count_drop_last(log: Seq<Transaction>, obj: ObjId)
+    requires
+        log.len() > 0,
+    ensures
+        write_count(log.drop_last(), obj) <= write_count(log, obj),
+{
+}
+
+/// The sequential model's committed version for `obj` is exactly
+/// `INITIAL_VERSION + write_count(log, obj)`.
+///
+/// This reuses `lemma_sequential_step_get_version` step-wise. The no-overflow
+/// precondition keeps the `+1` advances from wrapping `u64`.
+pub proof fn lemma_seq_exec_version_is_write_count(log: Seq<Transaction>, obj: ObjId)
+    requires
+        INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION,
+    ensures
+        sequential_execution(log).get_version(obj).value == INITIAL_VERSION + write_count(log, obj),
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        assert(sequential_execution(log) == ExecutionState::init());
+        assert(sequential_execution(log).get_version(obj).value == INITIAL_VERSION);
+    } else {
+        let prefix = log.drop_last();
+        let last = log.last();
+        lemma_write_count_drop_last(log, obj);
+        lemma_seq_exec_version_is_write_count(prefix, obj);
+        let prefix_state = sequential_execution(prefix);
+        lemma_sequential_step_get_version(prefix_state, last, obj);
+        assert(sequential_execution(log) == sequential_step(prefix_state, last));
+        if last.write_set.contains(obj) {
+            assert(write_count(log, obj) == write_count(prefix, obj) + 1);
+            // prefix value == INITIAL + write_count(prefix) and +1 does not overflow.
+            assert(prefix_state.get_version(obj).value + 1 <= MAX_VERSION);
+            assert(sequential_step(prefix_state, last).get_version(obj).value
+                == prefix_state.get_version(obj).value + 1);
+        } else {
+            assert(write_count(log, obj) == write_count(prefix, obj));
+        }
+    }
+}
+
 } // verus!
