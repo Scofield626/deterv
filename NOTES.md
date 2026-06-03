@@ -83,4 +83,48 @@ This is the precise, honest boundary of what is mechanizable tonight.
 
 ## Progress log
 
-(updated as work proceeds)
+### Deliverable 1 — COMPLETE (floor; strictly improves baseline)
+
+Three commits, each green:
+
+1. **Phase 0** (`e7d5f75`) — `framework/sequential_model.rs`:
+
+   - `write_count(log, obj) -> nat` (transactions writing obj).
+   - `lemma_write_count_drop_last` (monotone under prefix).
+   - `lemma_seq_exec_version_is_write_count`: `sequential_execution(log).get_version(obj).value == INITIAL_VERSION + write_count(log, obj)` under no-overflow. Reuses
+     `lemma_sequential_step_get_version`. Verus 79.
+
+1. **Phase 1-hygiene** (`a84f7b4`) — `framework/concurrent_refinement.rs`:
+
+   - `lemma_commit_batch_refines_advance_head(before, after)`: requires =
+     `commit_effects_concurrent_ghost`'s postcondition; ensures
+     `after.versions() == advance_head(before.versions(), before.objs())`.
+   - Body **calls L1** (`lemma_advance_write_permits_refines_head`) — L1 was dead
+     code (zero callers). Now exercised. Verus 80.
+
+1. **Bridging lemma** (this commit) — `framework/refinement.rs`:
+
+   - `head_matches_write_counts(final_dep, log)` — the explicit runtime↔log
+     premise (per-object harvested version == INITIAL + write_count). **Stated as
+     a `requires` premise, NOT an assume/external_body — adds zero trust.**
+   - `lemma_runtime_version_refines_sequential` — version determinism (correction
+     B: versions only). Needs only the version premise, **not** completed_tasks
+     (correction C: independent of reader completion). Conclusion: per-object
+     `abstraction(final_dep).get_version(obj) == sequential_execution(log).get_version(obj)`.
+   - `lemma_runtime_refines_sequential` — full `ExecutionState` equality, adding
+     the reader-inclusive `completed_tasks == log_task_ids(log)` premise
+     (correction C carrier) and chaining `theorem_deterministic_execution`.
+   - Verus 82, 0 errors. TCB unchanged.
+
+**What Deliverable 1 buys over baseline:** L1 is no longer dead code; the
+sequential side `version == INITIAL + write_count` is mechanized; and the
+runtime⇒sequential chain is now expressed as a *fully-proven* lemma whose only
+undischarged input is one explicit premise (`head_matches_write_counts`),
+instead of `theorem_deterministic_execution`'s two free-floating hypotheses.
+Corrections B and C are baked into the statements.
+
+### Next: correction A (counted ObjVersionPred)
+
+Attempt to discharge the `head == INITIAL + commit_count` half of the premise as
+a theorem (strengthen `ObjVersionPred` with a ghost commit count). Residual
+`commit_count == write_count` stays a premise (no log carrier — see audit).

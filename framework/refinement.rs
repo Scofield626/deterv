@@ -384,6 +384,97 @@ pub proof fn lemma_inductive_n_tasks(trace: Seq<TraceEntry>, log: Seq<Transactio
 }
 
 // =============================================================================
+// RUNTIME ↔ LOG BRIDGE (Deliverable 1)
+// =============================================================================
+/// The runtime↔log correspondence premise, stated per object.
+///
+/// For every object whose log write count keeps it below `MAX_VERSION`, the
+/// harvested committed version in `final_dep` equals
+/// `INITIAL_VERSION + write_count(log, obj)`.
+///
+/// IMPORTANT (honesty): the concurrent runtime materializes **no**
+/// `Seq<Transaction>` log — `log` is a pure spec artifact (see `NOTES.md`), so
+/// this equality has no carrier in `verified_rt/`. It is therefore stated as an
+/// explicit *premise* of the bridging lemmas below, **not** baked in via a new
+/// `assume`/`external_body`/`assume_specification`. As a premise it adds zero
+/// trust; it makes the single open dependency (the runtime's per-object commit
+/// count equals the abstract log's per-object write count) visible at the type
+/// level. The verified harvest of correction A would discharge the
+/// `head == INITIAL + commit_count` half of this; the remaining
+/// `commit_count == write_count` half is the residual sequential VDC fact that
+/// the current runtime cannot express without emitting a log.
+pub open spec fn head_matches_write_counts(final_dep: DepState, log: Seq<Transaction>) -> bool {
+    forall|obj: ObjId|
+        #![auto]
+        INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION ==> head_version(
+            final_dep.head,
+            obj,
+        ).value == INITIAL_VERSION + write_count(log, obj)
+}
+
+/// BRIDGING LEMMA — version determinism (explicit premise, NO new trust).
+///
+/// Given the runtime↔log correspondence (`head_matches_write_counts`) and a
+/// per-object no-overflow bound, the concurrent runtime's per-object committed
+/// versions equal the sequential model's.
+///
+/// This is the **version-only** conclusion (correction B): `store.apply` is
+/// `external_body`, so object *values* are out of scope; this lemma speaks only
+/// about per-object VERSIONS. It needs only the writer-side version premise —
+/// **not** `completed_tasks` — so it is independent of reader-task completion
+/// (correction C): version determinism does not depend on which read-only tasks
+/// ran.
+pub proof fn lemma_runtime_version_refines_sequential(final_dep: DepState, log: Seq<Transaction>)
+    requires
+        forall|obj: ObjId| #![auto] INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION,
+        head_matches_write_counts(final_dep, log),
+    ensures
+        forall|obj: ObjId|
+            abstraction(final_dep).get_version(obj) == sequential_execution(log).get_version(obj),
+{
+    assert forall|obj: ObjId|
+        abstraction(final_dep).get_version(obj) == sequential_execution(log).get_version(obj) by {
+        lemma_seq_exec_version_is_write_count(log, obj);
+        // premise: head_version(final_dep.head, obj).value == INITIAL + write_count(log, obj)
+        // lemma:   sequential_execution(log).get_version(obj).value == INITIAL + write_count(log, obj)
+        // abstraction(final_dep).get_version(obj) == head_version(final_dep.head, obj)
+        assert(abstraction(final_dep).get_version(obj) == head_version(final_dep.head, obj));
+        assert(abstraction(final_dep).get_version(obj).value == sequential_execution(
+            log,
+        ).get_version(obj).value);
+    }
+}
+
+/// BRIDGING LEMMA — full `ExecutionState` (explicit premises, NO new trust).
+///
+/// Adds the reader-inclusive completion premise
+/// (`completed_tasks == log_task_ids(log)`) and well-formedness, then chains
+/// through `theorem_deterministic_execution` to conclude the full abstraction
+/// equality. The completion premise is the honest carrier for reader tasks that
+/// have no write slot / no terminal-permit witness (correction C): it is a
+/// stated hypothesis, not an asserted fact. The version side is discharged by
+/// `lemma_runtime_version_refines_sequential` from the runtime↔log premise.
+pub proof fn lemma_runtime_refines_sequential(final_dep: DepState, log: Seq<Transaction>)
+    requires
+        log_well_formed(log),
+        final_dep.completed_tasks == log_task_ids(log),
+        abstraction(final_dep).well_formed(),
+        sequential_execution(log).well_formed(),
+        forall|obj: ObjId| #![auto] INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION,
+        head_matches_write_counts(final_dep, log),
+    ensures
+        abstraction(final_dep) == sequential_execution(log),
+{
+    lemma_runtime_version_refines_sequential(final_dep, log);
+    assert forall|obj: ObjId| per_object_version_correct(final_dep, log, obj) by {
+        assert(abstraction(final_dep).get_version(obj) == sequential_execution(log).get_version(
+            obj,
+        ));
+    }
+    theorem_deterministic_execution(final_dep, log);
+}
+
+// =============================================================================
 // COROLLARIES
 // =============================================================================
 /// Any two complete executions of the same log produce the same state.
