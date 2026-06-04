@@ -1,0 +1,88 @@
+\subsection{Global Refinement}
+\label{subsec:lifting}
+\input{layer}
+So far we have described execution from the local view of a single object and a single task: a worker reaches \texttt{commit\_effects} holding the version permits for the objects it writes, and the call advances each written object by exactly one version.
+What remains is the global claim: \emph{under any thread schedule the runtime may produce, the final committed versions equal those of $\texttt{sequential\_exec}(\mathit{log})$}---the model that runs the log one task at a time.
+\system establishes this without ever reasoning about thread interleavings directly, through a three-layer refinement (Figure~\ref{fig:layer}).
+A refinement is a simulation argument: each layer is shown to faithfully mimic the layer above it, so a property proved on the simpler top model transfers down to the real runtime.
+
+The three layers are as follows.
+The \textbf{bottom} layer is the concurrent runtime, where many tasks call \texttt{commit\_effects} on overlapping sets of objects.
+The \textbf{middle} layer is an abstract global machine that keeps the commit logic but drops all thread detail.
+Its state is a single map $\texttt{head}: \texttt{ObjId} \to \texttt{Version}$, where $\texttt{head}[o]$ is object $o$'s current committed version: it starts at $o$'s initial version $v_0$ and rises by one whenever a write to $o$ commits.
+Its one transition, $\texttt{advance\_head}(W)$, bumps $\texttt{head}[o]$ by one for every object $o$ in a committed task's write set $W$.
+The \textbf{top} layer is the sequential specification $\texttt{sequential\_exec}(\mathit{log})$, which runs the log in total order and defines the reference outcome.
+
+The middle layer is \emph{ghost state}: proof-only bookkeeping that the compiler erases, so it records what the code is allowed to do without adding any runtime cost.
+The \texttt{head} map is never materialized at run time---it exists only in the proof, distributed across the per-object invariants we describe below.
+
+\paragraph{Step 1: one commit is one global step.}
+The runtime's only state-changing operation is \texttt{commit\_effects}, whose ghost half applies one per-object step \texttt{commit\_one}$(o)$ to each $o \in W$.
+That step opens $o$'s invariant $I_o$---a small lock-free agreement that ties $o$'s authoritative committed version to the permit a task currently holds---checks that the task's permit agrees with $o$'s version, and advances both by one.
+\system opens all of $\{I_o\}_{o \in W}$ for one task together, so the $|W|$ updates land as a single indivisible transition: no other worker can observe a half-applied write set.
+The commit-refinement lemma says this bundle is precisely one $\texttt{advance\_head}(W)$ step, i.e.\ a concurrent commit on the real runtime simulates a single step of the version map.
+We write $T$ for the committing task, $W$ for its write set (object identifiers, not values), and $\mathit{permit}_T(o)$ for the permit $T$ holds for $o$.
+This collapses each task's concurrent commit into one clean step of the middle machine, after which no later reasoning has to mention threads.
+
+\lemma{Commit refinement}{lem:commit-refinement}{%
+For any write set $W$ and any head state $h$ with
+$\forall o \in W.\; h(o) = \mathit{permit}_T(o).v$,
+\[
+h \;\xrightarrow{\;\{\,\texttt{commit\_one}(o)\,\}_{o \in W}\;}\;
+        \mathit{advance\_head}(h, W).
+\]
+}
+
+\paragraph{Step 2: each object's final version is its number of writes.}
+We now want the final \texttt{head} after a whole execution.
+Two facts combine, one per side of the refinement.
+
+On the \emph{specification} side, running the log one task at a time advances $o$ exactly once per write to $o$, so $o$'s reference version is its initial value plus the number of log tasks that write it.
+This is a plain induction over the log, with no concurrency in sight.
+
+\lemma{Version is write count}{lem:inductive-trace}{%
+For every object $o$,
+\[
+        \texttt{sequential\_exec}(\mathit{log})[o] \;=\; v_0 + \bigl| \{\, T \in \mathit{log} : o \in T.\mathit{writes} \,\} \bigr|.
+\]
+}
+
+On the \emph{runtime} side, $o$'s final committed version is not stored in any global place---it lives inside $o$'s invariant, spread across the system.
+To read it out for the theorem, \system uses the permits it already holds rather than a trusted shutdown ``drain'' of the runtime.
+For each object the dispatcher retains the \emph{last} permit, the one no further task consumes; a single open of $o$'s invariant shows that this permit's version is exactly $o$'s authoritative committed version.
+
+\lemma{Harvest}{lem:harvest}{%
+Any two permits $p, q$ for the same object's authority satisfy $p.v = q.v$; hence the retained final permit reports that object's committed version.
+}
+
+The harvest is the only place the proof inspects live concurrent state after execution, and it is one invariant open per object---no global lock, and no trusted recovery step that would re-assume the very fact we are proving.
+
+The two sides are linked by one fact \system does not derive internally: that the runtime commits, for each object, exactly the writes the log prescribes---equivalently, $o$'s number of committed writes equals $o$'s write count in the log.
+The runtime keeps no materialized log to fold over; it simply runs whatever tasks the caller submits.
+We therefore take ``the runtime is driven by exactly the log's tasks'' as the \emph{interface assumption} that defines what it means to run a given log.
+It is an assumption about the input, not about thread interleavings, and everything downstream of it---the harvest, the per-object counts, and the global equation below---is mechanically verified.
+
+\paragraph{Step 3: lift to the global equation.}
+Per-object correctness composes pointwise through the projection $\alpha$ that reads the middle machine's \texttt{head} as the specification's version map.
+The proof discharges the per-object hypothesis with Lemmas~\ref{lem:inductive-trace} and~\ref{lem:harvest} and projects through $\alpha$ pointwise; no cross-object reasoning appears at this level.
+
+\Theorem{Global Determinism}{thm:determinism}{%
+For every schedule the runtime is allowed to produce,
+\[
+        \alpha(\mathit{log}, \mathit{head}) \;=\; \mathit{sequential\_exec}(\mathit{log}).
+\]
+}
+
+The induction runs over the log's total order, not over the concurrent schedule.
+It carries through despite parallelism because the write permit for an object is exclusive and routed to one task at a time: $\texttt{head}[o]$ cannot advance past the version a task is holding, so the precondition $\mathit{permit}.v = \texttt{head}[o]$ that a task checks before committing stays true until it commits.
+The theorem speaks about \emph{versions}---the commit order each object goes through---rather than the stored object values, since the store's value-write is a trusted external operation; determinism here means every object follows the same version sequence under any schedule.
+
+The three-layer structure is what makes the proof composable.
+Lemma~\ref{lem:commit-refinement} isolates the concurrent boundary inside one lemma, so the rest of the proof never reasons about thread interleavings.
+Lemmas~\ref{lem:inductive-trace} and~\ref{lem:harvest} reduce the concurrent execution to a sequential induction over the log plus a one-shot read of each object's final version.
+Theorem~\ref{thm:determinism} lifts the per-object equalities to a single global equation through projection, with no cross-object obligation.
+Global determinism therefore decomposes into a few short, modular obligations, each at its own layer, rather than a single monolithic argument over full concurrent execution.
+
+This layering is, in spirit, the discipline IronSync~\cite{ironsync} introduces for concurrent systems: prove correctness on small, independently owned pieces of sharded state, then assemble those local results into a whole-system guarantee through successive refinements.
+\system instantiates that discipline for deterministic parallel execution.
+The small piece of state is one object's version, advanced locally by \texttt{commit\_one}; the whole-system view is the \texttt{head} map, assembled over disjoint object identifiers; and \texttt{sequential\_exec(log)} is the trusted top-level model that the final theorem refines against.
