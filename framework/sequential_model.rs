@@ -288,13 +288,13 @@ pub open spec fn log_well_formed(log: Seq<Transaction>) -> bool {
 }
 
 // =============================================================================
-// PER-OBJECT WRITE COUNT (Phase 0)
+// PER-OBJECT WRITE COUNT
 // =============================================================================
 /// Number of transactions in `log` whose write set contains `obj`.
 ///
-/// This is the abstract "how many times was `obj` written" count. The crux of
-/// the version-refinement is that the committed version of `obj` equals
-/// `INITIAL_VERSION + write_count(log, obj)`.
+/// After running `log`, the committed version of `obj` is
+/// `INITIAL_VERSION + write_count(log, obj)` (see
+/// `lemma_seq_exec_version_is_write_count`).
 pub open spec fn write_count(log: Seq<Transaction>, obj: ObjId) -> nat
     decreases log.len(),
 {

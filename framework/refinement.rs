@@ -385,25 +385,18 @@ pub proof fn lemma_inductive_n_tasks(trace: Seq<TraceEntry>, log: Seq<Transactio
 }
 
 // =============================================================================
-// RUNTIME ↔ LOG BRIDGE (Deliverable 1)
+// RUNTIME ↔ LOG BRIDGE
 // =============================================================================
-/// The runtime↔log correspondence premise, stated per object.
+/// The runtime↔log correspondence, stated per object: for every object whose log
+/// write count keeps it below `MAX_VERSION`, the harvested committed version in
+/// `final_dep` equals `INITIAL_VERSION + write_count(log, obj)`.
 ///
-/// For every object whose log write count keeps it below `MAX_VERSION`, the
-/// harvested committed version in `final_dep` equals
-/// `INITIAL_VERSION + write_count(log, obj)`.
-///
-/// IMPORTANT (honesty): the concurrent runtime materializes **no**
-/// `Seq<Transaction>` log — `log` is a pure spec artifact (see `NOTES.md`), so
-/// this equality has no carrier in `verified_rt/`. It is therefore stated as an
-/// explicit *premise* of the bridging lemmas below, **not** baked in via a new
-/// `assume`/`external_body`/`assume_specification`. As a premise it adds zero
-/// trust; it makes the single open dependency (the runtime's per-object commit
-/// count equals the abstract log's per-object write count) visible at the type
-/// level. The verified harvest of correction A would discharge the
-/// `head == INITIAL + commit_count` half of this; the remaining
-/// `commit_count == write_count` half is the residual sequential VDC fact that
-/// the current runtime cannot express without emitting a log.
+/// The runtime materializes no `Seq<Transaction>` log — `log` is a spec artifact
+/// — so this equality has no carrier in `verified_rt/` and is a *premise* of the
+/// bridging lemmas below rather than an `assume`/`external_body`. The harvest
+/// (`lemma_permits_agree_on_authority`) covers the `head == permit.version()`
+/// half; the residual `permit.version() == INITIAL + write_count` half is what
+/// this premise supplies.
 pub open spec fn head_matches_write_counts(final_dep: DepState, log: Seq<Transaction>) -> bool {
     forall|obj: ObjId|
         #![auto]
@@ -413,18 +406,13 @@ pub open spec fn head_matches_write_counts(final_dep: DepState, log: Seq<Transac
         ).value == INITIAL_VERSION + write_count(log, obj)
 }
 
-/// BRIDGING LEMMA — version determinism (explicit premise, NO new trust).
+/// The runtime's per-object committed versions equal the sequential model's,
+/// given the runtime↔log correspondence (`head_matches_write_counts`) and a
+/// per-object no-overflow bound.
 ///
-/// Given the runtime↔log correspondence (`head_matches_write_counts`) and a
-/// per-object no-overflow bound, the concurrent runtime's per-object committed
-/// versions equal the sequential model's.
-///
-/// This is the **version-only** conclusion (correction B): `store.apply` is
-/// `external_body`, so object *values* are out of scope; this lemma speaks only
-/// about per-object VERSIONS. It needs only the writer-side version premise —
-/// **not** `completed_tasks` — so it is independent of reader-task completion
-/// (correction C): version determinism does not depend on which read-only tasks
-/// ran.
+/// This speaks only about per-object versions (object *values* are out of scope:
+/// `store.apply` is `external_body`). It needs only the version premise — not
+/// `completed_tasks` — so it does not depend on which read-only tasks ran.
 pub proof fn lemma_runtime_version_refines_sequential(final_dep: DepState, log: Seq<Transaction>)
     requires
         forall|obj: ObjId| #![auto] INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION,
@@ -446,15 +434,11 @@ pub proof fn lemma_runtime_version_refines_sequential(final_dep: DepState, log: 
     }
 }
 
-/// BRIDGING LEMMA — full `ExecutionState` (explicit premises, NO new trust).
-///
-/// Adds the reader-inclusive completion premise
-/// (`completed_tasks == log_task_ids(log)`) and well-formedness, then chains
-/// through `theorem_deterministic_execution` to conclude the full abstraction
-/// equality. The completion premise is the honest carrier for reader tasks that
-/// have no write slot / no terminal-permit witness (correction C): it is a
-/// stated hypothesis, not an asserted fact. The version side is discharged by
-/// `lemma_runtime_version_refines_sequential` from the runtime↔log premise.
+/// Full `ExecutionState` equality: adds the completion premise
+/// (`completed_tasks == log_task_ids(log)`) and well-formedness to the version
+/// result, then chains `theorem_deterministic_execution`. The completion premise
+/// is the carrier for reader tasks, which have no write slot / no terminal-permit
+/// witness; the version side comes from `lemma_runtime_version_refines_sequential`.
 pub proof fn lemma_runtime_refines_sequential(final_dep: DepState, log: Seq<Transaction>)
     requires
         log_well_formed(log),
@@ -476,16 +460,15 @@ pub proof fn lemma_runtime_refines_sequential(final_dep: DepState, log: Seq<Tran
 }
 
 // =============================================================================
-// TOP THEOREM — harvest terminal permits, then bridge (Phase 3; A/B/C)
+// TOP THEOREM — harvest terminal permits, then bridge
 // =============================================================================
 /// The harvested per-object head: each object's committed version is read from
 /// the terminal `WritePermit` the dispatcher holds for it.
 ///
-/// Correctness of this read as *the* authoritative committed version is the
-/// verified harvest kernel `lemma_permits_agree_on_authority`
-/// (`concurrent_boundary.rs`): any witness of that object's authority reports the
-/// same version, so the terminal permit's version is well-defined and
-/// authoritative — established by a single `agree`, no new trust.
+/// That this read is the authoritative committed version follows from
+/// `lemma_permits_agree_on_authority` (`concurrent_boundary.rs`): any witness of
+/// the object's authority reports the same version, so the terminal permit's
+/// version is well-defined.
 pub open spec fn harvested_head(terminal_permits: Map<ObjId, WritePermit>) -> Map<ObjId, SeqNum> {
     Map::new(
         |obj: ObjId| terminal_permits.contains_key(obj),
@@ -501,36 +484,23 @@ pub open spec fn harvested_dep_state(
     DepState { head: harvested_head(terminal_permits), completed_tasks }
 }
 
-/// TOP THEOREM: the concurrent runtime's harvested state refines
-/// `sequential_execution(log)` over per-object VERSIONS.
+/// The concurrent runtime's harvested state refines `sequential_execution(log)`.
 ///
-/// This is the analogue of NR's composed theorem, assembled from:
-///   - the **verified harvest** (`lemma_permits_agree_on_authority`): the terminal
-///     `WritePermit` the dispatcher holds for `obj` is `obj`'s authoritative
-///     committed version (correction A — single `agree`, no `external_body`
-///     drain, no new trust);
-///   - **L1∘L2** via `lemma_runtime_refines_sequential` /
-///     `theorem_deterministic_execution`.
+/// Assembled from the harvest (`lemma_permits_agree_on_authority`: the terminal
+/// `WritePermit` the dispatcher holds for `obj` is `obj`'s authoritative
+/// committed version) and `lemma_runtime_refines_sequential`. The conclusion is a
+/// full `ExecutionState` equality whose content is per-object versions plus the
+/// executed-task set; object *values* are out of scope (`store.apply` is
+/// `external_body`).
 ///
-/// Corrections applied:
-///   - **B (versions only):** the conclusion is the full `ExecutionState`
-///     equality, but its content is per-object VERSIONS + the executed-task set;
-///     object *values* are out of scope (`store.apply` is `external_body`).
-///   - **C (reader completion):** `completed_tasks == log_task_ids(log)` is an
-///     explicit premise — the honest carrier for read-only tasks with no write
-///     slot. The pure version-determinism fact
-///     (`lemma_runtime_version_refines_sequential`) does not need it.
-///
-/// Remaining premises (all explicit; none added to the TCB):
-///   - `version_is_write_count`: each held terminal permit's version equals
-///     `INITIAL + write_count(log, obj)`. **This is the single residual sequential
-///     fact** — the runtime↔log correspondence. The runtime materializes no
-///     `Seq<Transaction>` log (see `NOTES.md`), so it has no carrier and is stated
-///     as a premise, NOT an assume/external_body. The harvest discharges the
-///     `head == permit.version()` half; this premise is the
-///     `permit.version() == INITIAL + write_count` half.
-///   - `coverage`: every written object has a terminal permit (dispatcher
-///     retained one terminal slot per written object — sequential bookkeeping).
+/// Two of the premises carry the parts the runtime cannot prove itself:
+///   - each held terminal permit's version equals `INITIAL + write_count(log, obj)`
+///     — the runtime↔log correspondence. The runtime materializes no
+///     `Seq<Transaction>` log, so this has no carrier and is a premise, not an
+///     `assume`/`external_body`. The harvest covers the `head == permit.version()`
+///     half; this premise is the `permit.version() == INITIAL + write_count` half.
+///   - every written object has a terminal permit (the dispatcher retains one
+///     terminal slot per written object).
 pub proof fn theorem_runtime_refines_sequential(
     terminal_permits: Map<ObjId, WritePermit>,
     completed_tasks: Set<TaskId>,
