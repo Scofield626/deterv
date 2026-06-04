@@ -23,13 +23,34 @@ verus! {
 /// pool here; all acquisition paths go through `wait_and_take`.
 pub struct ConcurrentRtState {
     pub invariants: Tracked<Map<ObjId, Arc<ObjInvariant>>>,
+    /// Terminal batons: the dispatcher's held per-object `WritePermit`s,
+    /// harvested at quiescence.  Empty until the post-`join` acquisition step
+    /// populates it; the abstract head is a pure read-out of these.
+    pub terminal_permits: Tracked<Map<ObjId, WritePermit>>,
 }
 
 impl ConcurrentRtState {
     pub open spec fn wf(self) -> bool {
-        forall|obj: ObjId|
+        &&& (forall|obj: ObjId|
             #![auto]
-            self.invariants@.contains_key(obj) ==> self.invariants@[obj].constant().0 == obj
+            self.invariants@.contains_key(obj) ==> self.invariants@[obj].constant().0 == obj)
+        &&& (forall|obj: ObjId|
+            #![auto]
+            self.terminal_permits@.contains_key(obj) ==> {
+                &&& self.terminal_permits@[obj].wf()
+                &&& self.terminal_permits@[obj].obj == obj
+                &&& self.invariants@.contains_key(obj)
+                &&& self.terminal_permits@[obj].auth_id == self.invariants@[obj].constant().1
+            })
+    }
+
+    /// The abstract head, read out of the held terminal batons.  Pure
+    /// projection — no `agree`, no invariant-open needed to *define* it.
+    pub open spec fn head(self) -> Map<ObjId, SeqNum> {
+        Map::new(
+            |obj: ObjId| self.terminal_permits@.contains_key(obj),
+            |obj: ObjId| self.terminal_permits@[obj].version(),
+        )
     }
 }
 
@@ -78,6 +99,7 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
             init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
     ensures
         result.0.wf(),
+        result.0.terminal_permits@ == Map::<ObjId, WritePermit>::empty(),
         result.0.invariants@.dom() == init_head.dom(),
         result.1.dom() == init_head.dom(),
         forall|obj: ObjId|
@@ -92,7 +114,11 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
     if init_head.len() == 0 {
         let tracked write_permits = Map::<ObjId, WritePermit>::tracked_empty();
         let tracked invariants = Map::<ObjId, Arc<ObjInvariant>>::tracked_empty();
-        let tracked state = ConcurrentRtState { invariants: Tracked(invariants) };
+        let tracked terminal_permits = Map::<ObjId, WritePermit>::tracked_empty();
+        let tracked state = ConcurrentRtState {
+            invariants: Tracked(invariants),
+            terminal_permits: Tracked(terminal_permits),
+        };
         broadcast use group_map_axioms;
 
         (state, write_permits)
@@ -112,7 +138,11 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
         let tracked inv_for_map = inv.clone();
         invariants.tracked_insert(obj, inv_for_map);
         sub_permits.tracked_insert(obj, ghost_var);
-        let tracked state = ConcurrentRtState { invariants: Tracked(invariants) };
+        let tracked terminal_permits = Map::<ObjId, WritePermit>::tracked_empty();
+        let tracked state = ConcurrentRtState {
+            invariants: Tracked(invariants),
+            terminal_permits: Tracked(terminal_permits),
+        };
         assert(!rest_invariants.contains_key(obj));
         lemma_insert_preserves_wf(rest_invariants, obj, inv);
         assert(state.wf());
@@ -151,6 +181,7 @@ impl TrustedVdc {
                 init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
         ensures
             result.0.wf(),
+            result.0.terminal_permits@ == Map::<ObjId, WritePermit>::empty(),
             result.0.invariants@.dom() == init_head.dom(),
             result.1.dom() == init_head.dom(),
             forall|obj: ObjId|
