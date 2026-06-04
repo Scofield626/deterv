@@ -118,7 +118,15 @@ tokenized_state_machine! { AuthorityProtocol {
             require pre.phase is Ready;
             remove take_cap -= Some(());
             update phase     = AuthorityPhase::Taken;
-            withdraw authority -= Some(let _p);
+            withdraw authority -= Some(let p);
+            // Expose the withdrawn permit's content to callers of the generated
+            // exchange method.  `pre.phase is Ready` gives `authority is Some`
+            // (wf_phase_storage), and `wf_authority_content` then pins the shape;
+            // these asserts propagate as postconditions on the returned permit.
+            assert(p.wf());
+            assert(p.obj == pre.slot.0);
+            assert(p.version() == pre.slot.1);
+            assert(p.auth_id == pre.auth_id);
         }
     }
 
@@ -288,6 +296,86 @@ pub proof fn new_authority_instance(slot: (ObjId, SeqNum), auth_id: int) -> (tra
     let tracked take_cap = take_cap_opt.tracked_unwrap();
     let tracked authority_inst = AuthorityInstance { inst, phase };
     (authority_inst, pub_cap, take_cap)
+}
+
+// ===========================================================================
+// Option B: split instance / phase, with phase routed as a first-class token.
+// ===========================================================================
+//
+// The `Instance` handle is duplicable and constant — it stays in the cell.
+// The `phase` token is linear (exactly one) and must MOVE from publisher to
+// taker; it travels through a `GhostOneShot<phase>`.  `do_publish` / `do_take`
+// drive the real SM transitions taking `phase` as an *argument* (not `&mut
+// self`), so the cell can run them from `&self` while the single phase token
+// flows through the channel.
+/// Create a fresh protocol instance with the `phase` token returned separately
+/// (so it can be routed independently of the cell).
+pub proof fn new_authority_split(slot: (ObjId, SeqNum), auth_id: int) -> (tracked result: (
+    AuthorityProtocol::Instance,
+    AuthorityProtocol::phase,
+    AuthorityProtocol::publish_cap,
+    AuthorityProtocol::take_cap,
+))
+    ensures
+        result.0.slot() == slot,
+        result.0.auth_id() == auth_id,
+        result.1.instance_id() == result.0.id(),
+        result.1.value() is Pending,
+        result.2.instance_id() == result.0.id(),
+        result.3.instance_id() == result.0.id(),
+{
+    let tracked (Tracked(inst), Tracked(phase), Tracked(pub_cap_opt), Tracked(take_cap_opt)) =
+        AuthorityProtocol::Instance::new(slot, auth_id, Option::None);
+    let tracked pub_cap = pub_cap_opt.tracked_unwrap();
+    let tracked take_cap = take_cap_opt.tracked_unwrap();
+    (inst, phase, pub_cap, take_cap)
+}
+
+/// Publisher deposit, driven from a shared `&Instance`.  Flips `phase`
+/// `Pending → Ready` and deposits `permit` into the SM's authority storage,
+/// consuming the one-shot `publish_cap`.
+pub proof fn do_publish(
+    tracked inst: &AuthorityProtocol::Instance,
+    tracked phase: &mut AuthorityProtocol::phase,
+    tracked publish_cap: AuthorityProtocol::publish_cap,
+    tracked permit: WritePermit,
+)
+    requires
+        old(phase).instance_id() == inst.id(),
+        old(phase).value() is Pending,
+        publish_cap.instance_id() == inst.id(),
+        permit.wf(),
+        permit.obj == inst.slot().0,
+        permit.version() == inst.slot().1,
+        permit.auth_id == inst.auth_id(),
+    ensures
+        phase.instance_id() == inst.id(),
+        phase.value() is Ready,
+{
+    inst.publish(permit, phase, permit, publish_cap);
+}
+
+/// Taker withdraw, driven from a shared `&Instance`.  Consumes the `Ready`
+/// `phase` token and the one-shot `take_cap`, and withdraws the deposited
+/// `WritePermit`.  The returned permit's well-formedness, slot, version, and
+/// authority id are *proven* from the SM `wf_authority_content` invariant.
+pub proof fn do_take(
+    tracked inst: &AuthorityProtocol::Instance,
+    tracked phase: AuthorityProtocol::phase,
+    tracked take_cap: AuthorityProtocol::take_cap,
+) -> (tracked permit: WritePermit)
+    requires
+        phase.instance_id() == inst.id(),
+        phase.value() is Ready,
+        take_cap.instance_id() == inst.id(),
+    ensures
+        permit.wf(),
+        permit.obj == inst.slot().0,
+        permit.version() == inst.slot().1,
+        permit.auth_id == inst.auth_id(),
+{
+    let tracked mut phase = phase;
+    inst.take(&mut phase, take_cap)
 }
 
 } // verus!
