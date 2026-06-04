@@ -7,7 +7,6 @@
 //! directly.  The lifting lemma and determinism theorem compose per-object
 //! properties into the global result.
 use super::boundary::{advance_head, head_version};
-use super::concurrent_ghost::WritePermit;
 use super::sequential_model::*;
 use super::types::*;
 use vstd::map::Map;
@@ -460,93 +459,14 @@ pub proof fn lemma_runtime_refines_sequential(final_dep: DepState, log: Seq<Tran
 }
 
 // =============================================================================
-// TOP THEOREM — harvest terminal permits, then bridge
+// TOP THEOREM
 // =============================================================================
-/// The harvested per-object head: each object's committed version is read from
-/// the terminal `WritePermit` the dispatcher holds for it.
-///
-/// That this read is the authoritative committed version follows from
-/// `lemma_permits_agree_on_authority` (`concurrent_boundary.rs`): any witness of
-/// the object's authority reports the same version, so the terminal permit's
-/// version is well-defined.
-pub open spec fn harvested_head(terminal_permits: Map<ObjId, WritePermit>) -> Map<ObjId, SeqNum> {
-    Map::new(
-        |obj: ObjId| terminal_permits.contains_key(obj),
-        |obj: ObjId| terminal_permits[obj].version(),
-    )
-}
-
-/// The harvested `DepState`: harvested head plus the completed-tasks set.
-pub open spec fn harvested_dep_state(
-    terminal_permits: Map<ObjId, WritePermit>,
-    completed_tasks: Set<TaskId>,
-) -> DepState {
-    DepState { head: harvested_head(terminal_permits), completed_tasks }
-}
-
-/// The concurrent runtime's harvested state refines `sequential_execution(log)`.
-///
-/// Assembled from the harvest (`lemma_permits_agree_on_authority`: the terminal
-/// `WritePermit` the dispatcher holds for `obj` is `obj`'s authoritative
-/// committed version) and `lemma_runtime_refines_sequential`. The conclusion is a
-/// full `ExecutionState` equality whose content is per-object versions plus the
-/// executed-task set; object *values* are out of scope (`store.apply` is
-/// `external_body`).
-///
-/// Two of the premises carry the parts the runtime cannot prove itself:
-///   - each held terminal permit's version equals `INITIAL + write_count(log, obj)`
-///     — the runtime↔log correspondence. The runtime materializes no
-///     `Seq<Transaction>` log, so this has no carrier and is a premise, not an
-///     `assume`/`external_body`. The harvest covers the `head == permit.version()`
-///     half; this premise is the `permit.version() == INITIAL + write_count` half.
-///   - every written object has a terminal permit (the dispatcher retains one
-///     terminal slot per written object).
-pub proof fn theorem_runtime_refines_sequential(
-    terminal_permits: Map<ObjId, WritePermit>,
-    completed_tasks: Set<TaskId>,
-    log: Seq<Transaction>,
-)
-    requires
-        log_well_formed(log),
-        completed_tasks == log_task_ids(log),
-        sequential_execution(log).well_formed(),
-        abstraction(harvested_dep_state(terminal_permits, completed_tasks)).well_formed(),
-        forall|obj: ObjId| #![auto] INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION,
-        // residual runtime↔log premise (no carrier in runtime; NOT an assume):
-        forall|obj: ObjId|
-            #![auto]
-            terminal_permits.contains_key(obj) ==> terminal_permits[obj].version().value
-                == INITIAL_VERSION + write_count(log, obj),
-        // coverage: every written object has a terminal permit:
-        forall|obj: ObjId|
-            #![auto]
-            write_count(log, obj) > 0 ==> terminal_permits.contains_key(obj),
-    ensures
-        abstraction(harvested_dep_state(terminal_permits, completed_tasks)) == sequential_execution(
-            log,
-        ),
-{
-    let dep = harvested_dep_state(terminal_permits, completed_tasks);
-    assert(head_matches_write_counts(dep, log)) by {
-        assert forall|obj: ObjId|
-            #![auto]
-            INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION implies head_version(
-            dep.head,
-            obj,
-        ).value == INITIAL_VERSION + write_count(log, obj) by {
-            if terminal_permits.contains_key(obj) {
-                assert(dep.head.contains_key(obj));
-                assert(dep.head[obj] == terminal_permits[obj].version());
-            } else {
-                // coverage contrapositive: no permit ==> write_count == 0
-                assert(write_count(log, obj) == 0);
-                assert(!dep.head.contains_key(obj));
-            }
-        }
-    }
-    lemma_runtime_refines_sequential(dep, log);
-}
-
+// The top theorem that binds the abstract head to the runtime's *held* terminal
+// batons lives in `verified_rt::state` as `theorem_runtime_refines_sequential`,
+// because it consumes `ConcurrentRtState` (layer 2) and projects its `head()`.
+// It calls down into `lemma_runtime_refines_sequential` (above) for the algebra.
+// The former free-`Map` helpers (`harvested_head` / `harvested_dep_state`) are
+// gone: the head is no longer an assumed map but a projection of held ghost.
 // =============================================================================
 // COROLLARIES
 // =============================================================================
