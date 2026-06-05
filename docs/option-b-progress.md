@@ -65,3 +65,96 @@ cap-extraction trust question and may require either an extended/ new trusted
 DashMap contract (forbidden by this run's gate) or the heavier GSM rewrite. If it
 cannot close without a forbidden move, prior phases are left committed-and-green and
 this doc records the unmet obligation (stuck protocol).
+
+## Outcome (2026-06-05)
+
+| Phase | What | Result |
+|-------|------|--------|
+| 0 | de-risk VDC count fact | ✅ verdict PROCEED (sound premise, no new bridge) |
+| 1 | `GhostOneShot<G>` | ✅ landed (`1602eb8`), verus green |
+| 2 | `do_publish`/`do_take` + split ctor | ✅ landed (`98d2126`), +3 verified |
+| 3+4 | real chain + genesis, delete `assume_new` | ✅ landed (`66af517`), 91 verified |
+| 5 | dead-code drop + trust docs + mirror | ✅ landed (`0b20ca9`), 88 verified |
+| 4-harvest | populate `terminal_permits`, exercise theorem | ⛔ **blocked** (B3, below) |
+
+**Final gates:** `scripts/verus-check.sh` → **88 verified, 0 errors** (baseline 84;
+peaked at 91 before dead `AuthorityInstance` was removed). `cargo test` → **25
+passed**.
+
+### What is now real (the headline soundness win)
+
+- `AuthorityCell::publish_permit` and `wait_and_take` are **verified** (no longer
+  `external_body`); `wait_and_take`'s permit `wf`/slot/version/`auth_id` are
+  **proven** from `wf_authority_content` via `do_take`. **`assume_new()` is
+  deleted** from the cell.
+- `pre_publish_initial_cells` is a **real verified genesis publish** (real
+  `do_publish` of the genuine initial `WritePermit` + `GhostOneShot::send`); its
+  `assume_new()` is deleted. Only the DashMap insert (`store_genesis_cell`)
+  stays `external_body`, and it makes no ghost-routing claim.
+- The linear `phase` token flows genesis/publisher → `GhostOneShot` → taker for
+  the whole inter-task chain; the SM `authority` storage genuinely holds the
+  permit between publish and take.
+- **Only `GhostOneShot::{send,wait}` is trusted on the handoff path** (the
+  one-token cross-thread relay). This is the §Refinement "removes an unsoundness
+  and replaces it with a liveness-flavored trusted channel" upgrade.
+
+### Trust-surface delta (`verified_rt`)
+
+- `authority_cell.rs`: **2 → 0** `external_body`. `assume_new`: **2 sites
+  deleted** (cell + genesis); the only remaining `Tracked::assume_new()` is
+  `GhostOneShot::wait` (`signal.rs`) — the allowed relay.
+- `signal.rs`: `+4` `external_body` for `GhostOneShot` (struct + `new`/`send`/
+  `wait`); `TrustedNotify` retained but now unused by the verified path.
+- `vdc_exec.rs`: `pre_publish_initial_cells` `external_body → verified`; new
+  `store_genesis_cell` (`external_body`, pure DashMap storage, no ghost claim).
+  `register_handles_primitive` (already `external_body`) extended to also route
+  the `phase` token in its existing bundle — same registration-trust shape, no
+  new `external_body`.
+
+### Phase 4 harvest — why it is blocked (B3, confirmed)
+
+Goal: populate `ConcurrentRtState::terminal_permits` from a real run so
+`theorem_runtime_refines_sequential` (`state.rs:84`) is exercised on non-empty
+data instead of only the empty (`write_count ≡ 0`) instantiation.
+
+For each written object the **terminal** cell's `take_cap` is created inside
+`register_handles_primitive` (the trusted DashMap boundary) and is **never
+claimed** by any task — no task has the terminal slot as a *prior*. Verified code
+only ever receives *prior* take caps (`prior_take_caps`); the terminal one stays
+in the DashMap. `PoolHandle::join` returns only `T`, and there is no verified
+post-`join` dispatcher site.
+
+To run `do_take` on a terminal cell at quiescence, verified code must obtain
+`(Arc<terminal_cell>, Tracked<take_cap>)` out of the DashMap. The only mechanism
+is a **new `external_body` extraction primitive** surfacing a tracked `take_cap`
+with a trusted instance-linking claim — i.e. **new trusted surface on the handoff
+path**, which this run's gate forbids ("the ONLY `external_body` left on the
+handoff path may be `GhostOneShot::{send,wait}`"). The forbidden alternatives
+(`assume`/fabricate a terminal `WritePermit`; read the corrupted `auth`; the
+commit-count `k`) are all ruled out by the plan's §Refinement and the run's
+SOUNDNESS TRAPS. GhostOneShot resolves the cross-thread *phase* carry (B2) but
+**not** the verified extraction of the terminal *take_cap* (B3).
+
+**The harvest was therefore not implemented.** No `terminal_permits` are
+populated; `theorem_runtime_refines_sequential` remains sound but exercised only
+on the empty head — unchanged from before this run on that one axis.
+
+### Recommendation for closing the harvest (two honest options)
+
+1. **Accept a register-shape extraction primitive (smallest diff).** Add one
+   `external_body` `take_terminal_cell(obj, ver) -> (Arc<cell>, Tracked<take_cap>)`
+   whose trusted claim (`take_cap.instance_id() == cell.inst_id()`) is the **same
+   kind** the existing `register_handles_primitive` already makes for
+   `prior_take_caps` — it surfaces a *real* linear token and fabricates nothing;
+   the subsequent `wait_and_take`/`do_take` and the `terminal_permits` `wf` are
+   fully verified. This is sound (no content fabrication) but is a conscious
+   relaxation of "only `GhostOneShot` `external_body` on the handoff path", so it
+   needs explicit sign-off. With it, the theorem is exercised on real versions
+   (`terminal_permits[obj].version() == registered_view[obj]`), leaving only the
+   Phase-0 runtime↔log premise (which no mechanism discharges).
+1. **GSM rewrite (`docs/version-gsm-plan.md`).** Make the version map a
+   `tokenized_state_machine!` whose held token *is* the value; the terminal
+   withdraw becomes genuinely verified (no extraction primitive). Heavier, but
+   the only route to a non-trusted terminal harvest.
+
+Either way `ConcurrentRtState::head()` is unchanged, so Phases 1–5 are not wasted.
