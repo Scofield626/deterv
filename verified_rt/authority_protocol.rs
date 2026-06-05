@@ -21,11 +21,13 @@
 //!
 //! # Trust surface
 //!
-//! The SM itself is fully verified (all inductive proofs close).  The single
-//! residual trust lives in `AuthorityCell::wait_and_take`, which relies on
-//! `TrustedNotify` semantics — "wait returns only after publish has deposited
-//! the permit and called notify".  That trust is encoded as `external_body` on
-//! `wait_and_take`, not as `assume(false)` inside proof code.
+//! The SM itself is fully verified (all inductive proofs close).  The
+//! `do_publish` / `do_take` proof wrappers (phase passed as an argument) drive
+//! the real transitions, so `AuthorityCell::{publish_permit, wait_and_take}` are
+//! now verified — `do_take`'s returned permit content is *proven* from
+//! `wf_authority_content`.  The only residual handoff trust is
+//! `GhostOneShot::{send, wait}` (the cross-thread relay of the one `phase`
+//! token); no `assume_new`, no `assume(false)`.
 use verus_state_machines_macros::tokenized_state_machine;
 
 use crate::framework::concurrent_ghost::WritePermit;
@@ -197,106 +199,6 @@ tokenized_state_machine! { AuthorityProtocol {
 }}
 
 verus! {
-
-/// Tracked owner for one protocol instance plus its phase token.
-pub tracked struct AuthorityInstance {
-    tracked inst: AuthorityProtocol::Instance,
-    tracked phase: AuthorityProtocol::phase,
-}
-
-impl AuthorityInstance {
-    pub closed spec fn wf(self) -> bool {
-        self.phase.instance_id() == self.inst.id()
-    }
-
-    pub closed spec fn id(self) -> InstanceId {
-        self.inst.id()
-    }
-
-    pub closed spec fn slot(self) -> (ObjId, SeqNum) {
-        self.inst.slot()
-    }
-
-    pub closed spec fn auth_id(self) -> int {
-        self.inst.auth_id()
-    }
-
-    pub closed spec fn phase_value(self) -> int {
-        match self.phase.value() {
-            AuthorityPhase::Pending => 0int,
-            AuthorityPhase::Ready => 1int,
-            AuthorityPhase::Taken => 2int,
-        }
-    }
-
-    pub proof fn publish(
-        tracked &mut self,
-        tracked publish_cap: AuthorityProtocol::publish_cap,
-        tracked permit: WritePermit,
-    )
-        requires
-            old(self).wf(),
-            old(self).phase_value() == 0int,
-            publish_cap.instance_id() == old(self).id(),
-            permit.wf(),
-            permit.obj == old(self).slot().0,
-            permit.version() == old(self).slot().1,
-            permit.auth_id == old(self).auth_id(),
-        ensures
-            self.wf(),
-            self.id() == old(self).id(),
-            self.slot() == old(self).slot(),
-            self.auth_id() == old(self).auth_id(),
-            self.phase_value() == 1int,
-    {
-        self.inst.publish(permit, &mut self.phase, permit, publish_cap);
-    }
-
-    pub proof fn take(
-        tracked &mut self,
-        tracked take_cap: AuthorityProtocol::take_cap,
-    ) -> (tracked permit: WritePermit)
-        requires
-            old(self).wf(),
-            old(self).phase_value() == 1int,
-            take_cap.instance_id() == old(self).id(),
-        ensures
-            self.wf(),
-            self.id() == old(self).id(),
-            self.slot() == old(self).slot(),
-            self.auth_id() == old(self).auth_id(),
-            self.phase_value() == 2int,
-    {
-        self.inst.take(&mut self.phase, take_cap)
-    }
-}
-
-/// Create a fresh protocol instance and return the two linear cap tokens.
-///
-/// The `publish_cap` goes to whoever will call `publish_permit`.
-/// The `take_cap` goes to whoever will call `wait_and_take`.
-pub proof fn new_authority_instance(slot: (ObjId, SeqNum), auth_id: int) -> (tracked result: (
-    AuthorityInstance,
-    AuthorityProtocol::publish_cap,
-    AuthorityProtocol::take_cap,
-))
-    ensures
-        result.0.wf(),
-        result.0.slot() == slot,
-        result.0.auth_id() == auth_id,
-        result.0.phase_value() == 0int,
-        result.1.instance_id() == result.0.id(),
-        result.2.instance_id() == result.0.id(),
-{
-    // Instance::new returns the variable token plus Option-wrapped tokens for
-    // each `sharding(option)` field.
-    let tracked (Tracked(inst), Tracked(phase), Tracked(pub_cap_opt), Tracked(take_cap_opt)) =
-        AuthorityProtocol::Instance::new(slot, auth_id, Option::None);
-    let tracked pub_cap = pub_cap_opt.tracked_unwrap();
-    let tracked take_cap = take_cap_opt.tracked_unwrap();
-    let tracked authority_inst = AuthorityInstance { inst, phase };
-    (authority_inst, pub_cap, take_cap)
-}
 
 // ===========================================================================
 // Option B: split instance / phase, with phase routed as a first-class token.

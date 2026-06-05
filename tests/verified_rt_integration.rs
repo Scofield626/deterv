@@ -29,8 +29,12 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 // Mirrors of verified_rt exec types for Cargo-test use
 // ============================================================================
 
-/// Mirror of `verified_rt::signal::TrustedNotify`.
-/// One-shot blocking signal backed by `Mutex<bool>` + `Condvar`.
+/// Mirror of the `verified_rt::signal` blocking substrate
+/// (`TrustedNotify` / `GhostOneShot<phase>`).
+/// One-shot blocking signal backed by `Mutex<bool>` + `Condvar`.  In the Verus
+/// artifact `GhostOneShot` additionally relays a tracked `phase` token under a
+/// fixed predicate; that payload is ghost-only and has no exec representation,
+/// so this mirror — which exercises only the wakeup substrate — is unchanged.
 struct TrustedNotify {
     ready: Mutex<bool>,
     cvar: Condvar,
@@ -60,7 +64,13 @@ impl TrustedNotify {
 
 /// Mirror of `verified_rt::authority_cell::AuthorityCell`.
 /// This smoke-test mirror models only the blocking wakeup substrate.
-/// The tracked cap-consumption contract is verified in the Verus artifact.
+///
+/// In the Verus artifact the cell now drives the **real** `AuthorityProtocol`
+/// SM: `publish_permit` runs the verified `do_publish` (deposit) and relays the
+/// `Ready` phase token through `GhostOneShot::send`; `wait_and_take` runs
+/// `GhostOneShot::wait` + the verified `do_take` (withdraw) — no `assume_new`.
+/// Those tracked transitions are ghost-only at runtime, so this exec mirror
+/// (which only needs the notify/wait happens-before) is unchanged.
 struct AuthorityCell {
     signal: TrustedNotify,
 }
@@ -76,6 +86,8 @@ impl AuthorityCell {
         self.signal.wait();
     }
 
+    /// Mirrors `publish_permit(publish_cap, phase, permit)`; the three tracked
+    /// arguments are ghost-only, so the exec substrate is just the notify.
     fn publish_permit(&self) {
         self.signal.notify_one();
     }

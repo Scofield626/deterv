@@ -16,7 +16,7 @@
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
 //! | `authority_cell` | Internal per-slot authority-transfer substrate |
-//! | `signal`  | `TrustedNotify` (one-shot blocking signal)             |
+//! | `signal`  | `TrustedNotify` + `GhostOneShot<G>` (one-shot blocking signal / ghost channel) |
 //! | `vdc`     | `TrustedVdc` (`DashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
@@ -28,23 +28,30 @@
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `TrustedNotify` blocking       | `std::sync::Mutex` + `Condvar`        |
-//! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded)          |
+//! | `GhostOneShot::{send,wait}`    | cross-thread relay of the one `phase` token (Mutex+Condvar happens-before); the **only** handoff-content trust |
+//! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded) — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
 //! | `task::invoke_task_body`       | Opaque user closure invocation        |
-//! | `authority_cell` slot shell    | Trusted per-slot permit transport     |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
 //! Workers call `commit_effects_concurrent` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
 //! per-object ghost write permits via `AtomicInvariant`/`GhostVar` (verified).
-//! Initial-version write permits are pre-published into `AuthorityCell`s at
-//! init time via `pre_publish_initial_cells`; all acquisition paths go through
-//! `wait_and_take`.  Non-initial permits are received through the trusted
-//! `AuthorityCell` slot shell after predecessor waits. `PublishCap` /
-//! `TakeCap` one-shot tokens come from the verified `AuthorityProtocol`
-//! state machine, which enforces the full
+//! The authority handoff is now **real**: `pre_publish_initial_cells` performs a
+//! verified genesis `do_publish`, each worker's `publish_permit` runs the
+//! verified `do_publish` + relays the `Ready` phase token through
+//! `GhostOneShot`, and `wait_and_take` runs the verified `do_take` withdraw
+//! (its permit content proven from `wf_authority_content` — no `assume_new`).
+//! `publish_cap` / `take_cap` / `phase` tokens come from the verified
+//! `AuthorityProtocol` state machine, which enforces the full
 //! `Pending -> Ready(WritePermit) -> Taken` lifecycle.
+//!
+//! **Not yet closed:** the terminal-permit *harvest* — populating
+//! `ConcurrentRtState::terminal_permits` to exercise
+//! `theorem_runtime_refines_sequential` on non-empty data — remains blocked
+//! (the terminal `take_cap` is stranded in the trusted controller; surfacing it
+//! needs a new trusted extraction, which the soundness gate disallows).  See
+//! `docs/option-b-progress.md`.
 mod authority_cell;
 mod authority_protocol;
 pub mod direct;
