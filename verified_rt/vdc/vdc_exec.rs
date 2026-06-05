@@ -55,6 +55,10 @@ pub struct VTaskId {
 struct AuthorityCellEntry {
     cell: Arc<AuthorityCell>,
     publish_cap: Option<Tracked<AuthorityProtocol::publish_cap>>,
+    /// The cell's `phase` token, stored alongside `publish_cap` (same owner: the
+    /// publisher).  Taken together with `publish_cap` when a task claims this
+    /// cell as one of its *next* (successor) cells.
+    phase: Option<Tracked<AuthorityProtocol::phase>>,
     take_cap: Option<Tracked<AuthorityProtocol::take_cap>>,
 }
 
@@ -85,6 +89,10 @@ pub(crate) struct VerifiedRtExecHandleBundle {
     pub next_cells: Vec<Arc<AuthorityCell>>,
     pub prior_take_caps: Tracked<Seq<AuthorityProtocol::take_cap>>,
     pub next_publish_caps: Tracked<Seq<AuthorityProtocol::publish_cap>>,
+    /// The `phase` token for each next cell, paired positionally with
+    /// `next_publish_caps`.  The publisher flips it `Pending → Ready` in
+    /// `do_publish` and relays it through the cell's `GhostOneShot`.
+    pub next_phases: Tracked<Seq<AuthorityProtocol::phase>>,
 }
 
 pub(crate) open spec fn slot_set(slots: Seq<(ObjId, SeqNum)>) -> Set<(ObjId, SeqNum)> {
@@ -226,6 +234,7 @@ impl TrustedVdc {
         Vec<Arc<AuthorityCell>>,
         Tracked<Seq<AuthorityProtocol::take_cap>>,
         Tracked<Seq<AuthorityProtocol::publish_cap>>,
+        Tracked<Seq<AuthorityProtocol::phase>>,
     ))
         requires
             self.registered_view() == registered_before,
@@ -289,19 +298,26 @@ impl TrustedVdc {
             forall|i: int|
                 #![auto]
                 0 <= i < result.1.len() ==> result.3@[i].instance_id() == result.1[i].inst_id(),
+            // Phase tokens linked to next cells, each still Pending (not yet published).
+            result.4@.len() == result.1.len(),
+            forall|i: int|
+                #![auto]
+                0 <= i < result.1.len() ==> result.4@[i].instance_id() == result.1[i].inst_id()
+                    && result.4@[i].value() is Pending,
     {
         let _ = task;
         let mut prior_cells: Vec<Arc<AuthorityCell>> = Vec::new();
         let mut next_cells: Vec<Arc<AuthorityCell>> = Vec::with_capacity(obj_versions.len());
         let tracked mut prior_take_caps = Seq::<AuthorityProtocol::take_cap>::tracked_empty();
         let tracked mut next_publish_caps = Seq::<AuthorityProtocol::publish_cap>::tracked_empty();
+        let tracked mut next_phases = Seq::<AuthorityProtocol::phase>::tracked_empty();
 
         for (obj_id, seq_num) in obj_versions {
             // All slots have prior cells; initial-version cells are pre-published at init time.
             let mut prior_entry = self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
                 ||
                     {
-                        let (cell, pub_cap, take_cap) = AuthorityCell::new(
+                        let (cell, pub_cap, phase, take_cap) = AuthorityCell::new(
                             *obj_id,
                             *seq_num,
                             Ghost(auth_ids[*obj_id]),
@@ -309,6 +325,7 @@ impl TrustedVdc {
                         AuthorityCellEntry {
                             cell: Arc::new(cell),
                             publish_cap: Some(pub_cap),
+                            phase: Some(phase),
                             take_cap: Some(take_cap),
                         }
                     },
@@ -327,7 +344,7 @@ impl TrustedVdc {
             let mut next_entry = self.map.entry((obj_id.id, next_seq.value)).or_insert_with(
                 ||
                     {
-                        let (cell, pub_cap, take_cap) = AuthorityCell::new(
+                        let (cell, pub_cap, phase, take_cap) = AuthorityCell::new(
                             *obj_id,
                             next_seq,
                             Ghost(auth_ids[*obj_id]),
@@ -335,6 +352,7 @@ impl TrustedVdc {
                         AuthorityCellEntry {
                             cell: Arc::new(cell),
                             publish_cap: Some(pub_cap),
+                            phase: Some(phase),
                             take_cap: Some(take_cap),
                         }
                     },
@@ -344,13 +362,58 @@ impl TrustedVdc {
                 "publish_cap missing: violates cap-availability precondition \
                  (registered_version_from_view == obj_versions[i].1)",
             );
+            let taken_phase = next_entry.phase.take().expect(
+                "phase missing: violates cap-availability precondition \
+                 (registered_version_from_view == obj_versions[i].1)",
+            );
             proof {
                 let Tracked(pub_cap) = taken_pub_cap;
                 next_publish_caps.tracked_push(pub_cap);
+                let Tracked(phase) = taken_phase;
+                next_phases.tracked_push(phase);
             }
         }
 
-        (prior_cells, next_cells, Tracked(prior_take_caps), Tracked(next_publish_caps))
+        (
+            prior_cells,
+            next_cells,
+            Tracked(prior_take_caps),
+            Tracked(next_publish_caps),
+            Tracked(next_phases),
+        )
+    }
+
+    /// Store a genesis cell (already published) plus its `take_cap` into the
+    /// DashMap so the first task touching `obj` can `wait_and_take` it.
+    ///
+    /// # Trust
+    ///
+    /// `external_body`: pure DashMap storage of an already-created cell and its
+    /// take token.  Makes **no** ghost-routing claim beyond preserving
+    /// `well_formed`; the cell's content and the `take_cap` linkage were
+    /// established by the verified `pre_publish_initial_cells` orchestration.
+    #[verifier::external_body]
+    fn store_genesis_cell(
+        &self,
+        obj_id: ObjId,
+        cell: AuthorityCell,
+        Tracked(take_cap): Tracked<AuthorityProtocol::take_cap>,
+    )
+        requires
+            self.well_formed(),
+            take_cap.instance_id() == cell.inst_id(),
+        ensures
+            self.well_formed(),
+    {
+        let _ = self.map.insert(
+            (obj_id.id, INITIAL_VERSION),
+            AuthorityCellEntry {
+                cell: Arc::new(cell),
+                publish_cap: None,
+                phase: None,
+                take_cap: Some(Tracked(take_cap)),
+            },
+        );
     }
 
     /// Pre-publish one `(obj, INITIAL_VERSION)` cell per object so that
@@ -358,45 +421,68 @@ impl TrustedVdc {
     /// like any other slot.  Must be called once at init time before any
     /// tasks are spawned.
     ///
-    /// # Trust
-    ///
-    /// `external_body`: creates a cell for each object, notifies its signal
-    /// immediately (publishing the initial write permit), and inserts it into
-    /// the DashMap.  The `initial_permits` argument is consumed (ghost-only
-    /// at runtime).
-    #[verifier::external_body]
+    /// This performs a **real genesis publish**: for each object it creates the
+    /// cell, runs the verified `do_publish` (via `publish_permit`) depositing the
+    /// genuine initial `WritePermit` and relaying the `Ready` phase token through
+    /// the cell's channel, then stores the cell + `take_cap` (DashMap insert is
+    /// the only trusted step, isolated in `store_genesis_cell`).  The real chain
+    /// starts here.
     pub fn pre_publish_initial_cells(
         &self,
         init_objs: &Vec<ObjId>,
-        Tracked(_initial_permits): Tracked<Map<ObjId, WritePermit>>,
+        Tracked(initial_permits): Tracked<Map<ObjId, WritePermit>>,
     )
         requires
+            self.well_formed(),
+            forall|a: int, b: int|
+                #![auto]
+                0 <= a < b < init_objs@.len() ==> init_objs@[a] != init_objs@[b],
             forall|i: int|
                 #![auto]
-                0 <= i < init_objs@.len() ==> _initial_permits.contains_key(init_objs@[i])
-                    && _initial_permits[init_objs@[i]].obj == init_objs@[i]
-                    && _initial_permits[init_objs@[i]].version().value == INITIAL_VERSION
-                    && _initial_permits[init_objs@[i]].wf(),
+                0 <= i < init_objs@.len() ==> initial_permits.contains_key(init_objs@[i])
+                    && initial_permits[init_objs@[i]].obj == init_objs@[i]
+                    && initial_permits[init_objs@[i]].version().value == INITIAL_VERSION
+                    && initial_permits[init_objs@[i]].wf(),
         ensures
             self.well_formed(),
     {
-        for obj_id in init_objs {
+        let tracked mut permits = initial_permits;
+        let mut i: usize = 0;
+        while i < init_objs.len()
+            invariant
+                self.well_formed(),
+                0 <= i <= init_objs@.len(),
+                forall|a: int, b: int|
+                    #![auto]
+                    0 <= a < b < init_objs@.len() ==> init_objs@[a] != init_objs@[b],
+                forall|k: int|
+                    #![auto]
+                    i <= k < init_objs@.len() ==> permits.contains_key(init_objs@[k])
+                        && permits[init_objs@[k]].obj == init_objs@[k]
+                        && permits[init_objs@[k]].version().value == INITIAL_VERSION
+                        && permits[init_objs@[k]].wf(),
+            decreases init_objs@.len() - i,
+        {
+            let obj_id = init_objs[i];
             let initial_seq = SeqNum { value: INITIAL_VERSION };
-            let (cell, pub_cap, take_cap) = AuthorityCell::new(
-                *obj_id,
+            let ghost auth_id_g = permits[obj_id].auth_id;
+            let (cell, Tracked(pub_cap), Tracked(phase), Tracked(take_cap)) = AuthorityCell::new(
+                obj_id,
                 initial_seq,
-                Ghost(_initial_permits[*obj_id].auth_id),
+                Ghost(auth_id_g),
             );
-            // At exec level, publish_permit just notifies the signal.
-            cell.publish_permit(pub_cap, Tracked::assume_new());
-            let _ = self.map.insert(
-                (obj_id.id, INITIAL_VERSION),
-                AuthorityCellEntry {
-                    cell: Arc::new(cell),
-                    publish_cap: None,
-                    take_cap: Some(take_cap),
-                },
-            );
+            let tracked permit = permits.tracked_remove(obj_id);
+            cell.publish_permit(Tracked(pub_cap), Tracked(phase), Tracked(permit));
+            self.store_genesis_cell(obj_id, cell, Tracked(take_cap));
+            // Removing `init_objs[i]` leaves every later (distinct) key intact.
+            proof {
+                assert forall|k: int|
+                    #![auto]
+                    i + 1 <= k < init_objs@.len() implies permits.contains_key(init_objs@[k]) by {
+                    assert(init_objs@[i as int] != init_objs@[k]);
+                }
+            }
+            i += 1;
         }
     }
 
@@ -465,6 +551,11 @@ impl TrustedVdc {
                 #![auto]
                 0 <= i < result.next_cells.len() ==> result.next_publish_caps@[i].instance_id()
                     == result.next_cells[i].inst_id(),
+            result.next_phases@.len() == result.next_cells.len(),
+            forall|i: int|
+                #![auto]
+                0 <= i < result.next_cells.len() ==> result.next_phases@[i].instance_id()
+                    == result.next_cells[i].inst_id() && result.next_phases@[i].value() is Pending,
     {
         proof {
             use_type_invariant(task_spec);
@@ -486,8 +577,13 @@ impl TrustedVdc {
                 );
             }
         }
-        let (prior_cells, next_cells, Tracked(prior_take_caps), Tracked(next_publish_caps)) =
-            self.register_handles_primitive(
+        let (
+            prior_cells,
+            next_cells,
+            Tracked(prior_take_caps),
+            Tracked(next_publish_caps),
+            Tracked(next_phases),
+        ) = self.register_handles_primitive(
             task,
             obj_versions,
             Ghost(auth_ids),
@@ -508,6 +604,7 @@ impl TrustedVdc {
             next_cells,
             prior_take_caps: Tracked(prior_take_caps),
             next_publish_caps: Tracked(next_publish_caps),
+            next_phases: Tracked(next_phases),
         }
     }
 

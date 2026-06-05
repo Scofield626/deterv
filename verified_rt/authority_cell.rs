@@ -2,22 +2,29 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pessimistic authority-transfer cell for one `(obj, seq)` slot.
 //!
-//! `AuthorityCell` wraps a `AuthorityProtocol` SM instance and a
-//! `TrustedNotify` one-shot signal.  The SM instance gives the two
-//! capability tokens (`publish_cap`, `take_cap`) genuine one-shot linearity;
-//! the notify substrate provides the blocking wait-for-signal primitive.
+//! `AuthorityCell` wraps a bare `AuthorityProtocol::Instance` (duplicable,
+//! constant — it stays in the `Arc`-shared cell) and a `GhostOneShot<phase>`
+//! one-shot ghost channel that relays the single linear `phase` token from the
+//! publishing task to the taking task.
+//!
+//! # The handoff is real (Option B)
+//!
+//! `publish_permit` runs the verified `do_publish` (Pending→Ready deposit of the
+//! `WritePermit` into SM storage) and then `chan.send`s the now-`Ready` phase
+//! token.  `wait_and_take` `chan.wait`s for that token and runs the verified
+//! `do_take` (withdraw).  The returned permit's `wf`/slot/version/`auth_id` are
+//! **proven** from the SM `wf_authority_content` invariant — no `assume_new`.
 //!
 //! # Trust surface
 //!
-//! | Boundary              | Reason                                            |
-//! |-----------------------|---------------------------------------------------|
-//! | `publish_permit`      | `WritePermit` is ghost; hand-off is ghost-level    |
-//! | `wait_and_take`       | Relies on `TrustedNotify` ordering guarantee       |
+//! | Boundary               | Reason                                            |
+//! |------------------------|---------------------------------------------------|
+//! | `GhostOneShot::{send,wait}` | the cross-thread relay of the one `phase` token (Mutex+Condvar happens-before); content is constrained by the channel predicate |
 //!
-//! Zero `assume(false)` in this module.  The residual trust is the standard
-//! `TrustedNotify` trust (Mutex+Condvar).
-use super::authority_protocol::{new_authority_instance, AuthorityInstance, AuthorityProtocol};
-use super::signal::TrustedNotify;
+//! Zero `assume(false)` and zero `assume_new` in this module.  The publish and
+//! take transitions themselves are verified.
+use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
+use super::signal::GhostOneShot;
 use crate::framework::concurrent_ghost::WritePermit;
 use crate::framework::types::*;
 use vstd::prelude::*;
@@ -26,45 +33,53 @@ verus! {
 
 /// Per-slot one-shot authority-transfer cell.
 ///
-/// Stores a `TrustedNotify` signal for exec-level blocking and a
-/// `AuthorityInstance` proof bundle (unit at exec level) that carries the SM
-/// instance and initial phase token for spec-level querying.
+/// Stores the SM `Instance` (read through `slot()`/`auth_id()`/`inst_id()`) and
+/// a `GhostOneShot<phase>` channel whose acceptance predicate is pinned to this
+/// instance: it only accepts a `Ready` phase token for this instance.
 pub struct AuthorityCell {
-    signal: TrustedNotify,
-    /// Proof-level SM bundle (zero exec cost).  The `phase` token inside
-    /// `AuthorityInstance` is stored here to satisfy Verus ownership rules;
-    /// it is never accessed after creation because the cell's public API is
-    /// entirely `external_body`.
-    ai: Tracked<AuthorityInstance>,
+    chan: GhostOneShot<AuthorityProtocol::phase>,
+    /// Proof-level SM instance handle (zero exec cost).  Duplicable/constant;
+    /// queried for the slot, auth id, and instance id.
+    inst: Tracked<AuthorityProtocol::Instance>,
 }
 
 impl AuthorityCell {
     /// Ghost instance ID — links SM tokens to this specific cell.
     pub closed spec fn inst_id(&self) -> InstanceId {
-        self.ai@.id()
+        self.inst@.id()
     }
 
     /// The `(obj, seq)` slot this cell covers.
     pub closed spec fn slot(&self) -> (ObjId, SeqNum) {
-        self.ai@.slot()
+        self.inst@.slot()
     }
 
     /// The authority id that a deposited `WritePermit` must carry.
     pub closed spec fn auth_id(&self) -> int {
-        self.ai@.auth_id()
+        self.inst@.auth_id()
     }
 
-    /// Create a fresh cell and return the two one-shot capability tokens.
+    /// The channel only accepts a `Ready` phase token for this cell's instance.
+    /// This ties `chan.wait`'s output to `do_take`'s precondition.
+    #[verifier::type_invariant]
+    closed spec fn wf(&self) -> bool {
+        forall|p: AuthorityProtocol::phase|
+            #![trigger (self.chan.pred())(p)]
+            (self.chan.pred())(p) <==> (p.instance_id() == self.inst@.id() && p.value() is Ready)
+    }
+
+    /// Create a fresh cell and return the three linear tokens it emits.
     ///
-    /// The caller must distribute the tokens exactly:
-    /// * `publish_cap` → to whoever calls `publish_permit`
-    /// * `take_cap`    → to whoever calls `wait_and_take`
+    /// The caller must distribute them exactly:
+    /// * `publish_cap` + `phase` → to whoever calls `publish_permit`
+    /// * `take_cap`              → to whoever calls `wait_and_take`
     ///
     /// Token linearity (enforced by the SM) prevents any duplicate publish or
     /// take for the same slot.
     pub fn new(obj: ObjId, seq_num: SeqNum, Ghost(auth_id): Ghost<int>) -> (result: (
         Self,
         Tracked<AuthorityProtocol::publish_cap>,
+        Tracked<AuthorityProtocol::phase>,
         Tracked<AuthorityProtocol::take_cap>,
     ))
         ensures
@@ -72,47 +87,58 @@ impl AuthorityCell {
             result.0.auth_id() == auth_id,
             result.1@.instance_id() == result.0.inst_id(),
             result.2@.instance_id() == result.0.inst_id(),
+            result.2@.value() is Pending,
+            result.3@.instance_id() == result.0.inst_id(),
     {
-        let signal = TrustedNotify::new(obj, seq_num);
-        let tracked (ai, pub_cap, take_cap) = new_authority_instance((obj, seq_num), auth_id);
-        let cell = AuthorityCell { signal, ai: Tracked(ai) };
-        (cell, Tracked(pub_cap), Tracked(take_cap))
+        let tracked (inst, phase, pub_cap, take_cap) = new_authority_split((obj, seq_num), auth_id);
+        let ghost inst_id = inst.id();
+        let chan = GhostOneShot::new(
+            Ghost(|p: AuthorityProtocol::phase| p.instance_id() == inst_id && p.value() is Ready),
+        );
+        let cell = AuthorityCell { chan, inst: Tracked(inst) };
+        proof {
+            assert(cell.wf()) by {
+                assert forall|p: AuthorityProtocol::phase|
+                    #![trigger (cell.chan.pred())(p)]
+                    (cell.chan.pred())(p) <==> (p.instance_id() == cell.inst@.id()
+                        && p.value() is Ready) by {}
+            }
+        }
+        (cell, Tracked(pub_cap), Tracked(phase), Tracked(take_cap))
     }
 
-    /// Deposit the write permit and wake the successor.
-    ///
-    /// # Trust boundary
-    ///
-    /// `external_body`: `WritePermit` is purely tracked (no exec representation)
-    /// so the ghost hand-off cannot be verified at the exec level.  SM token
-    /// linearity guarantees that `publish_cap` can be consumed at most once,
-    /// preventing double-publish to the same cell.
-    #[verifier::external_body]
+    /// Deposit the write permit (verified `do_publish`) and relay the now-`Ready`
+    /// phase token to the taker.
     pub fn publish_permit(
         &self,
         Tracked(publish_cap): Tracked<AuthorityProtocol::publish_cap>,
+        Tracked(phase): Tracked<AuthorityProtocol::phase>,
         Tracked(permit): Tracked<WritePermit>,
     )
         requires
             publish_cap.instance_id() == self.inst_id(),
+            phase.instance_id() == self.inst_id(),
+            phase.value() is Pending,
             permit.wf(),
             permit.obj == self.slot().0,
             permit.version() == self.slot().1,
             permit.auth_id == self.auth_id(),
     {
-        self.signal.notify_one();
+        proof {
+            use_type_invariant(self);
+        }
+        let tracked mut phase = phase;
+        proof {
+            do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
+            // `phase` is now Ready for this instance ⇒ accepted by the channel.
+            assert((self.chan.pred())(phase));
+        }
+        self.chan.send(Tracked(phase));
     }
 
-    /// Block until the predecessor publishes and then return the permit.
-    ///
-    /// # Trust boundary
-    ///
-    /// `external_body`: relies on `TrustedNotify` one-shot ordering — the
-    /// signal fires only after `publish_permit` has completed.  SM token
-    /// linearity ensures `take_cap` is consumed at most once, preventing
-    /// double-take.  The returned permit's properties are implied by the SM
-    /// invariants and `publish_permit`'s preconditions.
-    #[verifier::external_body]
+    /// Block until the predecessor publishes, then withdraw the permit
+    /// (verified `do_take`).  Its postconditions are **proven** from the SM
+    /// invariants via the channel predicate — no `assume_new`.
     pub fn wait_and_take(&self, Tracked(take_cap): Tracked<AuthorityProtocol::take_cap>) -> (result:
         Tracked<WritePermit>)
         requires
@@ -123,8 +149,18 @@ impl AuthorityCell {
             result@.version() == self.slot().1,
             result@.auth_id == self.auth_id(),
     {
-        self.signal.wait();
-        Tracked::assume_new()
+        proof {
+            use_type_invariant(self);
+        }
+        let Tracked(phase) = self.chan.wait();
+        let tracked permit;
+        proof {
+            // `chan.wait` ensures `(self.chan.pred())(phase)`; the type invariant
+            // turns that into `phase.value() is Ready && instance matches`.
+            assert((self.chan.pred())(phase));
+            permit = do_take(self.inst.borrow(), phase, take_cap);
+        }
+        Tracked(permit)
     }
 }
 

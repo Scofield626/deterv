@@ -224,14 +224,20 @@ proof fn materialize_task_invariant_seq(
 fn publish_successor_cells(
     cells: &Vec<Arc<AuthorityCell>>,
     Tracked(publish_caps_in): Tracked<Seq<AuthorityProtocol::publish_cap>>,
+    Tracked(phases_in): Tracked<Seq<AuthorityProtocol::phase>>,
     advanced: WritePermitList,
 )
     requires
         cells.len() == publish_caps_in.len(),
+        cells.len() == phases_in.len(),
         cells.len() == advanced.view().len(),
         forall|i: int|
             #![trigger publish_caps_in[i].instance_id()]
             0 <= i < cells.len() ==> publish_caps_in[i].instance_id() == cells@[i].inst_id(),
+        forall|i: int|
+            #![trigger phases_in[i].instance_id()]
+            0 <= i < cells.len() ==> phases_in[i].instance_id() == cells@[i].inst_id()
+                && phases_in[i].value() is Pending,
         forall|i: int|
             #![auto]
             0 <= i < cells.len() ==> advanced.view()[i].wf() && advanced.view()[i].obj
@@ -239,6 +245,7 @@ fn publish_successor_cells(
                 && advanced.view()[i].auth_id == cells@[i].auth_id(),
 {
     let tracked mut publish_caps = publish_caps_in;
+    let tracked mut phases = phases_in;
     let WritePermitList { len: _, permits: Tracked(mut permit_seq) } = advanced;
     let cell_len = cells.len();
     proof {
@@ -255,11 +262,16 @@ fn publish_successor_cells(
             r <= cell_len,
             cell_len == cells.len(),
             publish_caps.len() == r,
+            phases.len() == r,
             permit_seq.len() == r,
             forall|j: int|
                 #![auto]
                 0 <= j < publish_caps.len() ==> publish_caps[j].instance_id()
                     == cells@[j].inst_id(),
+            forall|j: int|
+                #![auto]
+                0 <= j < phases.len() ==> phases[j].instance_id() == cells@[j].inst_id()
+                    && phases[j].value() is Pending,
             forall|j: int|
                 #![auto]
                 0 <= j < permit_seq.len() ==> permit_seq[j].wf() && permit_seq[j].obj
@@ -268,12 +280,14 @@ fn publish_successor_cells(
         decreases r,
     {
         let tracked cap;
+        let tracked phase;
         let tracked permit;
         proof {
             cap = publish_caps.tracked_pop();
+            phase = phases.tracked_pop();
             permit = permit_seq.tracked_pop();
         }
-        cells[r - 1].publish_permit(Tracked(cap), Tracked(permit));
+        cells[r - 1].publish_permit(Tracked(cap), Tracked(phase), Tracked(permit));
         r -= 1;
     }
 }
@@ -337,6 +351,13 @@ fn register_task_concurrent(
             0 <= i < result.exec_bundle.next_cells.len()
                 ==> result.exec_bundle.next_publish_caps@[i].instance_id()
                 == result.exec_bundle.next_cells[i].inst_id(),
+        result.exec_bundle.next_phases@.len() == result.exec_bundle.next_cells.len(),
+        forall|i: int|
+            #![auto]
+            0 <= i < result.exec_bundle.next_cells.len()
+                ==> result.exec_bundle.next_phases@[i].instance_id()
+                == result.exec_bundle.next_cells[i].inst_id()
+                && result.exec_bundle.next_phases@[i].value() is Pending,
         result.task_invariants@ == old(conc_state).invariants@,
 {
     let ghost old_conc_state = *conc_state;
@@ -469,6 +490,12 @@ fn run_registered_task_concurrent<
             0 <= i < exec_bundle.next_cells.len()
                 ==> exec_bundle.next_publish_caps@[i].instance_id()
                 == exec_bundle.next_cells[i].inst_id(),
+        exec_bundle.next_phases@.len() == exec_bundle.next_cells.len(),
+        forall|i: int|
+            #![trigger exec_bundle.next_phases@[i].instance_id()]
+            0 <= i < exec_bundle.next_cells.len() ==> exec_bundle.next_phases@[i].instance_id()
+                == exec_bundle.next_cells[i].inst_id()
+                && exec_bundle.next_phases@[i].value() is Pending,
 {
     let ghost auth_ids = invariant_auth_ids(task_invariants);
     let VerifiedRtExecHandleBundle {
@@ -476,6 +503,7 @@ fn run_registered_task_concurrent<
         next_cells,
         prior_take_caps: Tracked(mut prior_take_caps_seq),
         next_publish_caps: Tracked(next_publish_caps_seq),
+        next_phases: Tracked(next_phases_seq),
     } = exec_bundle;
 
     // --- Step 1: collect prior write permits via wait_and_take ---
@@ -664,8 +692,18 @@ fn run_registered_task_concurrent<
             }
         }
         assert(advanced.view().len() == next_cells.len());
+        // Phase tokens stayed aligned with next cells (carried from the bundle).
+        assert forall|i: int|
+            #![auto]
+            0 <= i < next_cells.len() implies next_phases_seq[i].instance_id()
+            == next_cells@[i].inst_id() && next_phases_seq[i].value() is Pending by {}
     }
-    publish_successor_cells(&next_cells, Tracked(next_publish_caps_seq), advanced);
+    publish_successor_cells(
+        &next_cells,
+        Tracked(next_publish_caps_seq),
+        Tracked(next_phases_seq),
+        advanced,
+    );
     value
 }
 
