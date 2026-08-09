@@ -109,6 +109,13 @@ impl<G> GhostOneShot<G> {
     }
 
     /// Block until [`send`] has deposited, then withdraw the payload.
+    ///
+    /// Withdrawal CONSUMES the readiness flag: at most one `wait` call ever
+    /// returns per `send`. A second `wait` (or a concurrent loser) blocks
+    /// forever rather than returning — so the minted payload token cannot be
+    /// duplicated in any real execution, keeping the one-token-relay ensures
+    /// sound under partial correctness (a non-returning call justifies any
+    /// postcondition vacuously).
     #[verifier::external_body]
     pub fn wait(&self) -> (result: Tracked<G>)
         ensures
@@ -118,6 +125,7 @@ impl<G> GhostOneShot<G> {
         while !*guard {
             guard = self.cvar.wait(guard).unwrap();
         }
+        *guard = false;
         Tracked::assume_new()
     }
 }

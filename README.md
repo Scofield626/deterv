@@ -25,7 +25,9 @@ execution. It combines:
    machine-checked.
 
 The top-level result is `theorem_runtime_refines_sequential`
-(`framework/refinement.rs`): the state harvested from the runtime's terminal
+(`verified_rt/state.rs`, anchored on the dispatcher-held terminal write
+permits; the supporting refinement lemmas live in
+`framework/refinement.rs`): the state harvested from the runtime's terminal
 write permits equals `sequential_execution(log)`. The theorem is fully proven
 from explicit `requires` premises; the single substantive premise (the
 runtime↔log correspondence) and why it is stated rather than derived are

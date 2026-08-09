@@ -312,10 +312,13 @@ pub fn commit_effects_concurrent<S: CommitStore>(
             #![auto]
             permits.objs().contains(obj) ==> result.0.versions().contains_key(obj)
                 && result.0.versions()[obj] == permits.versions()[obj].next_spec(),
-        // Value coupling: the store now reflects exactly the applied writes.
+        // Value coupling: the store reflects the applied writes (claim stated
+        // per uniquely-keyed write; see `StoreHandle::apply` on duplicates).
         forall|i: int|
             #![trigger writes@[i]]
-            0 <= i < writes.len() ==> result.1@.store_map().contains_key(writes@[i].0)
+            0 <= i < writes.len() && (forall|j: int|
+                0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
+                ==> result.1@.store_map().contains_key(writes@[i].0)
                 && result.1@.store_map()[writes@[i].0] == writes@[i].1,
 {
     let witness = store.apply(task_id, writes);

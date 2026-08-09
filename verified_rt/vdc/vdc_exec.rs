@@ -78,6 +78,16 @@ pub struct TrustedVdc {
 pub tracked struct TrustedVdcState {
     pub ghost registered: Map<ObjId, SeqNum>,
     pub ghost allocated_task_ids: Set<TaskId>,
+    /// The authority id recorded for each object at genesis publish time.
+    ///
+    /// This pins the `Ghost(auth_ids)` discipline of the trusted primitives:
+    /// `register_task_bundle_with_state` and `take_terminal_cell` require the
+    /// caller-supplied `auth_ids` map to agree with this recorded map, so no
+    /// verified caller can obtain a trusted auth-id claim about an object's
+    /// cells that differs from the ids its cells were actually created with
+    /// (e.g. by pairing the VDC with a second, freshly-minted
+    /// `ConcurrentRtState`).
+    pub ghost auth_ids: Map<ObjId, int>,
 }
 
 /// Concrete cell pair returned by one verified-runtime registration.
@@ -144,8 +154,13 @@ impl TrustedVdc {
             self.well_formed(),
         ensures
             self.state_matches(state),
+            state.auth_ids == Map::<ObjId, int>::empty(),
     {
-        TrustedVdcState { registered: Map::empty(), allocated_task_ids: Set::empty() }
+        TrustedVdcState {
+            registered: Map::empty(),
+            allocated_task_ids: Set::empty(),
+            auth_ids: Map::empty(),
+        }
     }
 
     #[verifier::external_body]
@@ -176,6 +191,7 @@ impl TrustedVdc {
             state.registered == old(state).registered,
             state.allocated_task_ids == old(state).allocated_task_ids.insert(task.id),
             !old(state).allocated_task_ids.contains(task.id),
+            state.auth_ids == old(state).auth_ids,
     {
         let task = self.next_task_id_primitive(
             Ghost(old(state).registered),
@@ -408,12 +424,18 @@ impl TrustedVdc {
         obj_id: ObjId,
         cell: AuthorityCell,
         Tracked(take_cap): Tracked<AuthorityProtocol::take_cap>,
+        Ghost(registered_before): Ghost<Map<ObjId, SeqNum>>,
+        Ghost(allocated_before): Ghost<Set<TaskId>>,
     )
         requires
             self.well_formed(),
+            self.registered_view() == registered_before,
+            self.allocated_task_ids() == allocated_before,
             take_cap.instance_id() == cell.inst_id(),
         ensures
             self.well_formed(),
+            self.registered_view() == registered_before,
+            self.allocated_task_ids() == allocated_before,
     {
         let _ = self.map.insert(
             (obj_id.id, INITIAL_VERSION),
@@ -441,9 +463,10 @@ impl TrustedVdc {
         &self,
         init_objs: &Vec<ObjId>,
         Tracked(initial_permits): Tracked<Map<ObjId, WritePermit>>,
+        Tracked(state): Tracked<&mut TrustedVdcState>,
     )
         requires
-            self.well_formed(),
+            self.state_matches(*old(state)),
             forall|a: int, b: int|
                 #![auto]
                 0 <= a < b < init_objs@.len() ==> init_objs@[a] != init_objs@[b],
@@ -453,24 +476,68 @@ impl TrustedVdc {
                     && initial_permits[init_objs@[i]].obj == init_objs@[i]
                     && initial_permits[init_objs@[i]].version().value == INITIAL_VERSION
                     && initial_permits[init_objs@[i]].wf(),
+            // Genesis is once-per-object: nothing may already be recorded.
+            forall|i: int|
+                #![auto]
+                0 <= i < init_objs@.len() ==> !old(state).auth_ids.contains_key(init_objs@[i]),
         ensures
             self.well_formed(),
+            self.state_matches(*state),
+            state.registered == old(state).registered,
+            state.allocated_task_ids == old(state).allocated_task_ids,
+            // The recorded authority ids: exactly the genesis permits' ids.
+            forall|i: int|
+                #![auto]
+                0 <= i < init_objs@.len() ==> state.auth_ids.contains_key(init_objs@[i])
+                    && state.auth_ids[init_objs@[i]] == initial_permits[init_objs@[i]].auth_id,
+            forall|o: ObjId|
+                #![auto]
+                old(state).auth_ids.contains_key(o) ==> state.auth_ids.contains_key(o)
+                    && state.auth_ids[o] == old(state).auth_ids[o],
+            forall|o: ObjId|
+                #![auto]
+                state.auth_ids.contains_key(o) <==> (old(state).auth_ids.contains_key(o) || exists|
+                    i: int,
+                |
+                    0 <= i < init_objs@.len() && init_objs@[i] == o),
     {
         let tracked mut permits = initial_permits;
+        let ghost permits0 = initial_permits;
         let mut i: usize = 0;
         while i < init_objs.len()
             invariant
                 self.well_formed(),
+                self.registered_view() == old(state).registered,
+                self.allocated_task_ids() == old(state).allocated_task_ids,
+                state.registered == old(state).registered,
+                state.allocated_task_ids == old(state).allocated_task_ids,
                 0 <= i <= init_objs@.len(),
                 forall|a: int, b: int|
                     #![auto]
                     0 <= a < b < init_objs@.len() ==> init_objs@[a] != init_objs@[b],
                 forall|k: int|
                     #![auto]
+                    0 <= k < init_objs@.len() ==> !old(state).auth_ids.contains_key(init_objs@[k]),
+                forall|k: int|
+                    #![auto]
                     i <= k < init_objs@.len() ==> permits.contains_key(init_objs@[k])
+                        && permits[init_objs@[k]] == permits0[init_objs@[k]]
                         && permits[init_objs@[k]].obj == init_objs@[k]
                         && permits[init_objs@[k]].version().value == INITIAL_VERSION
                         && permits[init_objs@[k]].wf(),
+                // Recorded so far: the first i objects, at their permit's id.
+                forall|k: int|
+                    #![auto]
+                    0 <= k < i ==> state.auth_ids.contains_key(init_objs@[k])
+                        && state.auth_ids[init_objs@[k]] == permits0[init_objs@[k]].auth_id,
+                forall|o: ObjId|
+                    #![auto]
+                    old(state).auth_ids.contains_key(o) ==> state.auth_ids.contains_key(o)
+                        && state.auth_ids[o] == old(state).auth_ids[o],
+                forall|o: ObjId|
+                    #![auto]
+                    state.auth_ids.contains_key(o) <==> (old(state).auth_ids.contains_key(o)
+                        || exists|k: int| 0 <= k < i && init_objs@[k] == o),
             decreases init_objs@.len() - i,
         {
             let obj_id = init_objs[i];
@@ -483,9 +550,16 @@ impl TrustedVdc {
             );
             let tracked permit = permits.tracked_remove(obj_id);
             cell.publish_permit(Tracked(pub_cap), Tracked(phase), Tracked(permit));
-            self.store_genesis_cell(obj_id, cell, Tracked(take_cap));
-            // Removing `init_objs[i]` leaves every later (distinct) key intact.
+            self.store_genesis_cell(
+                obj_id,
+                cell,
+                Tracked(take_cap),
+                Ghost(old(state).registered),
+                Ghost(old(state).allocated_task_ids),
+            );
             proof {
+                state.auth_ids = state.auth_ids.insert(init_objs@[i as int], auth_id_g);
+                // Removing `init_objs[i]` leaves every later (distinct) key intact.
                 assert forall|k: int|
                     #![auto]
                     i + 1 <= k < init_objs@.len() implies permits.contains_key(init_objs@[k]) by {
@@ -519,6 +593,14 @@ impl TrustedVdc {
                 obj_versions_write_set(task_spec.view()).contains(obj) ==> auth_ids.contains_key(
                     obj,
                 ),
+            // The supplied auth-id map must agree with the ids recorded at
+            // genesis; this is what backs the primitive's trusted claim that
+            // returned cells route to `auth_ids[obj]`.
+            forall|obj: ObjId|
+                #![auto]
+                obj_versions_write_set(task_spec.view()).contains(obj) ==> old(
+                    state,
+                ).auth_ids.contains_key(obj) && old(state).auth_ids[obj] == auth_ids[obj],
             forall|obj: ObjId|
                 #![auto]
                 obj_versions_write_set(task_spec.view()).contains(obj) && old(
@@ -527,6 +609,7 @@ impl TrustedVdc {
         ensures
             self.state_matches(*state),
             state.allocated_task_ids == old(state).allocated_task_ids,
+            state.auth_ids == old(state).auth_ids,
             registered_view_after_verified_rt_registration(
                 old(state).registered,
                 state.registered,
@@ -633,11 +716,17 @@ impl TrustedVdc {
     /// `external_body`: DashMap retrieval of the entry stored by
     /// `register_handles_primitive`. The postconditions restate, for the
     /// terminal slot, exactly the linking claims registration already made
-    /// when it created the entry: slot identity, auth-id routing (under the
-    /// same `auth_ids` ghost-map discipline as registration), and
+    /// when it created the entry: slot identity, auth-id routing, and
     /// `take_cap`↔cell instance linking. It surfaces a real stored linear
-    /// token and fabricates nothing; the permit itself is then obtained via
-    /// the verified `AuthorityCell::wait_and_take`.
+    /// token; the permit itself is then obtained via the verified
+    /// `AuthorityCell::wait_and_take`.
+    ///
+    /// The auth-id postcondition is only sound if the caller's `auth_ids`
+    /// map agrees with the map the cells were actually created under. That
+    /// discipline is NOT enforceable here (the map is ghost); it is pinned
+    /// by the verified wrapper `take_terminal_cell`, which requires
+    /// agreement with `TrustedVdcState.auth_ids` — the ids recorded at
+    /// genesis publish. Callers must go through the wrapper.
     ///
     /// The `.expect()`s are defensive: the entry exists and its `take_cap`
     /// is unclaimed whenever `registered_view[obj] == seq` (a taken cap
@@ -680,7 +769,9 @@ impl TrustedVdc {
     ///
     /// Requires the harvested slot to be the object's *current registered
     /// head* (`state.registered[obj] == seq`), i.e. the terminal version of a
-    /// quiesced run.
+    /// quiesced run, and the supplied `auth_ids` map to agree with the ids
+    /// recorded at genesis — the discipline backing the primitive's trusted
+    /// auth-id claim.
     pub fn take_terminal_cell(
         &self,
         obj_id: ObjId,
@@ -692,6 +783,8 @@ impl TrustedVdc {
             self.state_matches(*state),
             state.registered.contains_key(obj_id),
             state.registered[obj_id] == seq_num,
+            state.auth_ids.contains_key(obj_id),
+            state.auth_ids[obj_id] == auth_ids[obj_id],
         ensures
             result.0.slot() == (obj_id, seq_num),
             result.0.auth_id() == auth_ids[obj_id],

@@ -266,4 +266,3 @@ ______________________________________________________________________
   trusted completeness fact (now witnessed by terminal-token ownership = per-object
   quiescence, not a global drain). Object *values* remain out of scope
   (`store.apply` is `external_body`); this is version/commit-order determinism.
-  </content>

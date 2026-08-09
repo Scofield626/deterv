@@ -145,10 +145,17 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 
     /// Trusted runtime apply call.  Only available on `ReadWrite` handles.
     ///
-    /// Returns a [`StoreWitness`] attesting that the store now maps every
-    /// written object to the supplied value. This postcondition is what makes
-    /// the physical write *load-bearing*: nothing downstream can reconstruct
-    /// the witness without this call actually running.
+    /// Returns a [`StoreWitness`] attesting to the written values. This
+    /// postcondition is what makes the physical write *load-bearing*: nothing
+    /// downstream can reconstruct the witness without this call actually
+    /// running.
+    ///
+    /// The value claim is stated only for keys that occur **once** in
+    /// `writes`. An unconditional claim would be contradictory (hence unsound)
+    /// for duplicate keys — `[(x, 1), (x, 2)]` would yield
+    /// `store_map[x] == 1 && store_map[x] == 2` — and `writes` comes from an
+    /// arbitrary user task body, so uniqueness cannot be a `requires` here.
+    /// Duplicated keys simply produce no witness claim.
     #[verifier::external_body]
     pub fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>) -> (witness: Tracked<
         StoreWitness<S::Value>,
@@ -156,7 +163,9 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         ensures
             forall|i: int|
                 #![trigger writes@[i]]
-                0 <= i < writes.len() ==> witness@.store_map().contains_key(writes@[i].0)
+                0 <= i < writes.len() && (forall|j: int|
+                    0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
+                    ==> witness@.store_map().contains_key(writes@[i].0)
                     && witness@.store_map()[writes@[i].0] == writes@[i].1,
     {
         self.inner.store_apply(task_id, writes.as_slice());

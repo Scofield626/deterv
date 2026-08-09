@@ -61,6 +61,10 @@ Scope notes:
   proof-side reflection of that fact. Because the witness type has no other
   constructor, `commit_effects_concurrent` cannot return without the physical
   write actually running.
+  The value claim is stated only for keys occurring **once** in `writes`: an
+  unconditional claim would be self-contradictory (hence unsound) for
+  duplicate keys, and `writes` comes from an arbitrary user task body, so
+  uniqueness cannot be required. Duplicated keys yield no claim.
   Justification: `CommitStore::store_apply` is an external runtime effect.
   Downstream callers: `framework/concurrent_boundary.rs::commit_effects_concurrent`.
 
@@ -130,7 +134,8 @@ Scope notes:
 - `TrustedNotify` (`external_body`)
   Trusted predicate: owns one concrete blocking one-shot signal.
   Justification: backed by `std::sync::Mutex` and `Condvar`.
-  Downstream callers: `AuthorityCell`.
+  Downstream callers: none on the verified path (post-Option B,
+  `AuthorityCell` uses `GhostOneShot`; retained for harness use).
 
 - `TrustedNotify::slot` (`uninterp spec`)
   Trusted predicate: names the `(ObjId, SeqNum)` slot tracked by the signal.
@@ -236,10 +241,17 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
 - `TrustedVdc::take_terminal_cell_primitive` (`external_body`)
   Trusted predicate: retrieves the terminal `(obj, seq)` cell and its stored,
   never-claimed `take_cap` from the DashMap, with the same linking claims
-  registration made when it created the entry (slot identity, auth-id routing
-  under the shared `auth_ids` ghost-map discipline, cap↔cell instance
-  linking). Surfaces a real stored linear token; fabricates nothing — the
-  permit itself is then obtained via the verified `wait_and_take`.
+  registration made when it created the entry (slot identity, auth-id routing,
+  cap↔cell instance linking). Surfaces a real stored linear token; the permit
+  itself is then obtained via the verified `wait_and_take`.
+  The auth-id claim is only sound under the `auth_ids` ghost-map discipline:
+  the caller's map must agree with the ids the cells were actually created
+  under. That discipline is pinned mechanically — `TrustedVdcState.auth_ids`
+  records each object's authority id at genesis (`pre_publish_initial_cells`,
+  verified), and the verified wrappers (`take_terminal_cell`,
+  `register_task_bundle_with_state`) `require` agreement with the recorded
+  map, so no verified caller can launder a mismatched auth-id claim (e.g. via
+  a second, re-minted `ConcurrentRtState` on the same VDC).
   Justification: concrete DashMap retrieval is outside Verus; registration-class
   trust (see `register_handles_primitive`).
   Downstream callers: `take_terminal_cell` → `harvest_terminal_permit`
@@ -264,6 +276,17 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
 (`materialize_task_invariant_seq` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional
 order. The prior `external_body` + `panic!` body is gone. No trust entry.)
+
+### `verified_rt/store.rs`
+
+- `InMemoryStore<V>` (`external_body` struct) and its `CommitStore` impl
+  (plain Rust outside the `verus!` block)
+  Trusted predicate: a DashMap-backed key/value store implementing the
+  external `CommitStore` trait faithfully.
+  Justification: concrete store implementations are user-provided runtime
+  code by design; the framework's trust in them is centralized in
+  `StoreHandle` (above).
+  Downstream callers: the direct harness and benchmarks.
 
 ### `verified_rt/direct/`
 

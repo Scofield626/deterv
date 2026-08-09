@@ -47,6 +47,24 @@ pub open spec fn invariant_auth_ids(invariants: Map<ObjId, Arc<ObjInvariant>>) -
     Map::new(|obj: ObjId| invariants.contains_key(obj), |obj: ObjId| invariants[obj].constant().1)
 }
 
+/// The genesis-recorded authority ids agree with the ids carried by this
+/// `ConcurrentRtState`'s invariants, for every object the task touches.
+///
+/// This is the discipline that keeps the trusted `Ghost(auth_ids)` claims of
+/// the VDC primitives sound: a spawn or harvest may only pair a `TrustedVdc`
+/// with the `ConcurrentRtState` whose authority ids were recorded at genesis
+/// (`pre_publish_initial_cells`), never a foreign re-minted one.
+pub open spec fn genesis_auth_ids_agree(
+    st: TrustedVdcState,
+    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+) -> bool {
+    forall|obj: ObjId|
+        #![auto]
+        obj_versions_write_set(obj_versions).contains(obj) ==> st.auth_ids.contains_key(obj)
+            && invariants.contains_key(obj) && st.auth_ids[obj] == invariants[obj].constant().1
+}
+
 pub open spec fn task_invariant_seq(
     invariants: Map<ObjId, Arc<ObjInvariant>>,
     obj_versions: Seq<(ObjId, SeqNum)>,
@@ -317,9 +335,11 @@ fn register_task_concurrent(
             obj_versions_write_set(task_spec.view()).contains(obj) ==> old(
                 conc_state,
             ).invariants@.contains_key(obj),
+        genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
         vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
+        vdc_state.auth_ids == old(vdc_state).auth_ids,
         registered_view_after_verified_rt_registration(
             old(vdc_state).registered,
             vdc_state.registered,
@@ -362,6 +382,26 @@ fn register_task_concurrent(
 {
     let ghost old_conc_state = *conc_state;
     let ghost auth_ids = invariant_auth_ids(old_conc_state.invariants@);
+    let ghost old_vdc_state = *vdc_state;
+    proof {
+        broadcast use group_map_axioms;
+        // Bridge the genesis-agreement requires to the bundle registration's
+        // pointwise precondition on `auth_ids` (= invariant_auth_ids of the
+        // same invariants the predicate speaks about).
+
+        assert(genesis_auth_ids_agree(old_vdc_state, old_conc_state.invariants@, task_spec.view()));
+        assert forall|obj: ObjId|
+            #![auto]
+            obj_versions_write_set(task_spec.view()).contains(
+                obj,
+            ) implies vdc_state.auth_ids.contains_key(obj) && vdc_state.auth_ids[obj]
+            == auth_ids[obj] by {
+            assert(old_vdc_state.auth_ids.contains_key(obj));
+            assert(old_conc_state.invariants@.contains_key(obj));
+            assert(old_vdc_state.auth_ids[obj] == old_conc_state.invariants@[obj].constant().1);
+            assert(auth_ids[obj] == old_conc_state.invariants@[obj].constant().1);
+        }
+    }
     let exec_bundle = vdc.register_task_bundle_with_state(
         task,
         task_spec,
@@ -745,9 +785,11 @@ pub fn spawn_task_verified_concurrent<
             obj_versions_write_set(task_spec.view()).contains(obj) ==> old(
                 conc_state,
             ).invariants@.contains_key(obj),
+        genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
         vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
+        vdc_state.auth_ids == old(vdc_state).auth_ids,
         registered_view_after_verified_rt_registration(
             old(vdc_state).registered,
             vdc_state.registered,
@@ -838,9 +880,11 @@ pub fn spawn_task_verified_concurrent_detached<
             obj_versions_write_set(task_spec.view()).contains(obj) ==> old(
                 conc_state,
             ).invariants@.contains_key(obj),
+        genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
         vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
+        vdc_state.auth_ids == old(vdc_state).auth_ids,
         registered_view_after_verified_rt_registration(
             old(vdc_state).registered,
             vdc_state.registered,
@@ -917,6 +961,11 @@ pub fn harvest_terminal_permit(
         vdc_state.registered[obj] == terminal,
         old(conc_state).wf(),
         old(conc_state).invariants@.contains_key(obj),
+        // The auth-id recorded at genesis must be the one this
+        // ConcurrentRtState's invariant carries — rules out pairing the VDC
+        // with a foreign (re-minted) state to launder a false auth-id claim.
+        vdc_state.auth_ids.contains_key(obj),
+        vdc_state.auth_ids[obj] == old(conc_state).invariants@[obj].constant().1,
     ensures
         conc_state.wf(),
         conc_state.invariants@ == old(conc_state).invariants@,

@@ -140,7 +140,18 @@ pub fn run_refinement_e2e() -> (ok: bool) {
             assert(init_head.contains_key(o));
         }
     }
-    vdc.pre_publish_initial_cells(&init_objs, Tracked(initial_permits));
+    let ghost initial_permits0 = initial_permits;
+    vdc.pre_publish_initial_cells(&init_objs, Tracked(initial_permits), Tracked(&mut vdc_state));
+    proof {
+        // Genesis recorded each object's authority id — and it is the same id
+        // this conc_state's invariants carry (init_concurrent_state ensures).
+        assert(vdc_state.auth_ids.contains_key(x) && vdc_state.auth_ids[x]
+            == initial_permits0[x].auth_id);
+        assert(vdc_state.auth_ids.contains_key(y) && vdc_state.auth_ids[y]
+            == initial_permits0[y].auth_id);
+        assert(vdc_state.auth_ids[x] == conc_state.invariants@[x].constant().1);
+        assert(vdc_state.auth_ids[y] == conc_state.invariants@[y].constant().1);
+    }
 
     // --- T1: w{x} -----------------------------------------------------------
     let mut ov1: Vec<(ObjId, SeqNum)> = Vec::new();

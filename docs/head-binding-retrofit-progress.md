@@ -139,5 +139,3 @@ Realistic options, in order of trust honesty:
 
 Either way, `head()` is the same projection (the plan's forward-compat claim holds),
 so Phases 1–2 are not wasted.
-</content>
-</invoke>

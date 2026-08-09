@@ -1,6 +1,6 @@
 # Progress: AuthorityCell wiring Option B (`docs/authority-cell-wiring-option-b.md`)
 
-**Session:** 2026-06-04. **Branch:** `version-refinement-mechanization`. **Not pushed.**
+**Session:** 2026-06-04. **Branch:** `version-refinement-mechanization` (since merged into `verus`, the canonical branch).
 **Baseline at start:** `scripts/verus-check.sh` → 84 verified, 0 errors; `cargo test` → 25 passed.
 
 ## Phase 0 — de-risk the shared premise (VDC count fact) — **VERDICT: PROCEED**

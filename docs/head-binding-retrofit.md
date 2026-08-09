@@ -260,4 +260,3 @@ the version map a `tokenized_state_machine!`, where the held token *is* the valu
 and the binding is *generated* (and the invariant/`GhostVarAuth` disappear).
 `head()` is the same projection in both worlds, so doing this retrofit first is a
 safe, forward-compatible step toward the full SM later.
-</content>

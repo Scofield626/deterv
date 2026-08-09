@@ -44,13 +44,13 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
     let pool = TrustedPool::new(workers);
     let store = Arc::new(StoreHandle::new(InMemoryStore::new()));
     let vdc = Arc::new(TrustedVdc::new());
-    let tracked vdc_state = vdc.init_state();
+    let tracked mut vdc_state = vdc.init_state();
     let ghost init_head = Map::new(
         |obj: ObjId| exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
         |_obj: ObjId| SeqNum { value: INITIAL_VERSION },
     );
     let tracked (conc_state, initial_permits) = vdc.init_concurrent_state(init_head);
-    vdc.pre_publish_initial_cells(init_objs, Tracked(initial_permits));
+    vdc.pre_publish_initial_cells(init_objs, Tracked(initial_permits), Tracked(&mut vdc_state));
     (pool, store, vdc, Tracked(vdc_state), Tracked(conc_state))
 }
 

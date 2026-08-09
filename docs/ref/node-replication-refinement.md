@@ -300,4 +300,3 @@ ______________________________________________________________________
   `no_op` `:276`); `nrstate_at_version` `:323-339`
 - `behavior_equiv`: `src/lib.rs:674-699`
 - linearization / `r_points` / `exists_equiv_behavior`: `src/spec/linearization.rs:50-181`
-  </content>

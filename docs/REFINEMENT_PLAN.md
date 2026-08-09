@@ -542,7 +542,7 @@ ______________________________________________________________________
 | Claim | Status |
 |---|---|
 | Per-object version monotone increment under `AtomicInvariant` | **mechanized** (`commit_one`, `concurrent_boundary.rs:39`) |
-| One-shot permit handoff serializes per-object commits | **mechanized SM** (`AuthorityProtocol`, `authority_protocol.rs`), but the exec *use* of it (`publish_permit`/`wait_and_take`) is **trusted `external_body`** (`authority_cell.rs:90,115`) |
+| One-shot permit handoff serializes per-object commits | **mechanized SM** (`AuthorityProtocol`, `authority_protocol.rs`); the exec *use* was trusted `external_body` when this plan was written — **superseded by Option B**: `publish_permit`/`wait_and_take` are now verified (`do_publish`/`do_take`), see `option-b-progress.md` |
 | One task's batch = one `advance_head` (L1) | **mechanized** (`concurrent_refinement.rs:21`), now *used* |
 | `valid_execution_trace ⇒ per_object_version_correct` (L2) | **mechanized** (`refinement.rs:367`) |
 | `auth@.value == INITIAL + commit_count` (strengthened `ObjVersionPred`) | **mechanized** (Phase 2; invariant maintained by `commit_one`) |
@@ -550,7 +550,7 @@ ______________________________________________________________________
 | `final_head[obj] == INITIAL + write_count(obj,log)` (crux) | **mechanized** modulo the one `[UNVERIFIED]` VDC counting fact below |
 | VDC `chain_length(obj) == write_count(obj, log)` | **[UNVERIFIED]** — sequential fact, depends on `vdc/vdc_model.rs` specs (Phase 2 risk ii) |
 | `runtime ⇒ sequential_execution(log)` with no undischarged hypotheses | **mechanized** modulo the single `[UNVERIFIED]` sequential VDC counting fact (no trusted boundary inserted in the crux) |
-| Value-level correctness (the actual stored *values*, not versions) | **out of scope / still trusted** — `store.apply` is `external_body` (`store.rs:80`); tracked separately in `docs/value-refinement-paper-notes.md` |
+| Value-level correctness (the actual stored *values*, not versions) | was out of scope when this plan was written — **partially landed since**: `store.apply` now returns a trusted `StoreWitness` (commit-boundary value coupling) and the spec-level value refinement is verified; runtime carrier still future work. See `docs/value-refinement-design.md` §8 |
 
 ### Per milestone
 
@@ -673,7 +673,7 @@ is therefore carried as an **explicit `requires` premise** (not a new `assume`/
 | verified harvest: the terminal `WritePermit` is the authoritative committed version (single open + `agree`, no drain, no new trust) | `concurrent_boundary.rs lemma_permits_agree_on_authority` |
 | version determinism: harvested version == sequential version (needs only the version premise, not reader completion) | `refinement.rs lemma_runtime_version_refines_sequential` |
 | full `ExecutionState` equality from the runtime↔log premise + completion | `refinement.rs lemma_runtime_refines_sequential` |
-| **top theorem:** harvested runtime state refines `sequential_execution(log)` | `refinement.rs theorem_runtime_refines_sequential` |
+| **top theorem:** harvested runtime state refines `sequential_execution(log)` | `verified_rt/state.rs theorem_runtime_refines_sequential` (moved there when re-anchored on held terminal permits; the framework-level lemmas remain in `refinement.rs`) |
 
 ### What the top theorem proves
 
@@ -744,8 +744,6 @@ machinery does not avoid it (it bottoms out on the same missing carrier).
   `harvested_head`, `harvested_dep_state`, `theorem_runtime_refines_sequential`.
 
 No runtime/exec code changed; no spec or invariant weakened.
-</content>
-</invoke>
 
 ## Post-session update (2026-08-09): harvest landed, theorem exercised
 
