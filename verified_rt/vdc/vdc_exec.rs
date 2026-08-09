@@ -313,64 +313,74 @@ impl TrustedVdc {
         let tracked mut next_phases = Seq::<AuthorityProtocol::phase>::tracked_empty();
 
         for (obj_id, seq_num) in obj_versions {
+            // IMPORTANT: a DashMap `entry`/`or_insert_with` guard holds a write
+            // lock on the slot's shard until it is dropped. The prior slot
+            // `(obj, v)` and the next slot `(obj, v + 1)` can hash to the SAME
+            // shard, so we must release the prior guard before locking the next
+            // one — otherwise the registering thread re-enters the same shard
+            // RwLock and self-deadlocks. Each entry access is therefore scoped.
             // All slots have prior cells; initial-version cells are pre-published at init time.
-            let mut prior_entry = self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
-                ||
-                    {
-                        let (cell, pub_cap, phase, take_cap) = AuthorityCell::new(
-                            *obj_id,
-                            *seq_num,
-                            Ghost(auth_ids[*obj_id]),
-                        );
-                        AuthorityCellEntry {
-                            cell: Arc::new(cell),
-                            publish_cap: Some(pub_cap),
-                            phase: Some(phase),
-                            take_cap: Some(take_cap),
-                        }
-                    },
-            );
-            prior_cells.push(prior_entry.cell.clone());
-            let taken_take_cap = prior_entry.take_cap.take().expect(
-                "take_cap missing: violates cap-availability precondition \
-                 (registered_version_from_view == obj_versions[i].1)",
-            );
-            proof {
-                let Tracked(take_cap) = taken_take_cap;
-                prior_take_caps.tracked_push(take_cap);
+            {
+                let mut prior_entry = self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
+                    ||
+                        {
+                            let (cell, pub_cap, phase, take_cap) = AuthorityCell::new(
+                                *obj_id,
+                                *seq_num,
+                                Ghost(auth_ids[*obj_id]),
+                            );
+                            AuthorityCellEntry {
+                                cell: Arc::new(cell),
+                                publish_cap: Some(pub_cap),
+                                phase: Some(phase),
+                                take_cap: Some(take_cap),
+                            }
+                        },
+                );
+                prior_cells.push(prior_entry.cell.clone());
+                let taken_take_cap = prior_entry.take_cap.take().expect(
+                    "take_cap missing: violates cap-availability precondition \
+                     (registered_version_from_view == obj_versions[i].1)",
+                );
+                proof {
+                    let Tracked(take_cap) = taken_take_cap;
+                    prior_take_caps.tracked_push(take_cap);
+                }
             }
 
             let next_seq = SeqNum { value: seq_num.value + 1 };
-            let mut next_entry = self.map.entry((obj_id.id, next_seq.value)).or_insert_with(
-                ||
-                    {
-                        let (cell, pub_cap, phase, take_cap) = AuthorityCell::new(
-                            *obj_id,
-                            next_seq,
-                            Ghost(auth_ids[*obj_id]),
-                        );
-                        AuthorityCellEntry {
-                            cell: Arc::new(cell),
-                            publish_cap: Some(pub_cap),
-                            phase: Some(phase),
-                            take_cap: Some(take_cap),
-                        }
-                    },
-            );
-            next_cells.push(next_entry.cell.clone());
-            let taken_pub_cap = next_entry.publish_cap.take().expect(
-                "publish_cap missing: violates cap-availability precondition \
-                 (registered_version_from_view == obj_versions[i].1)",
-            );
-            let taken_phase = next_entry.phase.take().expect(
-                "phase missing: violates cap-availability precondition \
-                 (registered_version_from_view == obj_versions[i].1)",
-            );
-            proof {
-                let Tracked(pub_cap) = taken_pub_cap;
-                next_publish_caps.tracked_push(pub_cap);
-                let Tracked(phase) = taken_phase;
-                next_phases.tracked_push(phase);
+            {
+                let mut next_entry = self.map.entry((obj_id.id, next_seq.value)).or_insert_with(
+                    ||
+                        {
+                            let (cell, pub_cap, phase, take_cap) = AuthorityCell::new(
+                                *obj_id,
+                                next_seq,
+                                Ghost(auth_ids[*obj_id]),
+                            );
+                            AuthorityCellEntry {
+                                cell: Arc::new(cell),
+                                publish_cap: Some(pub_cap),
+                                phase: Some(phase),
+                                take_cap: Some(take_cap),
+                            }
+                        },
+                );
+                next_cells.push(next_entry.cell.clone());
+                let taken_pub_cap = next_entry.publish_cap.take().expect(
+                    "publish_cap missing: violates cap-availability precondition \
+                     (registered_version_from_view == obj_versions[i].1)",
+                );
+                let taken_phase = next_entry.phase.take().expect(
+                    "phase missing: violates cap-availability precondition \
+                     (registered_version_from_view == obj_versions[i].1)",
+                );
+                proof {
+                    let Tracked(pub_cap) = taken_pub_cap;
+                    next_publish_caps.tracked_push(pub_cap);
+                    let Tracked(phase) = taken_phase;
+                    next_phases.tracked_push(phase);
+                }
             }
         }
 
