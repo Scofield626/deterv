@@ -53,9 +53,32 @@ Scope notes:
   Downstream callers: `verified_rt/task.rs::invoke_task_body_with_store`.
 
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
-  Trusted predicate: applies concrete writes to the runtime store.
+  Trusted predicate: applies concrete writes to the runtime store **and mints a
+  `Tracked<StoreWitness<S::Value>>` (via `Tracked::assume_new` inside this
+  trusted body) whose `store_map()` maps each written object to the supplied
+  value**. This postcondition is the value-refinement trust boundary: the
+  framework trusts the store to perform the write, and the witness is the
+  proof-side reflection of that fact. Because the witness type has no other
+  constructor, `commit_effects_concurrent` cannot return without the physical
+  write actually running.
   Justification: `CommitStore::store_apply` is an external runtime effect.
   Downstream callers: `framework/concurrent_boundary.rs::commit_effects_concurrent`.
+
+- `StoreWitness<V>` (`external_body` tracked struct) + `store_map`
+  (`uninterp spec`)
+  Trusted predicate: a ghost token attesting to store contents after a write;
+  only minted by `apply`.
+  Downstream callers: `commit_effects_concurrent`'s value-coupling ensures.
+
+- `StoreWitness::project_slot` (`external_body` proof fn),
+  `StoreSlotWitness<V>` (`external_body` tracked struct) + `obj`/`version`
+  (`uninterp spec`), `committed_store_value` (`uninterp spec`)
+  Trusted predicate: per-slot witness that object `obj` at `version` holds
+  `committed_store_value(obj, version)`; minting is justified by write-permit
+  serialization of per-object writes.
+  Downstream callers: **currently none on the runtime path** — per-slot
+  witness threading through the verified handoff is deferred (see
+  `value-refinement-design.md` §8).
 
 - `StoreHandle<S, ReadWrite>::read` (`external_body`)
   Trusted predicate: returns the runtime store's current concrete value for one
@@ -123,40 +146,33 @@ Scope notes:
 - `TrustedNotify::wait` (`external_body`)
   Trusted predicate: blocks until the signal fires.
   Justification: concrete blocking semantics live in `std::sync`.
-  Downstream callers: `AuthorityCell::wait_and_take`.
+  Downstream callers: none on the verified path (retained for harness use).
 
 - `TrustedNotify::notify_one` (`external_body`)
   Trusted predicate: wakes one waiter on the signal.
   Justification: concrete wakeup semantics live in `std::sync`.
-  Downstream callers: `AuthorityCell::publish_permit`.
+  Downstream callers: none on the verified path (retained for harness use).
+
+- `GhostOneShot<G>` (`external_body` struct) + `new`/`send`/`wait`
+  (`external_body`)
+  Trusted predicate: a one-shot cross-thread ghost channel with an acceptance
+  predicate fixed at construction. `send` consumes a token satisfying the
+  predicate and fires the signal; `wait` blocks until sent and returns a token
+  satisfying the predicate (`Tracked::assume_new` inside `wait` — **the single
+  `assume_new` on the handoff path**). Content is constrained by the channel
+  predicate; the trusted part is the cross-thread relay of the one linear
+  token (Mutex+Condvar happens-before).
+  Downstream callers: `AuthorityCell::{publish_permit, wait_and_take}`.
 
 ### `verified_rt/authority_cell.rs`
 
-`AuthorityCell` is now a **verified struct** wrapping a
-`Tracked<AuthorityInstance>` (the SM bundle) and a `TrustedNotify` signal.
-`AuthorityCell::new` is a verified constructor that calls the verified
-`new_authority_instance` proof function and returns the two one-shot SM tokens.
-Zero `assume(false)` in this module.
-
-- `AuthorityCell::publish_permit` (`external_body`)
-  Trusted predicate: given a `publish_cap` token (proving the publisher has not
-  published before) and a matching `WritePermit` (ghost-only), calls
-  `TrustedNotify::notify_one` to wake the successor.
-  Justification: `WritePermit` has no exec representation; the ghost hand-off
-  cannot be expressed as exec code. SM token linearity (`publish_cap` consumed
-  at most once) replaces the prior inline `assume(false)`.
-  Downstream callers: `publish_successor_cells` in `task.rs`,
-  `pre_publish_initial_cells` in `vdc_exec.rs`.
-
-- `AuthorityCell::wait_and_take` (`external_body`)
-  Trusted predicate: given a `take_cap` token, waits on the signal and returns a
-  `WritePermit` whose `(obj, version, auth_id)` match the cell's slot and
-  `auth_id()`.
-  Justification: `WritePermit` has no exec representation; the postcondition
-  establishes the permit properties from the SM invariant and
-  `publish_permit`'s precondition. SM token linearity (`take_cap` consumed at
-  most once) replaces the prior inline `assume(false)`.
-  Downstream callers: `wait_and_take_cell` in `task.rs`.
+**Zero trust markers (post-Option B).** `AuthorityCell` is a verified struct
+wrapping the SM `Instance` and a `GhostOneShot<phase>` channel;
+`publish_permit` runs the verified `do_publish` (deposit into SM storage) and
+relays the `Ready` phase token; `wait_and_take` receives it and runs the
+verified `do_take` (withdraw), with the returned permit's
+`wf`/slot/version/`auth_id` **proven** from the SM invariants. The only trust
+on the handoff path is `GhostOneShot::{send, wait}` above.
 
 ### `verified_rt/vdc/vdc_exec.rs`
 
@@ -208,21 +224,26 @@ Zero `assume(false)` in this module.
   on a Verus-enforced contract, not DAG-misuse landmines.
   Downstream callers: `register_task_bundle_with_state`.
 
-- `TrustedVdc::pre_publish_initial_cells` (`external_body`)
-  Trusted predicate: for each object in `init_objs`, creates an
-  `(obj, INITIAL_VERSION)` cell, calls `publish_permit` on it immediately (so
-  the signal fires before any task waits), and inserts it into the DashMap.
-  Consumes the ghost `Map<ObjId, WritePermit>` argument (proof-only).
-  Justification: the DashMap insert and immediate publish are concrete runtime
-  effects; the ghost permit consumption cannot be verified at exec level.
-  Internal trust note: the body at `vdc_exec.rs:417` calls
-  `cell.publish_permit(pub_cap, Tracked::assume_new())` to forge the
-  `Tracked<WritePermit>` argument to `publish_permit`. Because
-  `pre_publish_initial_cells` is itself `external_body`, Verus does not inspect
-  this call, so `assume_new()` does not add trust beyond what the enclosing
-  `external_body` already grants; the permit-per-object precondition on
-  `_initial_permits` is the abstract obligation callers discharge.
-  Downstream callers: runtime init path, called once before any tasks are spawned.
+- `TrustedVdc::store_genesis_cell` (`external_body`)
+  Trusted predicate: pure DashMap storage of an already-created,
+  already-published genesis cell plus its `take_cap`; preserves `well_formed`
+  and makes no ghost-routing claim.
+  Justification: concrete `DashMap::insert` is outside Verus.
+  Downstream callers: `pre_publish_initial_cells` (which is itself **verified**
+  post-Option B: it performs a real `do_publish` of the genuine initial
+  `WritePermit` per object; only this insert is trusted).
+
+- `TrustedVdc::take_terminal_cell_primitive` (`external_body`)
+  Trusted predicate: retrieves the terminal `(obj, seq)` cell and its stored,
+  never-claimed `take_cap` from the DashMap, with the same linking claims
+  registration made when it created the entry (slot identity, auth-id routing
+  under the shared `auth_ids` ghost-map discipline, cap↔cell instance
+  linking). Surfaces a real stored linear token; fabricates nothing — the
+  permit itself is then obtained via the verified `wait_and_take`.
+  Justification: concrete DashMap retrieval is outside Verus; registration-class
+  trust (see `register_handles_primitive`).
+  Downstream callers: `take_terminal_cell` → `harvest_terminal_permit`
+  (verified) → the e2e refinement demo.
 
 - `TrustedVdc::remove_prior_primitive` (`external_body`)
   Trusted predicate: removes already-waited prior slots from the concrete map
@@ -243,6 +264,18 @@ Zero `assume(false)` in this module.
 (`materialize_task_invariant_seq` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional
 order. The prior `external_body` + `panic!` body is gone. No trust entry.)
+
+### `verified_rt/direct/`
+
+The smoke/bench harness drivers (`init_runtime`, `spawn_u64_task{,_detached}`,
+`run_throughput_round`, `run_round_verified`, the four `smoke_*` cases, and
+`e2e_pool_store`) are `external_body` exec drivers for arbitrary workloads:
+they discharge the verified spawn preconditions dynamically
+(`TaskSpec::try_new(..).expect(..)`) rather than by proof. They are
+measurement/demo scaffolding, not part of the runtime's correctness story.
+Exception: `run_refinement_e2e` (`direct/e2e.rs`) is a **verified** driver —
+only its `e2e_pool_store` helper (pool/store construction, no ghost claims)
+and the task-body closures are unverified.
 
 ## Open trust-reduction work
 

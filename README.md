@@ -137,8 +137,14 @@ The complete, per-item trusted computing base is inventoried in
 
 - substrate: `crossbeam-channel` + `std::thread` (pool), `Mutex`/`Condvar`
   (signals), `DashMap` (slot table), the in-memory `CommitStore`
-- `StoreHandle::apply`/`read` — physical store effects are outside the
-  proof (the theorems speak about versions, not stored values)
+- `StoreHandle::apply`/`read` — the physical store effect itself is trusted;
+  `apply` returns a trusted `StoreWitness` reflecting the written values into
+  the proof, which makes the physical write load-bearing for verification
+  (`commit_effects_concurrent` cannot return without it). The end-to-end
+  refinement theorems speak about versions; the value-level analogue
+  (`framework/value_refinement.rs::theorem_store_determinism`) is verified at
+  spec level, with its runtime carrier documented as future work
+  (`docs/value-refinement-design.md` §8)
 - `TrustedVdc` registration primitives (`external_body` with stated
   postconditions) and its `uninterp` registered view
 - `invoke_task_body_with_store` (the user task body is opaque)

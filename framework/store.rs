@@ -3,7 +3,8 @@
 //! Trusted runtime store abstraction for exec-level `commit_effects`.
 use std::vec::Vec;
 
-use super::types::ObjId;
+use super::types::{ObjId, SeqNum};
+use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::seq::Seq;
 use vstd::set::Set;
@@ -23,6 +24,72 @@ pub trait CommitStore: Send + Sync {
 }
 
 verus! {
+
+/// Trusted proof token attesting to the store's contents after a write.
+///
+/// Produced *only* by [`StoreHandle::apply`]: it is the runtime's promise that
+/// the physical store now maps each written object to the value supplied. This
+/// is the value-refinement's trust boundary — the framework trusts the store to
+/// perform the write, and `apply` hands back a ghost reflection of that fact.
+///
+/// It is a fresh tracked token rather than a claim about a `&self` view, so it
+/// avoids the unsoundness of asserting that a shared `&self` store's spec view
+/// changed in place.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(V)]
+pub tracked struct StoreWitness<V> {
+    _marker: std::marker::PhantomData<V>,
+}
+
+impl<V> StoreWitness<V> {
+    /// The store contents this witness attests to.
+    pub uninterp spec fn store_map(self) -> Map<ObjId, V>;
+
+    /// Project a per-slot witness for one written object at its new version.
+    ///
+    /// Trusted: writes to a single object are serialized by the per-object
+    /// write-permit chain, so the value an object holds at a given version is
+    /// well-defined — `committed_store_value(obj, version)`. Having a
+    /// `StoreWitness` (only obtainable from `apply`) is the evidence that this
+    /// committer produced that version, so it may mint the slot witness.
+    #[verifier::external_body]
+    pub proof fn project_slot(tracked &self, obj: ObjId, version: SeqNum) -> (tracked w:
+        StoreSlotWitness<V>)
+        ensures
+            w.obj() == obj,
+            w.version() == version,
+    {
+        StoreSlotWitness { _marker: std::marker::PhantomData }
+    }
+}
+
+/// The value object `obj` holds once it reaches `version`.
+///
+/// A pure function of `(obj, version)`: writes to one object are serialized by
+/// its write-permit chain, so each version has exactly one committed value.
+/// Phase 5 connects this to the log-level `ref_val` / `value_execution`.
+pub uninterp spec fn committed_store_value<V>(obj: ObjId, version: SeqNum) -> V;
+
+/// Per-slot witness handed from a producer to the successor through an
+/// `AuthorityCell`: evidence that the store holds `committed_store_value(obj,
+/// version)` for this slot. The consumer withdraws it to learn the value it is
+/// about to read.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(V)]
+pub tracked struct StoreSlotWitness<V> {
+    _marker: std::marker::PhantomData<V>,
+}
+
+impl<V> StoreSlotWitness<V> {
+    pub uninterp spec fn obj(self) -> ObjId;
+
+    pub uninterp spec fn version(self) -> SeqNum;
+
+    /// The witnessed value: the committed value of this object at this version.
+    pub open spec fn value(self) -> V {
+        committed_store_value::<V>(self.obj(), self.version())
+    }
+}
 
 /// Typestate marker: the task body receives this — read-only access, no `apply`.
 pub struct ReadOnly;
@@ -77,9 +144,23 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     }
 
     /// Trusted runtime apply call.  Only available on `ReadWrite` handles.
+    ///
+    /// Returns a [`StoreWitness`] attesting that the store now maps every
+    /// written object to the supplied value. This postcondition is what makes
+    /// the physical write *load-bearing*: nothing downstream can reconstruct
+    /// the witness without this call actually running.
     #[verifier::external_body]
-    pub fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>) {
+    pub fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>) -> (witness: Tracked<
+        StoreWitness<S::Value>,
+    >)
+        ensures
+            forall|i: int|
+                #![trigger writes@[i]]
+                0 <= i < writes.len() ==> witness@.store_map().contains_key(writes@[i].0)
+                    && witness@.store_map()[writes@[i].0] == writes@[i].1,
+    {
         self.inner.store_apply(task_id, writes.as_slice());
+        Tracked::assume_new()
     }
 
     /// Trusted runtime read call.

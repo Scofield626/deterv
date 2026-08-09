@@ -653,13 +653,21 @@ fn run_registered_task_concurrent<
         ));
         assert(write_permits_match_invariants(task_invariant_handles, permits));
     }
-    let advanced = commit_effects_concurrent(
+    // The returned `StoreWitness` is the proof-side reflection of the physical
+    // write: it can only originate from `store.apply` inside the commit, so
+    // deleting the physical write is no longer invisible to verification. Its
+    // per-slot threading to successor tasks (read-value evidence) is future
+    // work — see docs/value-refinement-design.md.
+    let (advanced, Tracked(store_witness)) = commit_effects_concurrent(
         &*store,
         task_id,
         &write_data,
         Tracked(task_invariant_handles),
         permits,
     );
+    proof {
+        let tracked _ = store_witness;
+    }
 
     // --- Step 6: prove advanced permits match next_cells, then publish ---
     proof {

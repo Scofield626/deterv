@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Concurrent `commit_effects` boundary built from per-object invariants.
 use super::concurrent_ghost::*;
-use super::store::{CommitStore, ReadWrite, StoreHandle};
+use super::store::{CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use super::types::*;
 use std::sync::Arc;
 use std::vec::Vec;
@@ -282,33 +282,45 @@ proof fn lemma_advanced_versions_correspondence(
 }
 
 /// Concurrent runtime + ghost commit step.
+///
+/// Returns the advanced write permits (version refinement) together with a
+/// [`StoreWitness`] attesting that the physical store now holds the written
+/// values (value refinement). The witness can only originate from
+/// `store.apply`, so removing the physical write breaks the postcondition —
+/// the store is no longer decoupled from the proof.
 pub fn commit_effects_concurrent<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
     permits: WritePermitList,
-) -> (result: WritePermitList)
+) -> (result: (WritePermitList, Tracked<StoreWitness<S::Value>>))
     requires
         permits.wf(),
         permits.no_overflow(),
         write_permits_match_invariants(invariants, permits),
     ensures
-        result.wf(),
-        result.len == permits.len,
-        result.objs() == permits.objs(),
+        result.0.wf(),
+        result.0.len == permits.len,
+        result.0.objs() == permits.objs(),
         forall|i: int|
             #![auto]
-            0 <= i < result.view().len() ==> result.view()[i].obj == permits.view()[i].obj
-                && result.view()[i].auth_id == permits.view()[i].auth_id
-                && result.view()[i].version() == permits.view()[i].version().next_spec(),
+            0 <= i < result.0.view().len() ==> result.0.view()[i].obj == permits.view()[i].obj
+                && result.0.view()[i].auth_id == permits.view()[i].auth_id
+                && result.0.view()[i].version() == permits.view()[i].version().next_spec(),
         forall|obj: ObjId|
             #![auto]
-            permits.objs().contains(obj) ==> result.versions().contains_key(obj)
-                && result.versions()[obj] == permits.versions()[obj].next_spec(),
+            permits.objs().contains(obj) ==> result.0.versions().contains_key(obj)
+                && result.0.versions()[obj] == permits.versions()[obj].next_spec(),
+        // Value coupling: the store now reflects exactly the applied writes.
+        forall|i: int|
+            #![trigger writes@[i]]
+            0 <= i < writes.len() ==> result.1@.store_map().contains_key(writes@[i].0)
+                && result.1@.store_map()[writes@[i].0] == writes@[i].1,
 {
-    store.apply(task_id, writes);
-    commit_effects_concurrent_ghost(Tracked(invariants), permits)
+    let witness = store.apply(task_id, writes);
+    let advanced = commit_effects_concurrent_ghost(Tracked(invariants), permits);
+    (advanced, witness)
 }
 
 } // verus!
