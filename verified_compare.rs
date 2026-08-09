@@ -159,15 +159,15 @@ fn print_help() {
     println!();
     println!("Flags (defaults match the agreed methodology):");
     println!("  --workers <n>         Worker threads          (default 16)");
-    println!("  --requests <n>        Requests per round      (default 20000)");
+    println!("  --requests <n>        Requests per round      (default 1000000)");
     println!("  --objs-per-req <n>    Objects per request     (default 10)");
-    println!("  --obj-store-size <n>  Object id namespace     (default 10000)");
+    println!("  --obj-store-size <n>  Object id namespace     (default 10000000)");
     println!("  --work-us <n>         Per-task work, µs       (default 50)");
     println!("  --rounds <n>          Measured rounds         (default 1)");
     println!("  --seed <n>            Workload seed           (default 7)");
     println!("  --dists <list>        uniform,zipf-0.5,...    (default uniform,zipf-0.5,zipf-0.75,zipf-0.9)");
     println!("  --rates <list>        offered req/s (Poisson) (default 50000,100000,200000)");
-    println!("  --lat-stride <n>      sample 1 in n latencies (default 64; 1 = all)");
+    println!("  --lat-stride <n>      sample 1 in n latencies (default 100; 1 = all)");
     println!("  --runtimes <list>     verified,unverified     (default both)");
 }
 
