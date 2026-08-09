@@ -123,8 +123,10 @@ through it:
 Cross-thread permit transfer is specified by the `AuthorityProtocol`
 tokenized state machine (one-shot deposit/withdraw per `(obj, version)`
 slot) and executed by verified `do_publish`/`do_take`; the only trusted
-link is the `GhostOneShot` one-token relay in `signal.rs` (the single
-`Tracked::assume_new` in the codebase).
+link on the handoff path is the `GhostOneShot` one-token relay in
+`signal.rs` (its `wait` holds the single `Tracked::assume_new` on that
+path; the only other one sits inside the trusted `StoreHandle::apply`
+body, minting the `StoreWitness`).
 
 `unverified_rt/` is the unverified Tokio implementation (async tasks,
 `DashMap`, `Arc<Notify>`); see `unverified_rt/correspondence.rs` for its
