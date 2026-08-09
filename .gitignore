@@ -24,4 +24,15 @@ target
 *.log
 *.swp
 
+# Benchmark results are kept under results/ and ARE tracked
+!results/*.txt
+!results/*.csv
+
 .humanize
+.rumdl_cache/
+
+# Verus-compiled binaries and depfiles at repo root
+/verified_compare
+/verified_smoke
+/verified_throughput
+/mod.d
