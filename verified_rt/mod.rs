@@ -66,5 +66,5 @@ pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
 pub use state::{theorem_runtime_refines_sequential, ConcurrentRtState};
 pub use store::InMemoryStore;
-pub use task::spawn_task_verified_concurrent;
+pub use task::{spawn_task_verified_concurrent, spawn_task_verified_concurrent_detached};
 pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState, VTaskId};

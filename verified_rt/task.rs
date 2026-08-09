@@ -793,4 +793,98 @@ pub fn spawn_task_verified_concurrent<
     handle
 }
 
+/// Detached variant of [`spawn_task_verified_concurrent`].
+///
+/// Identical verified registration and ghost handoff, but submits the task via
+/// `submit_detached` so the pool allocates **no per-task result channel** and
+/// the caller retains no handle. Completion accounting (when needed) lives in
+/// the caller-supplied `body` — e.g. the open-loop harness decrements a shared
+/// `Completion` barrier inside `body`. This removes the dominant per-task fixed
+/// cost on the serial dispatch path (L1).
+pub fn spawn_task_verified_concurrent_detached<
+    S: CommitStore + 'static,
+    F: FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    T: Send + 'static,
+>(
+    pool: &TrustedPool,
+    store: Arc<StoreHandle<S, ReadWrite>>,
+    vdc: Arc<TrustedVdc>,
+    task_spec: TaskSpec,
+    task: VTaskId,
+    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
+    Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
+    body: F,
+)
+    requires
+        vdc.state_matches(*old(vdc_state)),
+        old(vdc_state).allocated_task_ids.contains(task.id),
+        obj_versions_match_registered_view(old(vdc_state).registered, task_spec.view()),
+        forall|obj: ObjId|
+            #![auto]
+            obj_versions_write_set(task_spec.view()).contains(obj) && old(
+                vdc_state,
+            ).registered.contains_key(obj) ==> old(vdc_state).registered[obj].value < MAX_VERSION,
+        old(conc_state).wf(),
+        forall|obj: ObjId|
+            #![auto]
+            obj_versions_write_set(task_spec.view()).contains(obj) ==> old(
+                conc_state,
+            ).invariants@.contains_key(obj),
+    ensures
+        vdc.state_matches(*vdc_state),
+        vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
+        registered_view_after_verified_rt_registration(
+            old(vdc_state).registered,
+            vdc_state.registered,
+            task_spec.view(),
+        ),
+        conc_state.wf(),
+        conc_state.invariants@ == old(conc_state).invariants@,
+{
+    proof {
+        use_type_invariant(&task_spec);
+    }
+    let task_id: TaskId = task.id;
+    let ConcurrentTaskRegistration { exec_bundle, task_invariants: Ghost(task_invariants) } =
+        register_task_concurrent(&vdc, &task_spec, task, Tracked(vdc_state), Tracked(conc_state));
+    proof {
+        assert(vdc.state_matches(*vdc_state));
+        assert forall|i: int|
+            #![auto]
+            0 <= i < task_spec.view().len() implies task_spec.view()[i].1.value
+            >= INITIAL_VERSION by {
+            lemma_registered_match_entry_at_or_after_initial(
+                old(vdc_state).registered,
+                task_spec.view(),
+                i,
+            );
+            assert(task_spec.view()[i].1 == registered_version_from_view(
+                old(vdc_state).registered,
+                task_spec.view()[i].0,
+            ));
+        }
+    }
+    let tracked task_invariant_handles = materialize_task_invariant_seq(
+        task_spec.view(),
+        conc_state.invariants.borrow(),
+    );
+    let obj_versions = task_spec.into_vec();
+    let store_clone = store.clone();
+    pool.submit_detached(
+        move ||
+            {
+                let _ = run_registered_task_concurrent(
+                    store_clone,
+                    vdc,
+                    task_id,
+                    obj_versions,
+                    exec_bundle,
+                    Ghost(task_invariants),
+                    Tracked(task_invariant_handles),
+                    body,
+                );
+            },
+    );
+}
+
 } // verus!
