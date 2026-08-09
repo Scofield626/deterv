@@ -184,7 +184,7 @@ scripts/verus-check.sh
 Expected output:
 
 ```text
-verification results:: 94 verified, 0 errors
+verification results:: 104 verified, 0 errors
 ```
 
 ### Test (Runtime)
