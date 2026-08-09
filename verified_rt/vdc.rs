@@ -21,8 +21,8 @@ pub use vdc_model::{
 
 pub(crate) use vdc_exec::VerifiedRtExecHandleBundle;
 pub(crate) use vdc_model::{
-    lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
-    lemma_registered_match_entry_at_or_after_initial,
+    first_seq_for_obj, lemma_next_slot_seq_entry, lemma_next_slot_seq_len,
+    lemma_prior_slot_seq_entry_obj, lemma_registered_match_entry_at_or_after_initial,
     lemma_registered_view_after_verified_rt_registration_fn, next_slot_seq, prior_slot_seq,
     registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
 };

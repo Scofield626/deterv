@@ -28,6 +28,10 @@ pub fn run_smoke_cli() {
             name: "store_visibility",
             passed: smoke_store_visibility(),
         },
+        SmokeCaseResult {
+            name: "refinement_e2e",
+            passed: super::e2e::run_refinement_e2e(),
+        },
     ];
 
     let mut passed = 0usize;

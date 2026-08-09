@@ -75,7 +75,7 @@ this doc records the unmet obligation (stuck protocol).
 | 2 | `do_publish`/`do_take` + split ctor | ✅ landed (`98d2126`), +3 verified |
 | 3+4 | real chain + genesis, delete `assume_new` | ✅ landed (`66af517`), 91 verified |
 | 5 | dead-code drop + trust docs + mirror | ✅ landed (`0b20ca9`), 88 verified |
-| 4-harvest | populate `terminal_permits`, exercise theorem | ⛔ **blocked** (B3, below) |
+| 4-harvest | populate `terminal_permits`, exercise theorem | ✅ **closed later** via recommendation 1 (see "B3 close-out" below) |
 
 **Final gates:** `scripts/verus-check.sh` → **88 verified, 0 errors** (baseline 84;
 peaked at 91 before dead `AuthorityInstance` was removed). `cargo test` → **25
@@ -158,3 +158,29 @@ on the empty head — unchanged from before this run on that one axis.
    the only route to a non-trusted terminal harvest.
 
 Either way `ConcurrentRtState::head()` is unchanged, so Phases 1–5 are not wasted.
+
+## B3 close-out (2026-08-09): recommendation 1 accepted and landed
+
+Recommendation 1 (register-shape extraction primitive) was signed off and
+implemented:
+
+- `TrustedVdc::take_terminal_cell_primitive` (`vdc/vdc_exec.rs`,
+  `external_body`) surfaces the terminal cell + its stored, never-claimed
+  `take_cap`. Its trusted claims (slot identity, auth-id routing, cap↔cell
+  instance linking) are the same class `register_handles_primitive` already
+  makes for `prior_take_caps`; it surfaces a real stored linear token and
+  fabricates nothing. Verified wrapper: `take_terminal_cell`.
+- `harvest_terminal_permit` (`task.rs`, **verified**) runs the verified
+  `wait_and_take` on the terminal cell and moves the proven permit into
+  `ConcurrentRtState::terminal_permits`, preserving `wf`.
+- `verified_rt/direct/e2e.rs` (`run_refinement_e2e`, **verified driver**,
+  wired into the smoke suite) runs the concrete log `T1:w{x}, T2:w{x,y}, T3:w{y}` through the real runtime, harvests `x@4, y@4`, and instantiates
+  `theorem_runtime_refines_sequential` on the non-empty harvested state —
+  every spawn precondition, the registered-view evolution, and all theorem
+  premises (including the runtime↔log correspondence, discharged concretely
+  for this literal log) are checked by Verus.
+
+The Phase-0 runtime↔log premise is unchanged in general: for arbitrary
+workloads it remains an explicit `requires`. What is new is that the theorem
+is no longer instantiable only on the empty map — the e2e driver discharges
+the premise for a real, non-trivial run.

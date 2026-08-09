@@ -887,4 +887,64 @@ pub fn spawn_task_verified_concurrent_detached<
     );
 }
 
+/// Harvest one object's terminal write permit at quiescence.
+///
+/// After all tasks have completed, each written object's terminal slot holds
+/// a published `WritePermit` that no task will ever take — no task has the
+/// terminal slot as a *prior*. This step extracts the terminal cell and its
+/// stored `take_cap` (trusted DashMap retrieval, `take_terminal_cell`) and
+/// runs the **verified** `wait_and_take`, moving the permit into
+/// `conc_state.terminal_permits`. The permit's `wf`/slot/version/`auth_id`
+/// facts are proven from the SM invariants, not assumed.
+pub fn harvest_terminal_permit(
+    vdc: &TrustedVdc,
+    obj: ObjId,
+    terminal: SeqNum,
+    Tracked(vdc_state): Tracked<&TrustedVdcState>,
+    Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
+)
+    requires
+        vdc.state_matches(*vdc_state),
+        vdc_state.registered.contains_key(obj),
+        vdc_state.registered[obj] == terminal,
+        old(conc_state).wf(),
+        old(conc_state).invariants@.contains_key(obj),
+    ensures
+        conc_state.wf(),
+        conc_state.invariants@ == old(conc_state).invariants@,
+        conc_state.terminal_permits@.dom() == old(conc_state).terminal_permits@.dom().insert(obj),
+        forall|o: ObjId|
+            #![auto]
+            o != obj && old(conc_state).terminal_permits@.contains_key(o)
+                ==> conc_state.terminal_permits@.contains_key(o) && conc_state.terminal_permits@[o]
+                == old(conc_state).terminal_permits@[o],
+        conc_state.terminal_permits@.contains_key(obj),
+        conc_state.terminal_permits@[obj].version() == terminal,
+{
+    let ghost auth_ids = invariant_auth_ids(old(conc_state).invariants@);
+    let (cell, take_cap) = vdc.take_terminal_cell(
+        obj,
+        terminal,
+        Ghost(auth_ids),
+        Tracked(vdc_state),
+    );
+    let Tracked(permit) = cell.wait_and_take(take_cap);
+    proof {
+        conc_state.terminal_permits.borrow_mut().tracked_insert(obj, permit);
+        assert forall|o: ObjId| #![auto] conc_state.terminal_permits@.contains_key(o) implies {
+            &&& conc_state.terminal_permits@[o].wf()
+            &&& conc_state.terminal_permits@[o].obj == o
+            &&& conc_state.invariants@.contains_key(o)
+            &&& conc_state.terminal_permits@[o].auth_id == conc_state.invariants@[o].constant().1
+        } by {
+            if o != obj {
+                assert(old(conc_state).terminal_permits@.contains_key(o));
+            }
+        }
+        assert(conc_state.terminal_permits@.dom() =~= old(
+            conc_state,
+        ).terminal_permits@.dom().insert(obj));
+    }
+}
+
 } // verus!

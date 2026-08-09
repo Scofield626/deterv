@@ -29,7 +29,7 @@ The top-level result is `theorem_runtime_refines_sequential`
 write permits equals `sequential_execution(log)`. The theorem is fully proven
 from explicit `requires` premises; the single substantive premise (the
 runtime↔log correspondence) and why it is stated rather than derived are
-documented precisely in `NOTES.md` ("the honest boundary"). No `assume` or
+documented precisely in `docs/REFINEMENT_PLAN.md` ("Honesty ledger"). No `assume` or
 `external_body` stands in for it.
 
 ## Architecture
@@ -97,8 +97,15 @@ execution trace. On top of these, `theorem_runtime_refines_sequential`
 harvests each object's committed version from the dispatcher-held terminal
 `WritePermit`s (certified against the authorities by
 `lemma_permits_agree_on_authority`) and concludes equality with the
-sequential reference. Its premises are explicit `requires`; see `NOTES.md`
-for exactly which premise remains an input assumption and why.
+sequential reference. Its premises are explicit `requires`; see
+`docs/REFINEMENT_PLAN.md` for exactly which premise remains an input
+assumption and why.
+
+The theorem is exercised on real runtime data: the verified driver
+`verified_rt/direct/e2e.rs` runs a concrete three-task log through the
+runtime, harvests the terminal permits (`harvest_terminal_permit`), and
+instantiates the theorem with every premise discharged by Verus (smoke case
+`refinement_e2e`).
 
 ### Layer 3: The verified runtime
 
@@ -140,9 +147,9 @@ The complete, per-item trusted computing base is inventoried in
 
 ## Key Documents
 
-- `NOTES.md` — what is mechanized vs. what remains an explicit premise
-  (the honesty ledger); read this first
-- `docs/REFINEMENT_PLAN.md` — the refinement-mechanization plan
+- `docs/REFINEMENT_PLAN.md` — the refinement-mechanization plan and the
+  honesty ledger (what is mechanized vs. what remains an explicit premise);
+  read this first
 - `docs/option-b-progress.md` — the verified permit-handoff retrofit
   (Option B) and its outcome
 - `docs/verus-tcb.md` — the TCB inventory
@@ -171,7 +178,7 @@ scripts/verus-check.sh
 Expected output:
 
 ```text
-verification results:: 89 verified, 0 errors
+verification results:: 94 verified, 0 errors
 ```
 
 ### Test (Runtime)

@@ -746,3 +746,25 @@ machinery does not avoid it (it bottoms out on the same missing carrier).
 No runtime/exec code changed; no spec or invariant weakened.
 </content>
 </invoke>
+
+## Post-session update (2026-08-09): harvest landed, theorem exercised
+
+The B3 harvest blocker is closed (see `docs/option-b-progress.md`
+"B3 close-out"):
+
+- **Harvest is real.** `TrustedVdc::take_terminal_cell` (one new
+  `external_body` extraction primitive, registration-class trust: surfaces the
+  stored terminal `take_cap`, fabricates nothing) plus the **verified**
+  `harvest_terminal_permit` (`verified_rt/task.rs`) populate
+  `ConcurrentRtState::terminal_permits` with permits whose
+  `wf`/slot/version/`auth_id` are **proven** via `wait_and_take`/`do_take`.
+- **The top theorem is instantiated on non-empty data.**
+  `verified_rt/direct/e2e.rs::run_refinement_e2e` is a fully verified driver:
+  the concrete log `T1:w{x}, T2:w{x,y}, T3:w{y}` runs through the real
+  runtime, the driver harvests `x@4, y@4`, then calls
+  `theorem_runtime_refines_sequential` with every premise — including
+  premise 5, the runtime↔log correspondence — discharged by Verus for this
+  concrete log. Runs as smoke case `refinement_e2e`.
+- **Premise 5 in general is unchanged**: for arbitrary workloads it remains an
+  explicit `requires` with no runtime carrier (the audit above still applies).
+  The e2e driver shows the premise is dischargeable, not vacuous.

@@ -618,6 +618,94 @@ impl TrustedVdc {
         }
     }
 
+    /// Extract the terminal cell for `(obj, seq)` together with its stored,
+    /// never-claimed `take_cap`.
+    ///
+    /// The terminal slot of each written object is created by the object's
+    /// last registration as a *next* cell; its `publish_cap`/`phase` are
+    /// claimed and consumed by that task's publish, but its `take_cap` is
+    /// never claimed — no task has the terminal slot as a *prior*. This
+    /// primitive surfaces that stored cap so the dispatcher can run the
+    /// verified `wait_and_take` at quiescence (the terminal-permit harvest).
+    ///
+    /// # Trust
+    ///
+    /// `external_body`: DashMap retrieval of the entry stored by
+    /// `register_handles_primitive`. The postconditions restate, for the
+    /// terminal slot, exactly the linking claims registration already made
+    /// when it created the entry: slot identity, auth-id routing (under the
+    /// same `auth_ids` ghost-map discipline as registration), and
+    /// `take_cap`↔cell instance linking. It surfaces a real stored linear
+    /// token and fabricates nothing; the permit itself is then obtained via
+    /// the verified `AuthorityCell::wait_and_take`.
+    ///
+    /// The `.expect()`s are defensive: the entry exists and its `take_cap`
+    /// is unclaimed whenever `registered_view[obj] == seq` (a taken cap
+    /// would have required a registration advancing `registered[obj]` past
+    /// `seq`, contradicting the precondition).
+    #[verifier::external_body]
+    fn take_terminal_cell_primitive(
+        &self,
+        obj_id: ObjId,
+        seq_num: SeqNum,
+        Ghost(auth_ids): Ghost<Map<ObjId, int>>,
+        Ghost(registered_before): Ghost<Map<ObjId, SeqNum>>,
+        Ghost(allocated_before): Ghost<Set<TaskId>>,
+    ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::take_cap>))
+        requires
+            self.registered_view() == registered_before,
+            self.allocated_task_ids() == allocated_before,
+            registered_before.contains_key(obj_id),
+            registered_before[obj_id] == seq_num,
+        ensures
+            self.well_formed(),
+            self.registered_view() == registered_before,
+            self.allocated_task_ids() == allocated_before,
+            result.0.slot() == (obj_id, seq_num),
+            result.0.auth_id() == auth_ids[obj_id],
+            result.1@.instance_id() == result.0.inst_id(),
+    {
+        let mut entry = self.map.get_mut(&(obj_id.id, seq_num.value)).expect(
+            "terminal cell missing: harvest ran before the object's last registration",
+        );
+        let cell = entry.cell.clone();
+        let take_cap = entry.take_cap.take().expect(
+            "terminal take_cap already claimed: harvest slot is not terminal",
+        );
+        drop(entry);
+        (cell, take_cap)
+    }
+
+    /// Verified wrapper for the terminal-cell harvest step.
+    ///
+    /// Requires the harvested slot to be the object's *current registered
+    /// head* (`state.registered[obj] == seq`), i.e. the terminal version of a
+    /// quiesced run.
+    pub fn take_terminal_cell(
+        &self,
+        obj_id: ObjId,
+        seq_num: SeqNum,
+        Ghost(auth_ids): Ghost<Map<ObjId, int>>,
+        Tracked(state): Tracked<&TrustedVdcState>,
+    ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::take_cap>))
+        requires
+            self.state_matches(*state),
+            state.registered.contains_key(obj_id),
+            state.registered[obj_id] == seq_num,
+        ensures
+            result.0.slot() == (obj_id, seq_num),
+            result.0.auth_id() == auth_ids[obj_id],
+            result.1@.instance_id() == result.0.inst_id(),
+    {
+        self.take_terminal_cell_primitive(
+            obj_id,
+            seq_num,
+            Ghost(auth_ids),
+            Ghost(state.registered),
+            Ghost(state.allocated_task_ids),
+        )
+    }
+
     #[verifier::external_body]
     fn remove_prior_primitive(
         &self,
