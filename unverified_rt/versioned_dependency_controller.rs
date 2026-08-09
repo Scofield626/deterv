@@ -5,12 +5,13 @@ use std::sync::Arc;
 use dashmap::{mapref::entry::Entry, DashMap};
 use tokio::sync::Notify;
 
+use super::fxhash::FxBuildHasher;
 use super::types::{ObjId, SeqNum, TaskID, INITIAL_VERSION};
 
 /// Notify handle paired with the task that created it.
 pub type TaskHandle = (TaskID, Arc<Notify>);
 pub type TaskEntry = Option<TaskHandle>;
-pub type ObjectTaskMap = DashMap<(ObjId, SeqNum), TaskEntry>;
+pub type ObjectTaskMap = DashMap<(ObjId, SeqNum), TaskEntry, FxBuildHasher>;
 
 pub(crate) fn dedup_obj_versions(obj_versions: Vec<(ObjId, SeqNum)>) -> Vec<(ObjId, SeqNum)> {
     let mut seen_objs: HashSet<ObjId> = HashSet::with_capacity(obj_versions.len());
@@ -47,7 +48,7 @@ impl Default for VersionedDependencyController {
 impl VersionedDependencyController {
     pub fn new() -> Self {
         Self {
-            obj_task_map: DashMap::new(),
+            obj_task_map: DashMap::with_hasher(FxBuildHasher),
             initial_version: SeqNum::new(INITIAL_VERSION),
             next_id: AtomicU64::new(0),
             #[cfg(debug_assertions)]

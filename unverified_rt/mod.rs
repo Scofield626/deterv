@@ -1,4 +1,5 @@
 pub mod correspondence;
+pub mod fxhash;
 pub mod task;
 pub mod types;
 pub mod versioned_dependency_controller;

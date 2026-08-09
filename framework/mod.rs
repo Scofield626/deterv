@@ -15,6 +15,8 @@ pub mod boundary;
 pub mod concurrent_boundary;
 pub mod concurrent_ghost;
 pub mod concurrent_refinement;
+#[verifier::external]
+pub mod fxhash;
 pub mod refinement;
 pub mod sequential_model;
 pub mod store;

@@ -64,7 +64,7 @@ struct AuthorityCellEntry {
 
 #[verifier::external_body]
 pub struct TrustedVdc {
-    map: dashmap::DashMap<(u64, u64), AuthorityCellEntry>,
+    map: dashmap::DashMap<(u64, u64), AuthorityCellEntry, crate::framework::fxhash::FxBuildHasher>,
     initial_version: u64,
     next_id: AtomicU64,
 }
@@ -109,7 +109,7 @@ impl TrustedVdc {
             result.well_formed(),
     {
         TrustedVdc {
-            map: dashmap::DashMap::new(),
+            map: dashmap::DashMap::with_hasher(crate::framework::fxhash::FxBuildHasher),
             initial_version: INITIAL_VERSION,
             next_id: AtomicU64::new(0),
         }
