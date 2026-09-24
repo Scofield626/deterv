@@ -26,7 +26,7 @@ use crate::framework::sequential_model::{
     log_task_ids, log_well_formed, sequential_execution, sequential_step, write_count,
     ExecutionState, Transaction,
 };
-use crate::framework::store::{ReadOnly, StoreHandle};
+use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
 use crate::verified_rt::state::theorem_runtime_refines_sequential;
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_write_set};
@@ -188,7 +188,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
         t1,
         Tracked(&mut vdc_state),
         Tracked(&mut conc_state),
-        |st: &StoreHandle<InMemoryStore<u64>, ReadOnly>| -> ((), Vec<(ObjId, u64)>)
+        |st: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>)
             {
                 let mut w: Vec<(ObjId, u64)> = Vec::new();
                 w.push((ObjId { id: 1 }, 10u64));
@@ -241,7 +241,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
         t2,
         Tracked(&mut vdc_state),
         Tracked(&mut conc_state),
-        |st: &StoreHandle<InMemoryStore<u64>, ReadOnly>| -> ((), Vec<(ObjId, u64)>)
+        |st: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>)
             {
                 let mut w: Vec<(ObjId, u64)> = Vec::new();
                 w.push((ObjId { id: 1 }, 20u64));
@@ -290,7 +290,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
         t3,
         Tracked(&mut vdc_state),
         Tracked(&mut conc_state),
-        |st: &StoreHandle<InMemoryStore<u64>, ReadOnly>| -> ((), Vec<(ObjId, u64)>)
+        |st: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>)
             {
                 let mut w: Vec<(ObjId, u64)> = Vec::new();
                 w.push((ObjId { id: 2 }, 30u64));

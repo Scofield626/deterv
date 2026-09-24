@@ -21,7 +21,10 @@ use crate::framework::concurrent_boundary::{
     commit_effects_concurrent, write_permit_seq_matches_invariants, write_permits_match_invariants,
 };
 use crate::framework::concurrent_ghost::{ObjInvariant, WritePermit, WritePermitList};
-use crate::framework::store::{CommitStore, ReadOnly, ReadWrite, StoreHandle};
+use crate::framework::store::{
+    reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
+    TaskStore,
+};
 use crate::framework::types::*;
 use vstd::map::{group_map_axioms, Map};
 use vstd::prelude::*;
@@ -29,13 +32,19 @@ use vstd::seq::{group_seq_axioms, Seq};
 
 verus! {
 
-#[verifier::external_body]
 fn invoke_task_body_with_store<
     S: CommitStore + 'static,
-    F: FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
->(store: &StoreHandle<S, ReadWrite>, body: F) -> (result: (T, Vec<(ObjId, S::Value)>)) {
-    body(store.as_read_only())
+>(store: &StoreHandle<S, ReadWrite>, access: &Vec<(ObjId, SeqNum)>, body: F) -> (result: (
+    T,
+    Vec<(ObjId, S::Value)>,
+))
+    requires
+        forall|view: &TaskStore<S>| body.requires((view,)),
+{
+    let view = TaskStore::new(store, access);
+    body(&view)
 }
 
 pub(crate) struct ConcurrentTaskRegistration {
@@ -487,7 +496,7 @@ fn register_task_concurrent(
 // ---------------------------------------------------------------------------
 fn run_registered_task_concurrent<
     S: CommitStore + 'static,
-    F: FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
 >(
     store: Arc<StoreHandle<S, ReadWrite>>,
@@ -500,6 +509,7 @@ fn run_registered_task_concurrent<
     body: F,
 ) -> (value: T)
     requires
+        forall|view: &TaskStore<S>| body.requires((view,)),
         task_spec_well_formed(obj_versions@),
         forall|obj: ObjId|
             #![auto]
@@ -605,12 +615,15 @@ fn run_registered_task_concurrent<
     }
     // --- Step 3: execute task body ---
 
-    let (value, write_data) = invoke_task_body_with_store(&*store, body);
-
+    let (value, write_data) = invoke_task_body_with_store(&*store, &obj_versions, body);
+    if !writes_within_access(&write_data, &obj_versions) {
+        reject_access();
+    }
     // --- Step 4: prior_permits_ghost IS the full permit seq ---
     // With initial permits pre-published into authority cells,
     // prior_slot_seq == obj_versions, so the collected permits
     // cover every entry in obj_versions order — no assembly needed.
+
     let tracked permit_seq = prior_permits_ghost;
     proof {
         // Prove permits_align_with_obj_versions(permit_seq, obj_versions@, task_invariants)
@@ -696,6 +709,22 @@ fn run_registered_task_concurrent<
         ));
         assert(write_permits_match_invariants(task_invariant_handles, permits));
     }
+    proof {
+        assert(permits.objs() =~= write_data_objs(obj_versions@)) by {
+            assert forall|obj: ObjId| #[trigger]
+                permits.objs().contains(obj) <==> write_data_objs(obj_versions@).contains(obj) by {
+                if permits.objs().contains(obj) {
+                    let i = choose|i: int|
+                        0 <= i < permits.view().len() && #[trigger] permits.view()[i].obj == obj;
+                    assert(obj_versions@[i].0 == obj);
+                } else if write_data_objs(obj_versions@).contains(obj) {
+                    let i = choose|i: int|
+                        0 <= i < obj_versions@.len() && #[trigger] obj_versions@[i].0 == obj;
+                    assert(permits.view()[i].obj == obj);
+                }
+            }
+        }
+    }
     // The returned `StoreWitness` is the proof-side reflection of the physical
     // write: it can only originate from `store.apply` inside the commit, so
     // deleting the physical write is no longer invisible to verification. Its
@@ -761,7 +790,7 @@ fn run_registered_task_concurrent<
 /// Spawn a task onto the verified thread pool with worker-side concurrent commit.
 pub fn spawn_task_verified_concurrent<
     S: CommitStore + 'static,
-    F: FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
 >(
     pool: &TrustedPool,
@@ -774,6 +803,7 @@ pub fn spawn_task_verified_concurrent<
     body: F,
 ) -> (result: PoolHandle<T>)
     requires
+        forall|view: &TaskStore<S>| body.requires((view,)),
         vdc.state_matches(*old(vdc_state)),
         !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),
@@ -860,7 +890,7 @@ pub fn spawn_task_verified_concurrent<
 /// cost on the serial dispatch path (L1).
 pub fn spawn_task_verified_concurrent_detached<
     S: CommitStore + 'static,
-    F: FnOnce(&StoreHandle<S, ReadOnly>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
 >(
     pool: &TrustedPool,
@@ -873,6 +903,7 @@ pub fn spawn_task_verified_concurrent_detached<
     body: F,
 )
     requires
+        forall|view: &TaskStore<S>| body.requires((view,)),
         vdc.state_matches(*old(vdc_state)),
         !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),

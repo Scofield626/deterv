@@ -31,7 +31,7 @@
 //! | `GhostOneShot::{send,wait}`    | cross-thread relay of the one `phase` token (Mutex+Condvar happens-before); the **only** handoff-content trust |
 //! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded) — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
-//! | `task::invoke_task_body`       | Opaque user closure invocation        |
+//! | `store::reject_access`         | Unconditional panic on invalid access |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
 //! Workers call `commit_effects_concurrent` after executing the task body,

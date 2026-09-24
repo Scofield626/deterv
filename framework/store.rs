@@ -91,9 +91,6 @@ impl<V> StoreSlotWitness<V> {
     }
 }
 
-/// Typestate marker: the task body receives this — read-only access, no `apply`.
-pub struct ReadOnly;
-
 /// Typestate marker: the framework holds this — full access including `apply`.
 pub struct ReadWrite;
 
@@ -108,15 +105,8 @@ pub trait ExCommitStore: Send + Sync {
     fn store_read(&self, obj: &ObjId) -> Option<Self::Value>;
 }
 
-/// Verus-visible wrapper around a trusted runtime store, parameterized by
-/// a typestate marker (`ReadOnly` or `ReadWrite`) that controls which
-/// operations the holder can perform.
-///
-/// `ReadOnly`  — exposes only `read()`; passed to the task body.
-/// `ReadWrite` — exposes `apply()` and `read()`; held by the framework.
-///
-/// Since `Mode` is a phantom type parameter, both variants have identical
-/// runtime representation — converting between them is zero-cost.
+/// Runtime store owned by the framework. Tasks borrow an access-checked
+/// `TaskStore` facade; backend aliases must obey the no-bypass contract.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(S)]
 #[verifier::reject_recursive_types(Mode)]
@@ -129,18 +119,6 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     #[verifier::external_body]
     pub fn new(store: S) -> (h: Self) {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
-    }
-
-    /// Trusted typestate-only borrow from `ReadWrite` to `ReadOnly`.
-    ///
-    /// `Mode` is represented only by `PhantomData`, so this reuses the same
-    /// concrete store object while narrowing the exposed API surface to
-    /// `read()` only. The cast remains trusted because Verus does not verify
-    /// Rust layout compatibility across typestate instantiations.
-    #[verifier::external_body]
-    pub fn as_read_only(&self) -> (result: &StoreHandle<S, ReadOnly>) {
-        #[allow(unsafe_code)]
-        unsafe { &*(self as *const StoreHandle<S, ReadWrite> as *const StoreHandle<S, ReadOnly>) }
     }
 
     /// Trusted runtime apply call.  Only available on `ReadWrite` handles.
@@ -157,7 +135,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// arbitrary user task body, so uniqueness cannot be a `requires` here.
     /// Duplicated keys simply produce no witness claim.
     #[verifier::external_body]
-    pub fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>) -> (witness: Tracked<
+    pub(crate) fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>) -> (witness: Tracked<
         StoreWitness<S::Value>,
     >)
         ensures
@@ -179,12 +157,74 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     }
 }
 
-impl<S: CommitStore> StoreHandle<S, ReadOnly> {
-    /// Trusted runtime read call.
-    #[verifier::external_body]
-    pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {
-        self.inner.store_read(obj)
+/// Trusted failure shell: a rejected task panics before reading or committing.
+#[verifier::external_body]
+pub(crate) fn reject_access() -> ! {
+    panic!("access outside declared access set")
+}
+
+/// Borrowed task facade. Every read checks the declared access set.
+#[verifier::reject_recursive_types(S)]
+pub struct TaskStore<'a, S: CommitStore> {
+    store: &'a StoreHandle<S, ReadWrite>,
+    access: &'a Vec<(ObjId, SeqNum)>,
+}
+
+impl<'a, S: CommitStore> TaskStore<'a, S> {
+    pub(crate) fn new(
+        store: &'a StoreHandle<S, ReadWrite>,
+        access: &'a Vec<(ObjId, SeqNum)>,
+    ) -> Self {
+        Self { store, access }
     }
+
+    pub fn read(&self, obj: &ObjId) -> Option<S::Value> {
+        if !access_contains(self.access, obj) {
+            reject_access();
+        }
+        self.store.read(obj)
+    }
+}
+
+pub fn access_contains(access: &Vec<(ObjId, SeqNum)>, obj: &ObjId) -> (found: bool)
+    ensures
+        found == write_data_objs(access@).contains(*obj),
+{
+    let mut i = 0;
+    while i < access.len()
+        invariant
+            i <= access.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] access@[j].0 != *obj,
+        decreases access.len() - i,
+    {
+        if access[i].0.id == obj.id {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Validate effects before entering the permission-gated commit boundary.
+pub fn writes_within_access<V>(writes: &Vec<(ObjId, V)>, access: &Vec<(ObjId, SeqNum)>) -> (valid:
+    bool)
+    ensures
+        valid ==> write_data_objs(writes@).subset_of(write_data_objs(access@)),
+{
+    let mut i = 0;
+    while i < writes.len()
+        invariant
+            i <= writes.len(),
+            forall|j: int|
+                0 <= j < i ==> write_data_objs(access@).contains(#[trigger] writes@[j].0),
+        decreases writes.len() - i,
+    {
+        if !access_contains(access, &writes[i].0) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Project object IDs from runtime write data.

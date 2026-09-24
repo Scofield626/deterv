@@ -118,7 +118,7 @@ through it:
 |-----------------------------------|-----------------------------------|
 | `register_task_concurrent` | mint per-slot SM tokens, allocate authority cells |
 | `wait_and_take` (per prior cell) | verified `do_take`: withdraw predecessor's permit |
-| `invoke_task_body_with_store` | pure computation (ReadOnly store view, trusted body) |
+| Task semantics | deterministic bodies, faithful storage, no captured backend aliases; see [contract](docs/task-semantics.md) |
 | `commit_effects_concurrent` | store.apply (trusted) + per-object ghost commits (verified) |
 | `publish_successor_cells` | verified `do_publish`: deposit advanced permits |
 
@@ -151,7 +151,7 @@ The complete, per-item trusted computing base is inventoried in
   (`docs/value-refinement-design.md` §8)
 - `TrustedVdc` registration primitives (`external_body` with stated
   postconditions) and its `uninterp` registered view
-- `invoke_task_body_with_store` (the user task body is opaque)
+- `reject_access` (unconditionally panics on an invalid access)
 - `GhostOneShot::{send,wait}` — the one-token cross-thread relay
 - the `external_body` bench/smoke harness drivers in `verified_rt/direct/`
 

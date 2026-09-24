@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Concurrent `commit_effects` boundary built from per-object invariants.
 use super::concurrent_ghost::*;
-use super::store::{CommitStore, ReadWrite, StoreHandle, StoreWitness};
+use super::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use super::types::*;
 use std::sync::Arc;
 use std::vec::Vec;
@@ -297,6 +297,7 @@ pub fn commit_effects_concurrent<S: CommitStore>(
 ) -> (result: (WritePermitList, Tracked<StoreWitness<S::Value>>))
     requires
         permits.wf(),
+        write_data_objs(writes@).subset_of(permits.objs()),
         permits.no_overflow(),
         write_permits_match_invariants(invariants, permits),
     ensures

@@ -6,7 +6,7 @@ use std::vec::Vec;
 
 use super::bench_support::{calibrated_work, spin_until, CachePadded, Completion};
 
-use crate::framework::store::{ReadOnly, ReadWrite, StoreHandle};
+use crate::framework::store::{ReadWrite, StoreHandle, TaskStore};
 use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
 use crate::verified_rt::{
     spawn_task_verified_concurrent, spawn_task_verified_concurrent_detached, ConcurrentRtState,
@@ -64,10 +64,7 @@ pub(crate) fn spawn_u64_task<T, F>(
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
 ) -> (handle: PoolHandle<T>) where
-    F: FnOnce(&StoreHandle<InMemoryStore<u64>, ReadOnly>) -> (
-        T,
-        Vec<(ObjId, u64)>,
-    ) + Send + 'static,
+    F: FnOnce(&TaskStore<InMemoryStore<u64>>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
     T: Send + 'static,
  {
     let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
@@ -94,10 +91,7 @@ pub(crate) fn spawn_u64_task_detached<T, F>(
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
 ) where
-    F: FnOnce(&StoreHandle<InMemoryStore<u64>, ReadOnly>) -> (
-        T,
-        Vec<(ObjId, u64)>,
-    ) + Send + 'static,
+    F: FnOnce(&TaskStore<InMemoryStore<u64>>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
     T: Send + 'static,
  {
     let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
