@@ -111,8 +111,8 @@ pub fn run_refinement_e2e() -> (ok: bool) {
     }
 
     let (pool, store) = e2e_pool_store(2);
-    let vdc = Arc::new(TrustedVdc::new());
-    let tracked mut vdc_state = vdc.init_state();
+    let (vdc, Tracked(mut vdc_state)) = TrustedVdc::new();
+    let vdc = Arc::new(vdc);
 
     // --- init: two objects at INITIAL_VERSION -------------------------------
     let ghost init_head = Map::<ObjId, SeqNum>::empty().insert(x, s2).insert(y, s2);
@@ -145,12 +145,12 @@ pub fn run_refinement_e2e() -> (ok: bool) {
     proof {
         // Genesis recorded each object's authority id — and it is the same id
         // this conc_state's invariants carry (init_concurrent_state ensures).
-        assert(vdc_state.auth_ids.contains_key(x) && vdc_state.auth_ids[x]
+        assert(vdc_state.auth_ids().contains_key(x) && vdc_state.auth_ids()[x]
             == initial_permits0[x].auth_id);
-        assert(vdc_state.auth_ids.contains_key(y) && vdc_state.auth_ids[y]
+        assert(vdc_state.auth_ids().contains_key(y) && vdc_state.auth_ids()[y]
             == initial_permits0[y].auth_id);
-        assert(vdc_state.auth_ids[x] == conc_state.invariants@[x].constant().1);
-        assert(vdc_state.auth_ids[y] == conc_state.invariants@[y].constant().1);
+        assert(vdc_state.auth_ids()[x] == conc_state.invariants@[x].constant().1);
+        assert(vdc_state.auth_ids()[y] == conc_state.invariants@[y].constant().1);
     }
 
     // --- T1: w{x} -----------------------------------------------------------
@@ -163,8 +163,11 @@ pub fn run_refinement_e2e() -> (ok: bool) {
             return false;
         },
     };
-    let t1 = vdc.next_task_id_with_state(Tracked(&mut vdc_state));
-    let ghost tid1 = t1.id;
+    let t1 = match vdc.next_task_id_with_state(Tracked(&mut vdc_state)) {
+        Some(task) => task,
+        None => return false,
+    };
+    let ghost tid1 = t1.id();
     proof {
         assert(v1.len() == 1 && v1[0] == (x, s2));
         assert forall|o: ObjId| #![auto] obj_versions_write_set(v1).contains(o) <==> o == x by {
@@ -174,9 +177,9 @@ pub fn run_refinement_e2e() -> (ok: bool) {
         }
         assert(obj_versions_write_set(v1) =~= Set::empty().insert(x));
         lemma_first_seq_at_zero(v1, x);
-        assert(vdc_state.registered =~= Map::<ObjId, SeqNum>::empty());
+        assert(vdc_state.registered() =~= Map::<ObjId, SeqNum>::empty());
     }
-    let ghost reg0 = vdc_state.registered;
+    let ghost reg0 = vdc_state.registered();
     let h1 = spawn_task_verified_concurrent(
         &pool,
         store.clone(),
@@ -192,7 +195,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
                 ((), w)
             },
     );
-    let ghost reg1 = vdc_state.registered;
+    let ghost reg1 = vdc_state.registered();
     proof {
         assert(reg1.dom() == reg0.dom().union(obj_versions_write_set(v1)));
         assert(reg1.dom() =~= Set::empty().insert(x));
@@ -210,8 +213,11 @@ pub fn run_refinement_e2e() -> (ok: bool) {
             return false;
         },
     };
-    let t2 = vdc.next_task_id_with_state(Tracked(&mut vdc_state));
-    let ghost tid2 = t2.id;
+    let t2 = match vdc.next_task_id_with_state(Tracked(&mut vdc_state)) {
+        Some(task) => task,
+        None => return false,
+    };
+    let ghost tid2 = t2.id();
     proof {
         assert(v2.len() == 2 && v2[0] == (x, s3) && v2[1] == (y, s2));
         assert forall|o: ObjId|
@@ -243,7 +249,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
                 ((), w)
             },
     );
-    let ghost reg2 = vdc_state.registered;
+    let ghost reg2 = vdc_state.registered();
     proof {
         assert(reg2.dom() == reg1.dom().union(obj_versions_write_set(v2)));
         assert(reg2.dom() =~= Set::empty().insert(x).insert(y));
@@ -261,8 +267,11 @@ pub fn run_refinement_e2e() -> (ok: bool) {
             return false;
         },
     };
-    let t3 = vdc.next_task_id_with_state(Tracked(&mut vdc_state));
-    let ghost tid3 = t3.id;
+    let t3 = match vdc.next_task_id_with_state(Tracked(&mut vdc_state)) {
+        Some(task) => task,
+        None => return false,
+    };
+    let ghost tid3 = t3.id();
     proof {
         assert(v3.len() == 1 && v3[0] == (y, s3));
         assert forall|o: ObjId| #![auto] obj_versions_write_set(v3).contains(o) <==> o == y by {
@@ -288,7 +297,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
                 ((), w)
             },
     );
-    let ghost reg3 = vdc_state.registered;
+    let ghost reg3 = vdc_state.registered();
     proof {
         assert(reg3.dom() == reg2.dom().union(obj_versions_write_set(v3)));
         assert(reg3.dom() =~= Set::empty().insert(x).insert(y));
@@ -356,6 +365,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
         }
 
         // Concrete sequential execution: {x: 4, y: 4}.
+        reveal_with_fuel(sequential_execution, 4);
         let st0 = ExecutionState::init();
         let st1 = sequential_step(st0, txn1);
         let st2 = sequential_step(st1, txn2);

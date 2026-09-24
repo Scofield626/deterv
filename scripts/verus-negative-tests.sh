@@ -18,3 +18,14 @@ for case in reject_submit reject_detached; do
     fi
     echo "$case: rejected at the submission precondition"
 done
+
+run_verus --crate-type lib tests/verus/vdc_ownership.rs
+for case in reject_contradiction reject_foreign_state; do
+    if run_verus --crate-type lib tests/verus/vdc_ownership.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'assertion failed|precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected"
+done

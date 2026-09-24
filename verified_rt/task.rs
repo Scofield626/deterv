@@ -61,8 +61,8 @@ pub open spec fn genesis_auth_ids_agree(
 ) -> bool {
     forall|obj: ObjId|
         #![auto]
-        obj_versions_write_set(obj_versions).contains(obj) ==> st.auth_ids.contains_key(obj)
-            && invariants.contains_key(obj) && st.auth_ids[obj] == invariants[obj].constant().1
+        obj_versions_write_set(obj_versions).contains(obj) ==> st.auth_ids().contains_key(obj)
+            && invariants.contains_key(obj) && st.auth_ids()[obj] == invariants[obj].constant().1
 }
 
 pub open spec fn task_invariant_seq(
@@ -322,13 +322,15 @@ fn register_task_concurrent(
 ) -> (result: ConcurrentTaskRegistration)
     requires
         vdc.state_matches(*old(vdc_state)),
-        old(vdc_state).allocated_task_ids.contains(task.id),
-        obj_versions_match_registered_view(old(vdc_state).registered, task_spec.view()),
+        task.controller() == vdc.id(),
+        old(vdc_state).allocated_task_ids().contains(task.id()),
+        obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
         forall|obj: ObjId|
             #![auto]
             obj_versions_write_set(task_spec.view()).contains(obj) && old(
                 vdc_state,
-            ).registered.contains_key(obj) ==> old(vdc_state).registered[obj].value < MAX_VERSION,
+            ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
+                < MAX_VERSION,
         old(conc_state).wf(),
         forall|obj: ObjId|
             #![auto]
@@ -338,11 +340,11 @@ fn register_task_concurrent(
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
-        vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
-        vdc_state.auth_ids == old(vdc_state).auth_ids,
+        vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
+        vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         registered_view_after_verified_rt_registration(
-            old(vdc_state).registered,
-            vdc_state.registered,
+            old(vdc_state).registered(),
+            vdc_state.registered(),
             task_spec.view(),
         ),
         conc_state.wf(),
@@ -394,11 +396,11 @@ fn register_task_concurrent(
             #![auto]
             obj_versions_write_set(task_spec.view()).contains(
                 obj,
-            ) implies vdc_state.auth_ids.contains_key(obj) && vdc_state.auth_ids[obj]
+            ) implies vdc_state.auth_ids().contains_key(obj) && vdc_state.auth_ids()[obj]
             == auth_ids[obj] by {
-            assert(old_vdc_state.auth_ids.contains_key(obj));
+            assert(old_vdc_state.auth_ids().contains_key(obj));
             assert(old_conc_state.invariants@.contains_key(obj));
-            assert(old_vdc_state.auth_ids[obj] == old_conc_state.invariants@[obj].constant().1);
+            assert(old_vdc_state.auth_ids()[obj] == old_conc_state.invariants@[obj].constant().1);
             assert(auth_ids[obj] == old_conc_state.invariants@[obj].constant().1);
         }
     }
@@ -496,7 +498,6 @@ fn run_registered_task_concurrent<
     body: F,
 ) -> (value: T)
     requires
-        vdc.well_formed(),
         task_spec_well_formed(obj_versions@),
         forall|obj: ObjId|
             #![auto]
@@ -772,13 +773,15 @@ pub fn spawn_task_verified_concurrent<
 ) -> (result: PoolHandle<T>)
     requires
         vdc.state_matches(*old(vdc_state)),
-        old(vdc_state).allocated_task_ids.contains(task.id),
-        obj_versions_match_registered_view(old(vdc_state).registered, task_spec.view()),
+        task.controller() == vdc.id(),
+        old(vdc_state).allocated_task_ids().contains(task.id()),
+        obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
         forall|obj: ObjId|
             #![auto]
             obj_versions_write_set(task_spec.view()).contains(obj) && old(
                 vdc_state,
-            ).registered.contains_key(obj) ==> old(vdc_state).registered[obj].value < MAX_VERSION,
+            ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
+                < MAX_VERSION,
         old(conc_state).wf(),
         forall|obj: ObjId|
             #![auto]
@@ -788,11 +791,11 @@ pub fn spawn_task_verified_concurrent<
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
-        vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
-        vdc_state.auth_ids == old(vdc_state).auth_ids,
+        vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
+        vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         registered_view_after_verified_rt_registration(
-            old(vdc_state).registered,
-            vdc_state.registered,
+            old(vdc_state).registered(),
+            vdc_state.registered(),
             task_spec.view(),
         ),
         conc_state.wf(),
@@ -801,7 +804,7 @@ pub fn spawn_task_verified_concurrent<
     proof {
         use_type_invariant(&task_spec);
     }
-    let task_id: TaskId = task.id;
+    let task_id: TaskId = task.get_id();
     let ConcurrentTaskRegistration { exec_bundle, task_invariants: Ghost(task_invariants) } =
         register_task_concurrent(&vdc, &task_spec, task, Tracked(vdc_state), Tracked(conc_state));
     proof {
@@ -811,12 +814,12 @@ pub fn spawn_task_verified_concurrent<
             0 <= i < task_spec.view().len() implies task_spec.view()[i].1.value
             >= INITIAL_VERSION by {
             lemma_registered_match_entry_at_or_after_initial(
-                old(vdc_state).registered,
+                old(vdc_state).registered(),
                 task_spec.view(),
                 i,
             );
             assert(task_spec.view()[i].1 == registered_version_from_view(
-                old(vdc_state).registered,
+                old(vdc_state).registered(),
                 task_spec.view()[i].0,
             ));
         }
@@ -867,13 +870,15 @@ pub fn spawn_task_verified_concurrent_detached<
 )
     requires
         vdc.state_matches(*old(vdc_state)),
-        old(vdc_state).allocated_task_ids.contains(task.id),
-        obj_versions_match_registered_view(old(vdc_state).registered, task_spec.view()),
+        task.controller() == vdc.id(),
+        old(vdc_state).allocated_task_ids().contains(task.id()),
+        obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
         forall|obj: ObjId|
             #![auto]
             obj_versions_write_set(task_spec.view()).contains(obj) && old(
                 vdc_state,
-            ).registered.contains_key(obj) ==> old(vdc_state).registered[obj].value < MAX_VERSION,
+            ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
+                < MAX_VERSION,
         old(conc_state).wf(),
         forall|obj: ObjId|
             #![auto]
@@ -883,11 +888,11 @@ pub fn spawn_task_verified_concurrent_detached<
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
-        vdc_state.allocated_task_ids == old(vdc_state).allocated_task_ids,
-        vdc_state.auth_ids == old(vdc_state).auth_ids,
+        vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
+        vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         registered_view_after_verified_rt_registration(
-            old(vdc_state).registered,
-            vdc_state.registered,
+            old(vdc_state).registered(),
+            vdc_state.registered(),
             task_spec.view(),
         ),
         conc_state.wf(),
@@ -896,7 +901,7 @@ pub fn spawn_task_verified_concurrent_detached<
     proof {
         use_type_invariant(&task_spec);
     }
-    let task_id: TaskId = task.id;
+    let task_id: TaskId = task.get_id();
     let ConcurrentTaskRegistration { exec_bundle, task_invariants: Ghost(task_invariants) } =
         register_task_concurrent(&vdc, &task_spec, task, Tracked(vdc_state), Tracked(conc_state));
     proof {
@@ -906,12 +911,12 @@ pub fn spawn_task_verified_concurrent_detached<
             0 <= i < task_spec.view().len() implies task_spec.view()[i].1.value
             >= INITIAL_VERSION by {
             lemma_registered_match_entry_at_or_after_initial(
-                old(vdc_state).registered,
+                old(vdc_state).registered(),
                 task_spec.view(),
                 i,
             );
             assert(task_spec.view()[i].1 == registered_version_from_view(
-                old(vdc_state).registered,
+                old(vdc_state).registered(),
                 task_spec.view()[i].0,
             ));
         }
@@ -957,15 +962,15 @@ pub fn harvest_terminal_permit(
 )
     requires
         vdc.state_matches(*vdc_state),
-        vdc_state.registered.contains_key(obj),
-        vdc_state.registered[obj] == terminal,
+        vdc_state.registered().contains_key(obj),
+        vdc_state.registered()[obj] == terminal,
         old(conc_state).wf(),
         old(conc_state).invariants@.contains_key(obj),
         // The auth-id recorded at genesis must be the one this
         // ConcurrentRtState's invariant carries — rules out pairing the VDC
         // with a foreign (re-minted) state to launder a false auth-id claim.
-        vdc_state.auth_ids.contains_key(obj),
-        vdc_state.auth_ids[obj] == old(conc_state).invariants@[obj].constant().1,
+        vdc_state.auth_ids().contains_key(obj),
+        vdc_state.auth_ids()[obj] == old(conc_state).invariants@[obj].constant().1,
     ensures
         conc_state.wf(),
         conc_state.invariants@ == old(conc_state).invariants@,
