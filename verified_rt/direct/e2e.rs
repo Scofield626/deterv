@@ -310,8 +310,11 @@ pub fn run_refinement_e2e() -> (ok: bool) {
     let _ = h2.join();
     let _ = h3.join();
 
-    harvest_terminal_permit(&vdc, x, s4, Tracked(&vdc_state), Tracked(&mut conc_state));
-    harvest_terminal_permit(&vdc, y, s4, Tracked(&vdc_state), Tracked(&mut conc_state));
+    proof {
+        vdc.close(&mut vdc_state);
+    }
+    harvest_terminal_permit(&vdc, x, s4, Tracked(&mut vdc_state), Tracked(&mut conc_state));
+    harvest_terminal_permit(&vdc, y, s4, Tracked(&mut vdc_state), Tracked(&mut conc_state));
 
     // --- the theorem, on real harvested data --------------------------------
     proof {

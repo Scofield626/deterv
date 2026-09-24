@@ -20,7 +20,8 @@ for case in reject_submit reject_detached; do
 done
 
 run_verus --crate-type lib tests/verus/vdc_ownership.rs
-for case in reject_contradiction reject_foreign_state; do
+for case in reject_contradiction reject_foreign_state reject_double_close \
+    reject_closed_allocation reject_double_harvest; do
     if run_verus --crate-type lib tests/verus/vdc_ownership.rs \
         --cfg "$case" >"$output" 2>&1; then
         echo "error: $case unexpectedly verified" >&2

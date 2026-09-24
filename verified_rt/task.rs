@@ -322,6 +322,7 @@ fn register_task_concurrent(
 ) -> (result: ConcurrentTaskRegistration)
     requires
         vdc.state_matches(*old(vdc_state)),
+        !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
@@ -340,6 +341,7 @@ fn register_task_concurrent(
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
+        !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         registered_view_after_verified_rt_registration(
@@ -773,6 +775,7 @@ pub fn spawn_task_verified_concurrent<
 ) -> (result: PoolHandle<T>)
     requires
         vdc.state_matches(*old(vdc_state)),
+        !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
@@ -791,6 +794,7 @@ pub fn spawn_task_verified_concurrent<
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
+        !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         registered_view_after_verified_rt_registration(
@@ -870,6 +874,7 @@ pub fn spawn_task_verified_concurrent_detached<
 )
     requires
         vdc.state_matches(*old(vdc_state)),
+        !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
@@ -888,6 +893,7 @@ pub fn spawn_task_verified_concurrent_detached<
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
+        !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         registered_view_after_verified_rt_registration(
@@ -957,21 +963,29 @@ pub fn harvest_terminal_permit(
     vdc: &TrustedVdc,
     obj: ObjId,
     terminal: SeqNum,
-    Tracked(vdc_state): Tracked<&TrustedVdcState>,
+    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
 )
     requires
-        vdc.state_matches(*vdc_state),
-        vdc_state.registered().contains_key(obj),
-        vdc_state.registered()[obj] == terminal,
+        vdc.state_matches(*old(vdc_state)),
+        old(vdc_state).is_closed(),
+        !old(vdc_state).harvested().contains(obj),
+        old(vdc_state).registered().contains_key(obj),
+        old(vdc_state).registered()[obj] == terminal,
         old(conc_state).wf(),
         old(conc_state).invariants@.contains_key(obj),
         // The auth-id recorded at genesis must be the one this
         // ConcurrentRtState's invariant carries — rules out pairing the VDC
         // with a foreign (re-minted) state to launder a false auth-id claim.
-        vdc_state.auth_ids().contains_key(obj),
-        vdc_state.auth_ids()[obj] == old(conc_state).invariants@[obj].constant().1,
+        old(vdc_state).auth_ids().contains_key(obj),
+        old(vdc_state).auth_ids()[obj] == old(conc_state).invariants@[obj].constant().1,
     ensures
+        vdc.state_matches(*vdc_state),
+        vdc_state.is_closed(),
+        vdc_state.registered() == old(vdc_state).registered(),
+        vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
+        vdc_state.auth_ids() == old(vdc_state).auth_ids(),
+        vdc_state.harvested() == old(vdc_state).harvested().insert(obj),
         conc_state.wf(),
         conc_state.invariants@ == old(conc_state).invariants@,
         conc_state.terminal_permits@.dom() == old(conc_state).terminal_permits@.dom().insert(obj),

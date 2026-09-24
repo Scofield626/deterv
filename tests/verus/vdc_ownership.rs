@@ -5,7 +5,8 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use verified_rt::vdc::TrustedVdc;
+use framework::types::*;
+use verified_rt::vdc::{TrustedVdc, TrustedVdcState};
 use vstd::prelude::*;
 
 verus! {
@@ -28,6 +29,37 @@ pub fn foreign_state() {
     let (first, Tracked(first_state)) = TrustedVdc::new();
     let (second, Tracked(mut second_state)) = TrustedVdc::new();
     let _ = first.next_task_id_with_state(Tracked(&mut second_state));
+}
+
+pub fn close_once() {
+    let (vdc, Tracked(mut state)) = TrustedVdc::new();
+    proof {
+        vdc.close(&mut state);
+        #[cfg(reject_double_close)]
+        vdc.close(&mut state);
+    }
+    #[cfg(reject_closed_allocation)]
+    let _ = vdc.next_task_id_with_state(Tracked(&mut state));
+}
+
+pub fn harvest_once(
+    vdc: &TrustedVdc,
+    obj: ObjId,
+    seq: SeqNum,
+    Tracked(state): Tracked<&mut TrustedVdcState>,
+)
+    requires
+        vdc.state_matches(*old(state)),
+        old(state).is_closed(),
+        !old(state).harvested().contains(obj),
+        old(state).registered().contains_key(obj),
+        old(state).registered()[obj] == seq,
+        old(state).auth_ids().contains_key(obj),
+{
+    let ghost auth_ids = state.auth_ids();
+    let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
+    #[cfg(reject_double_harvest)]
+    let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
 }
 
 } // verus!
