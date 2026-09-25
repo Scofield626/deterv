@@ -102,19 +102,20 @@ failure shell. See [task semantics](task-semantics.md) for backend/capture assum
   Downstream callers: task joins returned from `TrustedPool::submit`.
 
 - `TrustedPool::submit` (`assume_specification`)
-  Trusted predicate: enqueues one closure for execution and returns its join
-  handle.
+  Trusted predicate: requires the closure precondition, enqueues it, and binds
+  its postcondition to the returned handle predicate.
   Justification: channel send and worker scheduling are outside Verus.
   Downstream callers: `verified_rt/task.rs::spawn_task_verified_concurrent`.
 
 - `TrustedPool::submit_detached` (`assume_specification`)
-  Trusted predicate: enqueues one detached closure for execution.
+  Trusted predicate: requires the closure precondition and enqueues it.
   Justification: same worker-pool scheduling boundary as `submit`.
   Downstream callers: detached runtime scheduling paths.
 
 - `PoolHandle<T>::join` (`assume_specification`)
   Trusted predicate: waits for the submitted closure result and returns either
-  the value or a panic string.
+  the value or a panic string. Successful results satisfy the submitted
+  closure’s postcondition; failed joins provide no completion evidence.
   Justification: channel receive and panic transport are outside Verus.
   Downstream callers: user-facing task join path.
 
