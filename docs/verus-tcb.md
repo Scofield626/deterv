@@ -186,17 +186,19 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
   availability. Concrete DashMap bookkeeping remains trusted.
 
 - `store_genesis_cell` (`external_body`) stores an already-published genesis cell
-  and records its authority in the exclusive history. The surrounding initial
-  permit publication is verified. Repeated genesis for an object is prohibited.
+  under a shared borrow of the exclusive history. The caller records its
+  authority in a checked proof step after insertion. Initial permit publication
+  is verified; repeated genesis for an object is prohibited.
 
 - `take_terminal_cell` (`external_body`) requires closed registration and consumes
   the object's unharvested right. It retrieves the matching terminal cell and
   take capability under the genesis authority. `wait_and_take` then obtains the
   actual permit through the verified handoff. Repeated harvest is rejected.
 
-- `remove_prior` (`external_body`) removes already-acquired prior slots. It is
-  called by the worker after acquiring the entire access set. It does not change
-  dispatcher history; concrete cleanup is trusted.
+- `remove_prior` (`external_body`) requires borrowed ownership of permits matching
+  each cell's object, version, and authority. Atomic `remove_if` also checks concrete
+  cell identity, so cells from another controller cannot delete local slots.
+  It does not change dispatcher history; concrete cleanup remains trusted.
 
 ### `verified_rt/state.rs`
 

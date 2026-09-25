@@ -24,8 +24,9 @@ pub fn allocation() {
     }
 }
 
-#[cfg(reject_foreign_state)]
-pub fn foreign_state() {
+// Rejection requires no controller-ID inequality theorem: equality is unproven.
+#[cfg(reject_unproven_controller_match)]
+pub fn unproven_controller_match() {
     let (first, Tracked(first_state)) = TrustedVdc::new();
     let (second, Tracked(mut second_state)) = TrustedVdc::new();
     let _ = first.next_task_id_with_state(Tracked(&mut second_state));
@@ -57,7 +58,16 @@ pub fn harvest_once(
         old(state).auth_ids().contains_key(obj),
 {
     let ghost auth_ids = state.auth_ids();
-    let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
+    let (cell, _) = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
+    #[cfg(reject_unowned_cleanup)]
+    {
+        let mut slots = Vec::new();
+        slots.push((obj, seq));
+        let mut cells = Vec::new();
+        cells.push(cell);
+        let tracked permits = Seq::<framework::concurrent_ghost::AccessPermit>::tracked_empty();
+        vdc.remove_prior(&slots, &cells, Tracked(&permits));
+    }
     #[cfg(reject_double_harvest)]
     let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
 }

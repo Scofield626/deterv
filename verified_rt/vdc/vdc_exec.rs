@@ -473,22 +473,14 @@ impl TrustedVdc {
         obj_id: ObjId,
         cell: AuthorityCell,
         Tracked(take_cap): Tracked<AuthorityProtocol::take_cap>,
-        Tracked(state): Tracked<&mut TrustedVdcState>,
+        Tracked(state): Tracked<&TrustedVdcState>,
     )
         requires
-            self.state_matches(*old(state)),
-            !old(state).is_closed(),
-            !old(state).auth_ids().contains_key(obj_id),
-            cell.slot() == (obj_id, SeqNum { value: INITIAL_VERSION }),
-            take_cap.instance_id() == cell.inst_id(),
-        ensures
             self.state_matches(*state),
             !state.is_closed(),
-            state.registered() == old(state).registered(),
-            state.log() == old(state).log(),
-            state.allocated_task_ids() == old(state).allocated_task_ids(),
-            state.completed() == old(state).completed(),
-            state.auth_ids() == old(state).auth_ids().insert(obj_id, cell.auth_id()),
+            !state.auth_ids().contains_key(obj_id),
+            cell.slot() == (obj_id, SeqNum { value: INITIAL_VERSION }),
+            take_cap.instance_id() == cell.inst_id(),
     {
         let _ = self.map.insert(
             (obj_id.id, INITIAL_VERSION),
@@ -607,8 +599,9 @@ impl TrustedVdc {
             );
             let tracked permit = permits.tracked_remove(obj_id);
             cell.publish_permit(Tracked(pub_cap), Tracked(phase), Tracked(permit));
-            self.store_genesis_cell(obj_id, cell, Tracked(take_cap), Tracked(state));
+            self.store_genesis_cell(obj_id, cell, Tracked(take_cap), Tracked(&*state));
             proof {
+                state.auth_ids = state.auth_ids.insert(obj_id, auth_id_g);
                 // Removing `init_objs[i]` leaves every later (distinct) key intact.
                 assert forall|k: int|
                     #![auto]
@@ -803,6 +796,7 @@ impl TrustedVdc {
     }
 
     /// End registration permanently before extracting any terminal capability.
+    /// This does not wait for workers; harvest may block until final publication.
     pub proof fn close(&self, tracked state: &mut TrustedVdcState)
         requires
             self.state_matches(*old(state)),
@@ -823,7 +817,6 @@ impl TrustedVdc {
             > INITIAL_VERSION by {
             assert(old(state).registered().contains_key(obj));
         }
-
     }
 
     /// Consume a terminal slot once, after registration is closed.
@@ -869,11 +862,29 @@ impl TrustedVdc {
         (cell, take_cap)
     }
 
-    /// Remove only prior slots whose handles were acquired by the worker.
+    /// Cleanup requires ownership of each cell's exact object/version authority.
+    /// The concrete identity check makes foreign-controller cells a no-op.
     #[verifier::external_body]
-    pub(crate) fn remove_prior(&self, obj_versions: &Vec<(ObjId, SeqNum)>) {
-        for (obj_id, seq_num) in obj_versions {
-            self.map.remove(&(obj_id.id, seq_num.value));
+    pub(crate) fn remove_prior(
+        &self,
+        obj_versions: &Vec<(ObjId, SeqNum)>,
+        cells: &Vec<Arc<AuthorityCell>>,
+        Tracked(permits): Tracked<&Seq<AccessPermit>>,
+    )
+        requires
+            obj_versions.len() == cells.len(),
+            cells.len() == permits.len(),
+            forall|i: int|
+                #![auto]
+                0 <= i < cells.len() ==> cells@[i].slot() == obj_versions@[i] && permits[i].wf()
+                    && permits[i].obj == obj_versions@[i].0 && permits[i].version()
+                    == obj_versions@[i].1 && permits[i].auth_id == cells@[i].auth_id(),
+    {
+        for ((obj_id, seq_num), cell) in obj_versions.iter().zip(cells.iter()) {
+            self.map.remove_if(
+                &(obj_id.id, seq_num.value),
+                |_, entry| Arc::ptr_eq(&entry.cell, cell),
+            );
         }
     }
 }

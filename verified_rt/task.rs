@@ -723,7 +723,7 @@ fn run_registered_task_concurrent<
 
     // --- Step 2: remove prior entries from VDC ---
     if prior_cells.len() > 0 {
-        vdc.remove_prior(&obj_versions);
+        vdc.remove_prior(&obj_versions, &prior_cells, Tracked(&prior_permits_ghost));
     }
     // --- Step 3: execute task body ---
 
