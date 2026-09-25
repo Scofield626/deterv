@@ -24,6 +24,7 @@ The final-value semantic argument requires all of the following workload and
 backend assumptions, beyond the checked version protocol:
 
 - Runs use the same initial map, ordered task list, and immutable task inputs.
+  All tasks in one run share one backend; another run must not mutate it.
 - Each task is a deterministic function of its immutable inputs and the values
   of objects in its declared access set. Missing objects are represented by
   `None`; defaults must be deterministic and identical in both executions.

@@ -21,5 +21,3 @@ pub mod refinement;
 pub mod sequential_model;
 pub mod store;
 pub mod types;
-pub mod value_model;
-pub mod value_refinement;

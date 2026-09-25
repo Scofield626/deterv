@@ -1,5 +1,8 @@
 # Value Refinement Design: Coupling the Physical Store to Ghost State
 
+> Historical design note. See §8 and [current semantics](semantic-determinism.md)
+> for the implemented scope; earlier phase claims are superseded.
+
 This document specifies a plan to close a verification gap in the
 `commit_effects` boundary and to extend the proof from a *version refinement*
 to a *value refinement*. For the runtime architecture see
@@ -315,41 +318,16 @@ Everything above these boundaries — that the written value equals
 `ref_val(o, v+1)`, and that the store globally matches `sequential_execution` —
 is **proved**, not assumed.
 
-## 8. Integration status (2026-08-09, post-Option B)
+## 8. Current status (2026-09-25)
 
-Landed on `verus` (ported from the `value-refinement` branch, reconciled with
-the Option B verified handoff):
+Sections 1–7 are historical design exploration, not current implementation claims.
+The original omission-detection objective remains: `StoreWitness` and the exact
+written-value postconditions on `apply` and `commit_effects_concurrent` are kept.
+`scripts/verus-mutation-tests.sh` rejects both omission of the apply call with an
+unrelated supplied witness and substitution of an empty write batch.
 
-- **Phase 1-2 (the load-bearing witness).** `StoreWitness` +
-  `StoreHandle::apply` returning it with the written-values postcondition
-  (`framework/store.rs`); `commit_effects_concurrent` returns
-  `(AccessPermitList, Tracked<StoreWitness<V>>)` with the value-coupling
-  ensures (`framework/concurrent_boundary.rs`). Deleting `store.apply` now
-  breaks verification — the section-1 gap is closed.
-- **The spec-level value layer.** `framework/value_model.rs`
-  (`ValueState`/`value_step`/`value_execution`, `task_fn`, `ref_val`) and
-  `framework/value_refinement.rs` (`valid_value_trace`, `logs_correspond`,
-  `theorem_store_determinism`), verified as-is.
-
-Deferred (documented, not landed):
-
-- **Per-slot witness threading** (`StoreSlotWitness` through
-  `publish_permit`/`wait_and_take` and the trusted `task.run` determinism
-  contract on `invoke_task_body_with_store`). The original branch threaded
-  the slot witness through the *pre-Option-B* handoff, whose take side
-  fabricated tracked state with `Tracked::assume_new` — reintroducing that
-  would undo Option B's headline win (`assume_new` deleted from the handoff).
-  The Option-B-compatible design is to make the `AuthorityProtocol` storage
-  hold `(AccessPermit, StoreSlotWitness<V>)` so deposit/withdraw carry the
-  value evidence under the same verified one-shot discipline; that
-  genericizes the SM/cell/VDC over `V` and is left as future work. Until
-  then, `theorem_store_determinism`'s `valid_value_trace` hypothesis has no
-  runtime carrier (it is exercised at spec level only), mirroring how the
-  version-side premise 5 is documented in `REFINEMENT_PLAN.md`.
-
-Trust-surface delta of this integration: `StoreWitness`
-(`external_body` tracked struct + `uninterp store_map`) minted inside the
-already-trusted `StoreHandle::apply` (one `Tracked::assume_new` inside that
-trusted body); `StoreSlotWitness`/`project_slot`/`committed_store_value`
-exist but are unused by the runtime path until the threading lands. No
-change to the handoff-path trust story.
+The unused slot witnesses and disconnected value model/refinement modules have
+been removed. The replacement is the [semantic induction](semantic-determinism.md)
+under the explicit [task/store contract](task-semantics.md). It is a conditional
+argument outside Verus, not a claim of machine-checked runtime value equality.
+The checked dispatcher theorem establishes versions and task completion.

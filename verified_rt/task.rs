@@ -840,8 +840,8 @@ fn run_registered_task_concurrent<
     // The returned `StoreWitness` is the proof-side reflection of the physical
     // write: it can only originate from `store.apply` inside the commit, so
     // deleting the physical write is no longer invisible to verification. Its
-    // per-slot threading to successor tasks (read-value evidence) is future
-    // work — see docs/value-refinement-design.md.
+    // value guarantee is local to this application. The separate semantic
+    // induction is documented in docs/semantic-determinism.md.
     let (advanced, Tracked(store_witness)) = commit_effects_concurrent(
         &*store,
         task_id,

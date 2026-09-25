@@ -10,29 +10,17 @@ Formal verification of deterministic concurrent execution using
 
 ## Overview
 
-DeterV proves that concurrent task execution advances every object through
-exactly the per-object version sequence induced by the input log, and that
-these per-object guarantees compose into equality with a sequential reference
-execution. It combines:
+DeterV's synchronous runtime checks exclusive access ordering and proves that
+its harvested versions and completed-task IDs equal a sequential reference
+execution. The public theorem is `TrustedVdcState::finish` in
+`verified_rt/state.rs`. The existing controller state constructs the erased registration log,
+derives per-object access counts, and retains successful completion evidence;
+callers do not supply the substantive runtime-to-log correspondence as a premise.
 
-1. **Machine-checked proofs** (Verus) — the determinism framework and
-   `verified_rt/` runtime refinement are mechanically checked.
-1. **Verified implementation** (`verified_rt/`) — a synchronous thread-pool
-   runtime whose register→wait→commit→signal lifecycle is proven against the
-   ghost model, modulo a small substrate TCB (`docs/verus-tcb.md`).
-1. **Unverified implementation** (`unverified_rt/`) — a Tokio-based engineering
-   runtime that follows the same protocol, but is documented rather than
-   machine-checked.
-
-The top-level result is `theorem_runtime_refines_sequential`
-(`verified_rt/state.rs`, anchored on the dispatcher-held terminal write
-permits; the supporting refinement lemmas live in
-`framework/refinement.rs`): the state harvested from the runtime's terminal
-access permits equals `sequential_execution(log)`. The theorem is fully proven
-from explicit `requires` premises; the single substantive premise (the
-runtime↔log correspondence) and why it is stated rather than derived are
-documented precisely in `docs/REFINEMENT_PLAN.md` ("Honesty ledger"). No `assume` or
-`external_body` stands in for it.
+Final **store-value** equality additionally relies on deterministic task bodies,
+faithful storage, and full access-footprint/no-bypass assumptions. The
+[equal-input induction](docs/semantic-determinism.md) is a conditional semantic
+argument outside Verus. The separate Tokio implementation is unverified.
 
 ## Architecture
 
@@ -48,7 +36,7 @@ documented precisely in `docs/REFINEMENT_PLAN.md` ("Honesty ledger"). No `assume
 │    concurrent_refinement.rs  batch commit ↔ advance_head     │
 │    store.rs                  CommitStore trait + StoreHandle │
 │    sequential_model.rs       Transaction, sequential_exec,   │
-│                              write_count                     │
+│                              access_count                     │
 │    refinement.rs             abstraction, determinism +      │
 │                              runtime-refines-sequential thms │
 ├──────────────────────────────────────────────────────────────┤
@@ -80,34 +68,26 @@ documented precisely in `docs/REFINEMENT_PLAN.md` ("Honesty ledger"). No `assume
 
 ### Layer 1: Per-object commits (machine-checked)
 
-`advance_head` is the spec-level operation describing what a commit does:
-it bumps `head[obj]` by +1 for each written object. Each object's version
-authority (`GhostVarAuth<SeqNum>`) lives in a per-object `AtomicInvariant`;
-a worker's `AccessPermit` (`GhostVar<SeqNum>`) is its exclusive claim on that
-version. `commit_effects_concurrent` (`framework/concurrent_boundary.rs`)
-applies the physical writes to a user-provided `CommitStore` (trusted) and
-advances each written object's authority (verified), one invariant open per
-object; `lemma_commit_batch_refines_advance_head` then proves the batch
-equals a single `advance_head` step.
+`advance_head` increments the version of every accessed object, including read-only
+accesses. Each object's authority lives in an `AtomicInvariant`; its `AccessPermit`
+is an exclusive access capability. The worker acquires every declared permit,
+checks reads and returned writes against that set, applies physical effects, and
+advances each permit before publication. The `StoreWitness` ties the verified
+commit to the supplied writes. Invariants open separately, not as an atomic batch.
 
-### Layer 2: Refinement theorems (machine-checked)
+### Layer 2: Runtime refinement (machine-checked)
 
-`theorem_deterministic_execution` proves that any `DepState` satisfying
-per-object version correctness equals `sequential_execution(log)`.
-`lemma_inductive_n_tasks` discharges per-object correctness from a valid
-execution trace. On top of these, `theorem_runtime_refines_sequential`
-harvests each object's committed version from the dispatcher-held terminal
-`AccessPermit`s (certified against the authorities by
-`lemma_permits_agree_on_authority`) and concludes equality with the
-sequential reference. Its premises are explicit `requires`; see
-`docs/REFINEMENT_PLAN.md` for exactly which premise remains an input
-assumption and why.
+`TrustedVdcState` owns registered versions, the erased log, and completion IDs.
+Both spawn variants update that log in their shared checked registration path.
+`TaskHandle::join_with_state` records successful worker completion, including for
+empty-footprint tasks. After closing registration and harvesting terminal permits,
+`TrustedVdcState::finish` derives equality with `sequential_execution` for the
+recorded log. Its reference state contains versions and task IDs, not store values.
 
-The theorem is exercised on real runtime data: the verified driver
-`verified_rt/direct/e2e.rs` runs a concrete three-task log through the
-runtime, harvests the terminal permits (`harvest_terminal_permit`), and
-instantiates the theorem with every premise discharged by Verus (smoke case
-`refinement_e2e`).
+The verified loop driver in `verified_rt/direct/e2e.rs` exercises this API on
+arbitrary-length access chains plus an empty-footprint task. Compiled smoke runs
+cover both nonempty and empty-footprint-only cases. See the
+[current proof scope](docs/semantic-determinism.md).
 
 ### Layer 3: The verified runtime
 
@@ -126,9 +106,8 @@ Cross-thread permit transfer is specified by the `AuthorityProtocol`
 tokenized state machine (one-shot deposit/withdraw per `(obj, version)`
 slot) and executed by verified `do_publish`/`do_take`; the only trusted
 link on the handoff path is the `GhostOneShot` one-token relay in
-`signal.rs` (its `wait` holds the single `Tracked::assume_new` on that
-path; the only other one sits inside the trusted `StoreHandle::apply`
-body, minting the `StoreWitness`).
+`signal.rs` (its `wait` transports the linear phase token). Controller construction
+and store application also mint erased state at documented trusted boundaries.
 
 `unverified_rt/` is the unverified Tokio implementation (async tasks,
 `DashMap`, `Arc<Notify>`); see `unverified_rt/correspondence.rs` for its
@@ -144,22 +123,20 @@ The complete, per-item trusted computing base is inventoried in
 - `StoreHandle::apply`/`read` — the physical store effect itself is trusted;
   `apply` returns a trusted `StoreWitness` reflecting the written values into
   the proof, which makes the physical write load-bearing for verification
-  (`commit_effects_concurrent` cannot return without it). The end-to-end
-  refinement theorems speak about versions; the value-level analogue
-  (`framework/value_refinement.rs::theorem_store_determinism`) is verified at
-  spec level, with its runtime carrier documented as future work
-  (`docs/value-refinement-design.md` §8)
-- `TrustedVdc` registration primitives (`external_body` with stated
-  postconditions) and its `uninterp` registered view
+  (`commit_effects_concurrent` cannot substitute an unrelated witness or apply
+  an empty batch). The checked theorem concerns versions and completion;
+  [value determinism](docs/semantic-determinism.md) has explicit additional assumptions
+- `TrustedVdc` primitives: stable controller identity, one exclusively owned
+  history, bounded allocation, cell/token routing, and one-time terminal extraction
 - `reject_access` (unconditionally panics on an invalid access)
 - `GhostOneShot::{send,wait}` — the one-token cross-thread relay
 - the `external_body` bench/smoke harness drivers in `verified_rt/direct/`
 
 ## Key Documents
 
-- `docs/REFINEMENT_PLAN.md` — the refinement-mechanization plan and the
-  honesty ledger (what is mechanized vs. what remains an explicit premise);
-  read this first
+- `docs/semantic-determinism.md` — current theorem, value argument, and limits
+- `docs/task-semantics.md` — precise task, access, and store assumptions
+- `docs/REFINEMENT_PLAN.md` — historical mechanization plan
 - `docs/option-b-progress.md` — the verified permit-handoff retrofit
   (Option B) and its outcome
 - `docs/verus-tcb.md` — the TCB inventory
@@ -183,12 +160,14 @@ with the Verus-matching toolchain automatically by `scripts/verus-common.sh`.
 
 ```bash
 scripts/verus-check.sh
+scripts/verus-negative-tests.sh
+scripts/verus-mutation-tests.sh
 ```
 
 Expected output:
 
 ```text
-verification results:: 104 verified, 0 errors
+verification results:: 109 verified, 0 errors
 ```
 
 ### Test (Runtime)
