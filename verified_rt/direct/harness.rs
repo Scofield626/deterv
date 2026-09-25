@@ -43,8 +43,8 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
 {
     let pool = TrustedPool::new(workers);
     let store = Arc::new(StoreHandle::new(InMemoryStore::new()));
-    let vdc = Arc::new(TrustedVdc::new());
-    let tracked mut vdc_state = vdc.init_state();
+    let (vdc, Tracked(mut vdc_state)) = TrustedVdc::new();
+    let vdc = Arc::new(vdc);
     let ghost init_head = Map::new(
         |obj: ObjId| exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
         |_obj: ObjId| SeqNum { value: INITIAL_VERSION },
@@ -71,7 +71,7 @@ pub(crate) fn spawn_u64_task<T, F>(
     T: Send + 'static,
  {
     let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
-    let task = vdc.next_task_id_with_state(Tracked(vdc_state));
+    let task = vdc.next_task_id_with_state(Tracked(vdc_state)).expect("task IDs exhausted");
     spawn_task_verified_concurrent(
         pool,
         store,
@@ -101,7 +101,7 @@ pub(crate) fn spawn_u64_task_detached<T, F>(
     T: Send + 'static,
  {
     let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
-    let task = vdc.next_task_id_with_state(Tracked(vdc_state));
+    let task = vdc.next_task_id_with_state(Tracked(vdc_state)).expect("task IDs exhausted");
     spawn_task_verified_concurrent_detached(
         pool,
         store,

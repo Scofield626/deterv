@@ -251,7 +251,6 @@ impl TrustedVdc {
         Map<ObjId, WritePermit>,
     ))
         requires
-            self.well_formed(),
             init_head.dom().finite(),
             forall|obj: ObjId|
                 #![auto]
