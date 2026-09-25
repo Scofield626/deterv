@@ -37,4 +37,18 @@ pub fn impossible_detached(pool: &TrustedPool) {
     pool.submit_detached(worker);
 }
 
+pub fn successful_join(pool: &TrustedPool) {
+    let worker = || -> (value: u64)
+        ensures
+            value == 42,
+        { 42 };
+    if let Ok(value) = pool.submit(worker).join() {
+        proof {
+            assert(value == 42);
+            #[cfg(reject_join_result)]
+            assert(value == 41);
+        }
+    }
+}
+
 } // verus!

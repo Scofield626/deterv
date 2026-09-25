@@ -306,9 +306,18 @@ pub fn run_refinement_e2e() -> (ok: bool) {
     }
 
     // --- quiescence + harvest ----------------------------------------------
-    let _ = h1.join();
-    let _ = h2.join();
-    let _ = h3.join();
+    let (_, Tracked(completed1)) = match h1.join_with_completion() {
+        Ok(out) => out,
+        Err(_) => return false,
+    };
+    let (_, Tracked(completed2)) = match h2.join_with_completion() {
+        Ok(out) => out,
+        Err(_) => return false,
+    };
+    let (_, Tracked(completed3)) = match h3.join_with_completion() {
+        Ok(out) => out,
+        Err(_) => return false,
+    };
 
     proof {
         vdc.close(&mut vdc_state);
@@ -387,7 +396,10 @@ pub fn run_refinement_e2e() -> (ok: bool) {
         assert(conc_state.terminal_permits@.dom() =~= Set::empty().insert(x).insert(y));
         assert(conc_state.terminal_permits@[x].version() == s4);
         assert(conc_state.terminal_permits@[y].version() == s4);
-        let completed = log_task_ids(log);
+        let completed = Set::empty().insert(completed1.task_id()).insert(
+            completed2.task_id(),
+        ).insert(completed3.task_id());
+        assert(completed =~= log_task_ids(log));
         let dep = DepState { head: conc_state.head(), completed_tasks: completed };
         assert(abstraction(dep).well_formed());
 

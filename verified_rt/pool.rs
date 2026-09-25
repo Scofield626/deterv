@@ -48,10 +48,16 @@ pub struct PoolHandle<T> {
     rx: crossbeam_channel::Receiver<Result<T, String>>,
 }
 
+impl<T> PoolHandle<T> {
+    pub uninterp spec fn predicate(&self, value: T) -> bool;
+}
+
 pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, f: F) -> (handle:
     PoolHandle<T>) where F: FnOnce() -> T + Send + 'static, T: Send + 'static
     requires
         f.requires(()),
+    ensures
+        forall|value: T| #[trigger] handle.predicate(value) ==> f.ensures((), value),
 ;
 
 pub assume_specification<F>[ TrustedPool::submit_detached ](pool: &TrustedPool, f: F) where
@@ -65,6 +71,11 @@ pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (
     T,
     String,
 >)
+    ensures
+        match result {
+            Ok(value) => handle.predicate(value),
+            Err(_) => true,
+        },
 ;
 
 } // verus!

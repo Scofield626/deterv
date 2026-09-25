@@ -10,7 +10,7 @@ use crate::framework::store::{ReadWrite, StoreHandle, TaskStore};
 use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
 use crate::verified_rt::{
     spawn_task_verified_concurrent, spawn_task_verified_concurrent_detached, ConcurrentRtState,
-    InMemoryStore, PoolHandle, TaskSpec, TrustedPool, TrustedVdc, TrustedVdcState,
+    InMemoryStore, TaskHandle, TaskSpec, TrustedPool, TrustedVdc, TrustedVdcState,
 };
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -63,7 +63,7 @@ pub(crate) fn spawn_u64_task<T, F>(
     Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
-) -> (handle: PoolHandle<T>) where
+) -> (handle: TaskHandle<T>) where
     F: FnOnce(&TaskStore<InMemoryStore<u64>>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
     T: Send + 'static,
  {
@@ -123,7 +123,7 @@ pub(crate) fn run_throughput_round(
         workers,
         &init_objs,
     );
-    let mut handles: Vec<PoolHandle<()>> = Vec::with_capacity(requests.len());
+    let mut handles: Vec<TaskHandle<()>> = Vec::with_capacity(requests.len());
 
     let start = Instant::now();
 

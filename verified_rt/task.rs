@@ -32,6 +32,69 @@ use vstd::seq::{group_seq_axioms, Seq};
 
 verus! {
 
+/// Evidence returned only after a worker has applied effects and published successors.
+pub tracked struct TaskCompletion {
+    ghost task_id: TaskId,
+    ghost controller: int,
+}
+
+impl TaskCompletion {
+    pub closed spec fn task_id(self) -> TaskId {
+        self.task_id
+    }
+
+    pub closed spec fn controller(self) -> int {
+        self.controller
+    }
+}
+
+#[verifier::reject_recursive_types(T)]
+pub struct TaskHandle<T> {
+    handle: PoolHandle<(T, Tracked<TaskCompletion>)>,
+    task_id: Ghost<TaskId>,
+    controller: Ghost<int>,
+}
+
+impl<T> TaskHandle<T> {
+    pub closed spec fn task_id(&self) -> TaskId {
+        self.task_id@
+    }
+
+    pub closed spec fn controller(&self) -> int {
+        self.controller@
+    }
+
+    pub closed spec fn wf(&self) -> bool {
+        forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+            self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.controller()
+                == self.controller()
+    }
+
+    pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
+        requires
+            self.wf(),
+        ensures
+            match result {
+                Ok(out) => out.1@.task_id() == self.task_id() && out.1@.controller()
+                    == self.controller(),
+                Err(_) => true,
+            },
+    {
+        self.handle.join()
+    }
+
+    /// Convenience join for callers that do not retain proof of completion.
+    pub fn join(self) -> (result: Result<T, String>)
+        requires
+            self.wf(),
+    {
+        match self.join_with_completion() {
+            Ok((value, _)) => Ok(value),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 fn invoke_task_body_with_store<
     S: CommitStore + 'static,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
@@ -507,7 +570,7 @@ fn run_registered_task_concurrent<
     Ghost(task_invariants): Ghost<Map<ObjId, Arc<ObjInvariant>>>,
     Tracked(task_invariant_handles): Tracked<Seq<Arc<ObjInvariant>>>,
     body: F,
-) -> (value: T)
+) -> (result: (T, Tracked<TaskCompletion>))
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
         task_spec_well_formed(obj_versions@),
@@ -549,6 +612,9 @@ fn run_registered_task_concurrent<
             0 <= i < exec_bundle.next_cells.len() ==> exec_bundle.next_phases@[i].instance_id()
                 == exec_bundle.next_cells[i].inst_id()
                 && exec_bundle.next_phases@[i].value() is Pending,
+    ensures
+        result.1@.task_id() == task_id,
+        result.1@.controller() == vdc.id(),
 {
     let ghost auth_ids = invariant_auth_ids(task_invariants);
     let VerifiedRtExecHandleBundle {
@@ -784,7 +850,7 @@ fn run_registered_task_concurrent<
         Tracked(next_phases_seq),
         advanced,
     );
-    value
+    (value, Tracked(TaskCompletion { task_id, controller: vdc.id() }))
 }
 
 /// Spawn a task onto the verified thread pool with worker-side concurrent commit.
@@ -801,7 +867,7 @@ pub fn spawn_task_verified_concurrent<
     Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
-) -> (result: PoolHandle<T>)
+) -> (result: TaskHandle<T>)
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
         vdc.state_matches(*old(vdc_state)),
@@ -823,6 +889,9 @@ pub fn spawn_task_verified_concurrent<
             ).invariants@.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
     ensures
+        result.wf(),
+        result.task_id() == task.id(),
+        result.controller() == vdc.id(),
         vdc.state_matches(*vdc_state),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
@@ -864,8 +933,12 @@ pub fn spawn_task_verified_concurrent<
     );
     let obj_versions = task_spec.into_vec();
     let store_clone = store.clone();
-    let handle = pool.submit(
-        move ||
+    let ghost controller = vdc.id();
+    let worker = move || -> (out: (T, Tracked<TaskCompletion>))
+        ensures
+            out.1@.task_id() == task_id,
+            out.1@.controller() == controller,
+        {
             run_registered_task_concurrent(
                 store_clone,
                 vdc,
@@ -875,9 +948,10 @@ pub fn spawn_task_verified_concurrent<
                 Ghost(task_invariants),
                 Tracked(task_invariant_handles),
                 body,
-            ),
-    );
-    handle
+            )
+        };
+    let handle = pool.submit(worker);
+    TaskHandle { handle, task_id: Ghost(task_id), controller: Ghost(controller) }
 }
 
 /// Detached variant of [`spawn_task_verified_concurrent`].
