@@ -461,12 +461,9 @@ pub proof fn lemma_runtime_refines_sequential(final_dep: DepState, log: Seq<Tran
 // =============================================================================
 // TOP THEOREM
 // =============================================================================
-// The top theorem that binds the abstract head to the runtime's *held* terminal
-// batons lives in `verified_rt::state` as `theorem_runtime_refines_sequential`,
-// because it consumes `ConcurrentRtState` (layer 2) and projects its `head()`.
-// It calls down into `lemma_runtime_refines_sequential` (above) for the algebra.
-// The former free-`Map` helpers (`harvested_head` / `harvested_dep_state`) are
-// gone: the head is no longer an assumed map but a projection of held ghost.
+// The public runtime theorem is `verified_rt::vdc::TrustedVdcState::finish`.
+// Its exclusive history derives the count and completion correspondence used
+// by the algebraic lemmas in this module.
 // =============================================================================
 // COROLLARIES
 // =============================================================================

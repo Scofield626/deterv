@@ -64,7 +64,7 @@ pub mod vdc;
 
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
-pub use state::{theorem_runtime_refines_sequential, ConcurrentRtState};
+pub use state::ConcurrentRtState;
 pub use store::InMemoryStore;
 pub use task::{
     harvest_terminal_permit, spawn_task_verified_concurrent,
