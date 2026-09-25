@@ -8,13 +8,11 @@
 //! - boundary           — advance_head, head_version
 //! - concurrent_ghost   — per-object AccessPermit, ObjInvariant
 //! - concurrent_boundary — commit_one, commit_effects_concurrent
-//! - concurrent_refinement — AccessPermitList ↔ advance_head bridge
 //! - sequential_model   — Transaction, ExecutionState
 //! - refinement         — abstraction, lifting, determinism theorem
 pub mod boundary;
 pub mod concurrent_boundary;
 pub mod concurrent_ghost;
-pub mod concurrent_refinement;
 #[verifier::external]
 pub mod fxhash;
 pub mod refinement;

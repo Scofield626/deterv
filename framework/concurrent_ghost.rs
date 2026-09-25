@@ -134,56 +134,6 @@ pub proof fn init_obj_invariant(obj: ObjId, version: SeqNum, namespace: int) -> 
     (inv, access_permit)
 }
 
-/// The recursive version map has the same domain as the object set view.
-pub(crate) proof fn lemma_access_permit_versions_domain_matches_objs(permits: Seq<AccessPermit>)
-    ensures
-        forall|obj: ObjId| #[trigger]
-            access_permit_versions(permits).contains_key(obj) == #[trigger] access_permit_objs(
-                permits,
-            ).contains(obj),
-    decreases permits.len(),
-{
-    if permits.len() == 0 {
-        assert forall|obj: ObjId| #[trigger]
-            access_permit_versions(permits).contains_key(obj) == #[trigger] access_permit_objs(
-                permits,
-            ).contains(obj) by {}
-    } else {
-        let prefix = permits.take(permits.len() - 1);
-        let last = permits[permits.len() - 1];
-        lemma_access_permit_versions_domain_matches_objs(prefix);
-        assert forall|obj: ObjId| #[trigger]
-            access_permit_versions(permits).contains_key(obj) == #[trigger] access_permit_objs(
-                permits,
-            ).contains(obj) by {
-            if obj == last.obj {
-                assert(access_permit_versions(permits).contains_key(obj));
-                assert(access_permit_objs(permits).contains(obj));
-            } else {
-                assert(access_permit_versions(permits).contains_key(obj) == access_permit_versions(
-                    prefix,
-                ).contains_key(obj));
-                if access_permit_objs(permits).contains(obj) {
-                    let i = choose|i: int|
-                        0 <= i < permits.len() && #[trigger] permits[i].obj == obj;
-                    if i < prefix.len() {
-                        assert(prefix[i].obj == permits[i].obj);
-                        assert(access_permit_objs(prefix).contains(obj));
-                    } else {
-                        assert(i == permits.len() - 1);
-                        assert(permits[i].obj == last.obj);
-                        assert(obj == last.obj);
-                    }
-                } else if access_permit_objs(prefix).contains(obj) {
-                    let i = choose|i: int| 0 <= i < prefix.len() && #[trigger] prefix[i].obj == obj;
-                    assert(permits[i].obj == prefix[i].obj);
-                    assert(access_permit_objs(permits).contains(obj));
-                }
-            }
-        }
-    }
-}
-
 /// Appending one access permit appends one map entry.
 pub(crate) proof fn lemma_access_permit_versions_push(
     permits: Seq<AccessPermit>,

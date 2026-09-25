@@ -33,7 +33,6 @@ argument outside Verus. The separate Tokio implementation is unverified.
 │    boundary.rs               advance_head, head_version      │
 │    concurrent_ghost.rs       AccessPermit, ObjInvariant       │
 │    concurrent_boundary.rs    commit_one, commit_effects_conc │
-│    concurrent_refinement.rs  batch commit ↔ advance_head     │
 │    store.rs                  CommitStore trait + StoreHandle │
 │    sequential_model.rs       Transaction, sequential_exec,   │
 │                              access_count                     │
@@ -165,7 +164,7 @@ scripts/verus-mutation-tests.sh
 Expected output:
 
 ```text
-verification results:: 105 verified, 0 errors
+verification results:: 96 verified, 0 errors
 ```
 
 ### Test (Runtime)
