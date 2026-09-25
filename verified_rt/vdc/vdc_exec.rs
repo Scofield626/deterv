@@ -9,7 +9,7 @@ use super::vdc_model::{
     lemma_prior_slot_seq_entry, lemma_prior_slot_seq_entry_obj, lemma_prior_slot_seq_unique,
     lemma_registered_match_entry_at_or_after_initial,
     lemma_registered_view_after_verified_rt_registration_fn, next_slot_seq,
-    obj_versions_match_registered_view, obj_versions_write_set, prior_slot_seq,
+    obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
     registered_version_from_view, registered_view_after_verified_rt_registration,
     registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
     TaskSpec,
@@ -253,13 +253,13 @@ impl TrustedVdc {
             old(state).allocated_task_ids().contains(task.id()),
             forall|obj: ObjId|
                 #![auto]
-                obj_versions_write_set(obj_versions@).contains(obj) ==> old(
+                obj_versions_access_set(obj_versions@).contains(obj) ==> old(
                     state,
                 ).auth_ids().contains_key(obj) && old(state).auth_ids()[obj] == auth_ids[obj],
             unique_obj_ids(obj_versions@),
             forall|obj: ObjId|
                 #![auto]
-                obj_versions_write_set(obj_versions@).contains(obj) ==> auth_ids.contains_key(obj),
+                obj_versions_access_set(obj_versions@).contains(obj) ==> auth_ids.contains_key(obj),
             forall|i: int|
                 #![auto]
                 0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value < MAX_VERSION,
@@ -590,19 +590,19 @@ impl TrustedVdc {
             obj_versions_match_registered_view(old(state).registered(), task_spec.view()),
             forall|obj: ObjId|
                 #![auto]
-                obj_versions_write_set(task_spec.view()).contains(obj) ==> auth_ids.contains_key(
+                obj_versions_access_set(task_spec.view()).contains(obj) ==> auth_ids.contains_key(
                     obj,
                 ),
             // The supplied auth-id map must agree with the ids recorded at
             // genesis; this is what backs the primitive's trusted claim that
             // returned cells route to `auth_ids[obj]`.
             forall|obj: ObjId| #[trigger]
-                obj_versions_write_set(task_spec.view()).contains(obj) ==> old(
+                obj_versions_access_set(task_spec.view()).contains(obj) ==> old(
                     state,
                 ).auth_ids().contains_key(obj) && old(state).auth_ids()[obj] == auth_ids[obj],
             forall|obj: ObjId|
                 #![auto]
-                obj_versions_write_set(task_spec.view()).contains(obj) && old(
+                obj_versions_access_set(task_spec.view()).contains(obj) && old(
                     state,
                 ).registered().contains_key(obj) ==> old(state).registered()[obj].value
                     < MAX_VERSION,

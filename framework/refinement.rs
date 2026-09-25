@@ -40,39 +40,39 @@ pub open spec fn per_object_version_correct(
 }
 
 // =============================================================================
-// HELPER: last_writer_in_prefix
+// HELPER: last_accessor_in_prefix
 // =============================================================================
-/// Index of the last transaction writing to `obj` in `log[0..prefix_len]`.
+/// Index of the last transaction accessing `obj` in `log[0..prefix_len]`.
 /// Returns `None` if no such transaction exists.
-pub open spec fn last_writer_in_prefix(
+pub open spec fn last_accessor_in_prefix(
     obj: ObjId,
     log: Seq<Transaction>,
     prefix_len: int,
 ) -> Option<int> {
     if exists|i: int|
-        0 <= i < prefix_len && #[trigger] log[i].write_set.contains(obj) && forall|j: int|
+        0 <= i < prefix_len && #[trigger] log[i].access_set.contains(obj) && forall|j: int|
             #![auto]
-            (i < j < prefix_len) ==> !log[j].write_set.contains(obj) {
+            (i < j < prefix_len) ==> !log[j].access_set.contains(obj) {
         Some(
             choose|i: int|
-                0 <= i < prefix_len && #[trigger] log[i].write_set.contains(obj) && forall|j: int|
+                0 <= i < prefix_len && #[trigger] log[i].access_set.contains(obj) && forall|j: int|
                     #![auto]
-                    (i < j < prefix_len) ==> !log[j].write_set.contains(obj),
+                    (i < j < prefix_len) ==> !log[j].access_set.contains(obj),
         )
     } else {
         None
     }
 }
 
-/// Step lemma for last_writer_in_prefix.
-pub proof fn lemma_last_writer_in_prefix_step(obj: ObjId, log: Seq<Transaction>, prefix_len: int)
+/// Step lemma for last_accessor_in_prefix.
+pub proof fn lemma_last_accessor_in_prefix_step(obj: ObjId, log: Seq<Transaction>, prefix_len: int)
     requires
         0 < prefix_len <= log.len(),
     ensures
-        if log[prefix_len - 1].write_set.contains(obj) {
-            last_writer_in_prefix(obj, log, prefix_len) == Some(prefix_len - 1)
+        if log[prefix_len - 1].access_set.contains(obj) {
+            last_accessor_in_prefix(obj, log, prefix_len) == Some(prefix_len - 1)
         } else {
-            last_writer_in_prefix(obj, log, prefix_len) == last_writer_in_prefix(
+            last_accessor_in_prefix(obj, log, prefix_len) == last_accessor_in_prefix(
                 obj,
                 log,
                 prefix_len - 1,
@@ -81,7 +81,7 @@ pub proof fn lemma_last_writer_in_prefix_step(obj: ObjId, log: Seq<Transaction>,
 {
 }
 
-/// Sequential execution's get_version: written objects get next_spec, others unchanged.
+/// Sequential execution's get_version: accessed objects get next_spec, others unchanged.
 ///
 /// This is a step-level property, not inductive over the full log.
 /// The full log correspondence is established via per_object_version_correct
@@ -150,7 +150,7 @@ pub struct TraceEntry {
 /// A valid execution trace for `log`:
 ///   - `trace.len() == log.len() + 1`
 ///   - `trace[0]` is the initial state (empty head, empty completed_tasks)
-///   - Each step `i` applies `advance_head` with `log[i].write_set`
+///   - Each step `i` applies `advance_head` with `log[i].access_set`
 ///     and inserts `log[i].task_id` into completed_tasks
 ///
 /// This captures what `commit_effects` does at each step, without
@@ -162,14 +162,14 @@ pub open spec fn valid_execution_trace(trace: Seq<TraceEntry>, log: Seq<Transact
     &&& forall|i: int|
         0 <= i < log.len() ==> #[trigger] trace[i + 1].head == advance_head(
             trace[i].head,
-            log[i].write_set,
+            log[i].access_set,
         ) && trace[i + 1].completed_tasks == trace[i].completed_tasks.insert(log[i].task_id)
 }
 
-/// MAX_VERSION guard at every step: existing written objects have head < MAX_VERSION.
+/// MAX_VERSION guard at every step: existing accessed objects have head < MAX_VERSION.
 pub open spec fn trace_no_overflow(trace: Seq<TraceEntry>, log: Seq<Transaction>) -> bool {
     forall|i: int, obj: ObjId|
-        0 <= i < log.len() && log[i].write_set.contains(obj)
+        0 <= i < log.len() && log[i].access_set.contains(obj)
             && #[trigger] trace[i].head.contains_key(obj) ==> trace[i].head[obj].can_advance()
 }
 
@@ -187,15 +187,15 @@ proof fn lemma_advance_head_matches_sequential_step(
     requires
         head_version(old_head, obj) == old_seq.get_version(obj),
     ensures
-        head_version(advance_head(old_head, txn.write_set), obj) == sequential_step(
+        head_version(advance_head(old_head, txn.access_set), obj) == sequential_step(
             old_seq,
             txn,
         ).get_version(obj),
 {
-    let new_head = advance_head(old_head, txn.write_set);
+    let new_head = advance_head(old_head, txn.access_set);
     lemma_sequential_step_get_version(old_seq, txn, obj);
 
-    if txn.write_set.contains(obj) {
+    if txn.access_set.contains(obj) {
         assert(new_head.contains_key(obj));
         assert(new_head[obj] == head_version(old_head, obj).next_spec());
         assert(head_version(new_head, obj) == new_head[obj]);
@@ -335,7 +335,7 @@ pub proof fn lemma_trace_matches_prefix(trace: Seq<TraceEntry>, log: Seq<Transac
         let new_seq = sequential_execution(log.take(n));
         assert(new_seq == sequential_step(old_seq, txn));
 
-        assert(new_entry.head == advance_head(old_entry.head, txn.write_set));
+        assert(new_entry.head == advance_head(old_entry.head, txn.access_set));
         assert(new_entry.completed_tasks == old_entry.completed_tasks.insert(txn.task_id));
 
         // Per-object: both sides apply the same single-step version update.
@@ -388,43 +388,43 @@ pub proof fn lemma_inductive_n_tasks(trace: Seq<TraceEntry>, log: Seq<Transactio
 // =============================================================================
 /// The runtime↔log correspondence, stated per object: for every object whose log
 /// write count keeps it below `MAX_VERSION`, the harvested committed version in
-/// `final_dep` equals `INITIAL_VERSION + write_count(log, obj)`.
+/// `final_dep` equals `INITIAL_VERSION + access_count(log, obj)`.
 ///
 /// The runtime materializes no `Seq<Transaction>` log — `log` is a spec artifact
 /// — so this equality has no carrier in `verified_rt/` and is a *premise* of the
 /// bridging lemmas below rather than an `assume`/`external_body`. The harvest
 /// (`lemma_permits_agree_on_authority`) covers the `head == permit.version()`
-/// half; the residual `permit.version() == INITIAL + write_count` half is what
+/// half; the residual `permit.version() == INITIAL + access_count` half is what
 /// this premise supplies.
-pub open spec fn head_matches_write_counts(final_dep: DepState, log: Seq<Transaction>) -> bool {
+pub open spec fn head_matches_access_counts(final_dep: DepState, log: Seq<Transaction>) -> bool {
     forall|obj: ObjId|
         #![auto]
-        INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION ==> head_version(
+        INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION ==> head_version(
             final_dep.head,
             obj,
-        ).value == INITIAL_VERSION + write_count(log, obj)
+        ).value == INITIAL_VERSION + access_count(log, obj)
 }
 
 /// The runtime's per-object committed versions equal the sequential model's,
-/// given the runtime↔log correspondence (`head_matches_write_counts`) and a
+/// given the runtime↔log correspondence (`head_matches_access_counts`) and a
 /// per-object no-overflow bound.
 ///
 /// This speaks only about per-object versions (object *values* are out of scope:
 /// `store.apply` is `external_body`). It needs only the version premise — not
-/// `completed_tasks` — so it does not depend on which read-only tasks ran.
+/// `completed_tasks` — so it does not depend on which empty-access tasks ran.
 pub proof fn lemma_runtime_version_refines_sequential(final_dep: DepState, log: Seq<Transaction>)
     requires
-        forall|obj: ObjId| #![auto] INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION,
-        head_matches_write_counts(final_dep, log),
+        forall|obj: ObjId| #![auto] INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
+        head_matches_access_counts(final_dep, log),
     ensures
         forall|obj: ObjId|
             abstraction(final_dep).get_version(obj) == sequential_execution(log).get_version(obj),
 {
     assert forall|obj: ObjId|
         abstraction(final_dep).get_version(obj) == sequential_execution(log).get_version(obj) by {
-        lemma_seq_exec_version_is_write_count(log, obj);
-        // premise: head_version(final_dep.head, obj).value == INITIAL + write_count(log, obj)
-        // lemma:   sequential_execution(log).get_version(obj).value == INITIAL + write_count(log, obj)
+        lemma_seq_exec_version_is_access_count(log, obj);
+        // premise: head_version(final_dep.head, obj).value == INITIAL + access_count(log, obj)
+        // lemma:   sequential_execution(log).get_version(obj).value == INITIAL + access_count(log, obj)
         // abstraction(final_dep).get_version(obj) == head_version(final_dep.head, obj)
         assert(abstraction(final_dep).get_version(obj) == head_version(final_dep.head, obj));
         assert(abstraction(final_dep).get_version(obj).value == sequential_execution(
@@ -444,8 +444,8 @@ pub proof fn lemma_runtime_refines_sequential(final_dep: DepState, log: Seq<Tran
         final_dep.completed_tasks == log_task_ids(log),
         abstraction(final_dep).well_formed(),
         sequential_execution(log).well_formed(),
-        forall|obj: ObjId| #![auto] INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION,
-        head_matches_write_counts(final_dep, log),
+        forall|obj: ObjId| #![auto] INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
+        head_matches_access_counts(final_dep, log),
     ensures
         abstraction(final_dep) == sequential_execution(log),
 {

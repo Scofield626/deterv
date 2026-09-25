@@ -29,6 +29,10 @@ pub fn run_smoke_cli() {
             passed: smoke_store_visibility(),
         },
         SmokeCaseResult {
+            name: "access_rejection",
+            passed: smoke_access_rejection(),
+        },
+        SmokeCaseResult {
             name: "refinement_e2e",
             passed: super::e2e::run_refinement_e2e(),
         },
@@ -224,18 +228,57 @@ pub fn smoke_store_visibility() -> (ok: bool) {
         move |read_store|
             {
                 let observed = read_store.read(&obj) == Some(55);
-                (observed, vec![(obj, 99)])
+                (observed, vec![])
             },
     );
 
+    let t3 = spawn_u64_task(
+        &pool,
+        store.clone(),
+        vdc.clone(),
+        vec![(obj, seq_num(4))],
+        Tracked(&mut vdc_state),
+        Tracked(&mut conc_state),
+        move |read_store| (read_store.read(&obj) == Some(55), vec![(obj, 99)]),
+    );
     let first_ok = t1.join().is_ok();
     let second_ok = match t2.join() {
         Ok(result) => result,
         Err(_) => false,
     };
+    let third_ok = t3.join() == Ok(true);
     let store_ok = store.read(&obj) == Some(99);
     pool.shutdown();
-    first_ok && second_ok && store_ok
+    first_ok && second_ok && third_ok && store_ok
+}
+
+#[verifier::external_body]
+pub fn smoke_access_rejection() -> (ok: bool) {
+    let x = obj_id(81);
+    let y = obj_id(82);
+    let (pool, store, vdc, Tracked(mut state), Tracked(mut conc)) = init_runtime(2, &vec![x, y]);
+    let writer = spawn_u64_task(
+        &pool,
+        store.clone(),
+        vdc.clone(),
+        vec![(x, seq_num(2))],
+        Tracked(&mut state),
+        Tracked(&mut conc),
+        move |_| ((), vec![(y, 1)]),
+    );
+    let reader = spawn_u64_task(
+        &pool,
+        store.clone(),
+        vdc.clone(),
+        vec![(y, seq_num(2))],
+        Tracked(&mut state),
+        Tracked(&mut conc),
+        move |view| (view.read(&x), vec![]),
+    );
+    let rejected = writer.join().is_err() && reader.join().is_err();
+    let untouched = store.read(&x).is_none() && store.read(&y).is_none();
+    pool.shutdown();
+    rejected && untouched
 }
 
 } // verus!

@@ -45,13 +45,6 @@ Scope notes:
   Justification: constructor for an opaque runtime wrapper.
   Downstream callers: runtime setup before `spawn_task_verified_concurrent`.
 
-- `StoreHandle<S, ReadWrite>::as_read_only` (`external_body`)
-  Trusted predicate: reborrows a `ReadWrite` handle as the corresponding
-  `ReadOnly` handle over the same underlying store.
-  Justification: this is a typestate-only cast across `PhantomData` markers; the
-  cast is layout-based Rust trust, not a Verus-proved coercion.
-  Downstream callers: `verified_rt/task.rs::invoke_task_body_with_store`.
-
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
   Trusted predicate: applies concrete writes to the runtime store **and mints a
   `Tracked<StoreWitness<S::Value>>` (via `Tracked::assume_new` inside this
@@ -91,13 +84,9 @@ Scope notes:
   Downstream callers: framework helpers and runtime tests that read through a
   `ReadWrite` handle.
 
-- `StoreHandle<S, ReadOnly>::read` (`external_body`)
-  Trusted predicate: returns the runtime store's current concrete value for one
-  object without exposing `apply`.
-  Justification: same trusted store read boundary as above, with a narrower
-  API surface.
-  Downstream callers: user task bodies executed through
-  `verified_rt/task.rs::invoke_task_body_with_store`.
+`TaskStore::read` is verified and checks declared access before using the
+trusted read above. `reject_access` is a trusted, unconditionally panicking
+failure shell. See [task semantics](task-semantics.md) for backend/capture assumptions.
 
 ### `verified_rt/pool.rs`
 
@@ -266,12 +255,9 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
 
 ### `verified_rt/task.rs`
 
-- `invoke_task_body_with_store` (`external_body`)
-  Trusted predicate: invokes the user-supplied task closure once with a borrowed
-  `ReadOnly` store handle and returns its value plus write set.
-  Justification: the closure body is opaque exec code to Verus. The typestate
-  store cast lives in `StoreHandle::as_read_only`.
-  Downstream callers: `run_registered_task_concurrent`.
+`invoke_task_body_with_store` now verifies the callback invocation against its
+closure precondition. Task determinism remains a workload assumption, not a
+postcondition of invocation.
 
 (`materialize_task_invariant_seq` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional

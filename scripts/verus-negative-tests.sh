@@ -30,3 +30,11 @@ for case in reject_contradiction reject_foreign_state reject_double_close \
     grep -Eq 'assertion failed|precondition not satisfied' "$output" || { cat "$output"; exit 1; }
     echo "$case: rejected"
 done
+
+run_verus --crate-type lib tests/verus/access_contract.rs
+if run_verus --crate-type lib tests/verus/access_contract.rs --cfg reject_unpermitted_write >"$output" 2>&1; then
+    echo "error: unpermitted write unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+echo "unpermitted write: rejected"
