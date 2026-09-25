@@ -13,6 +13,14 @@ pub struct SmokeCaseResult {
 pub fn run_smoke_cli() {
     let cases = [
         SmokeCaseResult {
+            name: "pool_contract",
+            passed: smoke_pool_contract(),
+        },
+        SmokeCaseResult {
+            name: "signal_wakeup",
+            passed: smoke_signal_wakeup(),
+        },
+        SmokeCaseResult {
             name: "independent_tasks",
             passed: smoke_independent_tasks(),
         },
@@ -279,6 +287,37 @@ pub fn smoke_access_rejection() -> (ok: bool) {
     let untouched = store.read(&x).is_none() && store.read(&y).is_none();
     pool.shutdown();
     rejected && untouched
+}
+
+/// Exercise the actual pool, including recovery after a joinable task panics.
+#[verifier::external_body]
+fn smoke_pool_contract() -> bool {
+    use crate::verified_rt::TrustedPool;
+    if std::panic::catch_unwind(|| TrustedPool::new(0)).is_ok() {
+        return false;
+    }
+    let pool = TrustedPool::new(1);
+    let failed = pool.submit(|| -> u64 { panic!("expected pool test panic") });
+    let rejected = failed.join().is_err();
+    let handles: Vec<_> = (0..10u64).map(|i| pool.submit(move || i)).collect();
+    let results: Result<Vec<_>, _> = handles.into_iter().map(|h| h.join()).collect();
+    pool.shutdown();
+    rejected && results == Ok((0..10u64).collect())
+}
+
+/// A notification is retained whether it precedes or overlaps the waiter.
+#[verifier::external_body]
+fn smoke_signal_wakeup() -> bool {
+    use crate::verified_rt::TrustedNotify;
+    use std::sync::Arc;
+    let ready = TrustedNotify::new(obj_id(0), seq_num(2));
+    ready.notify_one();
+    ready.wait();
+    let signal = Arc::new(TrustedNotify::new(obj_id(0), seq_num(2)));
+    let waiter_signal = signal.clone();
+    let waiter = std::thread::spawn(move || waiter_signal.wait());
+    signal.notify_one();
+    waiter.join().is_ok()
 }
 
 } // verus!
