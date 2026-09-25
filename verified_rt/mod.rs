@@ -36,7 +36,7 @@
 //!
 //! Workers call `commit_effects_concurrent` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
-//! per-object ghost write permits via `AtomicInvariant`/`GhostVar` (verified).
+//! per-object ghost access permits via `AtomicInvariant`/`GhostVar` (verified).
 //! The authority handoff is now **real**: `pre_publish_initial_cells` performs a
 //! verified genesis `do_publish`, each worker's `publish_permit` runs the
 //! verified `do_publish` + relays the `Ready` phase token through
@@ -44,7 +44,7 @@
 //! (its permit content proven from `wf_authority_content` — no `assume_new`).
 //! `publish_cap` / `take_cap` / `phase` tokens come from the verified
 //! `AuthorityProtocol` state machine, which enforces the full
-//! `Pending -> Ready(WritePermit) -> Taken` lifecycle.
+//! `Pending -> Ready(AccessPermit) -> Taken` lifecycle.
 //!
 //! **Not yet closed:** the terminal-permit *harvest* — populating
 //! `ConcurrentRtState::terminal_permits` to exercise

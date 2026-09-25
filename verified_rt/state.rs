@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::vdc::TrustedVdc;
 use crate::framework::boundary::head_version;
-use crate::framework::concurrent_ghost::{init_obj_invariant, ObjInvariant, WritePermit};
+use crate::framework::concurrent_ghost::{init_obj_invariant, AccessPermit, ObjInvariant};
 use crate::framework::refinement::{
     abstraction, head_matches_access_counts, lemma_runtime_refines_sequential,
 };
@@ -22,19 +22,19 @@ verus! {
 
 /// Per-object concurrent commit state paired with the verified runtime.
 ///
-/// Head advancement happens on the *worker* side via per-object write permit
+/// Head advancement happens on the *worker* side via per-object access permit
 /// commits (`commit_one`), not on the coordinator side.  The coordinator
 /// only needs the VDC registration state and the per-object invariants.
 ///
-/// `invariants` are shared and never consumed.  Initial-version write permits
+/// `invariants` are shared and never consumed.  Initial-version access permits
 /// are pre-published into `AuthorityCell`s at init time rather than held in a
 /// pool here; all acquisition paths go through `wait_and_take`.
 pub struct ConcurrentRtState {
     pub invariants: Tracked<Map<ObjId, Arc<ObjInvariant>>>,
-    /// Terminal batons: the dispatcher's held per-object `WritePermit`s,
+    /// Terminal batons: the dispatcher's held per-object `AccessPermit`s,
     /// harvested at quiescence.  Empty until the post-`join` acquisition step
     /// populates it; the abstract head is a pure read-out of these.
-    pub terminal_permits: Tracked<Map<ObjId, WritePermit>>,
+    pub terminal_permits: Tracked<Map<ObjId, AccessPermit>>,
 }
 
 impl ConcurrentRtState {
@@ -65,8 +65,8 @@ impl ConcurrentRtState {
 /// The concurrent runtime's harvested state refines `sequential_execution(log)`.
 ///
 /// The abstract head is now a **projection of held ghost** — `conc_state.head()`,
-/// read out of the terminal `WritePermit`s the dispatcher provably *holds* — not a
-/// free `Map` handed in as an assumption. A `WritePermit` is a `tracked` resource
+/// read out of the terminal `AccessPermit`s the dispatcher provably *holds* — not a
+/// free `Map` handed in as an assumption. A `AccessPermit` is a `tracked` resource
 /// that cannot be fabricated, so taking `conc_state` by `tracked &` anchors the
 /// conclusion to ghost the running system actually owns. The proof body is the
 /// same algebra as before, now over the held map; it calls down into
@@ -167,7 +167,7 @@ proof fn lemma_insert_preserves_wf(
 
 proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked result: (
     ConcurrentRtState,
-    Map<ObjId, WritePermit>,
+    Map<ObjId, AccessPermit>,
 ))
     requires
         init_head.dom().finite(),
@@ -176,7 +176,7 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
             init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
     ensures
         result.0.wf(),
-        result.0.terminal_permits@ == Map::<ObjId, WritePermit>::empty(),
+        result.0.terminal_permits@ == Map::<ObjId, AccessPermit>::empty(),
         result.0.invariants@.dom() == init_head.dom(),
         result.1.dom() == init_head.dom(),
         forall|obj: ObjId|
@@ -189,16 +189,16 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
     decreases init_head.len(),
 {
     if init_head.len() == 0 {
-        let tracked write_permits = Map::<ObjId, WritePermit>::tracked_empty();
+        let tracked access_permits = Map::<ObjId, AccessPermit>::tracked_empty();
         let tracked invariants = Map::<ObjId, Arc<ObjInvariant>>::tracked_empty();
-        let tracked terminal_permits = Map::<ObjId, WritePermit>::tracked_empty();
+        let tracked terminal_permits = Map::<ObjId, AccessPermit>::tracked_empty();
         let tracked state = ConcurrentRtState {
             invariants: Tracked(invariants),
             terminal_permits: Tracked(terminal_permits),
         };
         broadcast use group_map_axioms;
 
-        (state, write_permits)
+        (state, access_permits)
     } else {
         broadcast use group_map_axioms;
         broadcast use group_set_axioms;
@@ -215,7 +215,7 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
         let tracked inv_for_map = inv.clone();
         invariants.tracked_insert(obj, inv_for_map);
         sub_permits.tracked_insert(obj, ghost_var);
-        let tracked terminal_permits = Map::<ObjId, WritePermit>::tracked_empty();
+        let tracked terminal_permits = Map::<ObjId, AccessPermit>::tracked_empty();
         let tracked state = ConcurrentRtState {
             invariants: Tracked(invariants),
             terminal_permits: Tracked(terminal_permits),
@@ -240,15 +240,15 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
 }
 
 impl TrustedVdc {
-    /// Build the concurrent companion state and initial write permits.
+    /// Build the concurrent companion state and initial access permits.
     ///
-    /// Returns `(ConcurrentRtState, Map<ObjId, WritePermit>)`.  The caller must
+    /// Returns `(ConcurrentRtState, Map<ObjId, AccessPermit>)`.  The caller must
     /// pass the permits to `TrustedVdc::pre_publish_initial_cells` so they are
     /// deposited into the pre-published `(obj, INITIAL_VERSION)` cells; thereafter
     /// all acquisition paths go through `wait_and_take`.
     pub proof fn init_concurrent_state(&self, init_head: Map<ObjId, SeqNum>) -> (tracked result: (
         ConcurrentRtState,
-        Map<ObjId, WritePermit>,
+        Map<ObjId, AccessPermit>,
     ))
         requires
             init_head.dom().finite(),
@@ -257,7 +257,7 @@ impl TrustedVdc {
                 init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
         ensures
             result.0.wf(),
-            result.0.terminal_permits@ == Map::<ObjId, WritePermit>::empty(),
+            result.0.terminal_permits@ == Map::<ObjId, AccessPermit>::empty(),
             result.0.invariants@.dom() == init_head.dom(),
             result.1.dom() == init_head.dom(),
             forall|obj: ObjId|

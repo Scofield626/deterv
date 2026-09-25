@@ -57,44 +57,44 @@ tracked struct ObjVersionInner {
 type ObjInvariant = AtomicInvariant<(ObjId, int), ObjVersionInner, ObjVersionPred>;
 ```
 
-The second part is the *write permit*: each task carries one `WritePermit` per written object, containing a `GhostVar<Version>` that must agree with the authority.
-A write permit is a claim that says "I know this object is at version V, and I am authorized to advance it."
-The write permit can only be used when its version matches the authority, and using it advances both to the next version atomically.
+The second part is the *access permit*: each task carries one `AccessPermit` per written object, containing a `GhostVar<Version>` that must agree with the authority.
+A access permit is a claim that says "I know this object is at version V, and I am authorized to advance it."
+The access permit can only be used when its version matches the authority, and using it advances both to the next version atomically.
 
 ```rust
-tracked struct WritePermit {
+tracked struct AccessPermit {
     ghost obj: ObjId,
     tracked version: GhostVar<Version>,   // must agree with authority to advance
 }
 ```
 
-Write permits are linear: Verus's `tracked` mode enforces affine ownership at compile time, so passing a write permit by value into a function statically prevents any subsequent use.
+Access permits are linear: Verus's `tracked` mode enforces affine ownership at compile time, so passing an access permit by value into a function statically prevents any subsequent use.
 This rules out double-advancement by the type system rather than by a runtime check.
 
 ### Per-object commit: the mechanism
 
-The boundary operation that workers invoke is `commit_one`: a per-object commit that opens the invariant, asserts agreement between write permit and authority, and updates both to the next version.
+The boundary operation that workers invoke is `commit_one`: a per-object commit that opens the invariant, asserts agreement between access permit and authority, and updates both to the next version.
 Because each object's invariant is independent, workers writing disjoint objects call `commit_one` concurrently with no shared mutable access.
 
 ```rust
 fn commit_one(
     Tracked(inv): Tracked<&ObjInvariant>,
-    Tracked(permit): Tracked<WritePermit>,
-) -> (result: Tracked<WritePermit>)
+    Tracked(permit): Tracked<AccessPermit>,
+) -> (result: Tracked<AccessPermit>)
     requires permit.wf(), permit.obj == inv.constant().0,
              permit.version().value < u64::MAX,
     ensures  result@.version() == permit.version() + 1,
 ```
 
 A task writing N objects calls `commit_one` N times, once per written object.
-Each call's postcondition (advancing the version by one) establishes the precondition of the next writer to that object, whose write permit requires the version the prior writer just produced.
+Each call's postcondition (advancing the version by one) establishes the precondition of the next writer to that object, whose access permit requires the version the prior writer just produced.
 This creates a sequential inductive chain per object: the proof proceeds by induction over the reference total order despite concurrent execution.
 Monotonicity (versions only increase) guarantees that a resolved dependency remains resolved, so a satisfied precondition cannot be invalidated by concurrent steps.
 
 ### Ordering obligation: the task permit
 
-The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the write permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
-Consider a task that reads object A and writes object B. The `commit_one` call for B only checks B's write permit version; nothing in that call verifies that A's writer has already committed.
+The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the access permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
+Consider a task that reads object A and writes object B. The `commit_one` call for B only checks B's access permit version; nothing in that call verifies that A's writer has already committed.
 A separate ghost structure, the `TaskPermit`, fills this gap by defining *when* a task may invoke the mechanism.
 
 ```rust
@@ -121,16 +121,16 @@ This separation is what makes the design mechanism-agnostic: the framework speci
 ## Refinement
 
 The per-object properties compose into a global refinement theorem.
-The bridge between per-object write permit advances and the specification-level `DepState` is a refinement lemma: advancing each write permit independently produces the same version map as `advance_head`, the specification-level operation that bumps `head[obj]` by one for each written object.
+The bridge between per-object access permit advances and the specification-level `DepState` is a refinement lemma: advancing each access permit independently produces the same version map as `advance_head`, the specification-level operation that bumps `head[obj]` by one for each written object.
 
 ```rust
-proof fn lemma_advance_write_permits_refines_head(permits: WritePermitList)
+proof fn lemma_advance_access_permits_refines_head(permits: AccessPermitList)
     ensures
-        advance_write_permit_versions(permits) == advance_head(permits.versions(), permits.objs()),
+        advance_access_permit_versions(permits) == advance_head(permits.versions(), permits.objs()),
 ```
 
 This bridges one task's concurrent mechanism (N independent `commit_one` calls) to a single `advance_head` step over its write set.
-Across tasks, the write permit is itself the serialization witness: each `commit_one` produces the unique permit at version v + 1 that the next writer to that object must consume before its own `commit_one`, so Verus's linear `tracked` mode makes the per-object commit chain a type-level invariant rather than a proof obligation.
+Across tasks, the access permit is itself the serialization witness: each `commit_one` produces the unique permit at version v + 1 that the next writer to that object must consume before its own `commit_one`, so Verus's linear `tracked` mode makes the per-object commit chain a type-level invariant rather than a proof obligation.
 Concurrent schedules interleave freely across disjoint objects while each object's commit sequence remains structurally serialized, allowing the determinism theorem to be stated purely in terms of per-object version agreement with the reference log.
 
 The abstraction function that maps `DepState` to the sequential model is a direct projection: `head` *is* the committed state, requiring no extra computation:
@@ -201,7 +201,7 @@ Without the typestate split, the body could perform writes through the handle di
 
 ### Commit entry point
 
-The commit boundary is an `exec fn` that performs two actions in a single call: apply the task's writes to the store (runtime, trusted), and advance per-object write permits (verified).
+The commit boundary is an `exec fn` that performs two actions in a single call: apply the task's writes to the store (runtime, trusted), and advance per-object access permits (verified).
 
 ```rust
 fn commit_effects_concurrent<S: CommitStore>(
@@ -209,10 +209,10 @@ fn commit_effects_concurrent<S: CommitStore>(
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<Seq<ObjInvariant>>,
-    permits: WritePermitList,
-) -> (result: WritePermitList)
+    permits: AccessPermitList,
+) -> (result: AccessPermitList)
     requires permits.wf(), permits.no_overflow(),
-             write_permits_match_invariants(invariants, permits),
+             access_permits_match_invariants(invariants, permits),
     ensures  forall|obj| permits.objs().contains(obj) ==>
                  result.versions()[obj] == permits.versions()[obj] + 1,
 {
@@ -221,8 +221,8 @@ fn commit_effects_concurrent<S: CommitStore>(
 }
 ```
 
-The two layers compose independently: the store does not know about write permits, and the write permits do not know about the store.
-The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, write permits, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.
+The two layers compose independently: the store does not know about access permits, and the access permits do not know about the store.
+The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, access permits, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.
 The only runtime cost is the store call itself; the ordering proof adds zero overhead.
 
 ## Example: Pessimistic Verified Runtime
@@ -232,24 +232,24 @@ The coordinator processes tasks in reference order (sequential spawn); workers e
 
 ### Authority transfer via token state machines
 
-A pessimistic runtime must hand each object's write permit from one writer to the next.
+A pessimistic runtime must hand each object's access permit from one writer to the next.
 We present this transfer as an instance of Verus's *token state machine* pattern (`tokenized_state_machine!`): each `(obj, seq)` slot carries its own one-shot SM whose lifecycle `Pending → Ready → Taken` matches the permit's own publish/take lifecycle, and whose transitions consume exactly the capabilities the runtime exchanges.
 
 ```rust
 tokenized_state_machine! { AuthorityProtocol {
     field phase: Phase,                      // Pending | Ready | Taken
-    field authority: Option<WritePermit>,    // stored while phase == Ready
+    field authority: Option<AccessPermit>,    // stored while phase == Ready
     field publish_cap: Option<()>,           // one-shot capability for publisher
     field take_cap: Option<()>,              // one-shot capability for successor
 
-    transition!{ publish(p: WritePermit) { /* Pending → Ready, store p */ } }
-    transition!{ take() -> WritePermit    { /* Ready → Taken, yield authority */ } }
+    transition!{ publish(p: AccessPermit) { /* Pending → Ready, store p */ } }
+    transition!{ take() -> AccessPermit    { /* Ready → Taken, yield authority */ } }
 }}
 ```
 
 The alignment between SM lifecycle and permit lifecycle is the design's leverage point.
 Each transition fires at most once because `publish_cap` and `take_cap` are linear tokens consumed on use, and the SM invariants, derived mechanically from the transition definitions, tie the stored `authority` to the slot's `(obj, seq, auth_id)` whenever the slot is `Ready`.
-A successor therefore withdraws the exact `WritePermit` that the predecessor deposited, never a reconstruction, so no trusted step bridges wait-and-commit at the task boundary.
+A successor therefore withdraws the exact `AccessPermit` that the predecessor deposited, never a reconstruction, so no trusted step bridges wait-and-commit at the task boundary.
 Per-slot SM instances compose with the per-object ghost authority of §Ghost State and Boundary Contract through the `auth_id` field: a taken permit is immediately proof-ready for `commit_one`, and the runtime's `wait_and_take → commit_effects_concurrent → publish_permit` sequence realizes one step of the authority chain without any intermediate lemma.
 
 **Reusability boundary.**
@@ -257,8 +257,8 @@ All pessimistic runtimes share the same permit-passing shape (become eligible fo
 Optimistic runtimes become eligible by snapshot validation rather than slot waiting, so they should reuse the shared framework boundary (`commit_effects_concurrent`) but not this per-slot SM.
 
 **Lifecycle.**
-Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), distributes write permits from a permit pool, and submits the task to a thread pool.
-The worker waits on one-shot blocking signals from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing write permits), and signals successor tasks.
+Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), distributes access permits from a permit pool, and submits the task to a thread pool.
+The worker waits on one-shot blocking signals from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing access permits), and signals successor tasks.
 
 ```rust
 // Coordinator (sequential, defines the reference order)
@@ -290,7 +290,7 @@ returns the matching `AuthorityCell`s plus their one-shot SM tokens.
 Initial-version permits are pre-published into `(obj, INITIAL_VERSION)` cells at
 setup time, so every worker acquires authority the same way: by waiting on and
 taking the exact permit from its prior cells.
-At commit, each object's write permit is advanced through its `ObjInvariant`
+At commit, each object's access permit is advanced through its `ObjInvariant`
 via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**
@@ -325,15 +325,15 @@ Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permi
          ├─ for each object: commit_one(inv, permit)                ← VERIFIED
          │     opens AtomicInvariant, agrees GhostVar, advances by +1
          │
-         └─ result: WritePermitList where
+         └─ result: AccessPermitList where
               result.versions()[obj] == permits.versions()[obj] + 1
                                                          │
-    lemma_advance_write_permits_refines_head ─────────────┘          ← VERIFIED
+    lemma_advance_access_permits_refines_head ─────────────┘          ← VERIFIED
          │
-         └─ advance_write_permit_versions(permits)
+         └─ advance_access_permit_versions(permits)
               == advance_head(permits.versions(), permits.objs())
               ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-              per-object write permits refine to sequential advance_head
+              per-object access permits refine to sequential advance_head
                                                          │
     lemma_inductive_n_tasks ─────────────────────────────┘          ← VERIFIED
          │

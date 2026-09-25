@@ -6,9 +6,9 @@
 //! - types              — ObjId, SeqNum, TaskId, DepState
 //! - store              — trusted runtime store abstraction
 //! - boundary           — advance_head, head_version
-//! - concurrent_ghost   — per-object WritePermit, ObjInvariant
+//! - concurrent_ghost   — per-object AccessPermit, ObjInvariant
 //! - concurrent_boundary — commit_one, commit_effects_concurrent
-//! - concurrent_refinement — WritePermitList ↔ advance_head bridge
+//! - concurrent_refinement — AccessPermitList ↔ advance_head bridge
 //! - sequential_model   — Transaction, ExecutionState
 //! - refinement         — abstraction, lifting, determinism theorem
 pub mod boundary;
