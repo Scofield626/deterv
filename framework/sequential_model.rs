@@ -356,4 +356,33 @@ pub proof fn lemma_seq_exec_version_is_access_count(log: Seq<Transaction>, obj: 
     }
 }
 
+/// Bounded access counts preserve the reference model's version invariant.
+pub proof fn lemma_sequential_execution_well_formed(log: Seq<Transaction>)
+    requires
+        forall|obj: ObjId| #[trigger] access_count(log, obj) + INITIAL_VERSION <= MAX_VERSION,
+    ensures
+        sequential_execution(log).well_formed(),
+    decreases log.len(),
+{
+    if log.len() > 0 {
+        let prefix = log.drop_last();
+        assert forall|obj: ObjId| #[trigger]
+            access_count(prefix, obj) + INITIAL_VERSION <= MAX_VERSION by {
+            lemma_access_count_drop_last(log, obj);
+        }
+        lemma_sequential_execution_well_formed(prefix);
+        assert forall|obj: ObjId|
+            #![auto]
+            log.last().access_set.contains(obj) && sequential_execution(
+                prefix,
+            ).object_versions.contains_key(obj) implies sequential_execution(
+            prefix,
+        ).object_versions[obj].value < MAX_VERSION by {
+            lemma_seq_exec_version_is_access_count(prefix, obj);
+            assert(access_count(log, obj) == access_count(prefix, obj) + 1);
+        }
+        lemma_sequential_step_preserves_well_formed(sequential_execution(prefix), log.last());
+    }
+}
+
 } // verus!

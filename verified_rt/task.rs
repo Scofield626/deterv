@@ -84,6 +84,42 @@ impl<T> TaskHandle<T> {
         self.handle.join()
     }
 
+    /// Retain successful completion in the controller's existing proof state.
+    pub fn join_with_state(self, Tracked(state): Tracked<&mut TrustedVdcState>) -> (result: Result<
+        T,
+        String,
+    >)
+        requires
+            self.wf(),
+            old(state).history_wf(),
+            self.controller() == old(state).controller(),
+            log_task_ids(old(state).log()).contains(self.task_id()),
+        ensures
+            state.history_wf(),
+            state.controller() == old(state).controller(),
+            state.is_closed() == old(state).is_closed(),
+            state.harvested() == old(state).harvested(),
+            state.registered() == old(state).registered(),
+            state.log() == old(state).log(),
+            state.allocated_task_ids() == old(state).allocated_task_ids(),
+            state.auth_ids() == old(state).auth_ids(),
+            state.completed() == match result {
+                Ok(_) => old(state).completed().insert(self.task_id()),
+                Err(_) => old(state).completed(),
+            },
+    {
+        match self.join_with_completion() {
+            Ok((value, completion)) => {
+                let Tracked(done) = completion;
+                proof {
+                    state.record_completion(done);
+                }
+                Ok(value)
+            },
+            Err(error) => Err(error),
+        }
+    }
+
     /// Convenience join for callers that do not retain proof of completion.
     pub fn join(self) -> (result: Result<T, String>)
         requires
@@ -417,6 +453,7 @@ fn register_task_concurrent(
         vdc.state_matches(*vdc_state),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
+        vdc_state.completed() == old(vdc_state).completed(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         vdc_state.log() == old(vdc_state).log().push(
             Transaction {
@@ -431,6 +468,7 @@ fn register_task_concurrent(
         ),
         conc_state.wf(),
         conc_state.invariants@ == old(conc_state).invariants@,
+        conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
         result.exec_bundle.prior_cells.len() == prior_slot_seq(task_spec.view()).len(),
         result.exec_bundle.next_cells.len() == next_slot_seq(task_spec.view()).len(),
         cells_align_with_slots_and_auth(
@@ -904,6 +942,7 @@ pub fn spawn_task_verified_concurrent<
         vdc.state_matches(*vdc_state),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
+        vdc_state.completed() == old(vdc_state).completed(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         vdc_state.log() == old(vdc_state).log().push(
             Transaction {
@@ -918,6 +957,7 @@ pub fn spawn_task_verified_concurrent<
         ),
         conc_state.wf(),
         conc_state.invariants@ == old(conc_state).invariants@,
+        conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
 {
     proof {
         use_type_invariant(&task_spec);
@@ -1016,6 +1056,7 @@ pub fn spawn_task_verified_concurrent_detached<
         vdc.state_matches(*vdc_state),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
+        vdc_state.completed() == old(vdc_state).completed(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         vdc_state.log() == old(vdc_state).log().push(
             Transaction {
@@ -1030,6 +1071,7 @@ pub fn spawn_task_verified_concurrent_detached<
         ),
         conc_state.wf(),
         conc_state.invariants@ == old(conc_state).invariants@,
+        conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
 {
     proof {
         use_type_invariant(&task_spec);
@@ -1112,6 +1154,7 @@ pub fn harvest_terminal_permit(
         vdc_state.registered() == old(vdc_state).registered(),
         vdc_state.log() == old(vdc_state).log(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
+        vdc_state.completed() == old(vdc_state).completed(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         vdc_state.harvested() == old(vdc_state).harvested().insert(obj),
         conc_state.wf(),

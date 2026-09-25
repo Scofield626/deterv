@@ -3,14 +3,15 @@
 #![deny(unsafe_code)]
 use std::sync::Arc;
 
-use super::vdc::TrustedVdc;
+use super::vdc::{TrustedVdc, TrustedVdcState};
 use crate::framework::boundary::head_version;
 use crate::framework::concurrent_ghost::{init_obj_invariant, AccessPermit, ObjInvariant};
 use crate::framework::refinement::{
     abstraction, head_matches_access_counts, lemma_runtime_refines_sequential,
 };
 use crate::framework::sequential_model::{
-    access_count, log_task_ids, log_well_formed, sequential_execution, Transaction,
+    access_count, lemma_sequential_execution_well_formed, log_task_ids, log_well_formed,
+    sequential_execution, ExecutionState, Transaction,
 };
 use crate::framework::types::*;
 use vstd::map::{group_map_axioms, Map};
@@ -59,6 +60,46 @@ impl ConcurrentRtState {
             |obj: ObjId| self.terminal_permits@.contains_key(obj),
             |obj: ObjId| self.terminal_permits@[obj].version(),
         )
+    }
+}
+
+impl TrustedVdcState {
+    pub open spec fn final_state(self, concurrent: ConcurrentRtState) -> ExecutionState {
+        abstraction(DepState { head: concurrent.head(), completed_tasks: self.completed() })
+    }
+
+    /// Local ownership facts established by terminal harvest; no reference-log premise.
+    pub open spec fn terminal_matches(self, concurrent: ConcurrentRtState) -> bool {
+        &&& concurrent.wf()
+        &&& concurrent.terminal_permits@.dom() == self.harvested()
+        &&& forall|obj: ObjId| #[trigger]
+            concurrent.terminal_permits@.contains_key(obj) ==> self.registered().contains_key(obj)
+                && self.auth_ids().contains_key(obj) && concurrent.terminal_permits@[obj].auth_id
+                == self.auth_ids()[obj] && concurrent.terminal_permits@[obj].version()
+                == self.registered()[obj]
+    }
+
+    /// Counts follow from registration history; completion requires successful joins.
+    pub proof fn finish(tracked &self, tracked concurrent: &ConcurrentRtState)
+        requires
+            self.history_wf(),
+            self.is_closed(),
+            self.completed() == log_task_ids(self.log()),
+            self.harvested() == self.registered().dom(),
+            self.terminal_matches(*concurrent),
+        ensures
+            self.final_state(*concurrent) == sequential_execution(self.log()),
+    {
+        lemma_sequential_execution_well_formed(self.log());
+        assert(self.final_state(*concurrent).well_formed()) by {
+            assert forall|obj: ObjId| #[trigger]
+                concurrent.head().contains_key(obj) implies concurrent.head()[obj].value
+                > INITIAL_VERSION by {
+                assert(self.registered().contains_key(obj));
+                assert(access_count(self.log(), obj) > 0);
+            }
+        }
+        theorem_runtime_refines_sequential(concurrent, self.completed(), self.log());
     }
 }
 

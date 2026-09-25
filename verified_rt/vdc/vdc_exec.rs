@@ -84,6 +84,7 @@ pub tracked struct TrustedVdcState {
     ghost harvested: Set<ObjId>,
     ghost registered: Map<ObjId, SeqNum>,
     ghost log: Seq<Transaction>,
+    ghost completed: Set<TaskId>,
     ghost allocated_task_ids: Set<TaskId>,
     /// The authority id recorded for each object at genesis publish time.
     ///
@@ -98,6 +99,33 @@ pub tracked struct TrustedVdcState {
 }
 
 impl TrustedVdcState {
+    pub closed spec fn completed(self) -> Set<TaskId> {
+        self.completed
+    }
+
+    /// Consume evidence produced after the worker applies effects and publishes.
+    pub(crate) proof fn record_completion(
+        tracked &mut self,
+        tracked done: crate::verified_rt::task::TaskCompletion,
+    )
+        requires
+            old(self).history_wf(),
+            done.controller() == old(self).controller(),
+            log_task_ids(old(self).log()).contains(done.task_id()),
+        ensures
+            self.history_wf(),
+            self.controller() == old(self).controller(),
+            self.is_closed() == old(self).is_closed(),
+            self.harvested() == old(self).harvested(),
+            self.registered() == old(self).registered(),
+            self.log() == old(self).log(),
+            self.allocated_task_ids() == old(self).allocated_task_ids(),
+            self.auth_ids() == old(self).auth_ids(),
+            self.completed() == old(self).completed().insert(done.task_id()),
+    {
+        self.completed = self.completed.insert(done.task_id());
+    }
+
     /// Tasks and their access sets, in registration order.
     pub closed spec fn log(self) -> Seq<Transaction> {
         self.log
@@ -105,6 +133,7 @@ impl TrustedVdcState {
 
     /// Each object advances one version per logged access, and task IDs cannot repeat.
     pub open spec fn history_wf(self) -> bool {
+        &&& self.completed().subset_of(log_task_ids(self.log()))
         &&& log_well_formed(self.log())
         &&& log_task_ids(self.log()).subset_of(self.allocated_task_ids())
         &&& forall|obj: ObjId|
@@ -169,6 +198,7 @@ impl TrustedVdc {
             result.1@.harvested() == Set::<ObjId>::empty(),
             result.1@.registered() == Map::<ObjId, SeqNum>::empty(),
             result.1@.log() == Seq::<Transaction>::empty(),
+            result.1@.completed() == Set::<TaskId>::empty(),
             result.1@.allocated_task_ids() == Set::<TaskId>::empty(),
             result.1@.auth_ids() == Map::<ObjId, int>::empty(),
     {
@@ -205,6 +235,7 @@ impl TrustedVdc {
             !state.is_closed(),
             state.registered() == old(state).registered(),
             state.log() == old(state).log(),
+            state.completed() == old(state).completed(),
             state.auth_ids() == old(state).auth_ids(),
             match result {
                 Some(task) => task.controller() == self.id() && !old(
@@ -456,6 +487,7 @@ impl TrustedVdc {
             state.registered() == old(state).registered(),
             state.log() == old(state).log(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
+            state.completed() == old(state).completed(),
             state.auth_ids() == old(state).auth_ids().insert(obj_id, cell.auth_id()),
     {
         let _ = self.map.insert(
@@ -508,6 +540,7 @@ impl TrustedVdc {
             state.registered() == old(state).registered(),
             state.log() == old(state).log(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
+            state.completed() == old(state).completed(),
             // The recorded authority ids: exactly the genesis permits' ids.
             forall|i: int|
                 #![auto]
@@ -532,6 +565,7 @@ impl TrustedVdc {
                 state.registered() == old(state).registered(),
                 state.log() == old(state).log(),
                 state.allocated_task_ids() == old(state).allocated_task_ids(),
+                state.completed() == old(state).completed(),
                 0 <= i <= init_objs@.len(),
                 forall|a: int, b: int|
                     #![auto]
@@ -623,6 +657,7 @@ impl TrustedVdc {
             self.state_matches(*state),
             !state.is_closed(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
+            state.completed() == old(state).completed(),
             state.auth_ids() == old(state).auth_ids(),
             state.log() == old(state).log().push(
                 Transaction {
@@ -778,6 +813,7 @@ impl TrustedVdc {
             state.registered() == old(state).registered(),
             state.log() == old(state).log(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
+            state.completed() == old(state).completed(),
             state.auth_ids() == old(state).auth_ids(),
             state.harvested() == Set::<ObjId>::empty(),
     {
@@ -817,6 +853,7 @@ impl TrustedVdc {
             state.registered() == old(state).registered(),
             state.log() == old(state).log(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
+            state.completed() == old(state).completed(),
             state.auth_ids() == old(state).auth_ids(),
             state.harvested() == old(state).harvested().insert(obj_id),
             result.0.slot() == (obj_id, seq_num),
