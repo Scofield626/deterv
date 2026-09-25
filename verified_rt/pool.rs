@@ -50,11 +50,15 @@ pub struct PoolHandle<T> {
 
 pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, f: F) -> (handle:
     PoolHandle<T>) where F: FnOnce() -> T + Send + 'static, T: Send + 'static
+    requires
+        f.requires(()),
 ;
 
 pub assume_specification<F>[ TrustedPool::submit_detached ](pool: &TrustedPool, f: F) where
     F: FnOnce() + Send + 'static,
 
+    requires
+        f.requires(()),
 ;
 
 pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (result: Result<
