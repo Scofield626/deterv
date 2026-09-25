@@ -1,9 +1,12 @@
 # verified_rt Design Specification
 
+> Historical design or plan.
+> See the [design book](../design.md) and [current trust boundary](../verus-tcb.md) for the current design and proof scope.
+
 Deterministic concurrent execution runtime verified in Verus.
 
 This document describes the current runtime architecture in `verified_rt/`.
-For the framework-level design, see [design-new.md](design-new.md). For the
+For the framework-level design, see `design-new.md`. For the
 authority-transfer substrate used by pessimistic execution, see
 [pessimistic-authority-cell-design.md](pessimistic-authority-cell-design.md).
 
@@ -168,13 +171,13 @@ remaining trust is concentrated in concrete runtime primitives.
 
 ## 6. Relationship to Other Docs
 
-- [design-new.md](design-new.md) is the best starting point for the overall
+- `design-new.md` is the best starting point for the overall
   framework and refinement story.
-- [concurrent-commit-effects-design.md](concurrent-commit-effects-design.md)
+- `concurrent-commit-effects-design.md`
   explains the shared store-integrated commit boundary.
 - [pessimistic-authority-cell-design.md](pessimistic-authority-cell-design.md)
   explains why the authority-cell substrate exists and what it guarantees.
-- [verus-tcb.md](verus-tcb.md) is the exact trust inventory.
+- [verus-tcb.md](../verus-tcb.md) is the exact trust inventory.
 
 ## 7. Verification and Testing
 

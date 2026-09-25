@@ -61,6 +61,21 @@ argument outside Verus. The separate Tokio implementation is unverified.
 └──────────────────────────────────────────────────────────────┘
 ```
 
+Tests, benchmarks, and shared support live outside the runtime directories:
+
+| Location | Purpose |
+|---|---|
+| `shared/fxhash.rs` | Plain-Rust hasher used by both runtimes |
+| `tests/*.rs` | Cargo tests of the Tokio runtime |
+| `tests/verified_runtime/` | Tests of the synchronous runtime and the verified refinement loop |
+| `tests/verus/` | Positive controls and expected verification failures |
+| `benches/verified/` | Benchmarks that execute the actual runtimes |
+| `harness/runtime.rs` | Shared test and benchmark setup |
+
+`lib.rs` is the Cargo entry point; `verify.rs` is the Verus library entry point.
+Tests and benchmarks are separate crate roots, with build outputs under `target/`.
+See [repository organization](docs/architecture.md) for the directory map and build commands, and [the design book](docs/design.md) for the design.
+
 ## How Verification Works
 
 ### Layer 1: Per-object commits (machine-checked)
@@ -95,7 +110,7 @@ through it:
 |-----------------------------------|-----------------------------------|
 | `register_task_concurrent` | mint per-slot SM tokens, allocate authority cells |
 | `wait_and_take` (per prior cell) | verified `do_take`: withdraw predecessor's permit |
-| Task semantics | deterministic bodies, faithful storage, no captured backend aliases; see [contract](docs/task-semantics.md) |
+| Task semantics | deterministic bodies, faithful storage, no access through captured references to shared store state; see [contract](docs/task-semantics.md) |
 | `commit_effects_concurrent` | store.apply (trusted) + per-object ghost commits (verified) |
 | `publish_successor_cells` | verified `do_publish`: deposit advanced permits |
 
@@ -131,9 +146,12 @@ The complete, per-item trusted computing base is inventoried in
 
 ## Key Documents
 
+- [Design book](docs/design.md)
+- [Documentation index](docs/README.md)
+- [Repository organization](docs/architecture.md)
 - `docs/task-semantics.md` — task/store assumptions and conditional value argument
-- `docs/REFINEMENT_PLAN.md` — historical mechanization plan
-- `docs/option-b-progress.md` — the verified permit-handoff retrofit
+- `docs/archive/REFINEMENT_PLAN.md` — historical mechanization plan
+- `docs/archive/option-b-progress.md` — the verified permit-handoff retrofit
   (Option B) and its outcome
 - `docs/verus-tcb.md` — the TCB inventory
 - `docs/archive/` — superseded design notes
@@ -163,7 +181,7 @@ scripts/verus-mutation-tests.sh
 Expected output:
 
 ```text
-verification results:: 96 verified, 0 errors
+verification results:: 93 verified, 0 errors
 ```
 
 ### Test (Runtime)

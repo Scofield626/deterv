@@ -1,5 +1,8 @@
 # Plan: a Tokenized Version-GSM for DeterV (IronSync/NR-style binding)
 
+> Historical design or plan.
+> See the [design book](../design.md) and [current trust boundary](../verus-tcb.md) for the current design and proof scope.
+
 **Status:** design plan (not yet implemented).
 **Date:** 2026-06-04.
 **Goal:** replace DeterV's hand-assembled abstract head + `GhostVarAuth`/

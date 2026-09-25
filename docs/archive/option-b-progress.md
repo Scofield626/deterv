@@ -2,7 +2,7 @@
 
 > Historical record: the design and verification status below describe an earlier implementation.
 > The former `theorem_runtime_re_count` proof path has been superseded by `TrustedVdcState::finish`.
-> See the current [trust boundary](verus-tcb.md) and [task contract](task-semantics.md) for the version/completion theorem and assumptions about shared store state.
+> See the current [trust boundary](../verus-tcb.md) and [task contract](../task-semantics.md) for the version/completion theorem and assumptions about shared store state.
 
 **Session:** 2026-06-04. **Branch:** `version-refinement-mechanization` (since merged into `verus`, the canonical branch).
 **Baseline at start:** `scripts/verus-check.sh` → 84 verified, 0 errors; `cargo test` → 25 passed.
