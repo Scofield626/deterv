@@ -14,7 +14,7 @@ use super::vdc_model::{
     registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
     TaskSpec,
 };
-use crate::framework::concurrent_ghost::WritePermit;
+use crate::framework::concurrent_ghost::AccessPermit;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::AuthorityCell;
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
@@ -460,14 +460,14 @@ impl TrustedVdc {
     ///
     /// This performs a **real genesis publish**: for each object it creates the
     /// cell, runs the verified `do_publish` (via `publish_permit`) depositing the
-    /// genuine initial `WritePermit` and relaying the `Ready` phase token through
+    /// genuine initial `AccessPermit` and relaying the `Ready` phase token through
     /// the cell's channel, then stores the cell + `take_cap` (DashMap insert is
     /// the only trusted step, isolated in `store_genesis_cell`).  The real chain
     /// starts here.
     pub fn pre_publish_initial_cells(
         &self,
         init_objs: &Vec<ObjId>,
-        Tracked(initial_permits): Tracked<Map<ObjId, WritePermit>>,
+        Tracked(initial_permits): Tracked<Map<ObjId, AccessPermit>>,
         Tracked(state): Tracked<&mut TrustedVdcState>,
     )
         requires

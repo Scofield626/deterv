@@ -48,7 +48,7 @@ impl<V> StoreWitness<V> {
     /// Project a per-slot witness for one written object at its new version.
     ///
     /// Trusted: writes to a single object are serialized by the per-object
-    /// write-permit chain, so the value an object holds at a given version is
+    /// access-permit chain, so the value an object holds at a given version is
     /// well-defined — `committed_store_value(obj, version)`. Having a
     /// `StoreWitness` (only obtainable from `apply`) is the evidence that this
     /// committer produced that version, so it may mint the slot witness.
@@ -66,7 +66,7 @@ impl<V> StoreWitness<V> {
 /// The value object `obj` holds once it reaches `version`.
 ///
 /// A pure function of `(obj, version)`: writes to one object are serialized by
-/// its write-permit chain, so each version has exactly one committed value.
+/// its access-permit chain, so each version has exactly one committed value.
 /// Phase 5 connects this to the log-level `ref_val` / `value_execution`.
 pub uninterp spec fn committed_store_value<V>(obj: ObjId, version: SeqNum) -> V;
 

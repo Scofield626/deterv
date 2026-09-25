@@ -17,9 +17,10 @@ use super::vdc::{
     TrustedVdcState, VTaskId, VerifiedRtExecHandleBundle,
 };
 use crate::framework::concurrent_boundary::{
-    commit_effects_concurrent, write_permit_seq_matches_invariants, write_permits_match_invariants,
+    access_permit_seq_matches_invariants, access_permits_match_invariants,
+    commit_effects_concurrent,
 };
-use crate::framework::concurrent_ghost::{ObjInvariant, WritePermit, WritePermitList};
+use crate::framework::concurrent_ghost::{AccessPermit, AccessPermitList, ObjInvariant};
 use crate::framework::store::{
     reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
     TaskStore,
@@ -85,7 +86,7 @@ pub open spec fn task_invariant_seq(
 }
 
 pub(crate) open spec fn permits_align_with_obj_versions(
-    permits: Seq<WritePermit>,
+    permits: Seq<AccessPermit>,
     obj_versions: Seq<(ObjId, SeqNum)>,
     invariants: Map<ObjId, Arc<ObjInvariant>>,
 ) -> bool {
@@ -98,7 +99,7 @@ pub(crate) open spec fn permits_align_with_obj_versions(
     &&& forall|i: int, j: int|
         #![auto]
         0 <= i < j < permits.len() ==> permits[i].obj != permits[j].obj
-    &&& write_permit_seq_matches_invariants(task_invariant_seq(invariants, obj_versions), permits)
+    &&& access_permit_seq_matches_invariants(task_invariant_seq(invariants, obj_versions), permits)
     &&& forall|i: int|
         #![trigger permits[i].version()]
         0 <= i < permits.len() ==> permits[i].version() == obj_versions[i].1
@@ -194,7 +195,7 @@ proof fn lemma_task_invariant_seq_entry_matches_auth_id(
 }
 
 proof fn lemma_permits_align_with_obj_versions_entry(
-    permits: Seq<WritePermit>,
+    permits: Seq<AccessPermit>,
     obj_versions: Seq<(ObjId, SeqNum)>,
     invariants: Map<ObjId, Arc<ObjInvariant>>,
     i: int,
@@ -251,7 +252,7 @@ fn publish_successor_cells(
     cells: &Vec<Arc<AuthorityCell>>,
     Tracked(publish_caps_in): Tracked<Seq<AuthorityProtocol::publish_cap>>,
     Tracked(phases_in): Tracked<Seq<AuthorityProtocol::phase>>,
-    advanced: WritePermitList,
+    advanced: AccessPermitList,
 )
     requires
         cells.len() == publish_caps_in.len(),
@@ -272,7 +273,7 @@ fn publish_successor_cells(
 {
     let tracked mut publish_caps = publish_caps_in;
     let tracked mut phases = phases_in;
-    let WritePermitList { len: _, permits: Tracked(mut permit_seq) } = advanced;
+    let AccessPermitList { len: _, permits: Tracked(mut permit_seq) } = advanced;
     let cell_len = cells.len();
     proof {
         broadcast use group_seq_axioms;
@@ -558,15 +559,15 @@ fn run_registered_task_concurrent<
         next_phases: Tracked(next_phases_seq),
     } = exec_bundle;
 
-    // --- Step 1: collect prior write permits via wait_and_take ---
+    // --- Step 1: collect prior access permits via wait_and_take ---
     //
     // Reverse iteration: each step consumes the last cap via `tracked_pop`
     // (no input shift), processes `prior_cells[r - 1]`, and prepends the
     // resulting permit to `prior_permits_ghost` so that the accumulated seq
     // stays in forward positional order.
-    let tracked mut prior_permits_ghost: Seq<WritePermit>;
+    let tracked mut prior_permits_ghost: Seq<AccessPermit>;
     proof {
-        prior_permits_ghost = Seq::<WritePermit>::tracked_empty();
+        prior_permits_ghost = Seq::<AccessPermit>::tracked_empty();
         broadcast use group_seq_axioms;
 
     }
@@ -641,8 +642,8 @@ fn run_registered_task_concurrent<
             assert(permit_seq[j].obj == obj_versions@[j].0);
             assert(obj_versions@[i].0.id != obj_versions@[j].0.id);
         }
-        // write_permit_seq_matches_invariants
-        assert(write_permit_seq_matches_invariants(
+        // access_permit_seq_matches_invariants
+        assert(access_permit_seq_matches_invariants(
             task_invariant_seq(task_invariants, obj_versions@),
             permit_seq,
         )) by {
@@ -662,7 +663,7 @@ fn run_registered_task_concurrent<
     }
 
     // --- Step 5: commit against the task-local invariant handles ---
-    let permits = WritePermitList { len: obj_versions.len(), permits: Tracked(permit_seq) };
+    let permits = AccessPermitList { len: obj_versions.len(), permits: Tracked(permit_seq) };
     let ghost old_permits = permits.view();
     proof {
         assert(permits_align_with_obj_versions(old_permits, obj_versions@, task_invariants));
@@ -702,11 +703,11 @@ fn run_registered_task_concurrent<
             }
         }
         assert(task_invariant_handles == task_invariant_seq(task_invariants, obj_versions@));
-        assert(write_permit_seq_matches_invariants(
+        assert(access_permit_seq_matches_invariants(
             task_invariant_seq(task_invariants, obj_versions@),
             old_permits,
         ));
-        assert(write_permits_match_invariants(task_invariant_handles, permits));
+        assert(access_permits_match_invariants(task_invariant_handles, permits));
     }
     proof {
         assert(permits.objs() =~= write_data_objs(obj_versions@)) by {
@@ -980,10 +981,10 @@ pub fn spawn_task_verified_concurrent_detached<
     );
 }
 
-/// Harvest one object's terminal write permit at quiescence.
+/// Harvest one object's terminal access permit at quiescence.
 ///
 /// After all tasks have completed, each accessed object's terminal slot holds
-/// a published `WritePermit` that no task will ever take — no task has the
+/// a published `AccessPermit` that no task will ever take — no task has the
 /// terminal slot as a *prior*. This step extracts the terminal cell and its
 /// stored `take_cap` (trusted DashMap retrieval, `take_terminal_cell`) and
 /// runs the **verified** `wait_and_take`, moving the permit into

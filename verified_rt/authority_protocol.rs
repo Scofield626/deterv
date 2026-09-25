@@ -30,7 +30,7 @@
 //! token); no `assume_new`, no `assume(false)`.
 use verus_state_machines_macros::tokenized_state_machine;
 
-use crate::framework::concurrent_ghost::WritePermit;
+use crate::framework::concurrent_ghost::AccessPermit;
 use crate::framework::types::*;
 use vstd::prelude::*;
 
@@ -54,7 +54,7 @@ tokenized_state_machine! { AuthorityProtocol {
         #[sharding(constant)]
         pub slot: (ObjId, SeqNum),
 
-        /// Authority id matching the `WritePermit` that will be published.
+        /// Authority id matching the `AccessPermit` that will be published.
         #[sharding(constant)]
         pub auth_id: int,
 
@@ -62,10 +62,10 @@ tokenized_state_machine! { AuthorityProtocol {
         #[sharding(variable)]
         pub phase: AuthorityPhase,
 
-        /// The write permit held in the cell.  Present iff the publisher has
+        /// The access permit held in the cell.  Present iff the publisher has
         /// deposited it and the taker has not yet withdrawn it.
         #[sharding(storage_option)]
-        pub authority: Option<WritePermit>,
+        pub authority: Option<AccessPermit>,
 
         /// One-shot publish authority.  Starts `Some`; consumed by `publish`.
         #[sharding(option)]
@@ -95,9 +95,9 @@ tokenized_state_machine! { AuthorityProtocol {
     // Transitions
     // -------------------------------------------------------------------------
 
-    /// Publisher deposits the write permit.  Consumes the `publish_cap` token.
+    /// Publisher deposits the access permit.  Consumes the `publish_cap` token.
     transition! {
-        publish(p: WritePermit) {
+        publish(p: AccessPermit) {
             // Permit must be well-formed and match this slot.
             require pre.phase is Pending;
             require p.wf();
@@ -111,7 +111,7 @@ tokenized_state_machine! { AuthorityProtocol {
         }
     }
 
-    /// Taker withdraws the write permit.  Consumes the `take_cap` token.
+    /// Taker withdraws the access permit.  Consumes the `take_cap` token.
     ///
     /// The `wf_phase_storage` invariant proves `authority is Some` given that
     /// `phase == Ready` (enforced directly by the transition precondition).
@@ -176,7 +176,7 @@ tokenized_state_machine! { AuthorityProtocol {
     }
 
     #[inductive(publish)]
-    fn publish_inductive(pre: Self, post: Self, p: WritePermit) {
+    fn publish_inductive(pre: Self, post: Self, p: AccessPermit) {
         // pre.phase=Pending, so pre.publish_cap is Some and pre.take_cap is Some.
         assert(pre.publish_cap is Some);
         assert(pre.take_cap is Some);
@@ -240,7 +240,7 @@ pub proof fn do_publish(
     tracked inst: &AuthorityProtocol::Instance,
     tracked phase: &mut AuthorityProtocol::phase,
     tracked publish_cap: AuthorityProtocol::publish_cap,
-    tracked permit: WritePermit,
+    tracked permit: AccessPermit,
 )
     requires
         old(phase).instance_id() == inst.id(),
@@ -259,13 +259,13 @@ pub proof fn do_publish(
 
 /// Taker withdraw, driven from a shared `&Instance`.  Consumes the `Ready`
 /// `phase` token and the one-shot `take_cap`, and withdraws the deposited
-/// `WritePermit`.  The returned permit's well-formedness, slot, version, and
+/// `AccessPermit`.  The returned permit's well-formedness, slot, version, and
 /// authority id are *proven* from the SM `wf_authority_content` invariant.
 pub proof fn do_take(
     tracked inst: &AuthorityProtocol::Instance,
     tracked phase: AuthorityProtocol::phase,
     tracked take_cap: AuthorityProtocol::take_cap,
-) -> (tracked permit: WritePermit)
+) -> (tracked permit: AccessPermit)
     requires
         phase.instance_id() == inst.id(),
         phase.value() is Ready,

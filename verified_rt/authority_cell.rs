@@ -10,7 +10,7 @@
 //! # The handoff is real (Option B)
 //!
 //! `publish_permit` runs the verified `do_publish` (Pending→Ready deposit of the
-//! `WritePermit` into SM storage) and then `chan.send`s the now-`Ready` phase
+//! `AccessPermit` into SM storage) and then `chan.send`s the now-`Ready` phase
 //! token.  `wait_and_take` `chan.wait`s for that token and runs the verified
 //! `do_take` (withdraw).  The returned permit's `wf`/slot/version/`auth_id` are
 //! **proven** from the SM `wf_authority_content` invariant — no `assume_new`.
@@ -25,7 +25,7 @@
 //! take transitions themselves are verified.
 use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
 use super::signal::GhostOneShot;
-use crate::framework::concurrent_ghost::WritePermit;
+use crate::framework::concurrent_ghost::AccessPermit;
 use crate::framework::types::*;
 use vstd::prelude::*;
 
@@ -54,7 +54,7 @@ impl AuthorityCell {
         self.inst@.slot()
     }
 
-    /// The authority id that a deposited `WritePermit` must carry.
+    /// The authority id that a deposited `AccessPermit` must carry.
     pub closed spec fn auth_id(&self) -> int {
         self.inst@.auth_id()
     }
@@ -107,13 +107,13 @@ impl AuthorityCell {
         (cell, Tracked(pub_cap), Tracked(phase), Tracked(take_cap))
     }
 
-    /// Deposit the write permit (verified `do_publish`) and relay the now-`Ready`
+    /// Deposit the access permit (verified `do_publish`) and relay the now-`Ready`
     /// phase token to the taker.
     pub fn publish_permit(
         &self,
         Tracked(publish_cap): Tracked<AuthorityProtocol::publish_cap>,
         Tracked(phase): Tracked<AuthorityProtocol::phase>,
-        Tracked(permit): Tracked<WritePermit>,
+        Tracked(permit): Tracked<AccessPermit>,
     )
         requires
             publish_cap.instance_id() == self.inst_id(),
@@ -140,7 +140,7 @@ impl AuthorityCell {
     /// (verified `do_take`).  Its postconditions are **proven** from the SM
     /// invariants via the channel predicate — no `assume_new`.
     pub fn wait_and_take(&self, Tracked(take_cap): Tracked<AuthorityProtocol::take_cap>) -> (result:
-        Tracked<WritePermit>)
+        Tracked<AccessPermit>)
         requires
             take_cap.instance_id() == self.inst_id(),
         ensures

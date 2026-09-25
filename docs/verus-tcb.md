@@ -24,7 +24,7 @@ Scope notes:
 | `pending_take_caps` ghost-map apparatus | ~600 LOC | deleted |
 | `AuthorityCell` outer struct | `external_body` trusted shell | verified struct with SM instance |
 | `AuthorityCell::new` | `external_body` constructor | verified constructor |
-| `ConcurrentRtState.write_permit_pool` | ghost permit pool | deleted; initial permits go through `pre_publish_initial_cells` |
+| `ConcurrentRtState.access_permit_pool` | ghost permit pool | deleted; initial permits go through `pre_publish_initial_cells` |
 
 ## Inventory
 
@@ -71,7 +71,7 @@ Scope notes:
   `StoreSlotWitness<V>` (`external_body` tracked struct) + `obj`/`version`
   (`uninterp spec`), `committed_store_value` (`uninterp spec`)
   Trusted predicate: per-slot witness that object `obj` at `version` holds
-  `committed_store_value(obj, version)`; minting is justified by write-permit
+  `committed_store_value(obj, version)`; minting is justified by access-permit
   serialization of per-object writes.
   Downstream callers: **currently none on the runtime path** — per-slot
   witness threading through the verified handoff is deferred (see
@@ -225,7 +225,7 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
   Justification: concrete `DashMap::insert` is outside Verus.
   Downstream callers: `pre_publish_initial_cells` (which is itself **verified**
   post-Option B: it performs a real `do_publish` of the genuine initial
-  `WritePermit` per object; only this insert is trusted).
+  `AccessPermit` per object; only this insert is trusted).
 
 - `TrustedVdc::take_terminal_cell_primitive` (`external_body`)
   Trusted predicate: retrieves the terminal `(obj, seq)` cell and its stored,

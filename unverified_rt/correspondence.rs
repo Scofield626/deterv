@@ -37,7 +37,7 @@
 //! │                                                         │
 //! │  framework/boundary.rs         advance_head, head_version │
 //! │  framework/ghost_state.rs      DepState                 │
-//! │  framework/concurrent_ghost.rs WritePermit, ObjInvariant│
+//! │  framework/concurrent_ghost.rs AccessPermit, ObjInvariant│
 //! │  framework/concurrent_boundary.rs commit_effects_concurrent │
 //! │  framework/refinement.rs       abstraction, determinism │
 //! └──────────────────────────────────────────────────────────┘
@@ -48,7 +48,7 @@
 //! | Runtime type                        | Ghost type              | Notes                              |
 //! |-------------------------------------|-------------------------|-------------------------------------|
 //! | `DashMap<(ObjId,SeqNum), TaskEntry>` | VDC model `registered: Map<ObjId,SeqNum>` | Runtime tracks per-slot; ghost tracks per-object high-water mark |
-//! | `Arc<Notify>`                       | `WritePermit` (linear token) | Runtime uses async signaling; ghost uses linear per-object permits |
+//! | `Arc<Notify>`                       | `AccessPermit` (linear token) | Runtime uses async signaling; ghost uses linear per-object permits |
 //! | task body return                    | `commit_effects_concurrent` | Runtime ordering is structural (sequential async); ghost uses per-object invariants |
 //!
 //! # Protocol Invariants
@@ -66,12 +66,12 @@
 //!
 //! 2. **Dependency resolution before execution**: A task's body runs only
 //!    after all `prior_notify.notified().await` calls complete. In the ghost
-//!    model, this corresponds to all per-object write permits being available.
+//!    model, this corresponds to all per-object access permits being available.
 //!
 //! 3. **Commit-before-signal ordering**: The task body completes before
 //!    `notify_one()` is called. This is structurally guaranteed by sequential
 //!    execution within the `async` block. In the ghost model, this is enforced
-//!    by `WritePermit` linearity — successors cannot proceed until the
+//!    by `AccessPermit` linearity — successors cannot proceed until the
 //!    predecessor's commit advances the per-object version.
 //!
 //! 4. **Version monotonicity**: `get_prior_dependency_and_update` increments
@@ -83,7 +83,7 @@
 //! The following operations are **verified** (machine-checked by Verus):
 //! - `commit_effects_concurrent` (framework/concurrent_boundary.rs)
 //! - `commit_one` (framework/concurrent_boundary.rs)
-//! - `lemma_advance_write_permits_refines_head` (framework/concurrent_refinement.rs)
+//! - `lemma_advance_access_permits_refines_head` (framework/concurrent_refinement.rs)
 //! - `theorem_deterministic_execution` (framework/refinement.rs)
 //!
 //! The following operations are **trusted** (modeled with `external_body`):

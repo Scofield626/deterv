@@ -28,7 +28,7 @@ The top-level result is `theorem_runtime_refines_sequential`
 (`verified_rt/state.rs`, anchored on the dispatcher-held terminal write
 permits; the supporting refinement lemmas live in
 `framework/refinement.rs`): the state harvested from the runtime's terminal
-write permits equals `sequential_execution(log)`. The theorem is fully proven
+access permits equals `sequential_execution(log)`. The theorem is fully proven
 from explicit `requires` premises; the single substantive premise (the
 runtime↔log correspondence) and why it is stated rather than derived are
 documented precisely in `docs/REFINEMENT_PLAN.md` ("Honesty ledger"). No `assume` or
@@ -43,7 +43,7 @@ documented precisely in `docs/REFINEMENT_PLAN.md` ("Honesty ledger"). No `assume
 │  framework/                 Mechanism-agnostic core          │
 │    types.rs                  ObjId, SeqNum, TaskId, DepState │
 │    boundary.rs               advance_head, head_version      │
-│    concurrent_ghost.rs       WritePermit, ObjInvariant       │
+│    concurrent_ghost.rs       AccessPermit, ObjInvariant       │
 │    concurrent_boundary.rs    commit_one, commit_effects_conc │
 │    concurrent_refinement.rs  batch commit ↔ advance_head     │
 │    store.rs                  CommitStore trait + StoreHandle │
@@ -83,7 +83,7 @@ documented precisely in `docs/REFINEMENT_PLAN.md` ("Honesty ledger"). No `assume
 `advance_head` is the spec-level operation describing what a commit does:
 it bumps `head[obj]` by +1 for each written object. Each object's version
 authority (`GhostVarAuth<SeqNum>`) lives in a per-object `AtomicInvariant`;
-a worker's `WritePermit` (`GhostVar<SeqNum>`) is its exclusive claim on that
+a worker's `AccessPermit` (`GhostVar<SeqNum>`) is its exclusive claim on that
 version. `commit_effects_concurrent` (`framework/concurrent_boundary.rs`)
 applies the physical writes to a user-provided `CommitStore` (trusted) and
 advances each written object's authority (verified), one invariant open per
@@ -97,7 +97,7 @@ per-object version correctness equals `sequential_execution(log)`.
 `lemma_inductive_n_tasks` discharges per-object correctness from a valid
 execution trace. On top of these, `theorem_runtime_refines_sequential`
 harvests each object's committed version from the dispatcher-held terminal
-`WritePermit`s (certified against the authorities by
+`AccessPermit`s (certified against the authorities by
 `lemma_permits_agree_on_authority`) and concludes equality with the
 sequential reference. Its premises are explicit `requires`; see
 `docs/REFINEMENT_PLAN.md` for exactly which premise remains an input
