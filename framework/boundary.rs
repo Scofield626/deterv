@@ -20,15 +20,18 @@ pub open spec fn head_version(head: Map<ObjId, SeqNum>, obj: ObjId) -> SeqNum {
     }
 }
 
-/// Advance head by +1 for every object in `writes`.
-/// Written objects are added to the domain if not already present (new objects
+/// Advance head by +1 for every object in `accesses`.
+/// Accessed objects are added to the domain if not already present (new objects
 /// start at INITIAL_VERSION and advance to INITIAL_VERSION+1).
-/// Objects not in `writes` keep their current version.
-pub open spec fn advance_head(head: Map<ObjId, SeqNum>, writes: Set<ObjId>) -> Map<ObjId, SeqNum> {
+/// Objects not in `accesses` keep their current version.
+pub open spec fn advance_head(head: Map<ObjId, SeqNum>, accesses: Set<ObjId>) -> Map<
+    ObjId,
+    SeqNum,
+> {
     Map::new(
-        |obj: ObjId| head.contains_key(obj) || writes.contains(obj),
+        |obj: ObjId| head.contains_key(obj) || accesses.contains(obj),
         |obj: ObjId|
-            if writes.contains(obj) {
+            if accesses.contains(obj) {
                 head_version(head, obj).next_spec()
             } else {
                 head[obj]

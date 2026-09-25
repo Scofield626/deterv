@@ -7,10 +7,10 @@ use super::vdc::TrustedVdc;
 use crate::framework::boundary::head_version;
 use crate::framework::concurrent_ghost::{init_obj_invariant, ObjInvariant, WritePermit};
 use crate::framework::refinement::{
-    abstraction, head_matches_write_counts, lemma_runtime_refines_sequential,
+    abstraction, head_matches_access_counts, lemma_runtime_refines_sequential,
 };
 use crate::framework::sequential_model::{
-    log_task_ids, log_well_formed, sequential_execution, write_count, Transaction,
+    access_count, log_task_ids, log_well_formed, sequential_execution, Transaction,
 };
 use crate::framework::types::*;
 use vstd::map::{group_map_axioms, Map};
@@ -73,14 +73,14 @@ impl ConcurrentRtState {
 /// `lemma_runtime_refines_sequential` (framework layer) for the per-object bridge.
 ///
 /// Two premises carry the parts the runtime cannot prove itself:
-///   - each held terminal permit's version equals `INITIAL + write_count(log, obj)`
+///   - each held terminal permit's version equals `INITIAL + access_count(log, obj)`
 ///     — the runtime↔log correspondence. The runtime materializes no
 ///     `Seq<Transaction>` log, so this has no carrier and is a premise, not an
 ///     `assume`/`external_body`. The projection covers the
 ///     `head == permit.version()` half; this premise is the
-///     `permit.version() == INITIAL + write_count` half.
-///   - every written object has a terminal permit (the dispatcher retains one
-///     terminal slot per written object).
+///     `permit.version() == INITIAL + access_count` half.
+///   - every accessed object has a terminal permit (the dispatcher retains one
+///     terminal slot per accessed object).
 pub proof fn theorem_runtime_refines_sequential(
     tracked conc_state: &ConcurrentRtState,
     completed_tasks: Set<TaskId>,
@@ -92,17 +92,17 @@ pub proof fn theorem_runtime_refines_sequential(
         completed_tasks == log_task_ids(log),
         sequential_execution(log).well_formed(),
         abstraction(DepState { head: conc_state.head(), completed_tasks }).well_formed(),
-        forall|obj: ObjId| #![auto] INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION,
+        forall|obj: ObjId| #![auto] INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
         // residual runtime↔log premise (no carrier in runtime; NOT an assume):
         forall|obj: ObjId|
             #![auto]
             conc_state.terminal_permits@.contains_key(obj)
                 ==> conc_state.terminal_permits@[obj].version().value == INITIAL_VERSION
-                + write_count(log, obj),
-        // coverage: every written object has a terminal permit:
+                + access_count(log, obj),
+        // coverage: every accessed object has a terminal permit:
         forall|obj: ObjId|
             #![auto]
-            write_count(log, obj) > 0 ==> conc_state.terminal_permits@.contains_key(obj),
+            access_count(log, obj) > 0 ==> conc_state.terminal_permits@.contains_key(obj),
     ensures
         abstraction(DepState { head: conc_state.head(), completed_tasks }) == sequential_execution(
             log,
@@ -111,19 +111,19 @@ pub proof fn theorem_runtime_refines_sequential(
     broadcast use group_map_axioms;
 
     let dep = DepState { head: conc_state.head(), completed_tasks };
-    assert(head_matches_write_counts(dep, log)) by {
+    assert(head_matches_access_counts(dep, log)) by {
         assert forall|obj: ObjId|
             #![auto]
-            INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION implies head_version(
+            INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION implies head_version(
             dep.head,
             obj,
-        ).value == INITIAL_VERSION + write_count(log, obj) by {
+        ).value == INITIAL_VERSION + access_count(log, obj) by {
             if conc_state.terminal_permits@.contains_key(obj) {
                 assert(dep.head.contains_key(obj));
                 assert(dep.head[obj] == conc_state.terminal_permits@[obj].version());
             } else {
-                // coverage contrapositive: no permit ==> write_count == 0
-                assert(write_count(log, obj) == 0);
+                // coverage contrapositive: no permit ==> access_count == 0
+                assert(access_count(log, obj) == 0);
                 assert(!dep.head.contains_key(obj));
             }
         }

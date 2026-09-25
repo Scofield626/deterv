@@ -82,7 +82,7 @@ pub open spec fn logs_correspond<V>(vlog: Seq<ValueTxn>, tlog: Seq<Transaction>)
         0 <= i < vlog.len() ==> #[trigger] value_txn_matches_write_set(
             value_execution::<V>(vlog.take(i)),
             vlog[i],
-            tlog[i].write_set,
+            tlog[i].access_set,
         )
 }
 
@@ -115,8 +115,8 @@ pub proof fn lemma_value_versions_refine_sequential<V>(
 
         let vstate = value_execution::<V>(vlog.take(n - 1));
         // Correspondence at index n-1 gives the write-set match.
-        assert(value_txn_matches_write_set(vstate, vlog[n - 1], tlog[n - 1].write_set));
-        lemma_value_step_versions_match_write_set::<V>(vstate, vlog[n - 1], tlog[n - 1].write_set);
+        assert(value_txn_matches_write_set(vstate, vlog[n - 1], tlog[n - 1].access_set));
+        lemma_value_step_versions_match_write_set::<V>(vstate, vlog[n - 1], tlog[n - 1].access_set);
     }
 }
 

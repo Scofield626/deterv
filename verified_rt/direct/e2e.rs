@@ -23,13 +23,13 @@ use std::sync::Arc;
 use super::harness::DirectStore;
 use crate::framework::refinement::abstraction;
 use crate::framework::sequential_model::{
-    log_task_ids, log_well_formed, sequential_execution, sequential_step, write_count,
+    access_count, log_task_ids, log_well_formed, sequential_execution, sequential_step,
     ExecutionState, Transaction,
 };
 use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
 use crate::verified_rt::state::theorem_runtime_refines_sequential;
-use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_write_set};
+use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
 use crate::verified_rt::{
     harvest_terminal_permit, spawn_task_verified_concurrent, ConcurrentRtState, InMemoryStore,
     TaskSpec, TrustedPool, TrustedVdc,
@@ -170,12 +170,12 @@ pub fn run_refinement_e2e() -> (ok: bool) {
     let ghost tid1 = t1.id();
     proof {
         assert(v1.len() == 1 && v1[0] == (x, s2));
-        assert forall|o: ObjId| #![auto] obj_versions_write_set(v1).contains(o) <==> o == x by {
+        assert forall|o: ObjId| #![auto] obj_versions_access_set(v1).contains(o) <==> o == x by {
             if o == x {
                 assert(v1[0].0 == o);
             }
         }
-        assert(obj_versions_write_set(v1) =~= Set::empty().insert(x));
+        assert(obj_versions_access_set(v1) =~= Set::empty().insert(x));
         lemma_first_seq_at_zero(v1, x);
         assert(vdc_state.registered() =~= Map::<ObjId, SeqNum>::empty());
     }
@@ -197,7 +197,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
     );
     let ghost reg1 = vdc_state.registered();
     proof {
-        assert(reg1.dom() == reg0.dom().union(obj_versions_write_set(v1)));
+        assert(reg1.dom() == reg0.dom().union(obj_versions_access_set(v1)));
         assert(reg1.dom() =~= Set::empty().insert(x));
         assert(reg1.contains_key(x) && reg1[x] == s3);
     }
@@ -222,14 +222,14 @@ pub fn run_refinement_e2e() -> (ok: bool) {
         assert(v2.len() == 2 && v2[0] == (x, s3) && v2[1] == (y, s2));
         assert forall|o: ObjId|
             #![auto]
-            obj_versions_write_set(v2).contains(o) <==> (o == x || o == y) by {
+            obj_versions_access_set(v2).contains(o) <==> (o == x || o == y) by {
             if o == x {
                 assert(v2[0].0 == o);
             } else if o == y {
                 assert(v2[1].0 == o);
             }
         }
-        assert(obj_versions_write_set(v2) =~= Set::empty().insert(x).insert(y));
+        assert(obj_versions_access_set(v2) =~= Set::empty().insert(x).insert(y));
         lemma_first_seq_at_zero(v2, x);
         lemma_first_seq_at_one(v2, y);
     }
@@ -251,7 +251,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
     );
     let ghost reg2 = vdc_state.registered();
     proof {
-        assert(reg2.dom() == reg1.dom().union(obj_versions_write_set(v2)));
+        assert(reg2.dom() == reg1.dom().union(obj_versions_access_set(v2)));
         assert(reg2.dom() =~= Set::empty().insert(x).insert(y));
         assert(reg2.contains_key(x) && reg2[x] == s4);
         assert(reg2.contains_key(y) && reg2[y] == s3);
@@ -274,12 +274,12 @@ pub fn run_refinement_e2e() -> (ok: bool) {
     let ghost tid3 = t3.id();
     proof {
         assert(v3.len() == 1 && v3[0] == (y, s3));
-        assert forall|o: ObjId| #![auto] obj_versions_write_set(v3).contains(o) <==> o == y by {
+        assert forall|o: ObjId| #![auto] obj_versions_access_set(v3).contains(o) <==> o == y by {
             if o == y {
                 assert(v3[0].0 == o);
             }
         }
-        assert(obj_versions_write_set(v3) =~= Set::empty().insert(y));
+        assert(obj_versions_access_set(v3) =~= Set::empty().insert(y));
         lemma_first_seq_at_zero(v3, y);
     }
     let h3 = spawn_task_verified_concurrent(
@@ -299,7 +299,7 @@ pub fn run_refinement_e2e() -> (ok: bool) {
     );
     let ghost reg3 = vdc_state.registered();
     proof {
-        assert(reg3.dom() == reg2.dom().union(obj_versions_write_set(v3)));
+        assert(reg3.dom() == reg2.dom().union(obj_versions_access_set(v3)));
         assert(reg3.dom() =~= Set::empty().insert(x).insert(y));
         assert(reg3.contains_key(x) && reg3[x] == s4);
         assert(reg3.contains_key(y) && reg3[y] == s4);
@@ -318,9 +318,9 @@ pub fn run_refinement_e2e() -> (ok: bool) {
 
     // --- the theorem, on real harvested data --------------------------------
     proof {
-        let txn1 = Transaction { task_id: tid1, write_set: Set::empty().insert(x) };
-        let txn2 = Transaction { task_id: tid2, write_set: Set::empty().insert(x).insert(y) };
-        let txn3 = Transaction { task_id: tid3, write_set: Set::empty().insert(y) };
+        let txn1 = Transaction { task_id: tid1, access_set: Set::empty().insert(x) };
+        let txn2 = Transaction { task_id: tid2, access_set: Set::empty().insert(x).insert(y) };
+        let txn3 = Transaction { task_id: tid3, access_set: Set::empty().insert(y) };
         let log1 = seq![txn1];
         let log2 = seq![txn1, txn2];
         let log = seq![txn1, txn2, txn3];
@@ -335,32 +335,34 @@ pub fn run_refinement_e2e() -> (ok: bool) {
         assert(tid1 != tid2 && tid1 != tid3 && tid2 != tid3);
         assert(log_well_formed(log));
 
-        // write_count characterization.
+        // access_count characterization.
         assert forall|o: ObjId|
             #![auto]
-            write_count(log, o) == (if o == x {
+            access_count(log, o) == (if o == x {
                 2nat
             } else if o == y {
                 2nat
             } else {
                 0nat
             }) by {
-            assert(write_count(Seq::<Transaction>::empty(), o) == 0);
-            assert(txn1.write_set.contains(o) <==> o == x);
-            assert(txn2.write_set.contains(o) <==> (o == x || o == y));
-            assert(txn3.write_set.contains(o) <==> o == y);
-            assert(write_count(log1, o) == write_count(Seq::<Transaction>::empty(), o) + (
-            if txn1.write_set.contains(o) {
+            assert(access_count(Seq::<Transaction>::empty(), o) == 0);
+            assert(txn1.access_set.contains(o) <==> o == x);
+            assert(txn2.access_set.contains(o) <==> (o == x || o == y));
+            assert(txn3.access_set.contains(o) <==> o == y);
+            assert(access_count(log1, o) == access_count(Seq::<Transaction>::empty(), o) + (
+            if txn1.access_set.contains(o) {
                 1nat
             } else {
                 0nat
             }));
-            assert(write_count(log2, o) == write_count(log1, o) + (if txn2.write_set.contains(o) {
+            assert(access_count(log2, o) == access_count(log1, o) + (if txn2.access_set.contains(
+                o,
+            ) {
                 1nat
             } else {
                 0nat
             }));
-            assert(write_count(log, o) == write_count(log2, o) + (if txn3.write_set.contains(o) {
+            assert(access_count(log, o) == access_count(log2, o) + (if txn3.access_set.contains(o) {
                 1nat
             } else {
                 0nat
@@ -390,15 +392,15 @@ pub fn run_refinement_e2e() -> (ok: bool) {
         assert(abstraction(dep).well_formed());
 
         // Residual premises, discharged concretely for this log.
-        assert forall|o: ObjId| #![auto] INITIAL_VERSION + write_count(log, o) <= MAX_VERSION by {}
+        assert forall|o: ObjId| #![auto] INITIAL_VERSION + access_count(log, o) <= MAX_VERSION by {}
         assert forall|o: ObjId|
             #![auto]
             conc_state.terminal_permits@.contains_key(o)
                 ==> conc_state.terminal_permits@[o].version().value == INITIAL_VERSION
-                + write_count(log, o) by {}
+                + access_count(log, o) by {}
         assert forall|o: ObjId|
             #![auto]
-            write_count(log, o) > 0 ==> conc_state.terminal_permits@.contains_key(o) by {}
+            access_count(log, o) > 0 ==> conc_state.terminal_permits@.contains_key(o) by {}
 
         theorem_runtime_refines_sequential(&conc_state, completed, log);
         assert(abstraction(dep) == sequential_execution(log));

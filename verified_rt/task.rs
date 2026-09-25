@@ -11,11 +11,10 @@ use super::pool::{PoolHandle, TrustedPool};
 use super::state::ConcurrentRtState;
 use super::vdc::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
-    lemma_registered_match_entry_at_or_after_initial, next_slot_seq,
-    obj_versions_match_registered_view, obj_versions_write_set, prior_slot_seq,
-    registered_version_from_view, registered_view_after_verified_rt_registration,
-    task_spec_well_formed, TaskSpec, TrustedVdc, TrustedVdcState, VTaskId,
-    VerifiedRtExecHandleBundle,
+    lemma_registered_match_entry_at_or_after_initial, next_slot_seq, obj_versions_access_set,
+    obj_versions_match_registered_view, prior_slot_seq, registered_version_from_view,
+    registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, TrustedVdc,
+    TrustedVdcState, VTaskId, VerifiedRtExecHandleBundle,
 };
 use crate::framework::concurrent_boundary::{
     commit_effects_concurrent, write_permit_seq_matches_invariants, write_permits_match_invariants,
@@ -70,7 +69,7 @@ pub open spec fn genesis_auth_ids_agree(
 ) -> bool {
     forall|obj: ObjId|
         #![auto]
-        obj_versions_write_set(obj_versions).contains(obj) ==> st.auth_ids().contains_key(obj)
+        obj_versions_access_set(obj_versions).contains(obj) ==> st.auth_ids().contains_key(obj)
             && invariants.contains_key(obj) && st.auth_ids()[obj] == invariants[obj].constant().1
 }
 
@@ -80,7 +79,7 @@ pub open spec fn task_invariant_seq(
 ) -> Seq<Arc<ObjInvariant>>
     recommends
         forall|obj: ObjId|
-            obj_versions_write_set(obj_versions).contains(obj) ==> invariants.contains_key(obj),
+            obj_versions_access_set(obj_versions).contains(obj) ==> invariants.contains_key(obj),
 {
     Seq::new(obj_versions.len(), |i: int| invariants[obj_versions[i].0])
 }
@@ -133,12 +132,12 @@ proof fn lemma_invariants_cover_obj_versions(
     ensures
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(obj_versions).contains(obj) ==> invariants.contains_key(obj)
+            obj_versions_access_set(obj_versions).contains(obj) ==> invariants.contains_key(obj)
                 && invariants[obj].constant().0 == obj,
 {
     assert forall|obj: ObjId|
         #![auto]
-        obj_versions_write_set(obj_versions).contains(obj) implies invariants.contains_key(obj)
+        obj_versions_access_set(obj_versions).contains(obj) implies invariants.contains_key(obj)
         && invariants[obj].constant().0 == obj by {
         let i = choose|i: int| 0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == obj;
         assert(invariants.contains_key(obj_versions[i].0));
@@ -155,7 +154,7 @@ proof fn lemma_task_invariant_seq_entry_matches_obj(
         0 <= i < obj_versions.len(),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(obj_versions).contains(obj) ==> invariants.contains_key(obj)
+            obj_versions_access_set(obj_versions).contains(obj) ==> invariants.contains_key(obj)
                 && invariants[obj].constant().0 == obj,
     ensures
         invariants.contains_key(obj_versions[i].0),
@@ -163,7 +162,7 @@ proof fn lemma_task_invariant_seq_entry_matches_obj(
         task_invariant_seq(invariants, obj_versions)[i].constant().0 == obj_versions[i].0,
 {
     let obj = obj_versions[i].0;
-    assert(obj_versions_write_set(obj_versions).contains(obj)) by {
+    assert(obj_versions_access_set(obj_versions).contains(obj)) by {
         assert(exists|j: int| 0 <= j < obj_versions.len() && #[trigger] obj_versions[j].0 == obj);
     }
     assert(invariants.contains_key(obj) && invariants[obj].constant().0 == obj);
@@ -179,7 +178,7 @@ proof fn lemma_task_invariant_seq_entry_matches_auth_id(
         0 <= i < obj_versions.len(),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(obj_versions).contains(obj) ==> invariants.contains_key(obj)
+            obj_versions_access_set(obj_versions).contains(obj) ==> invariants.contains_key(obj)
                 && invariants[obj].constant().0 == obj,
     ensures
         invariants.contains_key(obj_versions[i].0),
@@ -222,7 +221,7 @@ proof fn materialize_task_invariant_seq(
 ) -> (tracked result: Seq<Arc<ObjInvariant>>)
     requires
         forall|obj: ObjId|
-            obj_versions_write_set(obj_versions).contains(obj) ==> invariants.contains_key(obj),
+            obj_versions_access_set(obj_versions).contains(obj) ==> invariants.contains_key(obj),
     ensures
         result == task_invariant_seq(*invariants, obj_versions),
     decreases obj_versions.len(),
@@ -337,14 +336,14 @@ fn register_task_concurrent(
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(task_spec.view()).contains(obj) && old(
+            obj_versions_access_set(task_spec.view()).contains(obj) && old(
                 vdc_state,
             ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
                 < MAX_VERSION,
         old(conc_state).wf(),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(task_spec.view()).contains(obj) ==> old(
+            obj_versions_access_set(task_spec.view()).contains(obj) ==> old(
                 conc_state,
             ).invariants@.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
@@ -405,7 +404,7 @@ fn register_task_concurrent(
         assert(genesis_auth_ids_agree(old_vdc_state, old_conc_state.invariants@, task_spec.view()));
         assert forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(task_spec.view()).contains(
+            obj_versions_access_set(task_spec.view()).contains(
                 obj,
             ) implies vdc_state.auth_ids().contains_key(obj) && vdc_state.auth_ids()[obj]
             == auth_ids[obj] by {
@@ -478,7 +477,7 @@ fn register_task_concurrent(
                 if 0 <= i < result.exec_bundle.next_cells.len() {
                     lemma_next_slot_seq_entry(task_spec.view(), i);
                     // next_slot_seq(...)[i].0 == task_spec.view()[i].0
-                    assert(obj_versions_write_set(task_spec.view()).contains(
+                    assert(obj_versions_access_set(task_spec.view()).contains(
                         next_slot_seq(task_spec.view())[i].0,
                     )) by {
                         lemma_next_slot_seq_len(task_spec.view());
@@ -513,7 +512,7 @@ fn run_registered_task_concurrent<
         task_spec_well_formed(obj_versions@),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(obj_versions@).contains(obj) ==> task_invariants.contains_key(
+            obj_versions_access_set(obj_versions@).contains(obj) ==> task_invariants.contains_key(
                 obj,
             ) && task_invariants[obj].constant().0 == obj,
         task_invariant_handles == task_invariant_seq(task_invariants, obj_versions@),
@@ -630,7 +629,7 @@ fn run_registered_task_concurrent<
         lemma_invariants_cover_obj_versions(obj_versions@, task_invariants);
         assert forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(obj_versions@).contains(obj) implies auth_ids[obj]
+            obj_versions_access_set(obj_versions@).contains(obj) implies auth_ids[obj]
             == task_invariants[obj].constant().1 by {}
         // seq length matches
         assert(permit_seq.len() == obj_versions@.len());
@@ -811,14 +810,14 @@ pub fn spawn_task_verified_concurrent<
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(task_spec.view()).contains(obj) && old(
+            obj_versions_access_set(task_spec.view()).contains(obj) && old(
                 vdc_state,
             ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
                 < MAX_VERSION,
         old(conc_state).wf(),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(task_spec.view()).contains(obj) ==> old(
+            obj_versions_access_set(task_spec.view()).contains(obj) ==> old(
                 conc_state,
             ).invariants@.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
@@ -911,14 +910,14 @@ pub fn spawn_task_verified_concurrent_detached<
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(task_spec.view()).contains(obj) && old(
+            obj_versions_access_set(task_spec.view()).contains(obj) && old(
                 vdc_state,
             ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
                 < MAX_VERSION,
         old(conc_state).wf(),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_write_set(task_spec.view()).contains(obj) ==> old(
+            obj_versions_access_set(task_spec.view()).contains(obj) ==> old(
                 conc_state,
             ).invariants@.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
@@ -983,7 +982,7 @@ pub fn spawn_task_verified_concurrent_detached<
 
 /// Harvest one object's terminal write permit at quiescence.
 ///
-/// After all tasks have completed, each written object's terminal slot holds
+/// After all tasks have completed, each accessed object's terminal slot holds
 /// a published `WritePermit` that no task will ever take — no task has the
 /// terminal slot as a *prior*. This step extracts the terminal cell and its
 /// stored `take_cap` (trusted DashMap retrieval, `take_terminal_cell`) and

@@ -1,10 +1,16 @@
 # Access and task contract
 
-Each task declares its complete **access set**, including both reads and writes.
-It acquires exclusive permits for every declared object before invoking its body,
-applies all effects, advances every access epoch, and only then publishes permits
-to successors. A read-only task still advances its access epochs. Physical writes
-may be a strict subset of the declared set, including the empty set.
+Each task declares one **access set**. Dependency tracking treats every object
+in that set identically, regardless of whether the task reads or writes it.
+As in the unverified runtime, a task accesses an object at version `v` and
+releases its successor at version `v + 1`. There is no separate epoch counter
+or read/write dependency mode.
+
+The worker acquires permits for the entire access set before invoking the body,
+applies its returned updates, advances each object's version, and publishes
+successor permits. The returned write vector specifies the store updates; it
+does not define another dependency set. Every updated key must belong to the
+access set, but the task need not update every accessed object.
 
 `TaskStore::read` rejects undeclared reads. The worker validates returned write
 keys before entering `commit_effects_concurrent`; that boundary independently

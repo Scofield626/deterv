@@ -21,11 +21,11 @@ verus! {
 // =============================================================================
 /// A transaction in the reference log.
 ///
-/// Simplified to use a write set (no input versions — ghost versioning
+/// Uses the full access set (reads and writes; no input versions — ghost versioning
 /// is abstract and per-object).
 pub struct Transaction {
     pub task_id: TaskId,
-    pub write_set: Set<ObjId>,
+    pub access_set: Set<ObjId>,
 }
 
 // =============================================================================
@@ -111,7 +111,7 @@ pub proof fn lemma_execution_state_ext_eq(a: ExecutionState, b: ExecutionState)
 /// ghost state use the same +1 advancement.
 pub open spec fn sequential_step(state: ExecutionState, txn: Transaction) -> ExecutionState {
     ExecutionState {
-        object_versions: advance_head(state.object_versions, txn.write_set),
+        object_versions: advance_head(state.object_versions, txn.access_set),
         executed_tasks: state.executed_tasks.insert(txn.task_id),
     }
 }
@@ -149,17 +149,17 @@ pub proof fn lemma_sequential_execution_take_step(log: Seq<Transaction>, n: int)
 // =============================================================================
 // SEQUENTIAL STEP PROPERTIES
 // =============================================================================
-/// Sequential step updates get_version for written objects and preserves otherwise.
+/// Sequential step updates get_version for accessed objects and preserves otherwise.
 pub proof fn lemma_sequential_step_get_version(state: ExecutionState, txn: Transaction, obj: ObjId)
     ensures
-        if txn.write_set.contains(obj) {
+        if txn.access_set.contains(obj) {
             sequential_step(state, txn).get_version(obj) == state.get_version(obj).next_spec()
         } else {
             sequential_step(state, txn).get_version(obj) == state.get_version(obj)
         },
 {
-    let new_versions = advance_head(state.object_versions, txn.write_set);
-    if txn.write_set.contains(obj) {
+    let new_versions = advance_head(state.object_versions, txn.access_set);
+    if txn.access_set.contains(obj) {
         // advance_head domain: writes.contains(obj) so new_versions.contains_key(obj)
         // advance_head value: head_version(state.object_versions, obj).next_spec()
         // head_version == get_version, so result == state.get_version(obj).next_spec()
@@ -186,16 +186,16 @@ pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, 
         state.well_formed(),
         forall|o: ObjId|
             #![auto]
-            txn.write_set.contains(o) && state.object_versions.contains_key(o)
+            txn.access_set.contains(o) && state.object_versions.contains_key(o)
                 ==> state.object_versions[o].value < MAX_VERSION,
     ensures
         sequential_step(state, txn).well_formed(),
 {
-    let new_versions = advance_head(state.object_versions, txn.write_set);
+    let new_versions = advance_head(state.object_versions, txn.access_set);
     assert forall|obj: ObjId|
         #![auto]
         new_versions.contains_key(obj) implies new_versions[obj].value > INITIAL_VERSION by {
-        if txn.write_set.contains(obj) {
+        if txn.access_set.contains(obj) {
             assert(new_versions[obj] == head_version(state.object_versions, obj).next_spec());
             if state.object_versions.contains_key(obj) {
                 // head_version = old value > INITIAL_VERSION (from well_formed)
@@ -290,18 +290,18 @@ pub open spec fn log_well_formed(log: Seq<Transaction>) -> bool {
 // =============================================================================
 // PER-OBJECT WRITE COUNT
 // =============================================================================
-/// Number of transactions in `log` whose write set contains `obj`.
+/// Number of transactions in `log` whose access set contains `obj`.
 ///
 /// After running `log`, the committed version of `obj` is
-/// `INITIAL_VERSION + write_count(log, obj)` (see
-/// `lemma_seq_exec_version_is_write_count`).
-pub open spec fn write_count(log: Seq<Transaction>, obj: ObjId) -> nat
+/// `INITIAL_VERSION + access_count(log, obj)` (see
+/// `lemma_seq_exec_version_is_access_count`).
+pub open spec fn access_count(log: Seq<Transaction>, obj: ObjId) -> nat
     decreases log.len(),
 {
     if log.len() == 0 {
         0
     } else {
-        write_count(log.drop_last(), obj) + if log.last().write_set.contains(obj) {
+        access_count(log.drop_last(), obj) + if log.last().access_set.contains(obj) {
             1nat
         } else {
             0nat
@@ -309,25 +309,28 @@ pub open spec fn write_count(log: Seq<Transaction>, obj: ObjId) -> nat
     }
 }
 
-/// `write_count` is monotone under `drop_last` (prefix has no more writes).
-pub proof fn lemma_write_count_drop_last(log: Seq<Transaction>, obj: ObjId)
+/// `access_count` is monotone under `drop_last` (prefix has no more writes).
+pub proof fn lemma_access_count_drop_last(log: Seq<Transaction>, obj: ObjId)
     requires
         log.len() > 0,
     ensures
-        write_count(log.drop_last(), obj) <= write_count(log, obj),
+        access_count(log.drop_last(), obj) <= access_count(log, obj),
 {
 }
 
 /// The sequential model's committed version for `obj` is exactly
-/// `INITIAL_VERSION + write_count(log, obj)`.
+/// `INITIAL_VERSION + access_count(log, obj)`.
 ///
 /// This reuses `lemma_sequential_step_get_version` step-wise. The no-overflow
 /// precondition keeps the `+1` advances from wrapping `u64`.
-pub proof fn lemma_seq_exec_version_is_write_count(log: Seq<Transaction>, obj: ObjId)
+pub proof fn lemma_seq_exec_version_is_access_count(log: Seq<Transaction>, obj: ObjId)
     requires
-        INITIAL_VERSION + write_count(log, obj) <= MAX_VERSION,
+        INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
     ensures
-        sequential_execution(log).get_version(obj).value == INITIAL_VERSION + write_count(log, obj),
+        sequential_execution(log).get_version(obj).value == INITIAL_VERSION + access_count(
+            log,
+            obj,
+        ),
     decreases log.len(),
 {
     if log.len() == 0 {
@@ -336,19 +339,19 @@ pub proof fn lemma_seq_exec_version_is_write_count(log: Seq<Transaction>, obj: O
     } else {
         let prefix = log.drop_last();
         let last = log.last();
-        lemma_write_count_drop_last(log, obj);
-        lemma_seq_exec_version_is_write_count(prefix, obj);
+        lemma_access_count_drop_last(log, obj);
+        lemma_seq_exec_version_is_access_count(prefix, obj);
         let prefix_state = sequential_execution(prefix);
         lemma_sequential_step_get_version(prefix_state, last, obj);
         assert(sequential_execution(log) == sequential_step(prefix_state, last));
-        if last.write_set.contains(obj) {
-            assert(write_count(log, obj) == write_count(prefix, obj) + 1);
-            // prefix value == INITIAL + write_count(prefix) and +1 does not overflow.
+        if last.access_set.contains(obj) {
+            assert(access_count(log, obj) == access_count(prefix, obj) + 1);
+            // prefix value == INITIAL + access_count(prefix) and +1 does not overflow.
             assert(prefix_state.get_version(obj).value + 1 <= MAX_VERSION);
             assert(sequential_step(prefix_state, last).get_version(obj).value
                 == prefix_state.get_version(obj).value + 1);
         } else {
-            assert(write_count(log, obj) == write_count(prefix, obj));
+            assert(access_count(log, obj) == access_count(prefix, obj));
         }
     }
 }

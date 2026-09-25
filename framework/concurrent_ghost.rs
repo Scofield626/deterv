@@ -29,7 +29,7 @@ impl InvariantPredicate<(ObjId, int), ObjVersionInner> for ObjVersionPred {
 /// Shared per-object invariant carrying the authoritative committed version.
 pub type ObjInvariant = AtomicInvariant<(ObjId, int), ObjVersionInner, ObjVersionPred>;
 
-/// Linear write permit carried by the task that currently owns write authority.
+/// Exclusive access permit, covering reads and writes for one version.
 pub tracked struct WritePermit {
     pub ghost obj: ObjId,
     pub ghost auth_id: int,
@@ -49,7 +49,7 @@ impl WritePermit {
     }
 }
 
-/// One task's write permits, one per written object.
+/// One task's exclusive permits, one per declared access object.
 pub struct WritePermitList {
     pub len: usize,
     pub permits: Tracked<Seq<WritePermit>>,
@@ -98,7 +98,7 @@ impl WritePermitList {
             0 <= i < self.view().len() ==> self.view()[i].version().value < MAX_VERSION
     }
 
-    /// The written objects represented by this list.
+    /// The accessed objects represented by this list.
     pub open spec fn objs(self) -> Set<ObjId> {
         write_permit_objs(self.view())
     }
