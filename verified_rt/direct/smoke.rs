@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::process;
 
-use super::harness::{init_runtime, obj_id, seq_num, spawn_u64_task};
+use super::harness::{init_runtime, obj_id, seq_num, spawn_task};
 use vstd::prelude::*;
 
 pub struct SmokeCaseResult {
@@ -69,7 +69,7 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
         &init_objs,
     );
 
-    let h1 = spawn_u64_task(
+    let h1 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -78,7 +78,7 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
         Tracked(&mut conc_state),
         move |_store| ((), vec![(obj_id(10), 100)]),
     );
-    let h2 = spawn_u64_task(
+    let h2 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -87,7 +87,7 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
         Tracked(&mut conc_state),
         move |_store| ((), vec![(obj_id(11), 101)]),
     );
-    let h3 = spawn_u64_task(
+    let h3 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -113,7 +113,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         &init_objs,
     );
 
-    let h1 = spawn_u64_task(
+    let h1 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -122,7 +122,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         Tracked(&mut conc_state),
         move |_store| ((), vec![(obj, 1)]),
     );
-    let h2 = spawn_u64_task(
+    let h2 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -131,7 +131,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         Tracked(&mut conc_state),
         move |_store| ((), vec![(obj, 2)]),
     );
-    let h3 = spawn_u64_task(
+    let h3 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -157,7 +157,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
         &init_objs,
     );
 
-    let t1 = spawn_u64_task(
+    let t1 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -166,7 +166,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
         Tracked(&mut conc_state),
         move |_store| ((), vec![(obj_a, 10), (obj_b, 20)]),
     );
-    let t2 = spawn_u64_task(
+    let t2 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -175,7 +175,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
         Tracked(&mut conc_state),
         move |_store| ((), vec![(obj_a, 11)]),
     );
-    let t3 = spawn_u64_task(
+    let t3 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -184,7 +184,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
         Tracked(&mut conc_state),
         move |_store| ((), vec![(obj_b, 21)]),
     );
-    let t4 = spawn_u64_task(
+    let t4 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -209,7 +209,7 @@ pub fn smoke_store_visibility() -> (ok: bool) {
         &init_objs,
     );
 
-    let t1 = spawn_u64_task(
+    let t1 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -218,7 +218,7 @@ pub fn smoke_store_visibility() -> (ok: bool) {
         Tracked(&mut conc_state),
         move |_store| ((), vec![(obj, 55)]),
     );
-    let t2 = spawn_u64_task(
+    let t2 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -232,7 +232,7 @@ pub fn smoke_store_visibility() -> (ok: bool) {
             },
     );
 
-    let t3 = spawn_u64_task(
+    let t3 = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -257,7 +257,7 @@ pub fn smoke_access_rejection() -> (ok: bool) {
     let x = obj_id(81);
     let y = obj_id(82);
     let (pool, store, vdc, Tracked(mut state), Tracked(mut conc)) = init_runtime(2, &vec![x, y]);
-    let writer = spawn_u64_task(
+    let writer = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
@@ -266,7 +266,7 @@ pub fn smoke_access_rejection() -> (ok: bool) {
         Tracked(&mut conc),
         move |_| ((), vec![(y, 1)]),
     );
-    let reader = spawn_u64_task(
+    let reader = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
