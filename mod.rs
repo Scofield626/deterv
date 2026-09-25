@@ -5,7 +5,6 @@
 //! Two-layer architecture:
 //!   1. Framework (framework/, reusable, mechanism-agnostic)
 //!      - types              — ObjId, SeqNum, TaskId
-//!      - ghost_state        — DepState (spec-level abstraction target)
 //!      - store              — trusted runtime store abstraction
 //!      - boundary           — advance_head, head_version
 //!      - concurrent_ghost / concurrent_boundary / concurrent_refinement
@@ -17,9 +16,9 @@
 //!      - signal         — TrustedNotify (Mutex+Condvar blocking, one-shot signal)
 //!      - vdc            — TrustedVdc (DashMap sharded dependency controller)
 //!      - pool           — TrustedPool, PoolHandle (crossbeam-channel thread pool)
-//!      - task           — spawn_task_verified (pool-based lifecycle)
+//!      - task           — spawn_task_verified_concurrent (pool-based lifecycle)
 // Framework
 pub mod framework;
 
-// Verified runtime (Verus-world, vstd::thread-based)
+// Verified runtime (Verus-world, crossbeam pool)
 pub mod verified_rt;

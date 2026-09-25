@@ -22,7 +22,6 @@
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `state`   | `ConcurrentRtState` (per-object invariants)                  |
 //! | `task`    | `spawn_task_verified_concurrent` orchestration       |
-//! | `direct`  | Direct smoke/bench harnesses over the verified impl  |
 //!
 //! # Trust surface
 //!
@@ -47,13 +46,12 @@
 //! `Pending -> Ready(AccessPermit) -> Taken` lifecycle.
 //!
 //! `TrustedVdcState` records registration history and successful completion tokens.
-//! Closing registration and harvesting each terminal permit establish its `finish`
+//! Closing freezes registration; harvest obtains terminal permits. Its `finish`
 //! theorem derives version/count and completion correspondence for arbitrary
 //! logs. Final store-value equality additionally needs the workload assumptions
 //! and semantic induction in `docs/task-semantics.md`.
 mod authority_cell;
 mod authority_protocol;
-pub mod direct;
 pub mod pool;
 pub mod signal;
 mod state;

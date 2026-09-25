@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::process;
 
-use super::harness::{init_runtime, obj_id, seq_num, spawn_task};
+use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
 use vstd::prelude::*;
 
 pub struct SmokeCaseResult {
@@ -42,7 +42,7 @@ pub fn run_smoke_cli() {
         },
         SmokeCaseResult {
             name: "refinement_e2e",
-            passed: super::e2e::run_refinement_e2e(),
+            passed: super::refinement::run_refinement_e2e(),
         },
     ];
 

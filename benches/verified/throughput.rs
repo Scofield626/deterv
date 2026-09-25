@@ -5,7 +5,17 @@ use std::env;
 use std::process;
 use std::vec::Vec;
 
-use super::harness::run_throughput_round;
+#[path = "../../framework/mod.rs"]
+pub mod framework;
+#[path = "../../harness/runtime.rs"]
+mod runtime;
+#[path = "../../verified_rt/mod.rs"]
+pub mod verified_rt;
+
+mod runner;
+mod workload;
+
+use runner::run_throughput_round;
 
 const DEFAULT_OBJ_STORE_SIZE: u64 = 10_000;
 const DEFAULT_REQUEST_NUM: usize = 30;
@@ -206,7 +216,7 @@ fn median(mut values: Vec<f64>) -> f64 {
     }
 }
 
-pub fn run_throughput_cli() {
+fn main() {
     let config = ThroughputConfig::parse();
     println!(
         "Config: {} tasks, {} objs/req, {} obj pool, {} workers, {} spin iters, seed {}",

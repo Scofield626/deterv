@@ -4,9 +4,9 @@ set -euo pipefail
 
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
-compile_verus_bin verified_smoke.rs
+compile_verus_bin tests/verified_runtime/suite.rs smoke
 
 cd "$ROOT"
-./verified_smoke "$@"
+"$VERUS_BIN_DIR/smoke" "$@"
 "$ROOT/scripts/verus-negative-tests.sh"
 "$ROOT/scripts/verus-mutation-tests.sh"

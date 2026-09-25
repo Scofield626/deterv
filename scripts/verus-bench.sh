@@ -4,7 +4,7 @@ set -euo pipefail
 
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
-compile_verus_bin verified_throughput.rs
+compile_verus_bin benches/verified/throughput.rs throughput
 
 cd "$ROOT"
-exec ./verified_throughput "$@"
+exec "$VERUS_BIN_DIR/throughput" "$@"

@@ -31,8 +31,5 @@ target
 .humanize
 .rumdl_cache/
 
-# Verus-compiled binaries and depfiles at repo root
-/verified_compare
-/verified_smoke
-/verified_throughput
+# Verus library depfile
 /mod.d

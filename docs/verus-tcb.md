@@ -235,7 +235,10 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
   `StoreHandle` (above).
   Downstream callers: the direct harness and benchmarks.
 
-### `verified_rt/direct/`
+### Test and benchmark harnesses
+
+`harness/runtime.rs` supplies shared setup.
+Runtime tests live in `tests/verified_runtime/`; benchmarks live in `benches/verified/`.
 
 Most smoke/benchmark setup and scheduling helpers are `external_body` drivers.
 Their dynamic `TaskSpec` validation checks shape; it is not a proof of every

@@ -10,10 +10,18 @@
 //!
 //! Methodology mirrors tokio-boc: pre-generated replayable request stream,
 //! calibrated spin emulating real work, per-task latency, throughput.
+#[path = "../../framework/mod.rs"]
 pub mod framework;
+#[path = "../../harness/runtime.rs"]
+mod runtime;
+#[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+mod runner;
+mod workload;
+
 #[verifier::external]
+#[path = "../../unverified_rt/mod.rs"]
 pub mod unverified_rt;
 
 use std::env;
@@ -21,11 +29,11 @@ use std::process;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use verified_rt::direct::bench_support::{
+use runner::run_round_verified;
+use workload::{
     calibrate_spin_iters, calibrated_work, generate_workload, measure_work, median_stats,
     poisson_arrivals, spin_until, summarize, CachePadded, Dist, RoundStats, WorkloadParams,
 };
-use verified_rt::direct::run_round_verified;
 
 use unverified_rt::{spawn_task, ObjId, SeqNum, VersionedDependencyController};
 
