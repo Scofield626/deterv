@@ -159,7 +159,7 @@ verified `do_take` (withdraw), with the returned permit's
 `wf`/slot/version/`auth_id` **proven** from the SM invariants. The only trust
 on the handoff path is `GhostOneShot::{send, wait}` above.
 
-### `verified_rt/vdc/vdc_exec.rs`
+### `verified_rt/vdc/controller.rs`
 
 - `TrustedVdc` (`external_body`)
   Trusted predicate: owns the concrete dependency-controller runtime state —

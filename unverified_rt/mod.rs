@@ -1,4 +1,4 @@
-pub mod correspondence;
+#[path = "../shared/fxhash.rs"]
 pub mod fxhash;
 pub mod task;
 pub mod types;

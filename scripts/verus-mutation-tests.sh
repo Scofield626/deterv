@@ -4,7 +4,7 @@ set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 mutation_dir="$(mktemp -d)"
 trap 'rm -rf "$mutation_dir"' EXIT
-cp -R "$ROOT/framework" "$mutation_dir/framework"
+cp -R "$ROOT/framework" "$ROOT/shared" "$mutation_dir/"
 printf 'pub mod framework;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
 

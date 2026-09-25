@@ -58,7 +58,6 @@ argument outside Verus. The separate Tokio implementation is unverified.
 │  unverified_rt/           Unverified implementation          │
 │    versioned_dependency_controller.rs   DashMap-based VDC    │
 │    task.rs                              Tokio spawn path     │
-│    correspondence.rs                    trust-boundary notes │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -108,7 +107,7 @@ link on the handoff path is the `GhostOneShot` one-token relay in
 and store application also mint erased state at documented trusted boundaries.
 
 `unverified_rt/` is the unverified Tokio implementation (async tasks,
-`DashMap`, `Arc<Notify>`); see `unverified_rt/correspondence.rs` for its
+`DashMap`, `Arc<Notify>`); see [the unverified runtime notes](docs/unverified-runtime.md) for its
 structural correspondence note.
 
 ## Trust Boundary
