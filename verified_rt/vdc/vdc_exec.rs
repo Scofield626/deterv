@@ -78,6 +78,8 @@ pub struct TrustedVdc {
 /// requiring a coordinator-side capability map.
 pub tracked struct TrustedVdcState {
     ghost controller: int,
+    ghost closed: bool,
+    ghost harvested: Set<ObjId>,
     ghost registered: Map<ObjId, SeqNum>,
     ghost allocated_task_ids: Set<TaskId>,
     /// The authority id recorded for each object at genesis publish time.
@@ -93,6 +95,14 @@ pub tracked struct TrustedVdcState {
 }
 
 impl TrustedVdcState {
+    pub closed spec fn is_closed(self) -> bool {
+        self.closed
+    }
+
+    pub closed spec fn harvested(self) -> Set<ObjId> {
+        self.harvested
+    }
+
     pub closed spec fn controller(self) -> int {
         self.controller
     }
@@ -135,6 +145,8 @@ impl TrustedVdc {
     pub fn new() -> (result: (Self, Tracked<TrustedVdcState>))
         ensures
             result.0.state_matches(result.1@),
+            !result.1@.is_closed(),
+            result.1@.harvested() == Set::<ObjId>::empty(),
             result.1@.registered() == Map::<ObjId, SeqNum>::empty(),
             result.1@.allocated_task_ids() == Set::<TaskId>::empty(),
             result.1@.auth_ids() == Map::<ObjId, int>::empty(),
@@ -154,6 +166,7 @@ impl TrustedVdc {
 
     pub open spec fn state_matches(&self, state: TrustedVdcState) -> bool {
         &&& self.id() == state.controller()
+        &&& (!state.is_closed() ==> state.harvested() == Set::<ObjId>::empty())
         &&& forall|obj: ObjId| #[trigger]
             state.registered().contains_key(obj) ==> state.registered()[obj].value > INITIAL_VERSION
     }
@@ -164,8 +177,10 @@ impl TrustedVdc {
         Option<VTaskId>)
         requires
             self.state_matches(*old(state)),
+            !old(state).is_closed(),
         ensures
             self.state_matches(*state),
+            !state.is_closed(),
             state.registered() == old(state).registered(),
             state.auth_ids() == old(state).auth_ids(),
             match result {
@@ -233,6 +248,7 @@ impl TrustedVdc {
     ))
         requires
             self.state_matches(*old(state)),
+            !old(state).is_closed(),
             task.controller() == self.id(),
             old(state).allocated_task_ids().contains(task.id()),
             forall|obj: ObjId|
@@ -263,6 +279,7 @@ impl TrustedVdc {
                     >= INITIAL_VERSION,
         ensures
             self.state_matches(*state),
+            !state.is_closed(),
             registered_view_after_verified_rt_registration(
                 old(state).registered(),
                 state.registered(),
@@ -414,11 +431,13 @@ impl TrustedVdc {
     )
         requires
             self.state_matches(*old(state)),
+            !old(state).is_closed(),
             !old(state).auth_ids().contains_key(obj_id),
             cell.slot() == (obj_id, SeqNum { value: INITIAL_VERSION }),
             take_cap.instance_id() == cell.inst_id(),
         ensures
             self.state_matches(*state),
+            !state.is_closed(),
             state.registered() == old(state).registered(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
             state.auth_ids() == old(state).auth_ids().insert(obj_id, cell.auth_id()),
@@ -453,6 +472,7 @@ impl TrustedVdc {
     )
         requires
             self.state_matches(*old(state)),
+            !old(state).is_closed(),
             forall|a: int, b: int|
                 #![auto]
                 0 <= a < b < init_objs@.len() ==> init_objs@[a] != init_objs@[b],
@@ -468,6 +488,7 @@ impl TrustedVdc {
                 0 <= i < init_objs@.len() ==> !old(state).auth_ids().contains_key(init_objs@[i]),
         ensures
             self.state_matches(*state),
+            !state.is_closed(),
             state.registered() == old(state).registered(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
             // The recorded authority ids: exactly the genesis permits' ids.
@@ -490,6 +511,7 @@ impl TrustedVdc {
         while i < init_objs.len()
             invariant
                 self.state_matches(*state),
+                !state.is_closed(),
                 state.registered() == old(state).registered(),
                 state.allocated_task_ids() == old(state).allocated_task_ids(),
                 0 <= i <= init_objs@.len(),
@@ -562,6 +584,7 @@ impl TrustedVdc {
     ) -> (result: VerifiedRtExecHandleBundle)
         requires
             self.state_matches(*old(state)),
+            !old(state).is_closed(),
             task.controller() == self.id(),
             old(state).allocated_task_ids().contains(task.id()),
             obj_versions_match_registered_view(old(state).registered(), task_spec.view()),
@@ -585,6 +608,7 @@ impl TrustedVdc {
                     < MAX_VERSION,
         ensures
             self.state_matches(*state),
+            !state.is_closed(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
             state.auth_ids() == old(state).auth_ids(),
             registered_view_after_verified_rt_registration(
@@ -670,52 +694,56 @@ impl TrustedVdc {
         }
     }
 
-    /// Extract the terminal cell for `(obj, seq)` together with its stored,
-    /// never-claimed `take_cap`.
+    /// End registration permanently before extracting any terminal capability.
+    pub proof fn close(&self, tracked state: &mut TrustedVdcState)
+        requires
+            self.state_matches(*old(state)),
+            !old(state).is_closed(),
+        ensures
+            self.state_matches(*state),
+            state.is_closed(),
+            state.registered() == old(state).registered(),
+            state.allocated_task_ids() == old(state).allocated_task_ids(),
+            state.auth_ids() == old(state).auth_ids(),
+            state.harvested() == Set::<ObjId>::empty(),
+    {
+        state.closed = true;
+        assert forall|obj: ObjId| #[trigger]
+            state.registered().contains_key(obj) implies state.registered()[obj].value
+            > INITIAL_VERSION by {
+            assert(old(state).registered().contains_key(obj));
+        }
+
+    }
+
+    /// Consume a terminal slot once, after registration is closed.
     ///
-    /// The terminal slot of each written object is created by the object's
-    /// last registration as a *next* cell; its `publish_cap`/`phase` are
-    /// claimed and consumed by that task's publish, but its `take_cap` is
-    /// never claimed — no task has the terminal slot as a *prior*. This
-    /// primitive surfaces that stored cap so the dispatcher can run the
-    /// verified `wait_and_take` at quiescence (the terminal-permit harvest).
-    ///
-    /// # Trust
-    ///
-    /// `external_body`: DashMap retrieval of the entry stored by
-    /// `register_handles_primitive`. The postconditions restate, for the
-    /// terminal slot, exactly the linking claims registration already made
-    /// when it created the entry: slot identity, auth-id routing, and
-    /// `take_cap`↔cell instance linking. It surfaces a real stored linear
-    /// token; the permit itself is then obtained via the verified
-    /// `AuthorityCell::wait_and_take`.
-    ///
-    /// The auth-id postcondition is only sound if the caller's `auth_ids`
-    /// map agrees with the map the cells were actually created under. That
-    /// discipline is NOT enforceable here (the map is ghost); it is pinned
-    /// by the verified wrapper `take_terminal_cell`, which requires
-    /// agreement with `TrustedVdcState.auth_ids()` — the ids recorded at
-    /// genesis publish. Callers must go through the wrapper.
-    ///
-    /// The `.expect()`s are defensive: the entry exists and its `take_cap`
-    /// is unclaimed whenever `registered_view[obj] == seq` (a taken cap
-    /// would have required a registration advancing `registered[obj]` past
-    /// `seq`, contradicting the precondition).
+    /// Trusted DashMap retrieval: the exclusive history guarantees that the
+    /// slot exists, belongs to this authority, and has not been claimed.
     #[verifier::external_body]
-    fn take_terminal_cell_primitive(
+    pub fn take_terminal_cell(
         &self,
         obj_id: ObjId,
         seq_num: SeqNum,
         Ghost(auth_ids): Ghost<Map<ObjId, int>>,
-        Tracked(state): Tracked<&TrustedVdcState>,
+        Tracked(state): Tracked<&mut TrustedVdcState>,
     ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::take_cap>))
         requires
-            self.state_matches(*state),
-            state.auth_ids().contains_key(obj_id),
-            state.auth_ids()[obj_id] == auth_ids[obj_id],
-            state.registered().contains_key(obj_id),
-            state.registered()[obj_id] == seq_num,
+            self.state_matches(*old(state)),
+            old(state).is_closed(),
+            !old(state).harvested().contains(obj_id),
+            old(state).registered().contains_key(obj_id),
+            old(state).registered()[obj_id] == seq_num,
+            auth_ids.contains_key(obj_id),
+            old(state).auth_ids().contains_key(obj_id),
+            old(state).auth_ids()[obj_id] == auth_ids[obj_id],
         ensures
+            self.state_matches(*state),
+            state.is_closed(),
+            state.registered() == old(state).registered(),
+            state.allocated_task_ids() == old(state).allocated_task_ids(),
+            state.auth_ids() == old(state).auth_ids(),
+            state.harvested() == old(state).harvested().insert(obj_id),
             result.0.slot() == (obj_id, seq_num),
             result.0.auth_id() == auth_ids[obj_id],
             result.1@.instance_id() == result.0.inst_id(),
@@ -724,39 +752,9 @@ impl TrustedVdc {
             "terminal cell missing: harvest ran before the object's last registration",
         );
         let cell = entry.cell.clone();
-        let take_cap = entry.take_cap.take().expect(
-            "terminal take_cap already claimed: harvest slot is not terminal",
-        );
+        let take_cap = entry.take_cap.take().expect("terminal take_cap already harvested");
         drop(entry);
         (cell, take_cap)
-    }
-
-    /// Verified wrapper for the terminal-cell harvest step.
-    ///
-    /// Requires the harvested slot to be the object's *current registered
-    /// head* (`state.registered()[obj] == seq`), i.e. the terminal version of a
-    /// quiesced run, and the supplied `auth_ids` map to agree with the ids
-    /// recorded at genesis — the discipline backing the primitive's trusted
-    /// auth-id claim.
-    pub fn take_terminal_cell(
-        &self,
-        obj_id: ObjId,
-        seq_num: SeqNum,
-        Ghost(auth_ids): Ghost<Map<ObjId, int>>,
-        Tracked(state): Tracked<&TrustedVdcState>,
-    ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::take_cap>))
-        requires
-            self.state_matches(*state),
-            state.registered().contains_key(obj_id),
-            state.registered()[obj_id] == seq_num,
-            state.auth_ids().contains_key(obj_id),
-            state.auth_ids()[obj_id] == auth_ids[obj_id],
-        ensures
-            result.0.slot() == (obj_id, seq_num),
-            result.0.auth_id() == auth_ids[obj_id],
-            result.1@.instance_id() == result.0.inst_id(),
-    {
-        self.take_terminal_cell_primitive(obj_id, seq_num, Ghost(auth_ids), Tracked(state))
     }
 
     /// Remove only prior slots whose handles were acquired by the worker.
