@@ -45,3 +45,10 @@ if run_verus --crate-type lib tests/verus/access_contract.rs --cfg reject_unperm
 fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
 echo "unpermitted write: rejected"
+
+if run_verus --crate-type lib tests/verus/completion.rs --cfg reject_missing_completion >"$output" 2>&1; then
+    echo "error: missing completion unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+echo "missing completion: rejected"
