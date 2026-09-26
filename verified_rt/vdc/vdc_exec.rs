@@ -7,14 +7,16 @@ use std::vec::Vec;
 use super::vdc_model::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_next_slot_seq_unique,
     lemma_prior_slot_seq_entry, lemma_prior_slot_seq_entry_obj, lemma_prior_slot_seq_unique,
-    lemma_registered_match_entry_at_or_after_initial,
-    lemma_registered_view_after_verified_rt_registration_fn, next_slot_seq,
-    obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
-    registered_version_from_view, registered_view_after_verified_rt_registration,
+    lemma_registered_match_entry_at_or_after_initial, next_slot_seq, obj_versions_access_set,
+    obj_versions_match_registered_view, prior_slot_seq, registered_version_from_view,
+    registered_view_after_verified_rt_registration,
     registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
     TaskSpec,
 };
 use crate::framework::concurrent_ghost::AccessPermit;
+use crate::framework::sequential_model::{
+    access_count, log_task_ids, log_well_formed, Transaction,
+};
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::AuthorityCell;
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
@@ -81,6 +83,7 @@ pub tracked struct TrustedVdcState {
     ghost closed: bool,
     ghost harvested: Set<ObjId>,
     ghost registered: Map<ObjId, SeqNum>,
+    ghost log: Seq<Transaction>,
     ghost allocated_task_ids: Set<TaskId>,
     /// The authority id recorded for each object at genesis publish time.
     ///
@@ -95,6 +98,23 @@ pub tracked struct TrustedVdcState {
 }
 
 impl TrustedVdcState {
+    /// Tasks and their access sets, in registration order.
+    pub closed spec fn log(self) -> Seq<Transaction> {
+        self.log
+    }
+
+    /// Each object advances one version per logged access, and task IDs cannot repeat.
+    pub open spec fn history_wf(self) -> bool {
+        &&& log_well_formed(self.log())
+        &&& log_task_ids(self.log()).subset_of(self.allocated_task_ids())
+        &&& forall|obj: ObjId|
+            #![trigger access_count(self.log(), obj)]
+            INITIAL_VERSION + access_count(self.log(), obj) <= MAX_VERSION && (
+            self.registered().contains_key(obj) <==> access_count(self.log(), obj) > 0) && (
+            self.registered().contains_key(obj) ==> self.registered()[obj].value == INITIAL_VERSION
+                + access_count(self.log(), obj))
+    }
+
     pub closed spec fn is_closed(self) -> bool {
         self.closed
     }
@@ -148,6 +168,7 @@ impl TrustedVdc {
             !result.1@.is_closed(),
             result.1@.harvested() == Set::<ObjId>::empty(),
             result.1@.registered() == Map::<ObjId, SeqNum>::empty(),
+            result.1@.log() == Seq::<Transaction>::empty(),
             result.1@.allocated_task_ids() == Set::<TaskId>::empty(),
             result.1@.auth_ids() == Map::<ObjId, int>::empty(),
     {
@@ -166,6 +187,7 @@ impl TrustedVdc {
 
     pub open spec fn state_matches(&self, state: TrustedVdcState) -> bool {
         &&& self.id() == state.controller()
+        &&& state.history_wf()
         &&& (!state.is_closed() ==> state.harvested() == Set::<ObjId>::empty())
         &&& forall|obj: ObjId| #[trigger]
             state.registered().contains_key(obj) ==> state.registered()[obj].value > INITIAL_VERSION
@@ -182,6 +204,7 @@ impl TrustedVdc {
             self.state_matches(*state),
             !state.is_closed(),
             state.registered() == old(state).registered(),
+            state.log() == old(state).log(),
             state.auth_ids() == old(state).auth_ids(),
             match result {
                 Some(task) => task.controller() == self.id() && !old(
@@ -238,7 +261,7 @@ impl TrustedVdc {
         task: VTaskId,
         obj_versions: &Vec<(ObjId, SeqNum)>,
         Ghost(auth_ids): Ghost<Map<ObjId, int>>,
-        Tracked(state): Tracked<&mut TrustedVdcState>,
+        Tracked(state): Tracked<&TrustedVdcState>,
     ) -> (result: (
         Vec<Arc<AuthorityCell>>,
         Vec<Arc<AuthorityCell>>,
@@ -247,15 +270,15 @@ impl TrustedVdc {
         Tracked<Seq<AuthorityProtocol::phase>>,
     ))
         requires
-            self.state_matches(*old(state)),
-            !old(state).is_closed(),
+            self.state_matches(*state),
+            !state.is_closed(),
             task.controller() == self.id(),
-            old(state).allocated_task_ids().contains(task.id()),
+            state.allocated_task_ids().contains(task.id()),
             forall|obj: ObjId|
                 #![auto]
-                obj_versions_access_set(obj_versions@).contains(obj) ==> old(
-                    state,
-                ).auth_ids().contains_key(obj) && old(state).auth_ids()[obj] == auth_ids[obj],
+                obj_versions_access_set(obj_versions@).contains(obj)
+                    ==> state.auth_ids().contains_key(obj) && state.auth_ids()[obj]
+                    == auth_ids[obj],
             unique_obj_ids(obj_versions@),
             forall|obj: ObjId|
                 #![auto]
@@ -270,24 +293,16 @@ impl TrustedVdc {
             forall|i: int|
                 #![auto]
                 0 <= i < obj_versions@.len() ==> obj_versions@[i].1 == registered_version_from_view(
-                    old(state).registered(),
+                    state.registered(),
                     obj_versions@[i].0,
                 ),
             forall|obj: ObjId|
                 #![auto]
-                old(state).registered().contains_key(obj) ==> old(state).registered()[obj].value
+                state.registered().contains_key(obj) ==> state.registered()[obj].value
                     >= INITIAL_VERSION,
         ensures
-            self.state_matches(*state),
-            !state.is_closed(),
-            registered_view_after_verified_rt_registration(
-                old(state).registered(),
-                state.registered(),
-                obj_versions@,
-            ),
-            state.allocated_task_ids() == old(state).allocated_task_ids(),
-            state.auth_ids() == old(state).auth_ids(),
-            // Prior cells
+    // Prior cells
+
             result.0.len() == prior_slot_seq(obj_versions@).len(),
             forall|i: int|
                 #![auto]
@@ -439,6 +454,7 @@ impl TrustedVdc {
             self.state_matches(*state),
             !state.is_closed(),
             state.registered() == old(state).registered(),
+            state.log() == old(state).log(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
             state.auth_ids() == old(state).auth_ids().insert(obj_id, cell.auth_id()),
     {
@@ -490,6 +506,7 @@ impl TrustedVdc {
             self.state_matches(*state),
             !state.is_closed(),
             state.registered() == old(state).registered(),
+            state.log() == old(state).log(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
             // The recorded authority ids: exactly the genesis permits' ids.
             forall|i: int|
@@ -513,6 +530,7 @@ impl TrustedVdc {
                 self.state_matches(*state),
                 !state.is_closed(),
                 state.registered() == old(state).registered(),
+                state.log() == old(state).log(),
                 state.allocated_task_ids() == old(state).allocated_task_ids(),
                 0 <= i <= init_objs@.len(),
                 forall|a: int, b: int|
@@ -568,13 +586,7 @@ impl TrustedVdc {
         }
     }
 
-    /// Register a verified-runtime task and return the concrete slot/handle
-    /// bundle used by the worker path.
-    ///
-    /// This function is now a thin verified wrapper around
-    /// `register_handles_primitive`.  The `pending_take_caps` ghost-map
-    /// management that previously lived here has been removed; SM tokens
-    /// provide the same authority guarantee through structural linearity.
+    /// Register the task, record its access set, and return the cells its worker uses.
     pub(crate) fn register_task_bundle_with_state(
         &self,
         task: VTaskId,
@@ -587,6 +599,7 @@ impl TrustedVdc {
             !old(state).is_closed(),
             task.controller() == self.id(),
             old(state).allocated_task_ids().contains(task.id()),
+            !log_task_ids(old(state).log()).contains(task.id()),
             obj_versions_match_registered_view(old(state).registered(), task_spec.view()),
             forall|obj: ObjId|
                 #![auto]
@@ -611,6 +624,12 @@ impl TrustedVdc {
             !state.is_closed(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
             state.auth_ids() == old(state).auth_ids(),
+            state.log() == old(state).log().push(
+                Transaction {
+                    task_id: task.id(),
+                    access_set: obj_versions_access_set(task_spec.view()),
+                },
+            ),
             registered_view_after_verified_rt_registration(
                 old(state).registered(),
                 state.registered(),
@@ -654,6 +673,10 @@ impl TrustedVdc {
         proof {
             use_type_invariant(task_spec);
         }
+        let ghost task_id = task.id();
+        let ghost old_log = state.log();
+        let ghost old_registered = state.registered();
+        let ghost access = obj_versions_access_set(task_spec.view());
         let obj_versions = task_spec.as_vec();
         proof {
             // Discharge the cap-availability precondition of
@@ -677,13 +700,63 @@ impl TrustedVdc {
             Tracked(prior_take_caps),
             Tracked(next_publish_caps),
             Tracked(next_phases),
-        ) = self.register_handles_primitive(task, obj_versions, Ghost(auth_ids), Tracked(state));
+        ) = self.register_handles_primitive(task, obj_versions, Ghost(auth_ids), Tracked(&*state));
+        // Record the task and advance the versions of every object in its access set.
         proof {
-            lemma_registered_view_after_verified_rt_registration_fn(
-                old(state).registered(),
-                state.registered(),
+            state.registered = registered_view_after_verified_rt_registration_fn(
+                old_registered,
                 task_spec.view(),
             );
+            let txn = Transaction { task_id, access_set: access };
+            state.log = old_log.push(txn);
+            assert(state.registered().dom() =~= old_registered.dom().union(access));
+            assert(state.log().drop_last() == old_log);
+            assert(state.log().last() == txn);
+            // Add this task ID without changing the earlier entries.
+            assert(log_task_ids(state.log()) =~= log_task_ids(old_log).insert(task_id)) by {
+                assert forall|tid: TaskId| #[trigger]
+                    log_task_ids(state.log()).contains(tid) <==> log_task_ids(old_log).contains(tid)
+                        || tid == task_id by {
+                    if log_task_ids(state.log()).contains(tid) {
+                        let i = choose|i: int|
+                            0 <= i < state.log().len() && #[trigger] state.log()[i].task_id == tid;
+                        if i < old_log.len() {
+                            assert(old_log[i].task_id == tid);
+                        }
+                    } else if log_task_ids(old_log).contains(tid) {
+                        let i = choose|i: int|
+                            0 <= i < old_log.len() && #[trigger] old_log[i].task_id == tid;
+                        assert(state.log()[i].task_id == tid);
+                    } else if tid == task_id {
+                        assert(state.log()[old_log.len() as int].task_id == tid);
+                    }
+                }
+            }
+            // This task's ID is absent from earlier log entries.
+            assert(log_well_formed(state.log())) by {
+                assert forall|i: int, j: int|
+                    #![auto]
+                    0 <= i < j < state.log().len() implies state.log()[i].task_id
+                    != state.log()[j].task_id by {
+                    if j == old_log.len() {
+                        assert(log_task_ids(old_log).contains(old_log[i].task_id));
+                    }
+                }
+            }
+            // Each declared object gains one version, including read-only accesses.
+            assert forall|obj: ObjId|
+                #![trigger access_count(state.log(), obj)]
+                INITIAL_VERSION + access_count(state.log(), obj) <= MAX_VERSION && (
+                state.registered().contains_key(obj) <==> access_count(state.log(), obj) > 0) && (
+                state.registered().contains_key(obj) ==> state.registered()[obj].value
+                    == INITIAL_VERSION + access_count(state.log(), obj)) by {
+                assert(access_count(state.log(), obj) == access_count(old_log, obj)
+                    + if access.contains(obj) {
+                    1nat
+                } else {
+                    0nat
+                });
+            }
         }
         VerifiedRtExecHandleBundle {
             prior_cells,
@@ -703,6 +776,7 @@ impl TrustedVdc {
             self.state_matches(*state),
             state.is_closed(),
             state.registered() == old(state).registered(),
+            state.log() == old(state).log(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
             state.auth_ids() == old(state).auth_ids(),
             state.harvested() == Set::<ObjId>::empty(),
@@ -741,6 +815,7 @@ impl TrustedVdc {
             self.state_matches(*state),
             state.is_closed(),
             state.registered() == old(state).registered(),
+            state.log() == old(state).log(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
             state.auth_ids() == old(state).auth_ids(),
             state.harvested() == old(state).harvested().insert(obj_id),

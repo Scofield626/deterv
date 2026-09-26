@@ -21,6 +21,7 @@ use crate::framework::concurrent_boundary::{
     commit_effects_concurrent,
 };
 use crate::framework::concurrent_ghost::{AccessPermit, AccessPermitList, ObjInvariant};
+use crate::framework::sequential_model::{log_task_ids, Transaction};
 use crate::framework::store::{
     reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
     TaskStore,
@@ -397,6 +398,7 @@ fn register_task_concurrent(
         !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
+        !log_task_ids(old(vdc_state).log()).contains(task.id()),
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
         forall|obj: ObjId|
             #![auto]
@@ -416,6 +418,12 @@ fn register_task_concurrent(
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
+        vdc_state.log() == old(vdc_state).log().push(
+            Transaction {
+                task_id: task.id(),
+                access_set: obj_versions_access_set(task_spec.view()),
+            },
+        ),
         registered_view_after_verified_rt_registration(
             old(vdc_state).registered(),
             vdc_state.registered(),
@@ -874,6 +882,7 @@ pub fn spawn_task_verified_concurrent<
         !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
+        !log_task_ids(old(vdc_state).log()).contains(task.id()),
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
         forall|obj: ObjId|
             #![auto]
@@ -896,6 +905,12 @@ pub fn spawn_task_verified_concurrent<
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
+        vdc_state.log() == old(vdc_state).log().push(
+            Transaction {
+                task_id: task.id(),
+                access_set: obj_versions_access_set(task_spec.view()),
+            },
+        ),
         registered_view_after_verified_rt_registration(
             old(vdc_state).registered(),
             vdc_state.registered(),
@@ -982,6 +997,7 @@ pub fn spawn_task_verified_concurrent_detached<
         !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
+        !log_task_ids(old(vdc_state).log()).contains(task.id()),
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
         forall|obj: ObjId|
             #![auto]
@@ -1001,6 +1017,12 @@ pub fn spawn_task_verified_concurrent_detached<
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
+        vdc_state.log() == old(vdc_state).log().push(
+            Transaction {
+                task_id: task.id(),
+                access_set: obj_versions_access_set(task_spec.view()),
+            },
+        ),
         registered_view_after_verified_rt_registration(
             old(vdc_state).registered(),
             vdc_state.registered(),
@@ -1088,6 +1110,7 @@ pub fn harvest_terminal_permit(
         vdc.state_matches(*vdc_state),
         vdc_state.is_closed(),
         vdc_state.registered() == old(vdc_state).registered(),
+        vdc_state.log() == old(vdc_state).log(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         vdc_state.harvested() == old(vdc_state).harvested().insert(obj),
