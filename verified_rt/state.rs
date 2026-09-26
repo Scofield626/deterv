@@ -99,30 +99,14 @@ impl TrustedVdcState {
                 assert(access_count(self.log(), obj) > 0);
             }
         }
-        theorem_runtime_refines_sequential(concurrent, self.completed(), self.log());
+        lemma_harvested_refines_sequential(concurrent, self.completed(), self.log());
     }
 }
 
-/// The concurrent runtime's harvested state refines `sequential_execution(log)`.
-///
-/// The abstract head is now a **projection of held ghost** — `conc_state.head()`,
-/// read out of the terminal `AccessPermit`s the dispatcher provably *holds* — not a
-/// free `Map` handed in as an assumption. A `AccessPermit` is a `tracked` resource
-/// that cannot be fabricated, so taking `conc_state` by `tracked &` anchors the
-/// conclusion to ghost the running system actually owns. The proof body is the
-/// same algebra as before, now over the held map; it calls down into
-/// `lemma_runtime_refines_sequential` (framework layer) for the per-object bridge.
-///
-/// Two premises carry the parts the runtime cannot prove itself:
-///   - each held terminal permit's version equals `INITIAL + access_count(log, obj)`
-///     — the runtime↔log correspondence. The runtime materializes no
-///     `Seq<Transaction>` log, so this has no carrier and is a premise, not an
-///     `assume`/`external_body`. The projection covers the
-///     `head == permit.version()` half; this premise is the
-///     `permit.version() == INITIAL + access_count` half.
-///   - every accessed object has a terminal permit (the dispatcher retains one
-///     terminal slot per accessed object).
-pub proof fn theorem_runtime_refines_sequential(
+/// Algebraic bridge used by `TrustedVdcState::finish` after its owned history,
+/// successful joins, and harvest have established these premises.
+/// This helper is not a standalone runtime-to-log theorem.
+pub(crate) proof fn lemma_harvested_refines_sequential(
     tracked conc_state: &ConcurrentRtState,
     completed_tasks: Set<TaskId>,
     log: Seq<Transaction>,
@@ -134,13 +118,13 @@ pub proof fn theorem_runtime_refines_sequential(
         sequential_execution(log).well_formed(),
         abstraction(DepState { head: conc_state.head(), completed_tasks }).well_formed(),
         forall|obj: ObjId| #![auto] INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
-        // residual runtime↔log premise (no carrier in runtime; NOT an assume):
+        // Established by the controller history and terminal harvest:
         forall|obj: ObjId|
             #![auto]
             conc_state.terminal_permits@.contains_key(obj)
                 ==> conc_state.terminal_permits@[obj].version().value == INITIAL_VERSION
                 + access_count(log, obj),
-        // coverage: every accessed object has a terminal permit:
+        // Coverage of every accessed object:
         forall|obj: ObjId|
             #![auto]
             access_count(log, obj) > 0 ==> conc_state.terminal_permits@.contains_key(obj),
