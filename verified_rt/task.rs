@@ -841,7 +841,7 @@ fn run_registered_task_concurrent<
     // write: it can only originate from `store.apply` inside the commit, so
     // deleting the physical write is no longer invisible to verification. Its
     // value guarantee is local to this application. The separate semantic
-    // induction is documented in docs/semantic-determinism.md.
+    // induction is documented in docs/task-semantics.md.
     let (advanced, Tracked(store_witness)) = commit_effects_concurrent(
         &*store,
         task_id,

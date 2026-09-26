@@ -19,7 +19,7 @@ callers do not supply the substantive runtime-to-log correspondence as a premise
 
 Final **store-value** equality additionally relies on deterministic task bodies,
 faithful storage, and full access-footprint/no-bypass assumptions. The
-[equal-input induction](docs/semantic-determinism.md) is a conditional semantic
+[equal-input induction](docs/task-semantics.md) is a conditional semantic
 argument outside Verus. The separate Tokio implementation is unverified.
 
 ## Architecture
@@ -87,7 +87,7 @@ recorded log. Its reference state contains versions and task IDs, not store valu
 The verified loop driver in `verified_rt/direct/e2e.rs` exercises this API on
 arbitrary-length access chains plus an empty-footprint task. Compiled smoke runs
 cover both nonempty and empty-footprint-only cases. See the
-[current proof scope](docs/semantic-determinism.md).
+[trust inventory](docs/verus-tcb.md).
 
 ### Layer 3: The verified runtime
 
@@ -125,7 +125,7 @@ The complete, per-item trusted computing base is inventoried in
   the proof, which makes the physical write load-bearing for verification
   (`commit_effects_concurrent` cannot substitute an unrelated witness or apply
   an empty batch). The checked theorem concerns versions and completion;
-  [value determinism](docs/semantic-determinism.md) has explicit additional assumptions
+  [value determinism](docs/task-semantics.md) has explicit additional assumptions
 - `TrustedVdc` primitives: stable controller identity, one exclusively owned
   history, bounded allocation, cell/token routing, and one-time terminal extraction
 - `reject_access` (unconditionally panics on an invalid access)
@@ -134,8 +134,7 @@ The complete, per-item trusted computing base is inventoried in
 
 ## Key Documents
 
-- `docs/semantic-determinism.md` — current theorem, value argument, and limits
-- `docs/task-semantics.md` — precise task, access, and store assumptions
+- `docs/task-semantics.md` — task/store assumptions and conditional value argument
 - `docs/REFINEMENT_PLAN.md` — historical mechanization plan
 - `docs/option-b-progress.md` — the verified permit-handoff retrofit
   (Option B) and its outcome

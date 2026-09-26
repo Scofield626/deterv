@@ -50,7 +50,7 @@
 //! Closing registration and harvesting each terminal permit establish its `finish`
 //! theorem derives version/count and completion correspondence for arbitrary
 //! logs. Final store-value equality additionally needs the workload assumptions
-//! and semantic induction in `docs/semantic-determinism.md`.
+//! and semantic induction in `docs/task-semantics.md`.
 mod authority_cell;
 mod authority_protocol;
 pub mod direct;

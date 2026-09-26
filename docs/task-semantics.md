@@ -41,8 +41,35 @@ backend assumptions, beyond the checked version protocol:
   tasks with empty access sets. Panicked or incomplete runs have no final-value
   conclusion.
 
-Individual physical inserts and invariant updates are not an atomic batch.
-Exclusive ownership of the full access set prevents compliant tasks from
-observing a partial application. Final access counts alone do not establish
-equal values; that conclusion additionally needs the access ordering and the
-equal-input induction over tasks in log order.
+## Conditional value determinism
+
+`TrustedVdcState::finish` proves that final versions and completed-task IDs match
+`sequential_execution` for the controller's registration log. Store values are
+outside that checked theorem. Under the assumptions above, the following
+induction in log order establishes final-value equality outside Verus.
+
+For each task and each declared object, its permit comes from the last earlier
+accessor, after that accessor applies its effects, or protects the initial value
+if there is no earlier accessor. By induction, this is the sequential reference
+value; intervening tasks do not access the object. The task holds all its permits
+through its body and application. Earlier-acquired objects remain stable while
+it waits for the rest, and the footprint/no-bypass assumptions exclude other
+accesses. Its reads therefore match the reference execution. Deterministic bodies
+produce equal results and write vectors; faithful, ordered application produces
+equal values, including last-write-wins for duplicate keys. Read-only accesses
+preserve values while advancing versions.
+
+After successful completion of every task, each object's last accessor leaves
+its reference final value. Untouched objects retain their initial values by the
+store's frame contract. Thus successful runs with the same initial map, task log,
+and immutable inputs have equal final maps. Empty-footprint tasks leave the map
+unchanged but still require successful completion.
+
+Physical writes are not an atomic batch. Compliant tasks cannot observe partial
+application because the worker holds all access permits until after application.
+This argument neither assumes a live store equal to a sequential prefix nor
+establishes general linearizability. Equal final access counts alone are
+insufficient. `StoreWitness` supplies local evidence for the intended writes;
+mutation checks reject an omitted apply call or an empty batch substituted for
+those writes. Backend implementation remains trusted. The separate Tokio runtime
+has no machine-checked refinement to this synchronous runtime.

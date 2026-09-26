@@ -3,7 +3,7 @@
 > Historical plan. The current `TrustedVdcState::finish` theorem derives the log/count
 > correspondence from exclusive dispatcher history and successful completion
 > evidence. The old residual-premise ledger below is superseded by
-> [current semantics](semantic-determinism.md) and the dispatcher implementation.
+> [current runtime refinement](../README.md#layer-2-runtime-refinement-machine-checked) and the dispatcher implementation.
 
 **Status:** implemented — the chain below is mechanized up to one explicit,
 isolated premise (the runtime↔log correspondence). See
