@@ -46,12 +46,11 @@
 //! `AuthorityProtocol` state machine, which enforces the full
 //! `Pending -> Ready(AccessPermit) -> Taken` lifecycle.
 //!
-//! **Not yet closed:** the terminal-permit *harvest* — populating
-//! `ConcurrentRtState::terminal_permits` to exercise
-//! `theorem_runtime_refines_sequential` on non-empty data — remains blocked
-//! (the terminal `take_cap` is stranded in the trusted controller; surfacing it
-//! needs a new trusted extraction, which the soundness gate disallows).  See
-//! `docs/option-b-progress.md`.
+//! `TrustedVdcState` records registration history and successful completion tokens.
+//! Closing registration and harvesting each terminal permit establish its `finish`
+//! theorem derives version/count and completion correspondence for arbitrary
+//! logs. Final store-value equality additionally needs the workload assumptions
+//! and semantic induction in `docs/task-semantics.md`.
 mod authority_cell;
 mod authority_protocol;
 pub mod direct;

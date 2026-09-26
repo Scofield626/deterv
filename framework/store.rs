@@ -44,51 +44,6 @@ pub tracked struct StoreWitness<V> {
 impl<V> StoreWitness<V> {
     /// The store contents this witness attests to.
     pub uninterp spec fn store_map(self) -> Map<ObjId, V>;
-
-    /// Project a per-slot witness for one written object at its new version.
-    ///
-    /// Trusted: writes to a single object are serialized by the per-object
-    /// access-permit chain, so the value an object holds at a given version is
-    /// well-defined — `committed_store_value(obj, version)`. Having a
-    /// `StoreWitness` (only obtainable from `apply`) is the evidence that this
-    /// committer produced that version, so it may mint the slot witness.
-    #[verifier::external_body]
-    pub proof fn project_slot(tracked &self, obj: ObjId, version: SeqNum) -> (tracked w:
-        StoreSlotWitness<V>)
-        ensures
-            w.obj() == obj,
-            w.version() == version,
-    {
-        StoreSlotWitness { _marker: std::marker::PhantomData }
-    }
-}
-
-/// The value object `obj` holds once it reaches `version`.
-///
-/// A pure function of `(obj, version)`: writes to one object are serialized by
-/// its access-permit chain, so each version has exactly one committed value.
-/// Phase 5 connects this to the log-level `ref_val` / `value_execution`.
-pub uninterp spec fn committed_store_value<V>(obj: ObjId, version: SeqNum) -> V;
-
-/// Per-slot witness handed from a producer to the successor through an
-/// `AuthorityCell`: evidence that the store holds `committed_store_value(obj,
-/// version)` for this slot. The consumer withdraws it to learn the value it is
-/// about to read.
-#[verifier::external_body]
-#[verifier::reject_recursive_types(V)]
-pub tracked struct StoreSlotWitness<V> {
-    _marker: std::marker::PhantomData<V>,
-}
-
-impl<V> StoreSlotWitness<V> {
-    pub uninterp spec fn obj(self) -> ObjId;
-
-    pub uninterp spec fn version(self) -> SeqNum;
-
-    /// The witnessed value: the committed value of this object at this version.
-    pub open spec fn value(self) -> V {
-        committed_store_value::<V>(self.obj(), self.version())
-    }
 }
 
 /// Typestate marker: the framework holds this — full access including `apply`.

@@ -160,7 +160,7 @@ pub proof fn lemma_sequential_step_get_version(state: ExecutionState, txn: Trans
 {
     let new_versions = advance_head(state.object_versions, txn.access_set);
     if txn.access_set.contains(obj) {
-        // advance_head domain: writes.contains(obj) so new_versions.contains_key(obj)
+        // advance_head domain: accesses.contains(obj) so new_versions.contains_key(obj)
         // advance_head value: head_version(state.object_versions, obj).next_spec()
         // head_version == get_version, so result == state.get_version(obj).next_spec()
         assert(new_versions.contains_key(obj));
@@ -173,7 +173,7 @@ pub proof fn lemma_sequential_step_get_version(state: ExecutionState, txn: Trans
             assert(new_versions.contains_key(obj));
             assert(new_versions[obj] == state.object_versions[obj]);
         } else {
-            // obj not in domain of advance_head (no writes, no existing key)
+            // obj not in domain of advance_head (no accesses, no existing key)
             // get_version returns INITIAL_VERSION in both cases
             assert(!new_versions.contains_key(obj));
         }
@@ -208,7 +208,7 @@ pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, 
                 assert(new_versions[obj].value == INITIAL_VERSION + 1);
             }
         } else {
-            // preserved from state.object_versions (obj must be in old domain, not in writes)
+            // preserved from state.object_versions (obj must be in old domain, not in accesses)
             assert(state.object_versions.contains_key(obj));
             assert(new_versions[obj] == state.object_versions[obj]);
         }
@@ -288,7 +288,7 @@ pub open spec fn log_well_formed(log: Seq<Transaction>) -> bool {
 }
 
 // =============================================================================
-// PER-OBJECT WRITE COUNT
+// PER-OBJECT ACCESS COUNT
 // =============================================================================
 /// Number of transactions in `log` whose access set contains `obj`.
 ///
@@ -309,7 +309,7 @@ pub open spec fn access_count(log: Seq<Transaction>, obj: ObjId) -> nat
     }
 }
 
-/// `access_count` is monotone under `drop_last` (prefix has no more writes).
+/// `access_count` is monotone under `drop_last` (prefix has no more accesses).
 pub proof fn lemma_access_count_drop_last(log: Seq<Transaction>, obj: ObjId)
     requires
         log.len() > 0,

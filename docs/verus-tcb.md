@@ -67,16 +67,6 @@ Scope notes:
   only minted by `apply`.
   Downstream callers: `commit_effects_concurrent`'s value-coupling ensures.
 
-- `StoreWitness::project_slot` (`external_body` proof fn),
-  `StoreSlotWitness<V>` (`external_body` tracked struct) + `obj`/`version`
-  (`uninterp spec`), `committed_store_value` (`uninterp spec`)
-  Trusted predicate: per-slot witness that object `obj` at `version` holds
-  `committed_store_value(obj, version)`; minting is justified by access-permit
-  serialization of per-object writes.
-  Downstream callers: **currently none on the runtime path** — per-slot
-  witness threading through the verified handoff is deferred (see
-  `value-refinement-design.md` §8).
-
 - `StoreHandle<S, ReadWrite>::read` (`external_body`)
   Trusted predicate: returns the runtime store's current concrete value for one
   object.
@@ -177,82 +167,43 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
   Justification: the concrete concurrent map is outside Verus.
   Downstream callers: all verified-runtime registration and cleanup paths.
 
-- `TrustedVdc::registered_view` (`uninterp spec`)
-  Trusted predicate: logical map from object IDs to their current registered
-  version.
-  Justification: no verified concrete/ghost representation ties the `DashMap`
-  contents to this logical view. The view is kept consistent through
-  `state_matches` and `TrustedVdcState.registered`.
-  Downstream callers: all VDC registration, state-matching, and task contracts.
+- `TrustedVdc::id` (`uninterp spec`) is stable controller identity only.
+  Evolving registered versions, allocated IDs, and harvest rights live in the
+  opaque, exclusively owned `TrustedVdcState`, accessed through mutable borrows.
 
-- `TrustedVdc::allocated_task_ids` (`uninterp spec`)
-  Trusted predicate: logical set of task IDs already allocated by the runtime.
-  Justification: debug/runtime bookkeeping is not represented by verified state.
-  Downstream callers: task-ID allocation and `state_matches`.
+- `TrustedVdc::new` (`external_body`) constructs an empty controller and its sole
+  tracked history together. There is no repeatable `init_state` authority mint.
 
-- `TrustedVdc::new` (`external_body`)
-  Trusted predicate: constructs an empty controller whose logical view is empty.
-  Justification: concrete `DashMap` allocation is outside Verus.
-  Downstream callers: runtime setup and tests.
+- `next_task_id_with_state` (`external_body`) returns an opaque, consumable,
+  controller-bound ID. The atomic checked increment returns `None` at exhaustion
+  and never wraps; the mutable history records successful allocations.
 
-- `TrustedVdc::next_task_id_primitive` (`external_body`)
-  Trusted predicate: returns a fresh task ID and advances the logical allocated
-  set accordingly.
-  Justification: backed by `AtomicU64` fetch-add; the postcondition that the
-  returned ID is not in `allocated_before` is a trusted claim about the
-  monotone counter.
-  Downstream callers: `next_task_id_with_state`.
+- `register_handles_primitive` (`external_body`) consumes the allocation token
+  and borrows the open controller history immutably. It returns correctly routed
+  cells and one-shot capabilities; checked registration updates versions and the
+  reference log after this call. Unique history,
+  aligned input versions, genesis authority IDs, and closed-state checks justify
+  availability. Concrete DashMap bookkeeping remains trusted.
 
-- `TrustedVdc::register_handles_primitive` (`external_body`)
-  Trusted predicate: given `obj_versions`, iterates each entry once to look up
-  or create `(obj, seq)` and `(obj, seq+1)` cells in the DashMap, returns the
-  cell vectors and SM one-shot tokens, and establishes
-  `registered_view_after_verified_rt_registration(...)` on `registered_view()`.
-  Justification: the concrete DashMap entry operations and the cell–auth-id
-  alignment are outside Verus; the returned SM tokens are trusted to link to the
-  correct cells via the postconditions.
-  Cap-availability contract: the precondition
-  `obj_versions[i].1 == registered_version_from_view(registered_before, obj_versions[i].0)` (discharged at the caller via
-  `lemma_registered_match_entry_at_or_after_initial`) makes the internal
-  `Option::take()` calls on `publish_cap` / `take_cap` formally unreachable for
-  Verus-verified callers — the `.expect()` sites are defensive runtime checks
-  on a Verus-enforced contract, not DAG-misuse landmines.
-  Downstream callers: `register_task_bundle_with_state`.
+- `store_genesis_cell` (`external_body`) stores an already-published genesis cell
+  and records its authority in the exclusive history. The surrounding initial
+  permit publication is verified. Repeated genesis for an object is prohibited.
 
-- `TrustedVdc::store_genesis_cell` (`external_body`)
-  Trusted predicate: pure DashMap storage of an already-created,
-  already-published genesis cell plus its `take_cap`; preserves `well_formed`
-  and makes no ghost-routing claim.
-  Justification: concrete `DashMap::insert` is outside Verus.
-  Downstream callers: `pre_publish_initial_cells` (which is itself **verified**
-  post-Option B: it performs a real `do_publish` of the genuine initial
-  `AccessPermit` per object; only this insert is trusted).
+- `take_terminal_cell` (`external_body`) requires closed registration and consumes
+  the object's unharvested right. It retrieves the matching terminal cell and
+  take capability under the genesis authority. `wait_and_take` then obtains the
+  actual permit through the verified handoff. Repeated harvest is rejected.
 
-- `TrustedVdc::take_terminal_cell_primitive` (`external_body`)
-  Trusted predicate: retrieves the terminal `(obj, seq)` cell and its stored,
-  never-claimed `take_cap` from the DashMap, with the same linking claims
-  registration made when it created the entry (slot identity, auth-id routing,
-  cap↔cell instance linking). Surfaces a real stored linear token; the permit
-  itself is then obtained via the verified `wait_and_take`.
-  The auth-id claim is only sound under the `auth_ids` ghost-map discipline:
-  the caller's map must agree with the ids the cells were actually created
-  under. That discipline is pinned mechanically — `TrustedVdcState.auth_ids`
-  records each object's authority id at genesis (`pre_publish_initial_cells`,
-  verified), and the verified wrappers (`take_terminal_cell`,
-  `register_task_bundle_with_state`) `require` agreement with the recorded
-  map, so no verified caller can launder a mismatched auth-id claim (e.g. via
-  a second, re-minted `ConcurrentRtState` on the same VDC).
-  Justification: concrete DashMap retrieval is outside Verus; registration-class
-  trust (see `register_handles_primitive`).
-  Downstream callers: `take_terminal_cell` → `harvest_terminal_permit`
-  (verified) → the e2e refinement demo.
+- `remove_prior` (`external_body`) removes already-acquired prior slots. It is
+  called by the worker after acquiring the entire access set. It does not change
+  dispatcher history; concrete cleanup is trusted.
 
-- `TrustedVdc::remove_prior_primitive` (`external_body`)
-  Trusted predicate: removes already-waited prior slots from the concrete map
-  without changing the logical `registered_view()` or `allocated_task_ids()`.
-  Justification: concrete `DashMap::remove` effects are outside Verus; the ghost
-  model intentionally ignores this cleanup.
-  Downstream callers: `remove_prior`.
+### `verified_rt/state.rs`
+
+`TrustedVdcState::finish` has no trusted body. It derives access counts from the
+controller's private registration history and checks terminal ownership against
+registered versions and authorities. Successful joins record completion tokens
+in the same state, including for tasks with no access slots.
 
 ### `verified_rt/task.rs`
 
@@ -277,25 +228,17 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 
 ### `verified_rt/direct/`
 
-The smoke/bench harness drivers (`init_runtime`, `spawn_u64_task{,_detached}`,
-`run_throughput_round`, `run_round_verified`, the four `smoke_*` cases, and
-`e2e_pool_store`) are `external_body` exec drivers for arbitrary workloads:
-they discharge the verified spawn preconditions dynamically
-(`TaskSpec::try_new(..).expect(..)`) rather than by proof. They are
-measurement/demo scaffolding, not part of the runtime's correctness story.
-Exception: `run_refinement_e2e` (`direct/e2e.rs`) is a **verified** driver —
-only its `e2e_pool_store` helper (pool/store construction, no ghost claims)
-and the task-body closures are unverified.
+Most smoke/benchmark setup and scheduling helpers are `external_body` drivers.
+Their dynamic `TaskSpec` validation checks shape; it is not a proof of every
+spawn precondition. They are measurement scaffolding outside checked caller
+reasoning. The exception is `run_refinement_chain` and its `run_refinement_e2e`
+entry: allocation, spawning, joins, closure, harvest, and loop invariants are verified. Only
+`e2e_pool_store` construction is trusted and it has no ghost postconditions.
 
 ## Open trust-reduction work
 
-- **`register_handles_primitive` ghost-map backing (Phase 6, deferred).**
-  Back `registered_view()` with a ghost variable inside `TrustedVdcState` rather
-  than `uninterp spec`, so the logical registered-map transition is verified and
-  only the DashMap cell lookups remain trusted. Deferred because the
-  DashMap/ghost-map sync still requires a trusted postcondition and no
-  `rw_lock_map`-style Verus primitive is available.
-
-- **`TrustedNotify` wakeup ordering.**
-  Replace the `TrustedNotify` ordering assumption in `wait_and_take` if
-  wakeup-to-permit coupling needs to be fully verified end to end.
+The logical controller history is now exclusively owned, but concrete DashMap
+routing and its correspondence to that history remain trusted. Verifying those
+map operations, the `GhostOneShot` relay, and application backend behavior would
+reduce trust further. The value induction remains a conditional semantic argument
+under the explicit task/store assumptions, outside mechanization.
