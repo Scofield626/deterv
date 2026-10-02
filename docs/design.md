@@ -12,7 +12,7 @@ The key results are tool-agnostic and rely only on Hoare logic, ghost variables,
 
 The design has three layers.
 The *framework layer* (§Ghost State and Boundary Contract, §Refinement) defines the per-object ghost mechanism, the commit contract that workers invoke, and the refinement theorem connecting concurrent commits to sequential execution.
-The *store-integrated exec API* (§Store-Integrated Exec API) unifies the trusted runtime effect (writing to a user-provided store) with the verified ghost advancement in a single call, using a checked task store interface and explicit restrictions on captured backend aliases.
+The *store-integrated exec API* (§Store-Integrated Exec API) unifies the trusted runtime effect (writing to a user-provided store) with the verified ghost advancement in a single call, using a checked task store interface and explicit restrictions on captured references to shared store state.
 An example implementation (§Example: Pessimistic Verified Runtime) instantiates these layers as a pessimistic, signal-based concurrent runtime verified end-to-end in Verus.
 
 ## Per-Object Local Reasoning
@@ -157,17 +157,18 @@ No cross-object reasoning is needed; the global result follows directly from the
 
 Both pessimistic and optimistic schemes share a common structure: each task has an *effects boundary*, the moment the system commits to producing externally visible state changes and unblocks successor tasks.
 At this boundary, ordering constraints must hold.
-The backend need not apply a batch atomically: compliant successors cannot observe a partial batch because the worker retains all access permits until application finishes.
+Writes to shared store state need not form an atomic batch: compliant successors cannot observe a partial batch because the worker retains all access permits until application finishes.
 This maps naturally to a Hoare-style contract: the precondition encodes the ordering facts that must already hold (predecessor dependencies resolved in pessimistic systems, snapshot still valid in optimistic ones), and the postcondition commits the task's effects and resolves successor dependency slots, establishing the preconditions of downstream tasks.
 
 The store-integrated exec API makes this contract concrete.
 It expresses the effects boundary as a single callable `exec fn`, `commit_effects`, whose Hoare-style pre/postconditions are machine-checked by Verus.
 Because the contract shape is mechanism-agnostic (pessimistic waiting and optimistic validation are both just ways to satisfy the same precondition), a single API serves both designs.
-The framework verifies that the store is called in dependency-consistent order (each returned write batch applied before advancing access permits) but does not verify the store's implementation, making it usable with different backends.
+The framework verifies that the store is called in dependency-consistent order (each returned write batch applied before advancing access permits) but does not verify the store's implementation, making it usable with different representations of shared store state.
 
 ### Store handle and task interface
 
-The store is abstracted behind a `CommitStore` trait that the user implements for their storage backend.
+The shared store state is the concrete mapping from object IDs to their current values.
+The user implements `CommitStore::store_read` and `CommitStore::store_apply` to read and update this state.
 A `StoreHandle` wrapper, parameterized by a typestate marker, makes the store visible to Verus as an opaque `external_body` type.
 Tasks borrow a `TaskStore` facade that checks reads against the declared access list:
 
@@ -196,8 +197,8 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 
 The task body's type requires `&TaskStore<S>`, which exposes reads but no `apply` method.
 `invoke_task_body_with_store` constructs this borrowed facade and invokes the callback with a checked precondition; the former `ReadOnly` cast and trusted invocation wrapper have been removed.
-`TaskStore::read` rejects undeclared reads before calling the backend.
-These restrictions cover the supplied interface; access through captured backend aliases or external writers remains excluded by the [task contract](task-semantics.md).
+`TaskStore::read` rejects undeclared reads before reading shared store state through `StoreHandle`.
+These restrictions cover the supplied interface; access through captured references to shared store state or external writers remains excluded by the [task contract](task-semantics.md).
 
 ### Pure computation and the linking precondition
 
@@ -361,5 +362,5 @@ Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permi
 
 The current dispatcher connection is `TrustedVdcState::finish`: it derives the version-only sequential state from the controller's registration log, per-object access counts, harvested versions, and successful completion of every logged task.
 The diagram's abstract trace is not a separately supplied runtime history.
-Backend effects and concurrency substrate contracts remain trusted; the callback invocation is checked.
+Reads and writes to shared store state and concurrency substrate contracts remain trusted; the callback invocation is checked.
 Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.

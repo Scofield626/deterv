@@ -163,7 +163,7 @@ constructor, no exec/proof site that builds a `Seq<TraceEntry>` from authorities
 
 (Historical inventory, not the current trust boundary.
 `as_read_only` has since been removed, and `StoreWitness` now checks the local apply-call connection.
-Backend writes remain trusted.
+Writes to shared store state remain trusted.
 See [verus-tcb.md](verus-tcb.md) for current items.)
 
 | Marker | Location | On the version-refinement path? |
