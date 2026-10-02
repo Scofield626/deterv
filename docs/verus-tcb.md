@@ -207,11 +207,18 @@ controller's private registration history and checks terminal ownership against
 registered versions and authorities. Successful joins record completion tokens
 in the same state, including for tasks with no access slots.
 
+Both spawn variants record tasks in the controller's registration history.
+Detached submission returns no handle or completion token to the caller, so it cannot by itself supply the completion evidence required by `finish`.
+Callers supply input versions matching the controller's registered versions when spawning, and the final registered versions when harvesting terminal permits.
+
 ### `verified_rt/task.rs`
 
 `invoke_task_body_with_store` now verifies the callback invocation against its
 closure precondition. Task determinism remains a workload assumption, not a
 postcondition of invocation.
+
+The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
+Its fields are private, but code within the same module can construct tokens, so each construction site must preserve this ordering.
 
 (`materialize_task_invariant_seq` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional
@@ -236,6 +243,11 @@ spawn precondition. They are measurement scaffolding outside checked caller
 reasoning. The exception is `run_refinement_chain` and its `run_refinement_e2e`
 entry: allocation, spawning, joins, closure, harvest, and loop invariants are verified. Only
 `e2e_pool_store` construction is trusted and it has no ghost postconditions.
+
+The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, records their successful joins, and collects the final permits before calling `finish`.
+It also includes a task with no accesses, whose completion must still be recorded.
+The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
+Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
 
 ## Open trust-reduction work
 
