@@ -202,18 +202,23 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
 
 ### `verified_rt/state.rs`
 
-`TrustedVdcState::finish` has no trusted body.
-It derives access counts from the controller's private registration history and checks terminal ownership against registered versions and authorities.
-Successful joins record completion tokens in the same state, including for tasks with no access slots.
-Both spawn variants maintain registration history, but detached submission returns no handle or completion token to the caller, so it cannot by itself establish `finish`'s completion requirement.
+`TrustedVdcState::finish` has no trusted body. It derives access counts from the
+controller's private registration history and checks terminal ownership against
+registered versions and authorities. Successful joins record completion tokens
+in the same state, including for tasks with no access slots.
+
+Both spawn variants record tasks in the controller's registration history.
+Detached submission returns no handle or completion token to the caller, so it cannot by itself supply the completion evidence required by `finish`.
 Callers supply input versions matching the controller's registered versions when spawning, and the final registered versions when harvesting terminal permits.
 
 ### `verified_rt/task.rs`
 
-`invoke_task_body_with_store` now verifies the callback invocation against its closure precondition.
-Task determinism remains a workload assumption, not a postcondition of invocation.
-The worker constructs `TaskCompletion` only after applying writes to shared store state and publishing successor permits.
-Construction sites still require review: private fields prevent callers outside this module from constructing tokens, but module-local code can construct them.
+`invoke_task_body_with_store` now verifies the callback invocation against its
+closure precondition. Task determinism remains a workload assumption, not a
+postcondition of invocation.
+
+The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
+Its fields are private, but code within the same module can construct tokens, so each construction site must preserve this ordering.
 
 (`materialize_task_invariant_seq` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional
@@ -233,15 +238,16 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 ### `verified_rt/direct/`
 
 Most smoke/benchmark setup and scheduling helpers are `external_body` drivers.
-Their dynamic `TaskSpec` validation checks shape; it is not a proof of every spawn precondition.
-They are measurement scaffolding outside checked caller reasoning.
-Sharing the spawn implementation does not establish the completion and terminal-permit evidence required by `finish`.
-The exception is `run_refinement_chain` and its `run_refinement_e2e` entry: allocation, spawning, joins, closing registration, harvest, and loop invariants are verified.
-This verified integration test spawns a chain of tasks that access and write both `x` and `y`, plus a task with no accesses.
-It records every successful join, harvests both terminal permits for a nonempty chain, and calls `finish` to establish agreement with the sequential model in object versions and completed task IDs.
-Verus checks the loop for any count satisfying its precondition; the smoke test runs counts `3` and `0`.
-Equality of values in shared store state remains subject to the separate [task contract and semantic argument](task-semantics.md).
-`e2e_pool_store` construction is trusted and has no ghost postconditions.
+Their dynamic `TaskSpec` validation checks shape; it is not a proof of every
+spawn precondition. They are measurement scaffolding outside checked caller
+reasoning. The exception is `run_refinement_chain` and its `run_refinement_e2e`
+entry: allocation, spawning, joins, closure, harvest, and loop invariants are verified. Only
+`e2e_pool_store` construction is trusted and it has no ghost postconditions.
+
+The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, records their successful joins, and collects the final permits before calling `finish`.
+It also includes a task with no accesses, whose completion must still be recorded.
+The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
+Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
 
 ## Open trust-reduction work
 
