@@ -1,16 +1,16 @@
 # Design
 
 We present a framework for verifying deterministic execution of concurrent tasks.
-Given a reference total order over tasks, the framework proves agreement of final versions and completion evidence. Equality of stored values additionally depends on the semantic assumptions and induction in [task-semantics.md](task-semantics.md).
+Given a reference total order over tasks (as required by deterministic databases, state-machine replication, and blockchain execution engines), the framework proves that final versions and completion evidence agree regardless of the runtime schedule. Equality of stored values additionally depends on the assumptions in [task-semantics.md](task-semantics.md).
 The core abstraction is a Hoare-style boundary contract at the commit point, which decomposes the global determinism goal into independent per-object properties and connects them via refinement to a sequential reference execution.
-The abstract framework below uses historical write/version terminology in pseudocode; the current runtime advances an version for every declared accessor, including readers.
+We describe the design using Verus pseudocode. The abstract presentation retains write/version terminology; the current runtime advances a version for every declared accessor, including readers.
 The key results are tool-agnostic and rely only on Hoare logic, ghost variables, and quantifiers (PoWER).
 
 ## Overview
 
 The design has three layers.
 The *framework layer* (§Ghost State and Boundary Contract, §Refinement) defines the per-object ghost mechanism, the commit contract that workers invoke, and the refinement theorem connecting concurrent commits to sequential execution.
-The *store-integrated exec API* (§Store-Integrated Exec API) unifies the trusted runtime effect (writing to a user-provided store) with the verified ghost advancement in a single call, using checked access sets and explicit restrictions on captured backend aliases.
+The *store-integrated exec API* (§Store-Integrated Exec API) unifies the trusted runtime effect (writing to a user-provided store) with the verified ghost advancement in a single call, using a checked task store interface and explicit restrictions on captured backend aliases.
 An example implementation (§Example: Pessimistic Verified Runtime) instantiates these layers as a pessimistic, signal-based concurrent runtime verified end-to-end in Verus.
 
 ## Per-Object Local Reasoning
@@ -152,35 +152,86 @@ No cross-object reasoning is needed; the global result follows directly from the
 
 ## Store-Integrated Exec API
 
-`CommitStore` supplies the backend and `StoreHandle` wraps its trusted reads and
-application. The worker lends the task a `TaskStore` containing its declared
-access list. `TaskStore::read` rejects an object outside that list. The callback
-invocation is checked; the former `ReadOnly` cast and trusted `invoke_task_body`
-wrapper have been removed.
+Both pessimistic and optimistic schemes share a common structure: each task has an *effects boundary*, the moment the system commits to producing externally visible state changes and unblocks successor tasks.
+At this boundary, ordering constraints must hold. The backend need not apply a batch atomically: compliant successors cannot observe a partial batch because the worker retains all access permits until application finishes.
+This maps naturally to a Hoare-style contract: the precondition encodes the ordering facts that must already hold (predecessor dependencies resolved in pessimistic systems, snapshot still valid in optimistic ones), and the postcondition commits the task's effects and resolves successor dependency slots, establishing the preconditions of downstream tasks.
 
-The body returns a result and an ordered write vector. `writes_within_access`
-checks that every written object is declared. The write set may be a strict
-subset of the access set, including empty for a read-only task.
-`commit_effects_concurrent` requires a permit for every written key. It calls
-`store.apply`, obtains a `StoreWitness`, and advances all access permits before
-publication. The witness records local application evidence; mutation tests
-reject omitting the apply call or substituting an empty batch.
+The store-integrated exec API makes this contract concrete.
+It expresses the effects boundary as a single callable `exec fn`, `commit_effects`, whose Hoare-style pre/postconditions are machine-checked by Verus.
+Because the contract shape is mechanism-agnostic (pessimistic waiting and optimistic validation are both just ways to satisfy the same precondition), a single API serves both designs.
+The framework verifies that the store is called in dependency-consistent order (each returned write batch applied before advancing access permits) but does not verify the store's implementation, making it usable with different backends.
 
-These checks constrain accesses through the task interface, not arbitrary
-closure captures. A body can capture a raw backend or another store handle.
-Deterministic bodies, complete read footprints, a single backend, and no access
-through captured aliases or external writers remain explicit assumptions.
-See [task-semantics.md](task-semantics.md) for the precise contract.
+### Store handle and task interface
 
-The backend performs ordered writes; the API does not promise a physically
-atomic batch or a general linearization point. A compliant successor cannot
-observe a partial batch because the worker holds all access permits until
-application finishes. Final value equality follows from the separate
-[semantic argument](task-semantics.md), outside Verus mechanization.
+The store is abstracted behind a `CommitStore` trait that the user implements for their storage backend.
+A `StoreHandle` wrapper, parameterized by a typestate marker, makes the store visible to Verus as an opaque `external_body` type.
+Tasks borrow a `TaskStore` facade that checks reads against the declared access list:
 
-Access validation has runtime cost: each read scans the declared list, and
-write validation scans it once per returned write. Ghost state is erased, but
-that does not make these concrete checks free. The [comparison rerun](../results/review-followup-2026-09-25.txt) exercises protocol scheduling but performs no store reads or writes, so it cannot quantify access-check overhead.
+```rust
+struct ReadWrite;  // marker: framework can read and write
+
+#[verifier::external_body]
+struct StoreHandle<S: CommitStore, Mode> { inner: S }
+
+struct TaskStore<'a, S: CommitStore> {
+    store: &'a StoreHandle<S, ReadWrite>,
+    access: &'a Vec<(ObjId, SeqNum)>,
+}
+
+impl<'a, S: CommitStore> TaskStore<'a, S> {
+    fn read(&self, obj: &ObjId) -> Option<S::Value>; // checks declared access
+    // No apply method: the body returns writes as data
+}
+
+impl<S: CommitStore> StoreHandle<S, ReadWrite> {
+    pub(crate) fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>)
+        -> Tracked<StoreWitness<S::Value>>;
+    fn read(&self, obj: &ObjId) -> Option<S::Value>;
+}
+```
+
+The task body's type requires `&TaskStore<S>`, which exposes reads but no `apply` method.
+`invoke_task_body_with_store` constructs this borrowed facade and invokes the callback with a checked precondition; the former `ReadOnly` cast and trusted invocation wrapper have been removed.
+`TaskStore::read` rejects undeclared reads before calling the backend.
+These restrictions cover the supplied interface; access through captured backend aliases or external writers remains excluded by the [task contract](task-semantics.md).
+
+### Pure computation and the linking precondition
+
+The task interface enables a clean task model.
+The body has type `FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, Value)>)`: it reads from the store and returns its writes as data.
+Under the task contract's determinism and no-bypass assumptions, the returned write vector is the only channel for effects.
+`writes_within_access` checks the linking precondition, `write_data_objs(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired access permit.
+The write set may be a strict subset of the access set, including empty for a read-only task; all access permits still advance.
+
+### Commit entry point
+
+The commit boundary is an `exec fn` that performs two actions in a single call: apply the task's writes to the store (runtime, trusted), and advance per-object access permits (verified).
+
+```rust
+fn commit_effects_concurrent<S: CommitStore>(
+    store: &StoreHandle<S, ReadWrite>,
+    task_id: u64,
+    writes: &Vec<(ObjId, S::Value)>,
+    Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
+    permits: AccessPermitList,
+) -> (result: (AccessPermitList, Tracked<StoreWitness<S::Value>>))
+    requires permits.wf(), permits.no_overflow(),
+             write_data_objs(writes@).subset_of(permits.objs()),
+             access_permits_match_invariants(invariants, permits),
+    ensures  forall|obj| permits.objs().contains(obj) ==>
+                 result.0.versions()[obj] == permits.versions()[obj] + 1,
+{
+    let witness = store.apply(task_id, writes);          // runtime (trusted)
+    let advanced = commit_effects_concurrent_ghost(Tracked(invariants), permits);
+    (advanced, witness)
+}
+```
+
+The returned `StoreWitness` supplies local evidence of application for uniquely keyed writes; it does not establish final value equality on its own. The full witness postcondition is in [concurrent_boundary.rs](../framework/concurrent_boundary.rs).
+
+The two layers compose independently: the store does not know about access permits, and the access permits do not know about the store.
+The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, access permits, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.
+Ghost proofs are erased, but access validation has runtime cost: each read scans the declared access list, and write validation scans it once per returned write.
 
 ## Example: Pessimistic Verified Runtime
 
@@ -214,12 +265,35 @@ All pessimistic runtimes share the same permit-passing shape (become eligible fo
 Optimistic runtimes become eligible by snapshot validation rather than slot waiting, so they should reuse the shared framework boundary (`commit_effects_concurrent`) but not this per-slot SM.
 
 **Lifecycle.**
-The shared spawn path registers tasks in reference order and records that log
-in the existing controller state. Each worker acquires all prior access permits, removes its
-acquired prior cells, invokes the body through `TaskStore`, validates returned
-writes, applies effects, advances permits, and publishes successor authority.
-Only then does it return a `TaskCompletion`. Successful joins transport that
-evidence through `TaskHandle::join_with_state`; failed joins do not establish completion.
+Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), registers authority cells and their one-shot capabilities, and submits the task to a thread pool.
+The worker waits on one-shot blocking signals from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing access permits), and signals successor tasks.
+
+```rust
+// Coordinator (sequential, defines the reference order)
+fn spawn_task_verified_concurrent(pool, store, vdc, task_spec, task_id,
+    Tracked(vdc_state), Tracked(conc_state), body)
+{
+    let reg = register_task_concurrent(vdc, task_spec, task_id,
+        Tracked(vdc_state), Tracked(conc_state));       // register cells + caps
+    pool.submit(move || run_registered_task_concurrent(
+        store, vdc, task_id, obj_versions, reg, body))  // submit to pool
+}
+
+// Worker (concurrent, parallel execution)
+fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_bundle,
+    Ghost(invariants), body)
+{
+    let permits = wait_and_take_prior_permits(exec_bundle); // exact published permits
+    let (value, writes) = invoke_task_body_with_store(&store, &obj_versions, body);
+    if !writes_within_access(&writes, &obj_versions) { reject_access(); }
+    let (advanced, witness) = commit_effects_concurrent(&store, task_id, &writes,
+        Tracked(invariants), permits);                     // store + ghost commit
+    publish_successor_permits(exec_bundle, advanced);      // publish next authority
+    value
+}
+```
+
+The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors. Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
 
 **Ghost state at each phase.**
 At registration, the coordinator computes the prior and next authority slots and
@@ -231,25 +305,62 @@ At commit, each object's access permit is advanced through its `ObjInvariant`
 via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**
-The result is conditional on successful completion, not a liveness guarantee.
-Dependencies point backward in reference order, but acyclicity alone is
-insufficient: a rejected or panicking task may already hold permits and strand
-successors. Closing prevents new registration; it does not wait for workers.
-Harvest can block until the final accessor publishes.
+The framework guarantees safety (if all tasks commit, the result is deterministic) but not liveness (every task eventually commits), which depends on the runtime.
+For the pessimistic runtime, progress follows from a structural argument: dependencies only point backward in the reference total order, so the wait graph is acyclic by construction.
+A task waits only on signals from predecessors that are strictly earlier in the reference order; those predecessors in turn wait only on their own earlier predecessors.
+No cycle is possible, but progress also requires that tasks complete successfully: a rejected or panicking task may hold permits and strand successors. Closing prevents registration without waiting for workers; terminal harvest can block until publication.
 
 **Trust surface.**
-The pool, controller map operations, blocking substrate, and store retain
-trusted contracts. Genesis authority bookkeeping is checked. Cleanup requires
-acquired permits and checks concrete cell identity. See the current
-[trusted-code inventory](verus-tcb.md) for the complete boundary.
+The verification boundary separates four layers: (1) the framework contract and
+refinement theorem (fully verified), (2) the pessimistic authority-cell
+protocol (fully verified), (3) the per-object concurrent commit mechanism
+(fully verified), and (4) the exec substrate (thread pool, concurrent map,
+blocking signals, and store), which is trusted.
+The trusted substrate consists of `external_body` wrappers around standard
+concurrency primitives (`std::sync`, `crossbeam-channel`, `DashMap`) and the
+user-provided `CommitStore`.
+This follows the standard Verus systems pattern: verify the ghost protocol
+end-to-end, trust the OS and concurrency substrate. See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 
 **Verification chain.**
-Registration maintains each object's version as its initial version plus the
-access count in the controller's private log. Workers transfer exact linear
-permits and return completion evidence only after application and publication.
-Closing freezes registration; harvest consumes terminal capabilities once.
-`TrustedVdcState::finish` derives the version-only sequential state from these
-counts, harvested versions, and successful completion of every logged task.
-It does not take an independent log/count correspondence as a premise.
-This machine-checked protocol theorem and the conditional value argument are
-distinct claims; equal versions alone do not establish equal stored values.
+The end-to-end proof connects worker-level commits to the determinism theorem.
+The following diagram traces the abstract version-refinement argument from a single worker's commit call up to the global determinism result, annotating each link with its trust status:
+
+```
+Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permits)
+    │
+    ├─ store.apply(task_id, writes)                      ← runtime effect (trusted)
+    │
+    └─ commit_effects_concurrent_ghost(invariants, permits)           ← VERIFIED
+         │
+         ├─ for each object: commit_one(inv, permit)                ← VERIFIED
+         │     opens AtomicInvariant, agrees GhostVar, advances by +1
+         │
+         └─ result: AccessPermitList where
+              result.versions()[obj] == permits.versions()[obj] + 1
+                                                         │
+    lemma_advance_access_permits_refines_head ─────────────┘          ← VERIFIED
+         │
+         └─ advance_access_permit_versions(permits)
+              == advance_head(permits.versions(), permits.objs())
+              ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+              per-object access permits refine to sequential advance_head
+                                                         │
+    lemma_inductive_n_tasks ─────────────────────────────┘          ← VERIFIED
+         │
+         └─ for all obj:
+              per_object_version_correct(final_state, log, obj)
+              ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+              N steps of advance_head in reference order produce
+              head[obj] == initial + count_writers(log, obj)
+                                                         │
+    theorem_deterministic_execution ─────────────────────┘          ← VERIFIED
+         │
+         └─ abstraction(dep_state) == sequential_execution(log)
+              ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+              per-object equality lifts to global state equality
+              any concurrent schedule produces the sequential result
+```
+
+The current dispatcher connection is `TrustedVdcState::finish`: it derives the version-only sequential state from the controller's registration log, per-object access counts, harvested versions, and successful completion of every logged task. The diagram's abstract trace is not a separately supplied runtime history.
+Backend effects and concurrency substrate contracts remain trusted; the callback invocation is checked. Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.
