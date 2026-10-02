@@ -27,8 +27,8 @@ grep -q 'assertion failed' "$output" || { cat "$output"; exit 1; }
 echo "wrong join result: rejected"
 
 run_verus --crate-type lib tests/verus/vdc_ownership.rs
-for case in reject_contradiction reject_foreign_state reject_double_close \
-    reject_closed_allocation reject_double_harvest; do
+for case in reject_contradiction reject_unproven_controller_match reject_double_close \
+    reject_closed_allocation reject_double_harvest reject_unowned_cleanup; do
     if run_verus --crate-type lib tests/verus/vdc_ownership.rs \
         --cfg "$case" >"$output" 2>&1; then
         echo "error: $case unexpectedly verified" >&2
