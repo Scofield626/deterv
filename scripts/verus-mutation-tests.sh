@@ -31,7 +31,7 @@ PY
         echo "error: $mutation unexpectedly verified" >&2
         exit 1
     fi
-    if ! rg -q 'postcondition not satisfied' "$mutation_dir/output"; then
+    if ! grep -q 'postcondition not satisfied' "$mutation_dir/output"; then
         cat "$mutation_dir/output" >&2
         exit 1
     fi

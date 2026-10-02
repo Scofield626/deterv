@@ -7,4 +7,6 @@ source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 compile_verus_bin verified_smoke.rs
 
 cd "$ROOT"
-exec ./verified_smoke "$@"
+./verified_smoke "$@"
+"$ROOT/scripts/verus-negative-tests.sh"
+"$ROOT/scripts/verus-mutation-tests.sh"
