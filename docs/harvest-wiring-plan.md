@@ -1,5 +1,9 @@
 # Harvest-Wiring Plan (Option B): make the terminal-permit harvest literally true
 
+> Historical record: the design and verification status below describe an earlier implementation.
+> The former `theorem_runtime_re_count` proof path has been superseded by `TrustedVdcState::finish`.
+> See the current [trust boundary](verus-tcb.md) and [task contract](task-semantics.md) for the version/completion theorem and assumptions about shared store state.
+
 **Status:** plan only.
 **Date:** 2026-06-04.
 **Goal:** make `theorem_runtime_refines_sequential`

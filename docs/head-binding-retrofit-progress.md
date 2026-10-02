@@ -1,5 +1,9 @@
 # Progress: head-binding retrofit (`docs/head-binding-retrofit.md`)
 
+> Historical record: the design and verification status below describe an earlier implementation.
+> The former `theorem_runtime_re_count` proof path has been superseded by `TrustedVdcState::finish`.
+> See the current [trust boundary](verus-tcb.md) and [task contract](task-semantics.md) for the version/completion theorem and assumptions about shared store state.
+
 **Session:** 2026-06-04 (overnight autonomous run).
 **Branch:** `version-refinement-mechanization`. **Not pushed.**
 
