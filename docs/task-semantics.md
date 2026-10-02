@@ -20,23 +20,19 @@ successors of a failed task may remain blocked.
 
 Callback invocation is verified and requires the closure's precondition for any
 borrowed task facade. This invocation condition does not prove determinism.
-The final-value semantic argument requires all of the following workload and
-backend assumptions, beyond the checked version protocol:
+The final-value semantic argument requires all of the following assumptions about tasks and shared store state, beyond the checked version protocol:
 
 - Runs use the same initial map, ordered task list, and immutable task inputs.
-  All tasks in one run share one backend; another run must not mutate it.
+  All tasks in one run access the same shared store state; another run must not mutate it.
 - Each task is a deterministic function of its immutable inputs and the values
   of objects in its declared access set. Missing objects are represented by
   `None`; defaults must be deterministic and identical in both executions.
-- Bodies access the active store only through their supplied facade and returned
-  effects. Captured backend aliases, other store handles, external writers,
-  nondeterministic I/O, clocks, and randomness are excluded. The embedding must
-  keep backend ownership private and audit captures; Rust closure types alone
-  cannot establish this no-bypass assumption.
-- Backends faithfully return the current value and apply the supplied writes
-  in vector order, leaving all other keys unchanged. Duplicate keys therefore
-  have last-write-wins semantics. The local `StoreWitness` intentionally promises
-  values only for keys appearing once; it is not a whole-store snapshot.
+- Bodies access shared store state only through their supplied facade and returned effects.
+  Access through captured references or other store handles, external writers, nondeterministic I/O, clocks, and randomness are excluded.
+  The application must keep direct access to shared store state private and audit captures; Rust closure types alone cannot establish this no-bypass assumption.
+- `CommitStore::store_read` faithfully returns the current value from shared store state, and `CommitStore::store_apply` applies the supplied writes in vector order, leaving all other keys unchanged.
+  Duplicate keys therefore have last-write-wins semantics.
+  The local `StoreWitness` intentionally promises values only for keys appearing once; it is not a whole-store snapshot.
 - Successful completion includes application and successor publication, including
   tasks with empty access sets. Panicked or incomplete runs have no final-value
   conclusion.
@@ -65,11 +61,10 @@ store's frame contract. Thus successful runs with the same initial map, task log
 and immutable inputs have equal final maps. Empty-footprint tasks leave the map
 unchanged but still require successful completion.
 
-Physical writes are not an atomic batch. Compliant tasks cannot observe partial
-application because the worker holds all access permits until after application.
-This argument neither assumes a live store equal to a sequential prefix nor
-establishes general linearizability. Equal final access counts alone are
-insufficient. `StoreWitness` supplies local evidence for the intended writes;
-mutation checks reject an omitted apply call or an empty batch substituted for
-those writes. Backend implementation remains trusted. The separate Tokio runtime
-has no machine-checked refinement to this synchronous runtime.
+Physical writes are not an atomic batch.
+Compliant tasks cannot observe partial application because the worker holds all access permits until after application.
+This argument neither assumes a live store equal to a sequential prefix nor establishes general linearizability.
+Equal final access counts alone are insufficient.
+`StoreWitness` supplies local evidence for the intended writes; mutation checks reject an omitted apply call or an empty batch substituted for those writes.
+The implementation of reads and writes to shared store state remains trusted.
+The separate Tokio runtime has no machine-checked refinement to this synchronous runtime.
