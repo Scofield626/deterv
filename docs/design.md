@@ -169,6 +169,17 @@ The framework verifies that the store is called in dependency-consistent order (
 
 The shared store state is the concrete mapping from object IDs to their current values.
 The user implements `CommitStore::store_read` and `CommitStore::store_apply` to read and update this state.
+
+`TaskStore` gives each task access to shared store state limited by that task’s declared access set.
+`CommitStore` provides the underlying read/write operations, without knowing which task is calling or what it may access.
+
+For example, suppose a task declares access only to object `A`:
+
+| Interface given to the task | What happens |
+|---|---|
+| `&impl CommitStore` | It can call `store_read(B)` or `store_apply(...)` directly. |
+| `&TaskStore` | Reading `B` is rejected, and no write method is exposed. |
+
 A `StoreHandle` wrapper, parameterized by a typestate marker, makes the store visible to Verus as an opaque `external_body` type.
 Tasks borrow a `TaskStore` facade that checks reads against the declared access list:
 
