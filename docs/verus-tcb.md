@@ -247,10 +247,7 @@ under the explicit task/store assumptions, outside mechanization.
 
 ## Verification evidence
 
-The former VDC state contract admitted a contradiction, so verification against
-it cannot substantiate correctness claims. Use the repaired contracts and
-regression probes; the later fuel hint alone does not show that every earlier
-obligation depended on the contradiction. Controller identity binding also does
-not prove that separately constructed controllers have unequal ghost IDs: the
-foreign-state probe rejects an unproved match. Value claims remain conditional
-on the assumptions and induction in [task semantics](task-semantics.md).
+The former VDC state contract admitted a contradiction, so verification against it cannot substantiate correctness claims.
+Use the repaired contracts and regression probes; the later fuel hint alone does not show that every earlier obligation depended on the contradiction.
+Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
+Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).

@@ -1,9 +1,11 @@
 # Design
 
 We present a framework for verifying deterministic execution of concurrent tasks.
-Given a reference total order over tasks (as required by deterministic databases, state-machine replication, and blockchain execution engines), the framework proves that final versions and completion evidence agree regardless of the runtime schedule. Equality of stored values additionally depends on the assumptions in [task-semantics.md](task-semantics.md).
+Given a reference total order over tasks (as required by deterministic databases, state-machine replication, and blockchain execution engines), the framework proves that final versions and completion evidence agree regardless of the runtime schedule.
+Equality of stored values additionally depends on the assumptions in [task-semantics.md](task-semantics.md).
 The core abstraction is a Hoare-style boundary contract at the commit point, which decomposes the global determinism goal into independent per-object properties and connects them via refinement to a sequential reference execution.
-We describe the design using Verus pseudocode. The abstract presentation retains write/version terminology; the current runtime advances a version for every declared accessor, including readers.
+We describe the design using Verus pseudocode.
+The abstract presentation retains write/version terminology; the current runtime advances a version for every declared accessor, including readers.
 The key results are tool-agnostic and rely only on Hoare logic, ghost variables, and quantifiers (PoWER).
 
 ## Overview
@@ -94,7 +96,8 @@ Monotonicity (versions only increase) guarantees that a resolved dependency rema
 ### Ordering obligation: the task permit
 
 The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the access permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
-Consider a task that reads object A and writes object B. The `commit_one` call for B only checks B's access permit version; nothing in that call verifies that A's writer has already committed.
+Consider a task that reads object A and writes object B.
+The `commit_one` call for B only checks B's access permit version; nothing in that call verifies that A's writer has already committed.
 A separate ghost structure, the `TaskPermit`, fills this gap by defining *when* a task may invoke the mechanism.
 
 ```rust
@@ -153,7 +156,8 @@ No cross-object reasoning is needed; the global result follows directly from the
 ## Store-Integrated Exec API
 
 Both pessimistic and optimistic schemes share a common structure: each task has an *effects boundary*, the moment the system commits to producing externally visible state changes and unblocks successor tasks.
-At this boundary, ordering constraints must hold. The backend need not apply a batch atomically: compliant successors cannot observe a partial batch because the worker retains all access permits until application finishes.
+At this boundary, ordering constraints must hold.
+The backend need not apply a batch atomically: compliant successors cannot observe a partial batch because the worker retains all access permits until application finishes.
 This maps naturally to a Hoare-style contract: the precondition encodes the ordering facts that must already hold (predecessor dependencies resolved in pessimistic systems, snapshot still valid in optimistic ones), and the postcondition commits the task's effects and resolves successor dependency slots, establishing the preconditions of downstream tasks.
 
 The store-integrated exec API makes this contract concrete.
@@ -227,7 +231,8 @@ fn commit_effects_concurrent<S: CommitStore>(
 }
 ```
 
-The returned `StoreWitness` supplies local evidence of application for uniquely keyed writes; it does not establish final value equality on its own. The full witness postcondition is in [concurrent_boundary.rs](../framework/concurrent_boundary.rs).
+The returned `StoreWitness` supplies local evidence of application for uniquely keyed writes; it does not establish final value equality on its own.
+The full witness postcondition is in [concurrent_boundary.rs](../framework/concurrent_boundary.rs).
 
 The two layers compose independently: the store does not know about access permits, and the access permits do not know about the store.
 The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, access permits, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.
@@ -293,34 +298,26 @@ fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_bundle
 }
 ```
 
-The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors. Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
+The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors.
+Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
 
 **Ghost state at each phase.**
-At registration, the coordinator computes the prior and next authority slots and
-returns the matching `AuthorityCell`s plus their one-shot SM tokens.
-Initial-version permits are pre-published into `(obj, INITIAL_VERSION)` cells at
-setup time, so every worker acquires authority the same way: by waiting on and
-taking the exact permit from its prior cells.
-At commit, each object's access permit is advanced through its `ObjInvariant`
-via `commit_one`, and the store receives a single batched `apply` call.
+At registration, the coordinator computes the prior and next authority slots and returns the matching `AuthorityCell`s plus their one-shot SM tokens.
+Initial-version permits are pre-published into `(obj, INITIAL_VERSION)` cells at setup time, so every worker acquires authority the same way: by waiting on and taking the exact permit from its prior cells.
+At commit, each object's access permit is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**
 The framework guarantees safety (if all tasks commit, the result is deterministic) but not liveness (every task eventually commits), which depends on the runtime.
 For the pessimistic runtime, progress follows from a structural argument: dependencies only point backward in the reference total order, so the wait graph is acyclic by construction.
 A task waits only on signals from predecessors that are strictly earlier in the reference order; those predecessors in turn wait only on their own earlier predecessors.
-No cycle is possible, but progress also requires that tasks complete successfully: a rejected or panicking task may hold permits and strand successors. Closing prevents registration without waiting for workers; terminal harvest can block until publication.
+No cycle is possible, but progress also requires that tasks complete successfully: a rejected or panicking task may hold permits and strand successors.
+Closing prevents registration without waiting for workers; terminal harvest can block until publication.
 
 **Trust surface.**
-The verification boundary separates four layers: (1) the framework contract and
-refinement theorem (fully verified), (2) the pessimistic authority-cell
-protocol (fully verified), (3) the per-object concurrent commit mechanism
-(fully verified), and (4) the exec substrate (thread pool, concurrent map,
-blocking signals, and store), which is trusted.
-The trusted substrate consists of `external_body` wrappers around standard
-concurrency primitives (`std::sync`, `crossbeam-channel`, `DashMap`) and the
-user-provided `CommitStore`.
-This follows the standard Verus systems pattern: verify the ghost protocol
-end-to-end, trust the OS and concurrency substrate. See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
+The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, concurrent map, blocking signals, and store), which is trusted.
+The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::sync`, `crossbeam-channel`, `DashMap`) and the user-provided `CommitStore`.
+This follows the standard Verus systems pattern: verify the ghost protocol end-to-end, trust the OS and concurrency substrate.
+See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 
 **Verification chain.**
 The end-to-end proof connects worker-level commits to the determinism theorem.
@@ -362,5 +359,7 @@ Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permi
               any concurrent schedule produces the sequential result
 ```
 
-The current dispatcher connection is `TrustedVdcState::finish`: it derives the version-only sequential state from the controller's registration log, per-object access counts, harvested versions, and successful completion of every logged task. The diagram's abstract trace is not a separately supplied runtime history.
-Backend effects and concurrency substrate contracts remain trusted; the callback invocation is checked. Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.
+The current dispatcher connection is `TrustedVdcState::finish`: it derives the version-only sequential state from the controller's registration log, per-object access counts, harvested versions, and successful completion of every logged task.
+The diagram's abstract trace is not a separately supplied runtime history.
+Backend effects and concurrency substrate contracts remain trusted; the callback invocation is checked.
+Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.
