@@ -55,7 +55,6 @@ argument outside Verus. The separate Tokio implementation is unverified.
 │    state.rs               ConcurrentRtState + terminal       │
 │                           permits                            │
 │    store.rs               InMemoryStore (DashMap)            │
-│    direct/                Verus-compiled smoke + benchmarks  │
 │                                                              │
 │  unverified_rt/           Unverified implementation          │
 │    versioned_dependency_controller.rs   DashMap-based VDC    │
@@ -84,7 +83,7 @@ empty-footprint tasks. After closing registration and harvesting terminal permit
 `TrustedVdcState::finish` derives equality with `sequential_execution` for the
 recorded log. Its reference state contains versions and task IDs, not store values.
 
-The verified loop driver in `verified_rt/direct/e2e.rs` exercises this API on
+The verified loop driver in `tests/verified_runtime/refinement.rs` exercises this API on
 arbitrary-length access chains plus an empty-footprint task. Compiled smoke runs
 cover both nonempty and empty-footprint-only cases. See the
 [trust inventory](docs/verus-tcb.md).
@@ -130,7 +129,7 @@ The complete, per-item trusted computing base is inventoried in
   history, bounded allocation, cell/token routing, and one-time terminal extraction
 - `reject_access` (unconditionally panics on an invalid access)
 - `GhostOneShot::{send,wait}` — the one-token cross-thread relay
-- the `external_body` bench/smoke harness drivers in `verified_rt/direct/`
+- the `external_body` setup in `harness/runtime.rs` and test/benchmark drivers
 
 ## Key Documents
 
@@ -166,7 +165,7 @@ scripts/verus-mutation-tests.sh
 Expected output:
 
 ```text
-verification results:: 109 verified, 0 errors
+verification results:: 105 verified, 0 errors
 ```
 
 ### Test (Runtime)

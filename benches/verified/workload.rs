@@ -6,7 +6,7 @@
 //! This module is plain Rust (no `verus!` blocks) so it compiles unchanged in
 //! both the verified library build and the comparison binary. It is consumed by
 //! the verified runner (`harness.rs`) and the unverified runner (in the
-//! `verified_compare.rs` bin entry).
+//! `benches/verified/compare.rs` bin entry).
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};

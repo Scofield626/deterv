@@ -3,7 +3,7 @@
 //! Verified loop driver: arbitrary-length two-object access chains plus an empty-footprint task.
 use std::sync::Arc;
 
-use super::harness::DirectStore;
+use super::runtime::DirectStore;
 use crate::framework::sequential_model::{log_task_ids, sequential_execution};
 use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;

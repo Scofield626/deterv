@@ -2,6 +2,7 @@
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERUS_DEPS_TARGET_DIR="$ROOT/target/verus-deps"
+VERUS_BIN_DIR="$ROOT/target/verus-bin"
 
 prepare_verus_deps() {
     # Build dependency rlibs OPTIMIZED (--release). The runnable benchmark
@@ -9,7 +10,7 @@ prepare_verus_deps() {
     # dashmap silently caps measured throughput by ~4-5x (see commit message).
     # Release rlibs are also fine for verification-only linking via run_verus.
     (
-        cd "$ROOT"
+        cd "$ROOT" || exit
         CARGO_TARGET_DIR="$VERUS_DEPS_TARGET_DIR" cargo +1.91.0 build --lib --release --quiet 2>/dev/null
     )
 
@@ -28,7 +29,7 @@ prepare_verus_deps() {
 run_verus() {
     prepare_verus_deps
     (
-        cd "$ROOT"
+        cd "$ROOT" || exit
         verus \
             --extern dashmap="$DASHMAP_RLIB" \
             --extern crossbeam_channel="$CROSSBEAM_RLIB" \
@@ -40,19 +41,19 @@ run_verus() {
 
 compile_verus_bin() {
     local crate_root="$1"
-    shift
+    local name="$2"
+    shift 2
 
-    local stem
-    stem="$(basename "$crate_root" .rs)"
-
-    rm -f "$ROOT/$stem"
+    mkdir -p "$VERUS_BIN_DIR"
+    rm -f "$VERUS_BIN_DIR/$name"
     # `-C opt-level=3` is passed through to the post-verification rustc compile.
     # Without it the produced binary is unoptimized (verus --compile defaults to
     # opt-level=0), which is the dominant cause of artificially low throughput.
-    run_verus --crate-type bin "$crate_root" --compile -C opt-level=3 -C codegen-units=1 "$@"
+    run_verus --crate-type bin "$crate_root" --compile -C opt-level=3 -C codegen-units=1 \
+        -o "$VERUS_BIN_DIR/$name" "$@"
 
-    if [[ ! -x "$ROOT/$stem" ]]; then
-        echo "error: expected compiled binary at $ROOT/$stem" >&2
+    if [[ ! -x "$VERUS_BIN_DIR/$name" ]]; then
+        echo "error: expected compiled binary at $VERUS_BIN_DIR/$name" >&2
         exit 1
     fi
 }
