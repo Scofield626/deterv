@@ -1,9 +1,12 @@
 # DeterV End-to-End Refinement Plan (modeled on verified-node-replication)
 
+> Historical design or plan.
+> See the [design book](../design.md) and [current trust boundary](../verus-tcb.md) for the current design and proof scope.
+
 > Historical plan. The current `TrustedVdcState::finish` theorem derives the log/count
 > correspondence from exclusive dispatcher history and successful completion
 > evidence. The old residual-premise ledger below is superseded by
-> [current runtime refinement](../README.md#layer-2-runtime-refinement-machine-checked) and the dispatcher implementation.
+> [current runtime refinement](../../README.md#layer-2-runtime-refinement-machine-checked) and the dispatcher implementation.
 
 **Status:** implemented — the chain below is mechanized up to one explicit,
 isolated premise (the runtime↔log correspondence). See
@@ -164,7 +167,7 @@ constructor, no exec/proof site that builds a `Seq<TraceEntry>` from authorities
 (Historical inventory, not the current trust boundary.
 `as_read_only` has since been removed, and `StoreWitness` now checks the local apply-call connection.
 Writes to shared store state remain trusted.
-See [verus-tcb.md](verus-tcb.md) for current items.)
+See [verus-tcb.md](../verus-tcb.md) for current items.)
 
 | Marker | Location | On the version-refinement path? |
 |---|---|---|

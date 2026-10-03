@@ -4,9 +4,8 @@
 //! aware workload generation (uniform + Zipfian), and latency percentiles.
 //!
 //! This module is plain Rust (no `verus!` blocks) so it compiles unchanged in
-//! both the verified library build and the comparison binary. It is consumed by
-//! the verified runner (`harness.rs`) and the unverified runner (in the
-//! `benches/verified/compare.rs` bin entry).
+//! the throughput and comparison binaries. It is consumed by the synchronous
+//! runner (`runner.rs`) and the Tokio runner in `compare.rs`.
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};

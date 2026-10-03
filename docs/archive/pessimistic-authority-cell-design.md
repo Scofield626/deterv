@@ -1,5 +1,8 @@
 # Verified Authority Cells for Pessimistic Runtimes
 
+> Historical design or plan.
+> See the [design book](../design.md) and [current trust boundary](../verus-tcb.md) for the current design and proof scope.
+
 Date: 2026-04-10
 Updated: 2026-04-16
 
@@ -35,7 +38,7 @@ This design is implemented in the current `verified_rt/` runtime.
 The remaining trust is intentional and concentrated in the exec substrate:
 `TrustedNotify`, `TrustedVdc`, the pool/store wrappers, and the `external_body`
 bridge points that move ghost-only `WritePermit` values through the concrete
-runtime. See [verus-tcb.md](verus-tcb.md) for the full inventory.
+runtime. See [verus-tcb.md](../verus-tcb.md) for the full inventory.
 
 ## 1. Why This Exists
 

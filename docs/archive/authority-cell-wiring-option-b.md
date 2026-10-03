@@ -2,7 +2,7 @@
 
 > Historical record: the design and verification status below describe an earlier implementation.
 > The former `theorem_runtime_re_count` proof path has been superseded by `TrustedVdcState::finish`.
-> See the current [trust boundary](verus-tcb.md) and [task contract](task-semantics.md) for the version/completion theorem and assumptions about shared store state.
+> See the current [trust boundary](../verus-tcb.md) and [task contract](../task-semantics.md) for the version/completion theorem and assumptions about shared store state.
 
 **Status:** plan only. **Refined 2026-06-04** — see
 [Refinement: why this is mandatory](#refinement-2026-06-04-why-this-is-mandatory-not-just-nicer)
@@ -23,7 +23,7 @@ This is the lighter sibling of Option A (verified lock invariant). It is the
 
 Related: [pessimistic-authority-cell-design.md](pessimistic-authority-cell-design.md),
 [harvest-wiring-plan.md](harvest-wiring-plan.md) (consumes the terminal permit this
-plan makes withdrawable), [verus-tcb.md](verus-tcb.md).
+plan makes withdrawable), [verus-tcb.md](../verus-tcb.md).
 
 ______________________________________________________________________
 
@@ -210,7 +210,7 @@ ______________________________________________________________________
 
 **Honest caveat.** `GhostOneShot::wait` is still `external_body` with a
 proof-predicate postcondition — exactly the "trusted semantic adapter" that
-`MEMORY.md` / [verus-tcb.md](verus-tcb.md) says to avoid. Option B *shrinks and
+`MEMORY.md` / [verus-tcb.md](../verus-tcb.md) says to avoid. Option B *shrinks and
 isolates* the trust (one reusable channel contract instead of per-cell
 fabrication; all permit **content** becomes proven) but does **not** make it
 liveness-only.

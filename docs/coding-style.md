@@ -1,13 +1,11 @@
 # Verus Style Guide for Agents
 
 This guide is for agents writing or editing Verus/Rust in this repository.
-It distills the recurring lessons from:
+References:
 
-- `docs/verus-resource.md`
-- `docs/verus_wisdom.md`
-- `docs/verified_rt_trust_reduction_plan.md`
-- `docs/verified-rt-proof-ratio-plan.md`
-- `docs/verified_rt_design.md`
+- `docs/ref/verus-resource.md`
+- `docs/ref/verus_wisdom.md`
+- `docs/architecture.md`
 - `docs/verus-tcb.md`
 
 The goal is not "more proof code". The goal is the smallest auditable proof

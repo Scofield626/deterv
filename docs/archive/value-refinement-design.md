@@ -1,13 +1,16 @@
 # Value Refinement Design: Coupling the Physical Store to Ghost State
 
-> Historical design note. See §8 and [current semantics](task-semantics.md)
+> Historical design or plan.
+> See the [design book](../design.md) and [current trust boundary](../verus-tcb.md) for the current design and proof scope.
+
+> Historical design note. See §8 and [current semantics](../task-semantics.md)
 > for the implemented scope; earlier phase claims are superseded.
 
 This document specifies a plan to close a verification gap in the
 `commit_effects` boundary and to extend the proof from a *version refinement*
 to a *value refinement*. For the runtime architecture see
 [verified_rt_design.md](verified_rt_design.md); for the trust inventory see
-[verus-tcb.md](verus-tcb.md).
+[verus-tcb.md](../verus-tcb.md).
 
 ## 1. The gap
 
@@ -327,7 +330,7 @@ written-value postconditions on `apply` and `commit_effects_concurrent` are kept
 unrelated supplied witness and substitution of an empty write batch.
 
 The unused slot witnesses and disconnected value model/refinement modules have
-been removed. The replacement is the [semantic induction](task-semantics.md)
-under the explicit [task/store contract](task-semantics.md). It is a conditional
+been removed. The replacement is the [semantic induction](../task-semantics.md)
+under the explicit [task/store contract](../task-semantics.md). It is a conditional
 argument outside Verus, not a claim of machine-checked runtime value equality.
 The checked dispatcher theorem establishes versions and task completion.

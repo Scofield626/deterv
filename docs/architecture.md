@@ -1,0 +1,71 @@
+# Repository organization
+
+DeterV has two implementations and two build entry points.
+`lib.rs` exposes the Tokio runtime to Cargo.
+`verify.rs` verifies the shared framework and synchronous runtime with Verus.
+Test and benchmark binaries include those same source modules; they do not contain another implementation of the runtime.
+
+## Code ownership
+
+| Location | Responsibility |
+|---|---|
+| `framework/types.rs`, `boundary.rs`, `sequential_model.rs` | Objects, versions, reference-log accesses, and sequential execution |
+| `framework/concurrent_ghost.rs` | Exclusive `AccessPermit` ownership and per-object invariants |
+| `framework/concurrent_boundary.rs` | Apply returned store updates and advance permits |
+| `framework/store.rs` | Store interface, checked task facade, and local application witness |
+| `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
+| `verified_rt/state.rs` | Held terminal permits and the final refinement proof |
+| `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
+| `verified_rt/vdc/controller.rs` | Registration history, lifecycle, and trusted concrete map operations |
+| `verified_rt/vdc/registration.rs` | Pure specifications and lemmas for dependency slots |
+| `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact access permits |
+| `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Thread scheduling, blocking signals, and shared store state |
+| `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
+| `shared/fxhash.rs` | One ordinary Rust hasher source shared by both implementations |
+
+The [design book](design.md) explains the access-permit mechanism and store API.
+See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
+
+## Tests and benchmarks
+
+| Location | Purpose | Command |
+|---|---|---|
+| `tests/*.rs` | Tokio implementation tests | `cargo test` |
+| `tests/verified_runtime/suite.rs`, `smoke.rs` | Tests of the actual synchronous implementation | `scripts/verus-test.sh` |
+| `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
+| `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
+| `scripts/verus-mutation-tests.sh` | Reject omission or substitution of store application | Included in `scripts/verus-test.sh` |
+| `benches/verified/throughput.rs` | Joinable synchronous throughput run | `scripts/verus-bench.sh` |
+| `benches/verified/compare.rs` | Offered-load comparison of both actual runtimes | `scripts/verus-compare.sh` |
+| `benches/verified/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
+| `harness/runtime.rs` | Shared synchronous setup and submission helpers | Included by tests and benchmarks |
+
+Harness setup and benchmark scheduling are outside checked caller reasoning.
+The refinement example verifies its actual calls.
+Keeping harnesses outside `verified_rt/` makes this distinction visible and avoids including timing and workload code in core verification.
+
+Benchmark task bodies perform calibrated work and return no store updates; the comparison does not measure access-check scanning overhead.
+Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and harvest premises of `TrustedVdcState::finish`.
+
+The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.
+The `suite.rs` test entry is deliberately not named `main.rs`: Cargo auto-discovers a test directory containing `main.rs`, while this suite requires the Verus toolchain.
+
+## Cleanup decisions
+
+The organization audit removed the following duplication:
+
+- Cargo synchronous runtime mirrors, which tested different map/channel implementations.
+  Pool and signal edge cases now exercise the actual runtime.
+- A second hasher and a second benchmark workload generator.
+- The uncalled abstract execution-trace and batch-refinement proof branches.
+  The controller's count-based proof and the store-application mutation checks remain the active proof path.
+- The documentation-only Rust correspondence module.
+  Its current scope is described in [unverified runtime notes](unverified-runtime.md).
+
+The two runtime directories remain separate because their scheduling and build models differ.
+`task.rs` retains the worker and completion constructor together so its private completion-token boundary remains auditable; splitting it merely by line count would spread that boundary across modules.
+The authority protocol and concrete cell remain separate because their proof and substrate roles differ.
+
+Superseded implementation plans and progress records are preserved under `docs/archive/`.
+The core design book remains at [docs/design.md](design.md).
+`docs/ref/` holds external proof-writing references; the [documentation index](README.md) lists current guides.
