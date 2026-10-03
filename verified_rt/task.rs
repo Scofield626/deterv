@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 #![warn(unsafe_code)]
 //! Task lifecycle using a thread pool with synchronous primitives.
 use std::sync::Arc;

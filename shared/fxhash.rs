@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Minimal FxHash-style hasher for integer keys.
 //!
 //! DashMap's default `RandomState` (SipHash-1-3) is overkill for the VDC's

@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Fixed-size thread pool for `verified_rt` task scheduling.
 //!
 //! Replaces per-task `vstd::thread::spawn` with a pre-spawned pool of worker

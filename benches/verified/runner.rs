@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Benchmark scheduling over the actual verified runtime.
 use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
 use super::workload::{calibrated_work, spin_until, CachePadded, Completion};

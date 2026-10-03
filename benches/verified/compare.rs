@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Faithful head-to-head benchmark: the REAL verified runtime vs the REAL
 //! tokio-based unverified runtime, replayed over the SAME pre-generated
 //! workload, with calibrated per-task work and tail-latency capture.

@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Abstract types for Verus verification.
 //!
 //! These types model the behavior of external types (ObjectID, SequenceNumber)

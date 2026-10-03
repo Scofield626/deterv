@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! `AuthorityProtocol` — VerusSync one-shot permit-handoff state machine.
 //!
 //! One instance per `(ObjId, SeqNum)` slot.

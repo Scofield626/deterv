@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 #[path = "../../verified_rt/pool.rs"]
 mod pool;
 

@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Trusted runtime store abstraction for exec-level `commit_effects`.
 use std::vec::Vec;
 

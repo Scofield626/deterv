@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Per-object ghost authority for concurrent `commit_effects`.
 use super::types::*;
 use vstd::invariant::{AtomicInvariant, InvariantPredicate};
