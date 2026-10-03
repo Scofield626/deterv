@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Pessimistic authority-transfer cell for one `(obj, seq)` slot.
 //!
 //! `AuthorityCell` wraps a bare `AuthorityProtocol::Instance` (duplicable,

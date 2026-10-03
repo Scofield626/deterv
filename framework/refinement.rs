@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Refinement: direct projection from ghost state to sequential model.
 //!
 //! The abstraction function is a trivial projection — `DepState.head` *is*

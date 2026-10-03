@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Sequential Reference Model for Refinement Proof
 //!
 //! Defines the specification of sequential execution that concurrent

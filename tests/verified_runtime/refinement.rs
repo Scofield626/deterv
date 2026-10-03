@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Verified loop driver: arbitrary-length two-object access chains plus an empty-footprint task.
 use std::sync::Arc;
 

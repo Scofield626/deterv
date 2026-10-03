@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Synchronous one-shot signal for inter-task dependency synchronization.
 //!
 //! `TrustedNotify` is a blocking one-shot primitive replacing `tokio::sync::Notify`.

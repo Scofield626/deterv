@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Core version-advancement specs.
 //!
 //! `advance_head` is the single spec that describes what a commit does to

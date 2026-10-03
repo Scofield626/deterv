@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 #[path = "../../verified_rt/mod.rs"]

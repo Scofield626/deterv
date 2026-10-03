@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Bin entry: run the direct verified-runtime smoke cases.
 //! Compiled via `scripts/verus-test.sh`.
 #[path = "../../framework/mod.rs"]

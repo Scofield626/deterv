@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Verified runtime using synchronous primitives for deterministic execution.
 //!
 //! A Verus-world replacement for the async `unverified_rt/` crate.  Uses

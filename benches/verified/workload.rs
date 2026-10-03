@@ -1,5 +1,3 @@
-// Copyright (c) Mysten Labs, Inc.
-// SPDX-License-Identifier: Apache-2.0
 //! Shared, runtime-agnostic benchmark support: calibrated spin, distribution
 //! aware workload generation (uniform + Zipfian), and latency percentiles.
 //!
