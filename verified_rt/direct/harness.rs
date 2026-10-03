@@ -54,8 +54,10 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
     (pool, store, vdc, Tracked(vdc_state), Tracked(conc_state))
 }
 
+/// Unchecked harness adapter: validate the footprint and allocate an ID before spawning.
+/// The shared spawn path maintains history; this adapter does not verify its callers.
 #[verifier::external_body]
-pub(crate) fn spawn_u64_task<T, F>(
+pub(crate) fn spawn_task<T, F>(
     pool: &TrustedPool,
     store: Arc<DirectStore>,
     vdc: Arc<TrustedVdc>,
@@ -70,33 +72,6 @@ pub(crate) fn spawn_u64_task<T, F>(
     let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
     let task = vdc.next_task_id_with_state(Tracked(vdc_state)).expect("task IDs exhausted");
     spawn_task_verified_concurrent(
-        pool,
-        store,
-        vdc,
-        task_spec,
-        task,
-        Tracked(vdc_state),
-        Tracked(conc_state),
-        body,
-    )
-}
-
-#[verifier::external_body]
-pub(crate) fn spawn_u64_task_detached<T, F>(
-    pool: &TrustedPool,
-    store: Arc<DirectStore>,
-    vdc: Arc<TrustedVdc>,
-    obj_versions: Vec<(ObjId, SeqNum)>,
-    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
-    Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
-    body: F,
-) where
-    F: FnOnce(&TaskStore<InMemoryStore<u64>>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
-    T: Send + 'static,
- {
-    let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
-    let task = vdc.next_task_id_with_state(Tracked(vdc_state)).expect("task IDs exhausted");
-    spawn_task_verified_concurrent_detached(
         pool,
         store,
         vdc,
@@ -131,7 +106,7 @@ pub(crate) fn run_throughput_round(
         let obj_versions: Vec<(ObjId, SeqNum)> = request.iter().map(
             |(obj, seq)| (obj_id(*obj), seq_num(*seq)),
         ).collect();
-        let handle = spawn_u64_task(
+        let handle = spawn_task(
             &pool,
             store.clone(),
             vdc.clone(),
@@ -222,11 +197,16 @@ pub fn run_round_verified(
             None
         };
         let completion_body = completion.clone();
-        spawn_u64_task_detached(
+        let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
+        let task = vdc.next_task_id_with_state(Tracked(&mut vdc_state)).expect(
+            "task IDs exhausted",
+        );
+        spawn_task_verified_concurrent_detached(
             &pool,
             store.clone(),
             vdc.clone(),
-            obj_versions,
+            task_spec,
+            task,
             Tracked(&mut vdc_state),
             Tracked(&mut conc_state),
             move |_store|
