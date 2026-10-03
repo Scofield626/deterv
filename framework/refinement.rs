@@ -6,13 +6,11 @@
 //! the sequential model's `object_versions`, and `completed_tasks` maps
 //! directly.  The lifting lemma and determinism theorem compose per-object
 //! properties into the global result.
-use super::boundary::{advance_head, head_version};
+use super::boundary::head_version;
 use super::sequential_model::*;
 use super::types::*;
-use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::seq::Seq;
-use vstd::set::Set;
 
 verus! {
 
@@ -39,53 +37,6 @@ pub open spec fn per_object_version_correct(
     abstraction(dep_state).get_version(obj) == sequential_execution(log).get_version(obj)
 }
 
-// =============================================================================
-// HELPER: last_accessor_in_prefix
-// =============================================================================
-/// Index of the last transaction accessing `obj` in `log[0..prefix_len]`.
-/// Returns `None` if no such transaction exists.
-pub open spec fn last_accessor_in_prefix(
-    obj: ObjId,
-    log: Seq<Transaction>,
-    prefix_len: int,
-) -> Option<int> {
-    if exists|i: int|
-        0 <= i < prefix_len && #[trigger] log[i].access_set.contains(obj) && forall|j: int|
-            #![auto]
-            (i < j < prefix_len) ==> !log[j].access_set.contains(obj) {
-        Some(
-            choose|i: int|
-                0 <= i < prefix_len && #[trigger] log[i].access_set.contains(obj) && forall|j: int|
-                    #![auto]
-                    (i < j < prefix_len) ==> !log[j].access_set.contains(obj),
-        )
-    } else {
-        None
-    }
-}
-
-/// Step lemma for last_accessor_in_prefix.
-pub proof fn lemma_last_accessor_in_prefix_step(obj: ObjId, log: Seq<Transaction>, prefix_len: int)
-    requires
-        0 < prefix_len <= log.len(),
-    ensures
-        if log[prefix_len - 1].access_set.contains(obj) {
-            last_accessor_in_prefix(obj, log, prefix_len) == Some(prefix_len - 1)
-        } else {
-            last_accessor_in_prefix(obj, log, prefix_len) == last_accessor_in_prefix(
-                obj,
-                log,
-                prefix_len - 1,
-            )
-        },
-{
-}
-
-/// Sequential execution's get_version: accessed objects get next_spec, others unchanged.
-///
-/// This is a step-level property, not inductive over the full log.
-/// The full log correspondence is established via per_object_version_correct
-/// which is an assumption of the determinism theorem.
 // =============================================================================
 // LIFTING LEMMA
 // =============================================================================
@@ -137,265 +88,11 @@ pub proof fn theorem_deterministic_execution(dep_state: DepState, log: Seq<Trans
 }
 
 // =============================================================================
-// INDUCTIVE PROOF OVER N TASKS
-// =============================================================================
-/// An execution trace entry: a snapshot of (head, completed_tasks) at one
-/// point in the execution.  Using a plain `struct` (not `tracked`) so
-/// `Seq<TraceEntry>` is a pure spec-level sequence.
-pub struct TraceEntry {
-    pub head: Map<ObjId, SeqNum>,
-    pub completed_tasks: Set<TaskId>,
-}
-
-/// A valid execution trace for `log`:
-///   - `trace.len() == log.len() + 1`
-///   - `trace[0]` is the initial state (empty head, empty completed_tasks)
-///   - Each step `i` applies `advance_head` with `log[i].access_set`
-///     and inserts `log[i].task_id` into completed_tasks
-///
-/// This captures what `commit_effects` does at each step, without
-/// assuming the cumulative correspondence that we want to prove.
-pub open spec fn valid_execution_trace(trace: Seq<TraceEntry>, log: Seq<Transaction>) -> bool {
-    &&& trace.len() == log.len() + 1
-    &&& trace[0].head == Map::<ObjId, SeqNum>::empty()
-    &&& trace[0].completed_tasks == Set::<TaskId>::empty()
-    &&& forall|i: int|
-        0 <= i < log.len() ==> #[trigger] trace[i + 1].head == advance_head(
-            trace[i].head,
-            log[i].access_set,
-        ) && trace[i + 1].completed_tasks == trace[i].completed_tasks.insert(log[i].task_id)
-}
-
-/// MAX_VERSION guard at every step: existing accessed objects have head < MAX_VERSION.
-pub open spec fn trace_no_overflow(trace: Seq<TraceEntry>, log: Seq<Transaction>) -> bool {
-    forall|i: int, obj: ObjId|
-        0 <= i < log.len() && log[i].access_set.contains(obj)
-            && #[trigger] trace[i].head.contains_key(obj) ==> trace[i].head[obj].can_advance()
-}
-
-/// Helper: lift a `TraceEntry` to a `DepState` for use with abstraction/specs.
-pub open spec fn trace_to_dep_state(entry: TraceEntry) -> DepState {
-    DepState { head: entry.head, completed_tasks: entry.completed_tasks }
-}
-
-proof fn lemma_advance_head_matches_sequential_step(
-    old_head: Map<ObjId, SeqNum>,
-    old_seq: ExecutionState,
-    txn: Transaction,
-    obj: ObjId,
-)
-    requires
-        head_version(old_head, obj) == old_seq.get_version(obj),
-    ensures
-        head_version(advance_head(old_head, txn.access_set), obj) == sequential_step(
-            old_seq,
-            txn,
-        ).get_version(obj),
-{
-    let new_head = advance_head(old_head, txn.access_set);
-    lemma_sequential_step_get_version(old_seq, txn, obj);
-
-    if txn.access_set.contains(obj) {
-        assert(new_head.contains_key(obj));
-        assert(new_head[obj] == head_version(old_head, obj).next_spec());
-        assert(head_version(new_head, obj) == new_head[obj]);
-        assert(sequential_step(old_seq, txn).get_version(obj) == old_seq.get_version(
-            obj,
-        ).next_spec());
-    } else if old_head.contains_key(obj) {
-        assert(new_head.contains_key(obj));
-        assert(new_head[obj] == old_head[obj]);
-        assert(head_version(new_head, obj) == new_head[obj]);
-        assert(head_version(old_head, obj) == old_head[obj]);
-        assert(sequential_step(old_seq, txn).get_version(obj) == old_seq.get_version(obj));
-    } else {
-        assert(!new_head.contains_key(obj));
-        assert(head_version(new_head, obj).value == INITIAL_VERSION);
-        assert(head_version(old_head, obj).value == INITIAL_VERSION);
-        assert(sequential_step(old_seq, txn).get_version(obj) == old_seq.get_version(obj));
-    }
-}
-
-proof fn lemma_log_task_ids_push(log: Seq<Transaction>, txn: Transaction)
-    ensures
-        log_task_ids(log.push(txn)) =~= log_task_ids(log).insert(txn.task_id),
-{
-    let pushed = log.push(txn);
-    assert forall|tid: TaskId| log_task_ids(pushed).contains(tid) implies log_task_ids(
-        log,
-    ).contains(tid) || tid == txn.task_id by {
-        let i = choose|i: int| 0 <= i < pushed.len() && #[trigger] pushed[i].task_id == tid;
-        if i < log.len() {
-            assert(pushed[i] == log[i]);
-        } else {
-            assert(i == log.len());
-            assert(pushed[i] == txn);
-        }
-    }
-    assert forall|tid: TaskId|
-        log_task_ids(log).contains(tid) || tid == txn.task_id implies log_task_ids(pushed).contains(
-        tid,
-    ) by {
-        if log_task_ids(log).contains(tid) {
-            let i = choose|i: int| 0 <= i < log.len() && #[trigger] log[i].task_id == tid;
-            assert(0 <= i < pushed.len());
-            assert(pushed[i] == log[i]);
-        } else {
-            assert(tid == txn.task_id);
-            assert(0 <= pushed.len() - 1 < pushed.len());
-            assert(pushed[pushed.len() - 1] == txn);
-        }
-    }
-}
-
-proof fn lemma_log_task_ids_take_step(log: Seq<Transaction>, n: int)
-    requires
-        0 < n <= log.len(),
-    ensures
-        log_task_ids(log.take(n)) =~= log_task_ids(log.take(n - 1)).insert(log[n - 1].task_id),
-{
-    let prefix = log.take(n - 1);
-    let last = log[n - 1];
-    let curr = log.take(n);
-
-    assert(curr =~= prefix.push(last)) by {
-        assert forall|i: int| #![auto] 0 <= i < curr.len() implies curr[i] == prefix.push(
-            last,
-        )[i] by {
-            if i < n - 1 {
-                assert(curr[i] == log[i]);
-                assert(prefix[i] == log[i]);
-            } else {
-                assert(i == n - 1);
-                assert(curr[i] == log[n - 1]);
-            }
-        }
-    }
-    lemma_log_task_ids_push(prefix, last);
-    assert(log_task_ids(curr) =~= log_task_ids(prefix.push(last))) by {
-        assert forall|tid: TaskId|
-            #![auto]
-            log_task_ids(curr).contains(tid) == log_task_ids(prefix.push(last)).contains(tid) by {
-            if log_task_ids(curr).contains(tid) {
-                let i = choose|i: int| 0 <= i < curr.len() && #[trigger] curr[i].task_id == tid;
-                assert(prefix.push(last)[i] == curr[i]);
-            } else if log_task_ids(prefix.push(last)).contains(tid) {
-                let i = choose|i: int|
-                    0 <= i < prefix.push(last).len() && #[trigger] prefix.push(last)[i].task_id
-                        == tid;
-                assert(curr[i] == prefix.push(last)[i]);
-            }
-        }
-    }
-}
-
-/// Core inductive lemma: for a valid execution trace, `trace[n]` matches
-/// `sequential_execution(log.take(n))` at every prefix position.
-///
-/// This is genuinely inductive — the precondition describes *individual step*
-/// relationships (each `trace[i+1]` is `advance_head` of `trace[i]`), and
-/// the postcondition is the *cumulative* correspondence at position `n`.
-/// The recursion builds up from the base case (n=0) through each step.
-pub proof fn lemma_trace_matches_prefix(trace: Seq<TraceEntry>, log: Seq<Transaction>, n: int)
-    requires
-        0 <= n <= log.len(),
-        log_well_formed(log),
-        valid_execution_trace(trace, log),
-        trace_no_overflow(trace, log),
-    ensures
-        forall|obj: ObjId|
-            abstraction(trace_to_dep_state(trace[n])).get_version(obj) == sequential_execution(
-                log.take(n),
-            ).get_version(obj),
-        trace[n].completed_tasks == log_task_ids(log.take(n)),
-    decreases n,
-{
-    if n == 0 {
-        // Base case: empty state matches empty log prefix
-        assert(log.take(0) =~= Seq::<Transaction>::empty());
-        assert(sequential_execution(log.take(0)) == ExecutionState::init());
-        assert(log_task_ids(log.take(0)) =~= Set::<TaskId>::empty());
-    } else {
-        // Inductive hypothesis: trace[n-1] matches log.take(n-1)
-        lemma_trace_matches_prefix(trace, log, n - 1);
-
-        let old_entry = trace[n - 1];
-        let new_entry = trace[n];
-        let txn = log[n - 1];
-
-        // Trigger the valid_execution_trace step for index n-1
-        assert(0 <= n - 1 < log.len());
-
-        let old_dep = trace_to_dep_state(old_entry);
-        let new_dep = trace_to_dep_state(new_entry);
-
-        // Sequential model step
-        lemma_sequential_execution_take_step(log, n - 1);
-        let old_seq = sequential_execution(log.take(n - 1));
-        let new_seq = sequential_execution(log.take(n));
-        assert(new_seq == sequential_step(old_seq, txn));
-
-        assert(new_entry.head == advance_head(old_entry.head, txn.access_set));
-        assert(new_entry.completed_tasks == old_entry.completed_tasks.insert(txn.task_id));
-
-        // Per-object: both sides apply the same single-step version update.
-        assert forall|obj: ObjId|
-            #![auto]
-            abstraction(new_dep).get_version(obj) == new_seq.get_version(obj) by {
-            assert(head_version(old_entry.head, obj) == abstraction(old_dep).get_version(obj));
-            assert(abstraction(old_dep).get_version(obj) == old_seq.get_version(obj));
-            lemma_advance_head_matches_sequential_step(old_entry.head, old_seq, txn, obj);
-            assert(head_version(new_entry.head, obj) == new_seq.get_version(obj));
-            assert(abstraction(new_dep).get_version(obj) == head_version(new_entry.head, obj));
-        }
-
-        // completed_tasks correspondence
-        lemma_log_task_ids_take_step(log, n);
-        assert(new_entry.completed_tasks == log_task_ids(log.take(n)));
-    }
-}
-
-/// General inductive theorem: for any valid execution trace of a well-formed
-/// log, `per_object_version_correct` holds for the final state.
-///
-/// This genuinely discharges the `per_object_version_correct` precondition
-/// of `theorem_deterministic_execution` for arbitrary N-task executions.
-/// The proof is non-circular: the precondition describes *individual step*
-/// relationships (each `trace[i+1]` is `advance_head` of `trace[i]`),
-/// while the postcondition is the *cumulative* property that the final
-/// state matches `sequential_execution(log)`.
-pub proof fn lemma_inductive_n_tasks(trace: Seq<TraceEntry>, log: Seq<Transaction>)
-    requires
-        log_well_formed(log),
-        valid_execution_trace(trace, log),
-        trace_no_overflow(trace, log),
-    ensures
-        forall|obj: ObjId|
-            per_object_version_correct(trace_to_dep_state(trace[log.len() as int]), log, obj),
-{
-    lemma_trace_matches_prefix(trace, log, log.len() as int);
-    let final_dep = trace_to_dep_state(trace[log.len() as int]);
-    assert(log.take(log.len() as int) =~= log);
-    assert forall|obj: ObjId| per_object_version_correct(final_dep, log, obj) by {
-        assert(abstraction(final_dep).get_version(obj) == sequential_execution(
-            log.take(log.len() as int),
-        ).get_version(obj));
-    }
-}
-
-// =============================================================================
 // RUNTIME ↔ LOG BRIDGE
 // =============================================================================
-/// The runtime↔log correspondence, stated per object: for every object whose log
-/// write count keeps it below `MAX_VERSION`, the harvested committed version in
-/// `final_dep` equals `INITIAL_VERSION + access_count(log, obj)`.
-///
-/// The runtime materializes no `Seq<Transaction>` log — `log` is a spec artifact
-/// — so this equality has no carrier in `verified_rt/` and is a *premise* of the
-/// bridging lemmas below rather than an `assume`/`external_body`. The harvest
-/// (`lemma_permits_agree_on_authority`) covers the `head == permit.version()`
-/// half; the residual `permit.version() == INITIAL + access_count` half is what
-/// this premise supplies.
+/// Each harvested version equals the initial version plus the log's access count.
+/// `TrustedVdcState::finish` derives this fact from private registration history and
+/// terminal permits before invoking the algebraic refinement lemmas below.
 pub open spec fn head_matches_access_counts(final_dep: DepState, log: Seq<Transaction>) -> bool {
     forall|obj: ObjId|
         #![auto]
@@ -436,8 +133,8 @@ pub proof fn lemma_runtime_version_refines_sequential(final_dep: DepState, log: 
 /// Full `ExecutionState` equality: adds the completion premise
 /// (`completed_tasks == log_task_ids(log)`) and well-formedness to the version
 /// result, then chains `theorem_deterministic_execution`. The completion premise
-/// is the carrier for reader tasks, which have no write slot / no terminal-permit
-/// witness; the version side comes from `lemma_runtime_version_refines_sequential`.
+/// also covers empty-access tasks, which have no terminal-permit witness; the
+/// version side comes from `lemma_runtime_version_refines_sequential`.
 pub proof fn lemma_runtime_refines_sequential(final_dep: DepState, log: Seq<Transaction>)
     requires
         log_well_formed(log),

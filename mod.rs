@@ -7,7 +7,7 @@
 //!      - types              — ObjId, SeqNum, TaskId
 //!      - store              — trusted runtime store abstraction
 //!      - boundary           — advance_head, head_version
-//!      - concurrent_ghost / concurrent_boundary / concurrent_refinement
+//!      - concurrent_ghost / concurrent_boundary
 //!                           — per-object concurrent commit API
 //!      - sequential_model   — Transaction, ExecutionState
 //!      - refinement         — abstraction, determinism theorem

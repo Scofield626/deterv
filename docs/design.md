@@ -124,7 +124,7 @@ This separation is what makes the design mechanism-agnostic: the framework speci
 ## Refinement
 
 The per-object properties compose into a global refinement theorem.
-The bridge between per-object access permit advances and the specification-level `DepState` is a refinement lemma: advancing each access permit independently produces the same version map as `advance_head`, the specification-level operation that bumps `head[obj]` by one for each written object.
+The correspondence between per-object access permit advances and the specification-level `DepState` can be expressed by the following pseudocode: advancing each access permit independently produces the same version map as `advance_head`, the specification-level operation that bumps `head[obj]` by one for each written object.
 
 ```rust
 proof fn lemma_advance_access_permits_refines_head(permits: AccessPermitList)
@@ -150,7 +150,8 @@ proof fn theorem_deterministic_execution(dep_state: DepState, log: Seq<Transacti
         abstraction(dep_state) == sequential_execution(log),
 ```
 
-An inductive trace lemma (`lemma_inductive_n_tasks`) discharges the precondition: for any valid execution trace where each step applies `advance_head` with the transaction's write set, the per-object version correctness predicate holds for the final state.
+The runtime discharges the precondition through `TrustedVdcState::finish`, using the controller's registration history, successful joins, and harvested terminal permits.
+The earlier `lemma_inductive_n_tasks` trace construction and separate batch-refinement helper were unused by this proof and have been removed.
 No cross-object reasoning is needed; the global result follows directly from the per-object properties and the structure of the versioned-key abstraction.
 
 ## Store-Integrated Exec API
@@ -322,7 +323,8 @@ See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 
 **Verification chain.**
 The end-to-end proof connects worker-level commits to the determinism theorem.
-The following diagram traces the abstract version-refinement argument from a single worker's commit call up to the global determinism result, annotating each link with its trust status:
+The following diagram preserves the abstract version-refinement argument from the earlier implementation; its trace and batch-refinement helpers are no longer part of the runtime.
+The current implementation connects the same per-object mechanism to `TrustedVdcState::finish` through registration counts and terminal permits, as described below:
 
 ```
 Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permits)
