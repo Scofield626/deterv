@@ -3,8 +3,7 @@
 //! Direct smoke/benchmark helpers for the verified runtime.
 //!
 //! These helpers compile through the Verus toolchain and execute the real
-//! `verified_rt` implementation. They are intentionally separate from the
-//! Cargo mirror benchmarks in `benches/`.
+//! `verified_rt` implementation.
 pub mod bench_support;
 mod e2e;
 mod harness;

@@ -172,7 +172,7 @@ verification results:: 109 verified, 0 errors
 ### Test (Runtime)
 
 ```bash
-cargo test          # Cargo mirror + unverified runtime tests
+cargo test          # unverified runtime tests
 scripts/verus-test.sh   # smoke suite against the real Verus-compiled verified_rt
 ```
 
@@ -194,6 +194,5 @@ understates throughput by ~4-5x.
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
 
-The Cargo benchmark (`cargo bench --bench throughput`) remains as a fast
-plain-Rust control path; it is not the direct measurement path for
-`verified_rt`.
+The former Cargo runtime mirrors have been removed.
+Runtime tests and benchmarks exercise the actual implementations through the scripts above.
