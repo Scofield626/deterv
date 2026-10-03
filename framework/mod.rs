@@ -14,6 +14,7 @@ pub mod boundary;
 pub mod concurrent_boundary;
 pub mod concurrent_ghost;
 #[verifier::external]
+#[path = "../shared/fxhash.rs"]
 pub mod fxhash;
 pub mod refinement;
 pub mod sequential_model;

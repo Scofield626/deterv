@@ -1,6 +1,5 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::{HashMap, HashSet};
 use std::env;
 use std::process;
 use std::vec::Vec;
@@ -16,6 +15,7 @@ mod runner;
 mod workload;
 
 use runner::run_throughput_round;
+use workload::{generate_workload, Dist, WorkloadParams};
 
 const DEFAULT_OBJ_STORE_SIZE: u64 = 10_000;
 const DEFAULT_REQUEST_NUM: usize = 30;
@@ -24,11 +24,6 @@ const DEFAULT_WORKER_THREADS: usize = 4;
 const DEFAULT_BENCH_RUNS: usize = 3;
 const DEFAULT_SPIN_ITERS: u64 = 0;
 const DEFAULT_SEED: u64 = 7;
-const INITIAL_VERSION: u64 = 2;
-
-type RequestPattern = Vec<u64>;
-type MaterializedRequest = Vec<(u64, u64)>;
-
 struct ThroughputConfig {
     obj_store_size: u64,
     request_num: usize,
@@ -37,33 +32,6 @@ struct ThroughputConfig {
     rounds: usize,
     spin_iters: u64,
     seed: u64,
-}
-
-struct Workload {
-    requests: Vec<MaterializedRequest>,
-    touched_objs: Vec<u64>,
-}
-
-struct Lcg {
-    state: u64,
-}
-
-impl Lcg {
-    fn new(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.state = self
-            .state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.state
-    }
-
-    fn gen_range(&mut self, upper: u64) -> u64 {
-        self.next_u64() % upper
-    }
 }
 
 impl ThroughputConfig {
@@ -166,46 +134,6 @@ fn die(message: &str) -> ! {
     process::exit(2);
 }
 
-fn generate_patterns(config: &ThroughputConfig) -> Vec<RequestPattern> {
-    let mut rng = Lcg::new(config.seed);
-    let mut requests = Vec::with_capacity(config.request_num);
-
-    for _ in 0..config.request_num {
-        let mut set = HashSet::with_capacity(config.obj_per_req);
-        while set.len() < config.obj_per_req {
-            set.insert(rng.gen_range(config.obj_store_size));
-        }
-        requests.push(set.into_iter().collect());
-    }
-
-    requests
-}
-
-fn materialize_workload(patterns: &[RequestPattern]) -> Workload {
-    let mut current_seq: HashMap<u64, u64> = HashMap::new();
-    let mut requests = Vec::with_capacity(patterns.len());
-    let mut touched_objs = HashSet::new();
-
-    for pattern in patterns {
-        let mut request = Vec::with_capacity(pattern.len());
-        for obj_id in pattern {
-            touched_objs.insert(*obj_id);
-            let seq = current_seq.entry(*obj_id).or_insert(INITIAL_VERSION);
-            request.push((*obj_id, *seq));
-            *seq += 1;
-        }
-        requests.push(request);
-    }
-
-    let mut touched_objs: Vec<u64> = touched_objs.into_iter().collect();
-    touched_objs.sort_unstable();
-
-    Workload {
-        requests,
-        touched_objs,
-    }
-}
-
 fn median(mut values: Vec<f64>) -> f64 {
     values.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let mid = values.len() / 2;
@@ -234,8 +162,15 @@ fn main() {
     }
     println!("Generating workload...");
 
-    let patterns = generate_patterns(&config);
-    let workload = materialize_workload(&patterns);
+    let workload = generate_workload(
+        Dist::Uniform,
+        &WorkloadParams {
+            obj_store_size: config.obj_store_size,
+            request_num: config.request_num,
+            obj_per_req: config.obj_per_req,
+            seed: config.seed,
+        },
+    );
     println!("Touched objects: {}", workload.touched_objs.len());
 
     let mut throughputs = Vec::with_capacity(config.rounds);

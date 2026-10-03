@@ -8,4 +8,4 @@ set -euo pipefail
 
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
-run_verus --crate-type lib mod.rs "$@"
+run_verus --crate-type lib verify.rs "$@"

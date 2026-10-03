@@ -32,4 +32,4 @@ target
 .rumdl_cache/
 
 # Verus library depfile
-/mod.d
+/verify.d
