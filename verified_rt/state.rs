@@ -2,15 +2,15 @@
 use std::sync::Arc;
 
 use super::vdc::{TrustedVdc, TrustedVdcState};
-use crate::framework::boundary::head_version;
-use crate::framework::concurrent_ghost::{init_obj_invariant, AccessPermit, ObjInvariant};
+use crate::framework::permissions::{init_obj_invariant, AccessPermit, ObjInvariant};
 use crate::framework::refinement::{
     abstraction, head_matches_access_counts, lemma_runtime_refines_sequential,
 };
-use crate::framework::sequential_model::{
+use crate::framework::spec::sequential::{
     access_count, lemma_sequential_execution_well_formed, log_task_ids, log_well_formed,
     sequential_execution, ExecutionState, Transaction,
 };
+use crate::framework::spec::versions::head_version;
 use crate::framework::types::*;
 use vstd::map::{group_map_axioms, Map};
 use vstd::prelude::*;

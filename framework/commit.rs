@@ -1,5 +1,5 @@
 //! Concurrent `commit_effects` boundary built from per-object invariants.
-use super::concurrent_ghost::*;
+use super::permissions::*;
 use super::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use super::types::*;
 use std::sync::Arc;

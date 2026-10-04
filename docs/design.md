@@ -245,7 +245,7 @@ fn commit_effects_concurrent<S: CommitStore>(
 ```
 
 The returned `StoreWitness` supplies local evidence of application for uniquely keyed writes; it does not establish final value equality on its own.
-The full witness postcondition is in [concurrent_boundary.rs](../framework/concurrent_boundary.rs).
+The full witness postcondition is in [commit.rs](../framework/commit.rs).
 
 The two layers compose independently: the store does not know about access permits, and the access permits do not know about the store.
 The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, access permits, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.

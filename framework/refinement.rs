@@ -4,8 +4,8 @@
 //! the sequential model's `object_versions`, and `completed_tasks` maps
 //! directly.  The lifting lemma and determinism theorem compose per-object
 //! properties into the global result.
-use super::boundary::head_version;
-use super::sequential_model::*;
+use super::spec::sequential::*;
+use super::spec::versions::head_version;
 use super::types::*;
 use vstd::prelude::*;
 use vstd::seq::Seq;

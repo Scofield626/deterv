@@ -11,8 +11,8 @@ use super::registration::{
     registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
     TaskSpec,
 };
-use crate::framework::concurrent_ghost::AccessPermit;
-use crate::framework::sequential_model::{
+use crate::framework::permissions::AccessPermit;
+use crate::framework::spec::sequential::{
     access_count, log_task_ids, log_well_formed, Transaction,
 };
 use crate::framework::types::*;

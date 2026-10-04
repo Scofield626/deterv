@@ -2,7 +2,7 @@
 //!
 //! `advance_head` is the single spec that describes what a commit does to
 //! per-object versions.
-use super::types::*;
+use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::set::Set;

@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use super::runtime::DirectStore;
-use crate::framework::sequential_model::{log_task_ids, sequential_execution};
+use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
 use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
 use crate::verified_rt::task::{harvest_terminal_permit, spawn_task_verified_concurrent};

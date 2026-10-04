@@ -23,7 +23,7 @@
 //! take transitions themselves are verified.
 use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
 use super::signal::GhostOneShot;
-use crate::framework::concurrent_ghost::AccessPermit;
+use crate::framework::permissions::AccessPermit;
 use crate::framework::types::*;
 use vstd::prelude::*;
 

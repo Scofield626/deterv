@@ -14,12 +14,12 @@ use super::vdc::{
     registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, TrustedVdc,
     TrustedVdcState, VTaskId, VerifiedRtExecHandleBundle,
 };
-use crate::framework::concurrent_boundary::{
+use crate::framework::commit::{
     access_permit_seq_matches_invariants, access_permits_match_invariants,
     commit_effects_concurrent,
 };
-use crate::framework::concurrent_ghost::{AccessPermit, AccessPermitList, ObjInvariant};
-use crate::framework::sequential_model::{log_task_ids, Transaction};
+use crate::framework::permissions::{AccessPermit, AccessPermitList, ObjInvariant};
+use crate::framework::spec::sequential::{log_task_ids, Transaction};
 use crate::framework::store::{
     reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
     TaskStore,
