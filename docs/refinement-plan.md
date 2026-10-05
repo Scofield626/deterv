@@ -115,9 +115,3 @@ The commit-granularity decision is to retain per-object transitions.
 The worker retains every access permit until physical application and all version advances finish, before publishing successors.
 This supports the written conditional value argument; no whole-task atomic ghost step is claimed.
 Task completion remains a separate runtime obligation, and values remain outside the checked runtime final theorem.
-
-## Paper alignment
-
-Paper alignment must describe access versions, per-object GSM steps, and the written conditional value argument separately from the checked runtime version theorem.
-It must also distinguish logical committed state from physical writes during an exclusively owned task.
-The paper's claims of one atomic whole-task ghost step and no cross-object proof obligation do not describe this design.
