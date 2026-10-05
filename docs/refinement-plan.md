@@ -26,8 +26,9 @@ Each task still produces its reference writes.
 1. **Final state.**
    State the resulting value theorem separately from the existing verified version-and-completion theorem.
 
-The value argument currently remains outside Verus.
-To check this induction in Verus, introduce only the semantic relations needed to connect observed inputs, deterministic evaluation, and applied writes.
+The selected scope is to verify the conditional value induction while preserving the callback API.
+Its semantic relations connect observed inputs, deterministic evaluation, and post-access values.
+Connecting arbitrary callback results directly to this theorem is deferred; it would require additional task and storage contracts.
 Do not assume that actual reads already equal reference reads: that is an obligation of the induction.
 Do not model a changing shared store with an ordinary pure `view(&self)` function.
 Any trusted storage or task adapter must state its assumptions in `verus-tcb.md`.
@@ -74,14 +75,14 @@ Split a step further when necessary, but keep each PR independently verifiable.
 | 1 | This plan, predecessor lemmas, and registration's connection to reference input versions | Initial and last-accessor cases verify; returned prior cells match reference versions |
 | 2 | Minimal GSM transition design and its connection to the existing authorities or replacement tokens | Initialization and transition invariants verify; document the commit-granularity decision |
 | 3 | Runtime integration through handoff, commit, completion, and final collection | The actual worker path uses the GSM resources; wrong object/run and duplicate use are rejected |
-| 4 | Minimal task and storage semantic contracts, followed by the log-position induction | Derive reference inputs and writes; keep determinism and faithful storage assumptions explicit |
-| 5 | Compose the final theorem and align existing documentation and the paper | Clearly separate verified guarantees, trusted contracts, and any remaining written argument |
+| 4 | Mathematical task evaluator, predecessor-delivery premise, and log-position induction | Derive reference inputs and final values conditionally; preserve the callback API |
+| 5 | Document the theorem boundaries and required paper corrections | Separate the runtime version theorem, conditional value theorem, and written runtime interpretation |
 
 Slice numbers specify review order, not a requirement to add one module per slice.
 Keep local model lemmas with `framework/spec/sequential.rs` and runtime connections near their callers.
 Extend `framework/refinement.rs` only with obligations used by the composed theorem.
 Add `framework/gsm.rs` only when the protocol design is established.
-Do not add a second value store, a trace history, or an intermediate state machine without a proof obligation that needs it.
+Do not add a runtime value mirror, a trace history, or an intermediate state machine without a proof obligation that needs it.
 
 Run formatting, lint, Cargo tests, and Verus verification for each code slice.
 Run verified runtime tests and the existing negative and mutation checks for changes to registration, permits, or commit contracts.
@@ -112,4 +113,10 @@ The terminal object map is a pure projection of collected permits, not additiona
 The commit-granularity decision is to retain per-object transitions.
 The worker retains every access permit until physical application and all version advances finish, before publishing successors.
 This suffices for the existing conditional value induction; no whole-task atomic ghost step is claimed.
-Task completion remains a separate runtime obligation, and values remain outside the checked final theorem.
+Task completion remains a separate runtime obligation, and values remain outside the checked runtime final theorem.
+
+## Paper alignment
+
+Paper alignment must describe access versions, per-object GSM steps, and the conditional value theorem separately from the checked runtime version theorem.
+It must also distinguish logical committed state from physical writes during an exclusively owned task.
+The paper's claims of one atomic whole-task ghost step and no cross-object proof obligation do not describe this design.

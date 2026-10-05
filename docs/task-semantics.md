@@ -40,9 +40,10 @@ The final-value semantic argument requires all of the following assumptions abou
 ## Conditional value determinism
 
 `TrustedVdcState::finish` proves that final versions and completed-task IDs match
-`sequential_execution` for the controller's registration log. Store values are
-outside that checked theorem. Under the assumptions above, the following
-induction in log order establishes final-value equality outside Verus.
+`sequential_execution` for the controller's registration log.
+Store values remain outside that runtime theorem.
+`framework::refinement::theorem_final_value_refinement` verifies the conditional value induction using the model in `framework/spec/values.rs`.
+Connecting actual callback execution and storage reads to its premises remains a written argument under the assumptions above.
 
 For each task and each declared object, its permit comes from the last earlier
 accessor, after that accessor applies its effects, or protects the initial value
@@ -70,3 +71,29 @@ The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this synchronous runtime.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.
+
+## Conditional value theorem and remaining boundary
+
+`TaskEvaluation` specifies an object's value after a task executes and applies its writes.
+It receives the task ID, the complete declared input map, and the object ID.
+Immutable task inputs are fixed by task ID within the evaluator.
+Instantiating this function for a callback must include ordered write application, last-write-wins for duplicates, and preservation of unwritten objects.
+`None` represents absence, so missing objects and deterministic defaults remain distinguishable.
+The sequential reference model changes only the declared access set and preserves all other objects.
+
+`TaskInputs` supplies each task's observed values by log position and object.
+It is a mathematical parameter; the runtime does not collect a history or another store.
+`predecessor_delivery` requires an input to equal the initial value or the preceding accessor's evaluated post-access value.
+It does not assume that the input already equals the sequential reference value.
+`lemma_inputs_match_reference` derives that equality by induction on log position, including tasks that read several objects.
+`theorem_final_value_refinement` then proves that every last-accessor value equals its sequential reference value, preserving untouched objects.
+
+The remaining runtime interpretation has three parts:
+
+- Interpret `TaskEvaluation` as the actual deterministic body followed by faithful, ordered write application.
+- Use registration's predecessor versions, exclusive permits, and the no-bypass assumption to justify `predecessor_delivery` for actual reads.
+- After all tasks complete, use faithful application and the frame contract to identify the actual final store with `completed_value`.
+
+These are explicit semantic assumptions and a written connection, not new `external_body` axioms or verified callback contracts.
+The current callback API and store API remain unchanged.
+The negative value test rejects stale predecessor values even with the correct log and deterministic evaluator.

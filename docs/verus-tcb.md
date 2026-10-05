@@ -15,6 +15,11 @@ Scope notes:
 - User-supplied task bodies and `CommitStore` implementations remain trusted
   runtime code but are not part of this annotation inventory.
 
+The conditional value theorem in `framework/refinement.rs` introduces no new trusted annotations.
+It assumes a mathematical task evaluator and predecessor delivery, then proves equality with sequential reference values.
+The connection from actual callback execution and storage reads to these premises remains the written argument in [task semantics](task-semantics.md#conditional-value-theorem-and-remaining-boundary).
+It is separate from the runtime's checked final-version and completion theorem.
+
 ## Summary of TSM-refactor trust changes
 
 | Item | Before | After |

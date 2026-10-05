@@ -12,11 +12,12 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/types.rs` | Object, version, task, and dependency-state types |
 | `framework/spec/versions.rs` | Current object version and version advancement |
 | `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
+| `framework/spec/values.rs` | Deterministic task semantics and predecessor-delivery premise for the conditional value theorem |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `AccessPermit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply returned store updates and advance permits |
 | `framework/store.rs` | Store interface, checked task facade, and local application witness |
-| `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
+| `framework/refinement.rs` | Version refinement from counts and completion; conditional value induction from predecessor delivery |
 | `verified_rt/state.rs` | Held terminal permits and the final refinement proof |
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
 | `verified_rt/vdc/controller.rs` | Registration history, lifecycle, and trusted concrete map operations |
