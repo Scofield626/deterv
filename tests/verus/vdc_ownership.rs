@@ -57,7 +57,7 @@ pub fn harvest_once(vdc: &Vdc, obj: ObjId, seq: SeqNum, Tracked(state): Tracked<
         let mut slots = Vec::new();
         slots.push((obj, seq));
         let mut cells = Vec::new();
-        cells.push(cell);
+        cells.push(verified_rt::authority_cell::PriorCell::Predecessor(cell));
         let tracked permits = Seq::<framework::permissions::AccessPermit>::tracked_empty();
         vdc.remove_prior(&slots, &cells, Tracked(&permits));
     }

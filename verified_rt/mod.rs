@@ -45,7 +45,7 @@
 //! theorem derives version/count and completion correspondence for arbitrary
 //! logs. Final store-value equality additionally needs the workload assumptions
 //! and semantic induction in `docs/task-semantics.md`.
-mod authority_cell;
+pub(crate) mod authority_cell;
 mod authority_protocol;
 pub mod pool;
 pub mod signal;

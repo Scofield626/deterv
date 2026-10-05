@@ -17,7 +17,7 @@ use crate::framework::spec::sequential::{
     log_well_formed, sequential_execution, Transaction,
 };
 use crate::framework::types::*;
-use crate::verified_rt::authority_cell::AuthorityCell;
+use crate::verified_rt::authority_cell::{AuthorityCell, PriorCell, PriorToken};
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -194,7 +194,7 @@ impl VdcState {
 /// Cap fields now carry SM-generated tokens (`AuthorityProtocol::take_cap` /
 /// `publish_cap`) rather than the fabricable ghost structs used previously.
 pub(crate) struct VerifiedRtExecHandleBundle {
-    pub prior_cells: Vec<Arc<AuthorityCell>>,
+    pub prior_cells: Vec<PriorCell>,
     pub next_cells: Vec<Arc<AuthorityCell>>,
     pub prior_take_caps: Tracked<Seq<AuthorityProtocol::take_cap>>,
     pub next_publish_caps: Tracked<Seq<AuthorityProtocol::publish_cap>>,
@@ -314,7 +314,7 @@ impl Vdc {
         Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>,
         Tracked(state): Tracked<&VdcState>,
     ) -> (result: (
-        Vec<Arc<AuthorityCell>>,
+        Vec<PriorCell>,
         Vec<Arc<AuthorityCell>>,
         Tracked<Seq<AuthorityProtocol::take_cap>>,
         Tracked<Seq<AuthorityProtocol::publish_cap>>,
@@ -377,7 +377,9 @@ impl Vdc {
             result.2@.len() == result.0.len(),
             forall|i: int|
                 #![auto]
-                0 <= i < result.0.len() ==> result.2@[i].instance_id() == result.0[i].inst_id(),
+                0 <= i < result.0.len() ==> result.0[i].accepts(
+                    PriorToken::Predecessor(result.2@[i]),
+                ),
             // Publish caps linked to next cells
             result.3@.len() == result.1.len(),
             forall|i: int|
@@ -391,7 +393,7 @@ impl Vdc {
                     && result.4@[i].value() is Pending,
     {
         let _ = task;
-        let mut prior_cells: Vec<Arc<AuthorityCell>> = Vec::new();
+        let mut prior_cells: Vec<PriorCell> = Vec::new();
         let mut next_cells: Vec<Arc<AuthorityCell>> = Vec::with_capacity(obj_versions.len());
         let tracked mut prior_take_caps = Seq::<AuthorityProtocol::take_cap>::tracked_empty();
         let tracked mut next_publish_caps = Seq::<AuthorityProtocol::publish_cap>::tracked_empty();
@@ -422,7 +424,7 @@ impl Vdc {
                             }
                         },
                 );
-                prior_cells.push(prior_entry.cell.clone());
+                prior_cells.push(PriorCell::Predecessor(prior_entry.cell.clone()));
                 let taken_take_cap = prior_entry.take_cap.take().expect(
                     "take_cap missing: violates cap-availability precondition \
                      (registered_version_from_view == obj_versions[i].1)",
@@ -712,8 +714,9 @@ impl Vdc {
                     == auth_ids[next_slot_seq(task_spec.view())[i].0],
             forall|i: int|
                 #![auto]
-                0 <= i < result.prior_cells.len() ==> result.prior_take_caps@[i].instance_id()
-                    == result.prior_cells[i].inst_id(),
+                0 <= i < result.prior_cells.len() ==> result.prior_cells[i].accepts(
+                    PriorToken::Predecessor(result.prior_take_caps@[i]),
+                ),
             forall|i: int|
                 #![auto]
                 0 <= i < result.next_cells.len() ==> result.next_publish_caps@[i].instance_id()
@@ -907,7 +910,7 @@ impl Vdc {
     pub(crate) fn remove_prior(
         &self,
         obj_versions: &Vec<(ObjId, SeqNum)>,
-        cells: &Vec<Arc<AuthorityCell>>,
+        cells: &Vec<PriorCell>,
         Tracked(permits): Tracked<&Seq<AccessPermit>>,
     )
         requires
@@ -920,10 +923,12 @@ impl Vdc {
                     == obj_versions@[i].1 && permits[i].auth_id == cells@[i].auth_id(),
     {
         for ((obj_id, seq_num), cell) in obj_versions.iter().zip(cells.iter()) {
-            self.map.remove_if(
-                &(obj_id.id, seq_num.value),
-                |_, entry| Arc::ptr_eq(&entry.cell, cell),
-            );
+            if let PriorCell::Predecessor(cell) = cell {
+                self.map.remove_if(
+                    &(obj_id.id, seq_num.value),
+                    |_, entry| Arc::ptr_eq(&entry.cell, cell),
+                );
+            }
         }
     }
 }

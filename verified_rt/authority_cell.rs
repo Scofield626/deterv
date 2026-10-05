@@ -25,6 +25,7 @@ use super::authority_protocol::{do_publish, do_take, new_authority_split, Author
 use super::signal::GhostOneShot;
 use crate::framework::permissions::AccessPermit;
 use crate::framework::types::*;
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -160,6 +161,79 @@ impl AuthorityCell {
             permit = do_take(self.inst.borrow(), phase, take_cap);
         }
         Tracked(permit)
+    }
+}
+
+/// The first accessor receives its initial permit directly; later accessors wait.
+pub(crate) enum PriorCell {
+    Initial(Ghost<(ObjId, AuthorityId)>),
+    Predecessor(Arc<AuthorityCell>),
+}
+
+pub(crate) tracked enum PriorToken {
+    Initial(AccessPermit),
+    Predecessor(AuthorityProtocol::take_cap),
+}
+
+impl PriorCell {
+    pub(crate) open spec fn slot(&self) -> (ObjId, SeqNum) {
+        match self {
+            Self::Initial(ids) => (ids@.0, SeqNum { value: INITIAL_VERSION }),
+            Self::Predecessor(cell) => cell.slot(),
+        }
+    }
+
+    pub(crate) open spec fn auth_id(&self) -> AuthorityId {
+        match self {
+            Self::Initial(ids) => ids@.1,
+            Self::Predecessor(cell) => cell.auth_id(),
+        }
+    }
+
+    pub(crate) open spec fn accepts(&self, token: PriorToken) -> bool {
+        match (self, token) {
+            (Self::Initial(ids), PriorToken::Initial(permit)) => permit.wf() && permit.obj == ids@.0
+                && permit.version().value == INITIAL_VERSION && permit.auth_id == ids@.1,
+            (Self::Predecessor(cell), PriorToken::Predecessor(cap)) => cap.instance_id()
+                == cell.inst_id(),
+            _ => false,
+        }
+    }
+
+    pub(crate) async fn wait_and_take(&self, token: Tracked<PriorToken>) -> (result: Tracked<
+        AccessPermit,
+    >)
+        requires
+            self.accepts(token@),
+        ensures
+            result@.wf(),
+            result@.obj == self.slot().0,
+            result@.version() == self.slot().1,
+            result@.auth_id == self.auth_id(),
+    {
+        let Tracked(token) = token;
+        match self {
+            Self::Initial(_) => {
+                let tracked permit = match token {
+                    PriorToken::Initial(permit) => permit,
+                    _ => {
+                        assert(false);
+                        vstd::pervasive::proof_from_false()
+                    },
+                };
+                Tracked(permit)
+            },
+            Self::Predecessor(cell) => {
+                let tracked cap = match token {
+                    PriorToken::Predecessor(cap) => cap,
+                    _ => {
+                        assert(false);
+                        vstd::pervasive::proof_from_false()
+                    },
+                };
+                cell.wait_and_take(Tracked(cap)).await
+            },
+        }
     }
 }
 
