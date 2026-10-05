@@ -18,7 +18,7 @@ requires every written key to have a permit. Invalid accesses panic before the
 offending read or write. This is a safety guarantee, not recovery or liveness:
 successors of a failed task may remain blocked.
 
-Callback invocation is verified and requires the closure's precondition for any
+Invocation of the task body is verified and requires the closure's precondition for any
 borrowed task facade. This invocation condition does not prove determinism.
 The final-value semantic argument requires all of the following assumptions about tasks and shared store state, beyond the checked version protocol:
 
@@ -45,7 +45,7 @@ For any two successful invocations of task `t`, `I1 = I2` implies `E_t(I1) = E_t
 Equality of `writes` means equality of the ordered vectors, including duplicate keys.
 Defaults for absent objects are part of the fixed task behavior.
 
-This is an assumption about callback behavior; Verus checks callback invocation but does not prove this equation for arbitrary closures.
+This is an assumption about task behavior; Verus checks invocation of the task body but does not prove this equation for arbitrary closures.
 It does not assert that concurrent execution supplies the reference input values.
 The argument below derives that correspondence from predecessor ordering under the separate no-bypass and faithful-storage assumptions.
 Faithful storage applies equal write vectors in the same order and preserves objects outside those writes.

@@ -18,7 +18,7 @@ Scope notes:
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 The induction from these assumptions to final-value equality is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
-These semantic assumptions introduce no new trusted annotations or verified callback contracts.
+These semantic assumptions introduce no new trusted annotations or verified contracts for task bodies.
 
 ## Summary of TSM-refactor trust changes
 
@@ -218,7 +218,7 @@ Callers supply input versions matching the controller's registered versions when
 
 ### `verified_rt/task.rs`
 
-`invoke_task_body_with_store` now verifies the callback invocation against its
+`invoke_task_body_with_store` now verifies invocation of the task body against its
 closure precondition. Task determinism remains a workload assumption, not a
 postcondition of invocation.
 

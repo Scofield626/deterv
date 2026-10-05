@@ -26,7 +26,7 @@ Each task still produces its reference writes.
 1. **Final state.**
    State the written final-value conclusion separately from the existing verified version-and-completion theorem.
 
-The selected scope is to state the deterministic-task assumption while preserving the callback and storage APIs.
+The selected scope is to state the deterministic-task assumption while preserving the task and storage APIs.
 Equal declared input values and fixed immutable inputs must produce equal results and ordered write vectors.
 No standalone value model or checked value-induction theorem is included.
 Final-value equality remains a written argument under these assumptions, outside the checked runtime theorem.
@@ -76,7 +76,7 @@ Split a step further when necessary, but keep each PR independently verifiable.
 | 1 | This plan, predecessor lemmas, and registration's connection to reference input versions | Initial and last-accessor cases verify; returned prior cells match reference versions |
 | 2 | Minimal GSM transition design and its connection to the existing authorities or replacement tokens | Initialization and transition invariants verify; document the commit-granularity decision |
 | 3 | Runtime integration through handoff, commit, completion, and final collection | The actual worker path uses the GSM resources; wrong object/run and duplicate use are rejected |
-| 4 | Explicit deterministic-task assumption and written value argument | Keep determinism, no-bypass, and faithful storage separate; preserve the callback API |
+| 4 | Explicit deterministic-task assumption and written value argument | Keep determinism, no-bypass, and faithful storage separate; preserve the task API |
 | 5 | Document the theorem boundaries and required paper corrections | Separate the checked runtime version theorem from the written value argument |
 
 Slice numbers specify review order, not a requirement to add one module per slice.
@@ -122,7 +122,7 @@ Slices 1–3 establish predecessor versions, generated object-version transition
 Slice 4 states the deterministic-task assumption; the value induction remains a written argument.
 The runtime final theorem still proves versions and task completion, including the GSM projection of harvested permits.
 It does not establish a global runtime-to-GSM execution trace or final stored-value equality.
-The value argument requires deterministic callbacks, no bypass of declared accesses, and faithful storage.
+The value argument requires deterministic task bodies, no bypass of declared accesses, and faithful storage.
 These boundaries are described in [task semantics](task-semantics.md#conditional-value-determinism).
 
 The refinement cleanup removes `DepState`, its identity projection, redundant version-theorem wrappers, and the unused determinism corollary.
