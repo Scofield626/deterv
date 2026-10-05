@@ -68,3 +68,5 @@ Equal final access counts alone are insufficient.
 `StoreWitness` supplies local evidence for the intended writes; mutation checks reject an omitted apply call or an empty batch substituted for those writes.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this synchronous runtime.
+
+See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

@@ -3,6 +3,7 @@
 - [Design book](design.md) — the core design, store API, and refinement argument.
 - [Repository organization](architecture.md) — directory ownership, build entry points, tests, and benchmarks.
 - [Task/store contract and conditional value determinism](task-semantics.md).
+- [Refinement implementation plan](refinement-plan.md) — GSM design, implementation stages, and acceptance criteria.
 - [Trusted-code inventory](verus-tcb.md).
 - [Unverified Tokio runtime](unverified-runtime.md).
 - [Coding style](coding-style.md).
