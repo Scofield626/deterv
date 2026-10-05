@@ -85,6 +85,9 @@ impl SeqNum {
 /// Task identifier type
 pub type TaskId = u64;
 
+/// Identity of an object's version authority, shared by its authority and access tokens.
+pub type AuthorityId = vstd::tokens::InstanceId;
+
 /// Object key is a tuple of (ObjectId, SequenceNumber)
 pub type ObjKey = (ObjId, SeqNum);
 

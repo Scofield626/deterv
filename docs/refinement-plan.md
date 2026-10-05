@@ -88,3 +88,28 @@ Run verified runtime tests and the existing negative and mutation checks for cha
 Cover initial values, read-only accesses, repeated accesses, multi-object dependencies, disjoint tasks, duplicate writes, empty footprints, and version overflow where relevant.
 Use negative checks to ensure the connected contracts reject omitted application, wrong predecessor versions, and fabricated completion.
 Passing the existing version proofs does not by itself establish the final-value theorem.
+
+## Implemented foundation
+
+Registration now proves that each prior cell carries its reference-prefix version.
+`last_accessor` identifies the preceding access and excludes intervening accesses to the object.
+
+`framework/gsm.rs` defines `ObjectVersion`, with one authority and one access token per object instance.
+These generated tokens replace the previous `GhostVarAuth` and `GhostVar` pair.
+The authority remains inside the object's `AtomicInvariant`; its instance identity remains the permit's `auth_id`.
+The existing handoff protocol transports the same access permit through acquisition, commit, publication, and terminal collection.
+`commit_one` invokes the generated `advance` transition and exposes that transition in its postcondition.
+No additional trusted contract is introduced.
+
+The global state is the mathematical product of the object protocols, not another mutable map held by the runtime.
+`gsm::head` projects committed authorities and omits untouched initial entries, matching the sequential model's representation.
+`gsm::lemma_init` and `gsm::lemma_next` prove initialization and the effect of one object transition, including preservation of other objects.
+The verified two-object example composes actual `commit_one` calls with these projection lemmas.
+`TrustedVdcState::finish` also proves that the GSM projection of harvested object states equals the sequential model's final version map.
+This conclusion uses the existing terminal collection and access-count proof, rather than a global GSM execution trace.
+The terminal object map is a pure projection of collected permits, not additional stored ghost state.
+
+The commit-granularity decision is to retain per-object transitions.
+The worker retains every access permit until physical application and all version advances finish, before publishing successors.
+This suffices for the existing conditional value induction; no whole-task atomic ghost step is claimed.
+Task completion remains a separate runtime obligation, and values remain outside the checked final theorem.

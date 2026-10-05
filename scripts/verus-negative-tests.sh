@@ -63,3 +63,16 @@ for case in reject_stale_predecessor reject_stale_version; do
     grep -q 'assertion failed' "$output" || { cat "$output"; exit 1; }
     echo "$case: rejected"
 done
+
+run_verus --crate-type lib tests/verus/gsm.rs
+for case in reject_foreign_authority reject_version_jump reject_reused_permit reject_overflow; do
+    if run_verus --crate-type lib tests/verus/gsm.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'precondition not satisfied|assertion failed|use of moved value' "$output" || {
+        cat "$output"; exit 1;
+    }
+    echo "$case: rejected"
+done

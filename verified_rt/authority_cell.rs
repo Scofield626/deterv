@@ -53,7 +53,7 @@ impl AuthorityCell {
     }
 
     /// The authority id that a deposited `AccessPermit` must carry.
-    pub closed spec fn auth_id(&self) -> int {
+    pub closed spec fn auth_id(&self) -> AuthorityId {
         self.inst@.auth_id()
     }
 
@@ -74,7 +74,7 @@ impl AuthorityCell {
     ///
     /// Token linearity (enforced by the SM) prevents any duplicate publish or
     /// take for the same slot.
-    pub fn new(obj: ObjId, seq_num: SeqNum, Ghost(auth_id): Ghost<int>) -> (result: (
+    pub fn new(obj: ObjId, seq_num: SeqNum, Ghost(auth_id): Ghost<AuthorityId>) -> (result: (
         Self,
         Tracked<AuthorityProtocol::publish_cap>,
         Tracked<AuthorityProtocol::phase>,

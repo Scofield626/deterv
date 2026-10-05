@@ -94,7 +94,7 @@ pub tracked struct TrustedVdcState {
     /// cells that differs from the ids its cells were actually created with
     /// (e.g. by pairing the VDC with a second, freshly-minted
     /// `ConcurrentRtState`).
-    ghost auth_ids: Map<ObjId, int>,
+    ghost auth_ids: Map<ObjId, AuthorityId>,
 }
 
 impl TrustedVdcState {
@@ -182,7 +182,7 @@ impl TrustedVdcState {
         self.allocated_task_ids
     }
 
-    pub closed spec fn auth_ids(self) -> Map<ObjId, int> {
+    pub closed spec fn auth_ids(self) -> Map<ObjId, AuthorityId> {
         self.auth_ids
     }
 }
@@ -218,7 +218,7 @@ impl TrustedVdc {
             result.1@.log() == Seq::<Transaction>::empty(),
             result.1@.completed() == Set::<TaskId>::empty(),
             result.1@.allocated_task_ids() == Set::<TaskId>::empty(),
-            result.1@.auth_ids() == Map::<ObjId, int>::empty(),
+            result.1@.auth_ids() == Map::<ObjId, AuthorityId>::empty(),
     {
         (
             TrustedVdc {
@@ -309,7 +309,7 @@ impl TrustedVdc {
         &self,
         task: VTaskId,
         obj_versions: &Vec<(ObjId, SeqNum)>,
-        Ghost(auth_ids): Ghost<Map<ObjId, int>>,
+        Ghost(auth_ids): Ghost<Map<ObjId, AuthorityId>>,
         Tracked(state): Tracked<&TrustedVdcState>,
     ) -> (result: (
         Vec<Arc<AuthorityCell>>,
@@ -636,7 +636,7 @@ impl TrustedVdc {
         &self,
         task: VTaskId,
         task_spec: &TaskSpec,
-        Ghost(auth_ids): Ghost<Map<ObjId, int>>,
+        Ghost(auth_ids): Ghost<Map<ObjId, AuthorityId>>,
         Tracked(state): Tracked<&mut TrustedVdcState>,
     ) -> (result: VerifiedRtExecHandleBundle)
         requires
@@ -865,7 +865,7 @@ impl TrustedVdc {
         &self,
         obj_id: ObjId,
         seq_num: SeqNum,
-        Ghost(auth_ids): Ghost<Map<ObjId, int>>,
+        Ghost(auth_ids): Ghost<Map<ObjId, AuthorityId>>,
         Tracked(state): Tracked<&mut TrustedVdcState>,
     ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::take_cap>))
         requires

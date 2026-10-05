@@ -48,25 +48,30 @@ By deriving resolution from `head`, the entire ghost state is O(objects), regard
 Because dependency chains are independent per object, the ghost authority can be split per object as well.
 The split follows a two-part pattern, adapted from PoWER's per-key authority design.
 
-The first part is the *authority*: each object holds a `GhostVarAuth<Version>` inside an `AtomicInvariant`.
+The first part is the *authority*: each object holds an `ObjectVersion::authority` token inside an `AtomicInvariant`.
 This is the single source of truth for that object's committed version.
+The verified `ObjectVersion` protocol in `framework/gsm.rs` generates this token and its matching access token.
+`AuthorityId` names the protocol's `InstanceId`, which connects both tokens to the same object authority.
 The invariant makes the authority accessible from any thread, while the `AtomicInvariant` protocol ensures that only one thread can open it at a time.
 
 ```rust
 tracked struct ObjVersionInner {
-    tracked auth: GhostVarAuth<Version>,  // single source of truth, inside invariant
+    tracked instance: ObjectVersion::Instance,
+    tracked auth: ObjectVersion::authority,
 }
-type ObjInvariant = AtomicInvariant<(ObjId, int), ObjVersionInner, ObjVersionPred>;
+type ObjInvariant = AtomicInvariant<(ObjId, AuthorityId), ObjVersionInner, ObjVersionPred>;
 ```
 
-The second part is the *access permit*: each task carries one `AccessPermit` per written object, containing a `GhostVar<Version>` that must agree with the authority.
-A access permit is a claim that says "I know this object is at version V, and I am authorized to advance it."
+The second part is the *access permit*: each task carries one `AccessPermit` per accessed object, containing an `ObjectVersion::access` token.
+The protocol invariant requires this token's version to equal the authority's version.
+An access permit is a claim that says "I know this object is at version V, and I am authorized to advance it."
 The access permit can only be used when its version matches the authority, and using it advances both to the next version atomically.
 
 ```rust
 tracked struct AccessPermit {
     ghost obj: ObjId,
-    tracked version: GhostVar<Version>,   // must agree with authority to advance
+    ghost auth_id: AuthorityId,
+    tracked token: ObjectVersion::access,
 }
 ```
 
@@ -75,7 +80,8 @@ This rules out double-advancement by the type system rather than by a runtime ch
 
 ### Per-object commit: the mechanism
 
-The boundary operation that workers invoke is `commit_one`: a per-object commit that opens the invariant, asserts agreement between access permit and authority, and updates both to the next version.
+The boundary operation that workers invoke is `commit_one`: it opens the invariant and invokes `ObjectVersion::advance` with both tokens.
+The transition advances both versions by one and requires that the version does not overflow.
 Because each object's invariant is independent, workers writing disjoint objects call `commit_one` concurrently with no shared mutable access.
 
 ```rust
@@ -88,8 +94,8 @@ fn commit_one(
     ensures  result@.version() == permit.version() + 1,
 ```
 
-A task writing N objects calls `commit_one` N times, once per written object.
-Each call's postcondition (advancing the version by one) establishes the precondition of the next writer to that object, whose access permit requires the version the prior writer just produced.
+A task accessing N objects calls `commit_one` N times, once per accessed object.
+Each call advances the version required by the next accessor, including read-only accesses.
 This creates a sequential inductive chain per object: the proof proceeds by induction over the reference total order despite concurrent execution.
 Monotonicity (versions only increase) guarantees that a resolved dependency remains resolved, so a satisfied precondition cannot be invalidated by concurrent steps.
 
@@ -132,7 +138,10 @@ proof fn lemma_advance_access_permits_refines_head(permits: AccessPermitList)
         advance_access_permit_versions(permits) == advance_head(permits.versions(), permits.objs()),
 ```
 
-This bridges one task's concurrent mechanism (N independent `commit_one` calls) to a single `advance_head` step over its write set.
+This proves the aggregate version effect of N independent `commit_one` calls over the access set; it does not make them one atomic step.
+The GSM composes the object protocols mathematically and projects their authorities through `gsm::head`.
+Its `lemma_init` and `lemma_next` prove the initial projection and each local step's global effect, preserving all other objects.
+The executable holds the generated tokens and invokes the corresponding transitions; the global map is not another mutable runtime object.
 Across tasks, the access permit is itself the serialization witness: each `commit_one` produces the unique permit at version v + 1 that the next writer to that object must consume before its own `commit_one`, so Verus's linear `tracked` mode makes the per-object commit chain a type-level invariant rather than a proof obligation.
 Concurrent schedules interleave freely across disjoint objects while each object's commit sequence remains structurally serialized, allowing the determinism theorem to be stated purely in terms of per-object version agreement with the reference log.
 
@@ -345,7 +354,7 @@ Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permi
     └─ commit_effects_concurrent_ghost(invariants, permits)           ← VERIFIED
          │
          ├─ for each object: commit_one(inv, permit)                ← VERIFIED
-         │     opens AtomicInvariant, agrees GhostVar, advances by +1
+         │     opens AtomicInvariant, invokes ObjectVersion::advance
          │
          └─ result: AccessPermitList where
               result.versions()[obj] == permits.versions()[obj] + 1
