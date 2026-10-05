@@ -1,3 +1,4 @@
+#![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Verified runtime using synchronous primitives for deterministic execution.
 //!
 //! A Verus-world replacement for the async `unverified_rt/` crate.  Uses

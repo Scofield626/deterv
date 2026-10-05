@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERUS="${VERUS:-verus}"
+VERUS_RUST_TOOLCHAIN="${VERUS_RUST_TOOLCHAIN:-1.98.1}"
 VERUS_DEPS_TARGET_DIR="$ROOT/target/verus-deps"
 VERUS_BIN_DIR="$ROOT/target/verus-bin"
 
@@ -11,7 +13,7 @@ prepare_verus_deps() {
     # Release rlibs are also fine for verification-only linking via run_verus.
     (
         cd "$ROOT" || exit
-        CARGO_TARGET_DIR="$VERUS_DEPS_TARGET_DIR" cargo +1.91.0 build --lib --release --quiet 2>/dev/null
+        CARGO_TARGET_DIR="$VERUS_DEPS_TARGET_DIR" cargo +"$VERUS_RUST_TOOLCHAIN" build --locked --lib --release --quiet
     )
 
     local rel="$VERUS_DEPS_TARGET_DIR/release"
@@ -30,7 +32,7 @@ run_verus() {
     prepare_verus_deps
     (
         cd "$ROOT" || exit
-        verus \
+        "$VERUS" --edition=2021 \
             --extern dashmap="$DASHMAP_RLIB" \
             --extern crossbeam_channel="$CROSSBEAM_RLIB" \
             --extern tokio="$TOKIO_RLIB" \

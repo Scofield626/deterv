@@ -7,7 +7,7 @@ use crate::verified_rt::{
     spawn_task_verified_concurrent, ConcurrentRtState, InMemoryStore, TaskHandle, TaskSpec,
     TrustedPool, Vdc, VdcState,
 };
-use vstd::map::Map;
+use vstd::imap::IMap;
 use vstd::prelude::*;
 
 pub(crate) type DirectStore = StoreHandle<InMemoryStore<u64>, ReadWrite>;
@@ -40,7 +40,7 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
     let store = Arc::new(StoreHandle::new(InMemoryStore::new()));
     let (vdc, Tracked(mut vdc_state)) = Vdc::new();
     let vdc = Arc::new(vdc);
-    let ghost init_head = Map::new(
+    let ghost init_head = IMap::new(
         |obj: ObjId| exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
         |_obj: ObjId| SeqNum { value: INITIAL_VERSION },
     );

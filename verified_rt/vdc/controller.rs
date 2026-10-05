@@ -19,10 +19,10 @@ use crate::framework::spec::sequential::{
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::AuthorityCell;
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
-use vstd::map::Map;
+use vstd::imap::IMap;
+use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
-use vstd::set::Set;
 
 verus! {
 
@@ -82,11 +82,11 @@ pub struct Vdc {
 pub tracked struct VdcState {
     ghost controller: int,
     ghost closed: bool,
-    ghost harvested: Set<ObjId>,
-    ghost registered: Map<ObjId, SeqNum>,
+    ghost harvested: ISet<ObjId>,
+    ghost registered: IMap<ObjId, SeqNum>,
     ghost log: Seq<Transaction>,
-    ghost completed: Set<TaskId>,
-    ghost allocated_task_ids: Set<TaskId>,
+    ghost completed: ISet<TaskId>,
+    ghost allocated_task_ids: ISet<TaskId>,
     /// The authority id recorded for each object at genesis publish time.
     ///
     /// This pins the `Ghost(auth_ids)` discipline of the trusted primitives:
@@ -96,7 +96,7 @@ pub tracked struct VdcState {
     /// cells that differs from the ids its cells were actually created with
     /// (e.g. by pairing the VDC with a second, freshly-minted
     /// `ConcurrentRtState`).
-    ghost auth_ids: Map<ObjId, AuthorityId>,
+    ghost auth_ids: IMap<ObjId, AuthorityId>,
 }
 
 impl VdcState {
@@ -119,7 +119,7 @@ impl VdcState {
         lemma_seq_exec_version_is_access_count(self.log(), obj);
     }
 
-    pub closed spec fn completed(self) -> Set<TaskId> {
+    pub closed spec fn completed(self) -> ISet<TaskId> {
         self.completed
     }
 
@@ -168,7 +168,7 @@ impl VdcState {
         self.closed
     }
 
-    pub closed spec fn harvested(self) -> Set<ObjId> {
+    pub closed spec fn harvested(self) -> ISet<ObjId> {
         self.harvested
     }
 
@@ -176,15 +176,15 @@ impl VdcState {
         self.controller
     }
 
-    pub closed spec fn registered(self) -> Map<ObjId, SeqNum> {
+    pub closed spec fn registered(self) -> IMap<ObjId, SeqNum> {
         self.registered
     }
 
-    pub closed spec fn allocated_task_ids(self) -> Set<TaskId> {
+    pub closed spec fn allocated_task_ids(self) -> ISet<TaskId> {
         self.allocated_task_ids
     }
 
-    pub closed spec fn auth_ids(self) -> Map<ObjId, AuthorityId> {
+    pub closed spec fn auth_ids(self) -> IMap<ObjId, AuthorityId> {
         self.auth_ids
     }
 }
@@ -204,8 +204,8 @@ pub(crate) struct VerifiedRtExecHandleBundle {
     pub next_phases: Tracked<Seq<AuthorityProtocol::phase>>,
 }
 
-pub(crate) open spec fn slot_set(slots: Seq<(ObjId, SeqNum)>) -> Set<(ObjId, SeqNum)> {
-    Set::new(|slot: (ObjId, SeqNum)| exists|i: int| 0 <= i < slots.len() && slots[i] == slot)
+pub(crate) open spec fn slot_set(slots: Seq<(ObjId, SeqNum)>) -> ISet<(ObjId, SeqNum)> {
+    ISet::new(|slot: (ObjId, SeqNum)| exists|i: int| 0 <= i < slots.len() && slots[i] == slot)
 }
 
 impl Vdc {
@@ -215,12 +215,12 @@ impl Vdc {
         ensures
             result.0.state_matches(result.1@),
             !result.1@.is_closed(),
-            result.1@.harvested() == Set::<ObjId>::empty(),
-            result.1@.registered() == Map::<ObjId, SeqNum>::empty(),
+            result.1@.harvested() == ISet::<ObjId>::empty(),
+            result.1@.registered() == IMap::<ObjId, SeqNum>::empty(),
             result.1@.log() == Seq::<Transaction>::empty(),
-            result.1@.completed() == Set::<TaskId>::empty(),
-            result.1@.allocated_task_ids() == Set::<TaskId>::empty(),
-            result.1@.auth_ids() == Map::<ObjId, AuthorityId>::empty(),
+            result.1@.completed() == ISet::<TaskId>::empty(),
+            result.1@.allocated_task_ids() == ISet::<TaskId>::empty(),
+            result.1@.auth_ids() == IMap::<ObjId, AuthorityId>::empty(),
     {
         (
             Vdc {
@@ -238,7 +238,7 @@ impl Vdc {
     pub open spec fn state_matches(&self, state: VdcState) -> bool {
         &&& self.id() == state.controller()
         &&& state.history_wf()
-        &&& (!state.is_closed() ==> state.harvested() == Set::<ObjId>::empty())
+        &&& (!state.is_closed() ==> state.harvested() == ISet::<ObjId>::empty())
         &&& forall|obj: ObjId| #[trigger]
             state.registered().contains_key(obj) ==> state.registered()[obj].value > INITIAL_VERSION
     }
@@ -311,7 +311,7 @@ impl Vdc {
         &self,
         task: VTaskId,
         obj_versions: &Vec<(ObjId, SeqNum)>,
-        Ghost(auth_ids): Ghost<Map<ObjId, AuthorityId>>,
+        Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>,
         Tracked(state): Tracked<&VdcState>,
     ) -> (result: (
         Vec<Arc<AuthorityCell>>,
@@ -527,7 +527,7 @@ impl Vdc {
     pub fn pre_publish_initial_cells(
         &self,
         init_objs: &Vec<ObjId>,
-        Tracked(initial_permits): Tracked<Map<ObjId, AccessPermit>>,
+        Tracked(initial_permits): Tracked<IMap<ObjId, AccessPermit>>,
         Tracked(state): Tracked<&mut VdcState>,
     )
         requires
@@ -638,7 +638,7 @@ impl Vdc {
         &self,
         task: VTaskId,
         task_spec: &TaskSpec,
-        Ghost(auth_ids): Ghost<Map<ObjId, AuthorityId>>,
+        Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>,
         Tracked(state): Tracked<&mut VdcState>,
     ) -> (result: VerifiedRtExecHandleBundle)
         requires
@@ -848,7 +848,7 @@ impl Vdc {
             state.allocated_task_ids() == old(state).allocated_task_ids(),
             state.completed() == old(state).completed(),
             state.auth_ids() == old(state).auth_ids(),
-            state.harvested() == Set::<ObjId>::empty(),
+            state.harvested() == ISet::<ObjId>::empty(),
     {
         state.closed = true;
         assert forall|obj: ObjId| #[trigger]
@@ -867,7 +867,7 @@ impl Vdc {
         &self,
         obj_id: ObjId,
         seq_num: SeqNum,
-        Ghost(auth_ids): Ghost<Map<ObjId, AuthorityId>>,
+        Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>,
         Tracked(state): Tracked<&mut VdcState>,
     ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::take_cap>))
         requires

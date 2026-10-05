@@ -25,7 +25,7 @@ use crate::framework::store::{
     TaskStore,
 };
 use crate::framework::types::*;
-use vstd::map::{group_map_axioms, Map};
+use vstd::imap::{group_imap_lemmas, IMap};
 use vstd::prelude::*;
 use vstd::seq::{group_seq_axioms, Seq};
 
@@ -147,14 +147,14 @@ fn invoke_task_body_with_store<
 
 pub(crate) struct ConcurrentTaskRegistration {
     exec_bundle: VerifiedRtExecHandleBundle,
-    task_invariants: Ghost<Map<ObjId, Arc<ObjInvariant>>>,
+    task_invariants: Ghost<IMap<ObjId, Arc<ObjInvariant>>>,
 }
 
-pub open spec fn invariant_auth_ids(invariants: Map<ObjId, Arc<ObjInvariant>>) -> Map<
+pub open spec fn invariant_auth_ids(invariants: IMap<ObjId, Arc<ObjInvariant>>) -> IMap<
     ObjId,
     AuthorityId,
 > {
-    Map::new(|obj: ObjId| invariants.contains_key(obj), |obj: ObjId| invariants[obj].constant().1)
+    IMap::new(|obj: ObjId| invariants.contains_key(obj), |obj: ObjId| invariants[obj].constant().1)
 }
 
 /// The genesis-recorded authority ids agree with the ids carried by this
@@ -166,7 +166,7 @@ pub open spec fn invariant_auth_ids(invariants: Map<ObjId, Arc<ObjInvariant>>) -
 /// (`pre_publish_initial_cells`), never a foreign re-minted one.
 pub open spec fn genesis_auth_ids_agree(
     st: VdcState,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
     forall|obj: ObjId|
@@ -176,7 +176,7 @@ pub open spec fn genesis_auth_ids_agree(
 }
 
 pub open spec fn task_invariant_seq(
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> Seq<Arc<ObjInvariant>>
     recommends
@@ -189,7 +189,7 @@ pub open spec fn task_invariant_seq(
 pub(crate) open spec fn permits_align_with_obj_versions(
     permits: Seq<AccessPermit>,
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
 ) -> bool {
     &&& permits.len() == obj_versions.len()
     &&& forall|i: int|
@@ -210,7 +210,7 @@ pub(crate) open spec fn permits_align_with_obj_versions(
 pub(crate) open spec fn cells_align_with_slots_and_auth(
     cells: Seq<Arc<AuthorityCell>>,
     slots: Seq<(ObjId, SeqNum)>,
-    auth_ids: Map<ObjId, AuthorityId>,
+    auth_ids: IMap<ObjId, AuthorityId>,
 ) -> bool {
     &&& cells.len() == slots.len()
     &&& forall|i: int|
@@ -224,7 +224,7 @@ pub(crate) open spec fn cells_align_with_slots_and_auth(
 // ---------------------------------------------------------------------------
 proof fn lemma_invariants_cover_obj_versions(
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
 )
     requires
         forall|i: int|
@@ -249,7 +249,7 @@ proof fn lemma_invariants_cover_obj_versions(
 
 proof fn lemma_task_invariant_seq_entry_matches_obj(
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     i: int,
 )
     requires
@@ -273,7 +273,7 @@ proof fn lemma_task_invariant_seq_entry_matches_obj(
 
 proof fn lemma_task_invariant_seq_entry_matches_auth_id(
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     i: int,
 )
     requires
@@ -298,7 +298,7 @@ proof fn lemma_task_invariant_seq_entry_matches_auth_id(
 proof fn lemma_permits_align_with_obj_versions_entry(
     permits: Seq<AccessPermit>,
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     i: int,
 )
     requires
@@ -314,12 +314,14 @@ proof fn lemma_permits_align_with_obj_versions_entry(
     lemma_invariants_cover_obj_versions(obj_versions, invariants);
     lemma_task_invariant_seq_entry_matches_obj(obj_versions, invariants, i);
     lemma_task_invariant_seq_entry_matches_auth_id(obj_versions, invariants, i);
+    assert(permits[i].obj == task_invariant_seq(invariants, obj_versions)[i].constant().0);
+    assert(permits[i].auth_id == task_invariant_seq(invariants, obj_versions)[i].constant().1);
 }
 
 /// Verified projection: clone task-local `Arc` handles into positional order.
 proof fn materialize_task_invariant_seq(
     obj_versions: Seq<(ObjId, SeqNum)>,
-    tracked invariants: &Map<ObjId, Arc<ObjInvariant>>,
+    tracked invariants: &IMap<ObjId, Arc<ObjInvariant>>,
 ) -> (tracked result: Seq<Arc<ObjInvariant>>)
     requires
         forall|obj: ObjId|
@@ -507,7 +509,7 @@ fn register_task_concurrent(
     let ghost auth_ids = invariant_auth_ids(old_conc_state.invariants@);
     let ghost old_vdc_state = *vdc_state;
     proof {
-        broadcast use group_map_axioms;
+        broadcast use group_imap_lemmas;
         // Bridge the genesis-agreement requires to the bundle registration's
         // pointwise precondition on `auth_ids` (= invariant_auth_ids of the
         // same invariants the predicate speaks about).
@@ -536,7 +538,7 @@ fn register_task_concurrent(
         task_invariants: Ghost(old_conc_state.invariants@),
     };
     proof {
-        broadcast use group_map_axioms;
+        broadcast use group_imap_lemmas;
         // conc_state.wf() — invariants unchanged
 
         assert(conc_state.wf()) by {
@@ -614,7 +616,7 @@ fn run_registered_task_concurrent<
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
     exec_bundle: VerifiedRtExecHandleBundle,
-    Ghost(task_invariants): Ghost<Map<ObjId, Arc<ObjInvariant>>>,
+    Ghost(task_invariants): Ghost<IMap<ObjId, Arc<ObjInvariant>>>,
     Tracked(task_invariant_handles): Tracked<Seq<Arc<ObjInvariant>>>,
     body: F,
 ) -> (result: (T, Tracked<TaskCompletion>))

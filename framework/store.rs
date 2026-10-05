@@ -2,10 +2,10 @@
 use std::vec::Vec;
 
 use super::types::{ObjId, SeqNum};
-use vstd::map::Map;
+use vstd::imap::IMap;
+use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
-use vstd::set::Set;
 
 /// User-implemented storage backend.
 ///
@@ -41,7 +41,7 @@ pub tracked struct StoreWitness<V> {
 
 impl<V> StoreWitness<V> {
     /// The store contents this witness attests to.
-    pub uninterp spec fn store_map(self) -> Map<ObjId, V>;
+    pub uninterp spec fn store_map(self) -> IMap<ObjId, V>;
 }
 
 /// Typestate marker: the framework holds this — full access including `apply`.
@@ -181,8 +181,8 @@ pub fn writes_within_access<V>(writes: &Vec<(ObjId, V)>, access: &Vec<(ObjId, Se
 }
 
 /// Project object IDs from runtime write data.
-pub open spec fn write_data_objs<V>(writes: Seq<(ObjId, V)>) -> Set<ObjId> {
-    Set::new(|obj: ObjId| exists|i: int| 0 <= i < writes.len() && #[trigger] writes[i].0 == obj)
+pub open spec fn write_data_objs<V>(writes: Seq<(ObjId, V)>) -> ISet<ObjId> {
+    ISet::new(|obj: ObjId| exists|i: int| 0 <= i < writes.len() && #[trigger] writes[i].0 == obj)
 }
 
 } // verus!

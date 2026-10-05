@@ -1,11 +1,11 @@
 //! Per-object ghost authority for concurrent `commit_effects`.
 use super::gsm::ObjectVersion;
 use super::types::*;
+use vstd::imap::IMap;
 use vstd::invariant::{AtomicInvariant, InvariantPredicate};
-use vstd::map::Map;
+use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::{group_seq_axioms, Seq};
-use vstd::set::Set;
 
 verus! {
 
@@ -62,8 +62,10 @@ pub struct AccessPermitList {
 }
 
 /// The objects referenced by an access permit sequence.
-pub open spec fn access_permit_objs(permits: Seq<AccessPermit>) -> Set<ObjId> {
-    Set::new(|obj: ObjId| exists|i: int| 0 <= i < permits.len() && #[trigger] permits[i].obj == obj)
+pub open spec fn access_permit_objs(permits: Seq<AccessPermit>) -> ISet<ObjId> {
+    ISet::new(
+        |obj: ObjId| exists|i: int| 0 <= i < permits.len() && #[trigger] permits[i].obj == obj,
+    )
 }
 
 /// The current per-object versions carried by an access permit sequence.
@@ -71,11 +73,11 @@ pub open spec fn access_permit_objs(permits: Seq<AccessPermit>) -> Set<ObjId> {
 /// This folds from the right by peeling off the last access permit. The map is
 /// therefore "last entry wins", so callers rely on `AccessPermitList::wf()` to
 /// ensure each object appears at most once.
-pub open spec fn access_permit_versions(permits: Seq<AccessPermit>) -> Map<ObjId, SeqNum>
+pub open spec fn access_permit_versions(permits: Seq<AccessPermit>) -> IMap<ObjId, SeqNum>
     decreases permits.len(),
 {
     if permits.len() == 0 {
-        Map::empty()
+        IMap::empty()
     } else {
         let prefix = permits.take(permits.len() - 1);
         let last = permits[permits.len() - 1];
@@ -105,12 +107,12 @@ impl AccessPermitList {
     }
 
     /// The accessed objects represented by this list.
-    pub open spec fn objs(self) -> Set<ObjId> {
+    pub open spec fn objs(self) -> ISet<ObjId> {
         access_permit_objs(self.view())
     }
 
     /// The per-object versions represented by this list.
-    pub open spec fn versions(self) -> Map<ObjId, SeqNum> {
+    pub open spec fn versions(self) -> IMap<ObjId, SeqNum> {
         access_permit_versions(self.view())
     }
 }
