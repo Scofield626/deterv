@@ -50,11 +50,6 @@ impl ExecutionState {
         }
     }
 
-    /// Check if a task has been executed.
-    pub open spec fn is_executed(self, task_id: TaskId) -> bool {
-        self.executed_tasks.contains(task_id)
-    }
-
     /// State invariant: all tracked versions are above initial.
     pub open spec fn well_formed(self) -> bool {
         forall|obj: ObjId|
@@ -126,22 +121,6 @@ pub open spec fn sequential_execution(log: Seq<Transaction>) -> ExecutionState
         let prefix_state = sequential_execution(log.drop_last());
         sequential_step(prefix_state, log.last())
     }
-}
-
-/// Unfold sequential_execution over a prefix.
-pub proof fn lemma_sequential_execution_take_step(log: Seq<Transaction>, n: int)
-    requires
-        0 <= n < log.len(),
-    ensures
-        sequential_execution(log.take((n + 1) as int)) == sequential_step(
-            sequential_execution(log.take(n as int)),
-            log[n],
-        ),
-{
-    let prefix = log.take((n + 1) as int);
-    assert(prefix.len() == n + 1);
-    assert(prefix.last() == log[n]);
-    assert(prefix.drop_last() == log.take(n as int));
 }
 
 // =============================================================================

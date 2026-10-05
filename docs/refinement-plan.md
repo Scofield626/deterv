@@ -115,3 +115,16 @@ The commit-granularity decision is to retain per-object transitions.
 The worker retains every access permit until physical application and all version advances finish, before publishing successors.
 This supports the written conditional value argument; no whole-task atomic ghost step is claimed.
 Task completion remains a separate runtime obligation, and values remain outside the checked runtime final theorem.
+
+## Current refinement boundary
+
+Slices 1–3 establish predecessor versions, generated object-version transitions, and their runtime ownership path.
+Slice 4 states the deterministic-task assumption; the value induction remains a written argument.
+The runtime final theorem still proves versions and task completion, including the GSM projection of harvested permits.
+It does not establish a global runtime-to-GSM execution trace or final stored-value equality.
+The value argument requires deterministic task bodies, no bypass of declared accesses, and faithful storage.
+These boundaries are described in [task semantics](task-semantics.md#conditional-value-determinism).
+
+The refinement cleanup removes `DepState`, its identity projection, redundant version-theorem wrappers, and the unused determinism corollary.
+The runtime constructs `ExecutionState` directly; one algebraic lemma proves equality from counts, completion, and well-formedness.
+The GSM projection lemmas, access-count and predecessor lemmas, and sparse-map equality proof remain necessary.

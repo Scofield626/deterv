@@ -4,9 +4,7 @@ use std::sync::Arc;
 use super::vdc::{TrustedVdc, TrustedVdcState};
 use crate::framework::gsm;
 use crate::framework::permissions::{init_obj_invariant, AccessPermit, ObjInvariant};
-use crate::framework::refinement::{
-    abstraction, head_matches_access_counts, lemma_runtime_refines_sequential,
-};
+use crate::framework::refinement::{head_matches_access_counts, lemma_runtime_refines_sequential};
 use crate::framework::spec::sequential::{
     access_count, lemma_sequential_execution_well_formed, log_task_ids, log_well_formed,
     sequential_execution, ExecutionState, Transaction,
@@ -73,7 +71,7 @@ impl ConcurrentRtState {
 
 impl TrustedVdcState {
     pub open spec fn final_state(self, concurrent: ConcurrentRtState) -> ExecutionState {
-        abstraction(DepState { head: concurrent.head(), completed_tasks: self.completed() })
+        ExecutionState { object_versions: concurrent.head(), executed_tasks: self.completed() }
     }
 
     /// Local ownership facts established by terminal harvest; no reference-log premise.
@@ -129,7 +127,10 @@ pub(crate) proof fn lemma_harvested_refines_sequential(
         log_well_formed(log),
         completed_tasks == log_task_ids(log),
         sequential_execution(log).well_formed(),
-        abstraction(DepState { head: conc_state.head(), completed_tasks }).well_formed(),
+        (ExecutionState {
+            object_versions: conc_state.head(),
+            executed_tasks: completed_tasks,
+        }).well_formed(),
         forall|obj: ObjId| #![auto] INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
         // Established by the controller history and terminal harvest:
         forall|obj: ObjId|
@@ -142,31 +143,34 @@ pub(crate) proof fn lemma_harvested_refines_sequential(
             #![auto]
             access_count(log, obj) > 0 ==> conc_state.terminal_permits@.contains_key(obj),
     ensures
-        abstraction(DepState { head: conc_state.head(), completed_tasks }) == sequential_execution(
-            log,
-        ),
+        (ExecutionState { object_versions: conc_state.head(), executed_tasks: completed_tasks })
+            == sequential_execution(log),
 {
     broadcast use group_map_axioms;
 
-    let dep = DepState { head: conc_state.head(), completed_tasks };
-    assert(head_matches_access_counts(dep, log)) by {
+    let final_state = ExecutionState {
+        object_versions: conc_state.head(),
+        executed_tasks: completed_tasks,
+    };
+    assert(head_matches_access_counts(final_state, log)) by {
         assert forall|obj: ObjId|
             #![auto]
             INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION implies head_version(
-            dep.head,
+            final_state.object_versions,
             obj,
         ).value == INITIAL_VERSION + access_count(log, obj) by {
             if conc_state.terminal_permits@.contains_key(obj) {
-                assert(dep.head.contains_key(obj));
-                assert(dep.head[obj] == conc_state.terminal_permits@[obj].version());
+                assert(final_state.object_versions.contains_key(obj));
+                assert(final_state.object_versions[obj]
+                    == conc_state.terminal_permits@[obj].version());
             } else {
                 // coverage contrapositive: no permit ==> access_count == 0
                 assert(access_count(log, obj) == 0);
-                assert(!dep.head.contains_key(obj));
+                assert(!final_state.object_versions.contains_key(obj));
             }
         }
     }
-    lemma_runtime_refines_sequential(dep, log);
+    lemma_runtime_refines_sequential(final_state, log);
 }
 
 proof fn lemma_insert_preserves_wf(

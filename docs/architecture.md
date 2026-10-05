@@ -9,7 +9,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 
 | Location | Responsibility |
 |---|---|
-| `framework/types.rs` | Object, version, task, and dependency-state types |
+| `framework/types.rs` | Object, version, task, and authority-identity types |
 | `framework/spec/versions.rs` | Current object version and version advancement |
 | `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
@@ -31,7 +31,7 @@ See the [task contract](task-semantics.md) for assumptions about shared store st
 The [refinement implementation plan](refinement-plan.md) records the GSM design, implementation stages, and acceptance criteria.
 
 `framework/spec/` defines the sequential reference model and keeps its local lemmas nearby.
-`framework/refinement.rs` connects dependency state to that model.
+`framework/refinement.rs` proves final version and task-completion equality against that model.
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.
 
@@ -72,6 +72,9 @@ The organization audit removed the following duplication:
 - A second hasher and a second benchmark workload generator.
 - The uncalled abstract execution-trace and batch-refinement proof branches.
   The controller's count-based proof and the store-application mutation checks remain the active proof path.
+- The redundant `DepState` projection and theorem wrappers around final version equality.
+  The runtime now constructs `ExecutionState` directly and uses one count-and-completion lemma.
+- The unused version-determinism corollary, sequential prefix-step lemma, task-membership accessor, and sequence comparison helpers.
 - The documentation-only Rust correspondence module.
   Its current scope is described in [unverified runtime notes](unverified-runtime.md).
 
