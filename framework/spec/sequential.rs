@@ -5,8 +5,8 @@
 //!
 //! Uses the same `advance_head` operation as the ghost state boundary,
 //! making the abstraction a direct projection.
-use super::boundary::{advance_head, head_version};
-use super::types::*;
+use super::versions::{advance_head, head_version};
+use crate::framework::types::*;
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::seq::Seq;
@@ -105,7 +105,7 @@ pub proof fn lemma_execution_state_ext_eq(a: ExecutionState, b: ExecutionState)
 // =============================================================================
 /// Execute a single transaction, updating the state.
 ///
-/// Reuses `advance_head` from boundary.rs — the sequential model and the
+/// Reuses `advance_head` from versions.rs — the sequential model and the
 /// ghost state use the same +1 advancement.
 pub open spec fn sequential_step(state: ExecutionState, txn: Transaction) -> ExecutionState {
     ExecutionState {

@@ -4,10 +4,10 @@
 //!   1. Framework (framework/, reusable, mechanism-agnostic)
 //!      - types              — ObjId, SeqNum, TaskId
 //!      - store              — trusted runtime store abstraction
-//!      - boundary           — advance_head, head_version
-//!      - concurrent_ghost / concurrent_boundary
+//!      - spec::versions     — advance_head, head_version
+//!      - permissions / commit
 //!                           — per-object concurrent commit API
-//!      - sequential_model   — Transaction, ExecutionState
+//!      - spec::sequential   — Transaction, ExecutionState
 //!      - refinement         — abstraction, determinism theorem
 //!
 //!   2. Verified runtime (verified_rt/)

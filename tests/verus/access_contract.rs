@@ -3,8 +3,8 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use framework::concurrent_boundary::commit_effects_concurrent;
-use framework::concurrent_ghost::{AccessPermit, AccessPermitList, ObjInvariant};
+use framework::commit::commit_effects_concurrent;
+use framework::permissions::{AccessPermit, AccessPermitList, ObjInvariant};
 use framework::store::{ReadWrite, StoreHandle};
 use framework::types::ObjId;
 use std::sync::Arc;

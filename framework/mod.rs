@@ -3,18 +3,17 @@
 //!
 //! - types              — ObjId, SeqNum, TaskId, DepState
 //! - store              — trusted runtime store abstraction
-//! - boundary           — advance_head, head_version
-//! - concurrent_ghost   — per-object AccessPermit, ObjInvariant
-//! - concurrent_boundary — commit_one, commit_effects_concurrent
-//! - sequential_model   — Transaction, ExecutionState
+//! - spec::versions     — advance_head, head_version
+//! - spec::sequential   — Transaction, ExecutionState, local model lemmas
+//! - permissions        — per-object AccessPermit, ObjInvariant
+//! - commit             — commit_one, commit_effects_concurrent
 //! - refinement         — abstraction, lifting, determinism theorem
-pub mod boundary;
-pub mod concurrent_boundary;
-pub mod concurrent_ghost;
+pub mod commit;
 #[verifier::external]
 #[path = "../shared/fxhash.rs"]
 pub mod fxhash;
+pub mod permissions;
 pub mod refinement;
-pub mod sequential_model;
+pub mod spec;
 pub mod store;
 pub mod types;

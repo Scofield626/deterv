@@ -9,8 +9,8 @@ printf 'pub mod framework;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
 
 for mutation in omitted_apply wrong_batch; do
-    cp "$ROOT/framework/concurrent_boundary.rs" "$mutation_dir/framework/concurrent_boundary.rs"
-    python3 - "$mutation_dir/framework/concurrent_boundary.rs" "$mutation" <<'PY'
+    cp "$ROOT/framework/commit.rs" "$mutation_dir/framework/commit.rs"
+    python3 - "$mutation_dir/framework/commit.rs" "$mutation" <<'PY'
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])

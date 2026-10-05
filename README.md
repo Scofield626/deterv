@@ -30,11 +30,11 @@ argument outside Verus. The separate Tokio implementation is unverified.
 │                                                              │
 │  framework/                 Mechanism-agnostic core          │
 │    types.rs                  ObjId, SeqNum, TaskId, DepState │
-│    boundary.rs               advance_head, head_version      │
-│    concurrent_ghost.rs       AccessPermit, ObjInvariant       │
-│    concurrent_boundary.rs    commit_one, commit_effects_conc │
+│    spec/versions.rs          advance_head, head_version      │
+│    permissions.rs            AccessPermit, ObjInvariant       │
+│    commit.rs                 commit_one, commit_effects_conc │
 │    store.rs                  CommitStore trait + StoreHandle │
-│    sequential_model.rs       Transaction, sequential_exec,   │
+│    spec/sequential.rs        Transaction, sequential_exec,   │
 │                              access_count                     │
 │    refinement.rs             abstraction, determinism +      │
 │                              runtime-refines-sequential thms │

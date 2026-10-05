@@ -9,15 +9,17 @@ Test and benchmark binaries include those same source modules; they do not conta
 
 | Location | Responsibility |
 |---|---|
-| `framework/types.rs`, `boundary.rs`, `sequential_model.rs` | Objects, versions, reference-log accesses, and sequential execution |
-| `framework/concurrent_ghost.rs` | Exclusive `AccessPermit` ownership and per-object invariants |
-| `framework/concurrent_boundary.rs` | Apply returned store updates and advance permits |
+| `framework/types.rs` | Object, version, task, and dependency-state types |
+| `framework/spec/versions.rs` | Current object version and version advancement |
+| `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
+| `framework/permissions.rs` | Exclusive `AccessPermit` ownership and per-object invariants |
+| `framework/commit.rs` | Apply returned store updates and advance permits |
 | `framework/store.rs` | Store interface, checked task facade, and local application witness |
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Held terminal permits and the final refinement proof |
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
 | `verified_rt/vdc/controller.rs` | Registration history, lifecycle, and trusted concrete map operations |
-| `verified_rt/vdc/registration.rs` | Pure specifications and lemmas for dependency slots |
+| `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact access permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Thread scheduling, blocking signals, and shared store state |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
@@ -25,6 +27,15 @@ Test and benchmark binaries include those same source modules; they do not conta
 
 The [design book](design.md) explains the access-permit mechanism and store API.
 See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
+
+`framework/spec/` defines the sequential reference model and keeps its local lemmas nearby.
+`framework/refinement.rs` connects dependency state to that model.
+Permission ownership and executable commits remain separate modules.
+Runtime proofs stay with the components whose ownership rules they enforce.
+
+This layout separates responsibilities; it does not classify whole directories as trusted or verified.
+For example, `framework/store.rs` contains both trusted storage operations and verified access checks.
+The trust inventory identifies the assumptions used by verified callers.
 
 ## Tests and benchmarks
 

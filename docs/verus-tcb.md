@@ -59,7 +59,7 @@ Scope notes:
   duplicate keys, and `writes` comes from an arbitrary user task body, so
   uniqueness cannot be required. Duplicated keys yield no claim.
   Justification: `CommitStore::store_apply` is an external runtime effect.
-  Downstream callers: `framework/concurrent_boundary.rs::commit_effects_concurrent`.
+  Downstream callers: `framework/commit.rs::commit_effects_concurrent`.
 
 - `StoreWitness<V>` (`external_body` tracked struct) + `store_map`
   (`uninterp spec`)

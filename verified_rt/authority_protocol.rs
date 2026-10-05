@@ -28,7 +28,7 @@
 //! token); no `assume_new`, no `assume(false)`.
 use verus_state_machines_macros::tokenized_state_machine;
 
-use crate::framework::concurrent_ghost::AccessPermit;
+use crate::framework::permissions::AccessPermit;
 use crate::framework::types::*;
 use vstd::prelude::*;
 
