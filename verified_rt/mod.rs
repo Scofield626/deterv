@@ -15,7 +15,7 @@
 //! |-----------|-------------------------------------------------------|
 //! | `authority_cell` | Internal per-slot authority-transfer substrate |
 //! | `signal`  | `TrustedNotify` + `GhostOneShot<G>` (one-shot blocking signal / ghost channel) |
-//! | `vdc`     | `TrustedVdc` (`DashMap`-backed) + proof contract     |
+//! | `vdc`     | `Vdc` (`DashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `state`   | `ConcurrentRtState` (per-object invariants)                  |
@@ -26,7 +26,7 @@
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
 //! | `GhostOneShot::{send,wait}`    | cross-thread relay of the one `phase` token (Mutex+Condvar happens-before); the **only** handoff-content trust |
-//! | `TrustedVdc` map operations    | `dashmap::DashMap` (sharded) — controller cap/cell bookkeeping |
+//! | `Vdc` map operations    | `dashmap::DashMap` (sharded) — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
@@ -43,7 +43,7 @@
 //! `AuthorityProtocol` state machine, which enforces the full
 //! `Pending -> Ready(AccessPermit) -> Taken` lifecycle.
 //!
-//! `TrustedVdcState` records registration history and successful completion tokens.
+//! `VdcState` records registration history and successful completion tokens.
 //! Closing freezes registration; harvest obtains terminal permits. Its `finish`
 //! theorem derives version/count and completion correspondence for arbitrary
 //! logs. Final store-value equality additionally needs the workload assumptions
@@ -65,4 +65,4 @@ pub use task::{
     harvest_terminal_permit, spawn_task_verified_concurrent,
     spawn_task_verified_concurrent_detached, TaskCompletion, TaskHandle,
 };
-pub use vdc::{TaskSpec, TrustedVdc, TrustedVdcState, VTaskId};
+pub use vdc::{TaskSpec, VTaskId, Vdc, VdcState};

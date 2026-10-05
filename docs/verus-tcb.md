@@ -166,17 +166,20 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
 
 ### `verified_rt/vdc/controller.rs`
 
-- `TrustedVdc` (`external_body`)
+`Vdc` and `VdcState` name the controller and its proof state without classifying the whole component as trusted.
+Registration-history reasoning and permit handoff are verified; the concrete controller operations listed below retain their trusted contracts.
+
+- `Vdc` (`external_body`)
   Trusted predicate: owns the concrete dependency-controller runtime state —
   a `DashMap` plus atomic task-ID counter.
   Justification: the concrete concurrent map is outside Verus.
   Downstream callers: all verified-runtime registration and cleanup paths.
 
-- `TrustedVdc::id` (`uninterp spec`) is stable controller identity only.
+- `Vdc::id` (`uninterp spec`) is stable controller identity only.
   Evolving registered versions, allocated IDs, and harvest rights live in the
-  opaque, exclusively owned `TrustedVdcState`, accessed through mutable borrows.
+  opaque, exclusively owned `VdcState`, accessed through mutable borrows.
 
-- `TrustedVdc::new` (`external_body`) constructs an empty controller and its sole
+- `Vdc::new` (`external_body`) constructs an empty controller and its sole
   tracked history together. There is no repeatable `init_state` authority mint.
 
 - `next_task_id_with_state` (`external_body`) returns an opaque, consumable,
@@ -207,7 +210,7 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
 
 ### `verified_rt/state.rs`
 
-`TrustedVdcState::finish` has no trusted body. It derives access counts from the
+`VdcState::finish` has no trusted body. It derives access counts from the
 controller's private registration history and checks terminal ownership against
 registered versions and authorities. Successful joins record completion tokens
 in the same state, including for tasks with no access slots.

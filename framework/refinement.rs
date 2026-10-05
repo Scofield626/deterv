@@ -1,6 +1,6 @@
 //! Final version equality from access counts and task completion.
 //!
-//! `TrustedVdcState::finish` derives these premises from registration history
+//! `VdcState::finish` derives these premises from registration history
 //! and harvested permits, then uses the version lemma below.
 use super::spec::sequential::*;
 use super::types::*;
@@ -10,7 +10,7 @@ use vstd::seq::Seq;
 verus! {
 
 /// Each harvested version equals the initial version plus the log's access count.
-/// `TrustedVdcState::finish` establishes this premise from history and terminal permits.
+/// `VdcState::finish` establishes this premise from history and terminal permits.
 pub open spec fn head_matches_access_counts(
     final_state: ExecutionState,
     log: Seq<Transaction>,

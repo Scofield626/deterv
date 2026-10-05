@@ -58,7 +58,7 @@ The refinement example verifies its actual calls.
 Keeping harnesses outside `verified_rt/` makes this distinction visible and avoids including timing and workload code in core verification.
 
 Benchmark task bodies perform calibrated work and return no store updates; the comparison does not measure access-check scanning overhead.
-Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and harvest premises of `TrustedVdcState::finish`.
+Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and harvest premises of `VdcState::finish`.
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.
 The `suite.rs` test entry is deliberately not named `main.rs`: Cargo auto-discovers a test directory containing `main.rs`, while this suite requires the Verus toolchain.

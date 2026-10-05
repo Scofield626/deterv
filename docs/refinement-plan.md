@@ -107,7 +107,7 @@ The global state is the mathematical product of the object protocols, not anothe
 `gsm::head` projects committed authorities and omits untouched initial entries, matching the sequential model's representation.
 `gsm::lemma_init` and `gsm::lemma_next` prove initialization and the effect of one object transition, including preservation of other objects.
 The verified two-object example composes actual `commit_one` calls with these projection lemmas.
-`TrustedVdcState::finish` also proves that the GSM projection of harvested object states equals the sequential model's final version map.
+`VdcState::finish` also proves that the GSM projection of harvested object states equals the sequential model's final version map.
 This conclusion uses the existing terminal collection and access-count proof, rather than a global GSM execution trace.
 The terminal object map is a pure projection of collected permits, not additional stored ghost state.
 

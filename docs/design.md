@@ -109,7 +109,7 @@ Its `lemma_init` and `lemma_next` prove the initial projection and each local st
 The two-object proof in `tests/verus/gsm.rs` composes these calls with the projection lemmas.
 This establishes per-object transitions, not one atomic whole-task step or a global runtime execution trace.
 
-`TrustedVdcState::finish` proves final version and completion equality from registration history, successful joins, and harvested terminal permits.
+`VdcState::finish` proves final version and completion equality from registration history, successful joins, and harvested terminal permits.
 It constructs `ExecutionState` directly and calls `lemma_runtime_refines_sequential` through the harvest helper.
 That algebraic lemma uses access counts, completed-task IDs, and sparse-map well-formedness to prove equality with `sequential_execution`.
 The theorem also identifies the GSM projection of terminal object states with the final reference version map.
@@ -313,7 +313,7 @@ Worker acquires every predecessor permit
     └─ publishes successor permits, returns completion evidence
 
 Successful joins + terminal harvest
-    └─ TrustedVdcState::finish
+    └─ VdcState::finish
          ├─ lemma_harvested_refines_sequential
          │    └─ lemma_runtime_refines_sequential
          │         └─ final_state == sequential_execution(log)

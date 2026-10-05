@@ -7,7 +7,7 @@ use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
 use crate::verified_rt::task::{harvest_terminal_permit, spawn_task_verified_concurrent};
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
-use crate::verified_rt::{InMemoryStore, TaskHandle, TaskSpec, TrustedPool, TrustedVdc};
+use crate::verified_rt::{InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc};
 use vstd::prelude::*;
 
 verus! {
@@ -34,7 +34,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let y = ObjId { id: 2 };
     let initial = SeqNum { value: INITIAL_VERSION };
     let (pool, store) = e2e_pool_store(2);
-    let (vdc, Tracked(mut state)) = TrustedVdc::new();
+    let (vdc, Tracked(mut state)) = Vdc::new();
     let vdc = Arc::new(vdc);
     let ghost head = Map::<ObjId, SeqNum>::empty().insert(x, initial).insert(y, initial);
     let tracked (mut concurrent, permits) = vdc.init_concurrent_state(head);

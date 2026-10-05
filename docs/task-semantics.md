@@ -52,7 +52,7 @@ Faithful storage applies equal write vectors in the same order and preserves obj
 
 ## Conditional value determinism
 
-`TrustedVdcState::finish` proves that final versions and completed-task IDs match
+`VdcState::finish` proves that final versions and completed-task IDs match
 `sequential_execution` for the controller's registration log. Store values are
 outside that checked theorem. Under the assumptions above, the following
 induction in log order establishes final-value equality outside Verus.
