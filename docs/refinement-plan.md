@@ -9,7 +9,7 @@ It does not reorder runtime traces or require each intermediate store to equal a
 For example, independent tasks `T0: x = 1` and `T1: y = 1` may finish in either order.
 Each task still produces its reference writes.
 
-## Proof obligations
+## Proof obligations and assumptions
 
 1. **Predecessor identification.**
    The input version for an object equals `INITIAL_VERSION` plus its access count in the earlier log prefix.
@@ -20,17 +20,17 @@ Each task still produces its reference writes.
    Registration, permit acquisition, application, and publication must preserve that predecessor relation within the same run and object authority.
    The task holds all declared permits while reading and applying writes.
    Completion evidence must follow application and publication, including for empty-footprint tasks.
-1. **Value correspondence.**
-   The [conditional value argument](task-semantics.md#conditional-value-determinism) uses induction on log position.
-   Its mechanization is deferred; keep its task and storage assumptions explicit.
+1. **Task and storage assumptions.**
+   State the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption): equal declared inputs produce equal results and ordered writes.
+   Keep no-bypass and faithful-storage assumptions separate.
 1. **Final state.**
    State the written final-value conclusion separately from the existing verified version-and-completion theorem.
 
 The selected scope is to state the deterministic-task assumption while preserving the callback and storage APIs.
 Equal declared input values and fixed immutable inputs must produce equal results and ordered write vectors.
 No standalone value model or checked value-induction theorem is included.
-Mechanizing the value argument is deferred until task and storage contracts connect it to actual runtime execution.
-Do not assume that actual reads already equal reference reads: that is an obligation of the induction.
+Final-value equality remains a written argument under these assumptions, outside the checked runtime theorem.
+The deterministic-task assumption alone does not establish that actual reads equal reference inputs.
 Do not model a changing shared store with an ordinary pure `view(&self)` function.
 Any trusted storage or task adapter must state its assumptions in `verus-tcb.md`.
 
