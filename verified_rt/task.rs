@@ -82,33 +82,6 @@ impl<T> TaskHandle<T> {
         self.handle.join()
     }
 
-    /// Await completion without blocking the caller's executor.
-    pub async fn join_with_completion_async(self) -> (result: Result<
-        (T, Tracked<TaskCompletion>),
-        String,
-    >)
-        requires
-            self.wf(),
-        ensures
-            match result {
-                Ok(out) => out.1@.task_id() == self.task_id() && out.1@.controller()
-                    == self.controller(),
-                Err(_) => true,
-            },
-    {
-        self.handle.join_async().await
-    }
-
-    pub async fn join_async(self) -> (result: Result<T, String>)
-        requires
-            self.wf(),
-    {
-        match self.join_with_completion_async().await  {
-            Ok((value, _)) => Ok(value),
-            Err(error) => Err(error),
-        }
-    }
-
     /// Retain successful completion in the controller's existing proof state.
     pub fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result: Result<
         T,
@@ -1051,10 +1024,9 @@ pub fn spawn_task_verified_concurrent<
 ///
 /// Identical verified registration and ghost handoff, but submits the task via
 /// `submit_detached` so the pool allocates **no per-task result channel** and
-/// the caller retains no handle. Completion accounting (when needed) lives in
-/// the caller-supplied `body` — e.g. the open-loop harness decrements a shared
-/// `Completion` barrier inside `body`. This removes the dominant per-task fixed
-/// cost on the serial dispatch path (L1).
+/// the caller retains no handle.
+/// Callers provide any completion accounting they need.
+/// Pool shutdown drains these tasks, including their commit and publication steps.
 pub fn spawn_task_verified_concurrent_detached<
     S: CommitStore + 'static,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,

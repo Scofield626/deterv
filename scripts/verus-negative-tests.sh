@@ -89,11 +89,3 @@ for case in reject_async_token_identity reject_async_token_reuse reject_async_pr
     }
     echo "$case: rejected"
 done
-
-if run_verus --crate-type lib tests/verus/pool_preconditions.rs \
-    --cfg reject_async_join_result >"$output" 2>&1; then
-    echo "error: wrong async join result unexpectedly verified" >&2
-    exit 1
-fi
-grep -q 'assertion failed' "$output" || { cat "$output"; exit 1; }
-echo "wrong async join result: rejected"

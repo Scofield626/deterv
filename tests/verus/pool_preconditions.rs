@@ -42,16 +42,4 @@ pub fn successful_join(pool: &TrustedPool) {
     }
 }
 
-pub async fn successful_async_join(pool: &TrustedPool) {
-    let worker = || -> (future: LocalFuture<u64>)
-        ensures
-            forall|value: u64| #[trigger] future.predicate(value) ==> value == 42,
-        { LocalFuture::new(answer()) };
-    if let Ok(value) = pool.submit(worker).join_async().await  {
-        assert(value == 42);
-        #[cfg(reject_async_join_result)]
-        assert(value == 41);
-    }
-}
-
 } // verus!

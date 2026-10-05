@@ -20,10 +20,10 @@ prepare_verus_deps() {
     local rel="$VERUS_DEPS_TARGET_DIR/release"
     DASHMAP_RLIB="$(find "$rel" -name 'libdashmap-*.rlib' | head -1)"
     TOKIO_RLIB="$(find "$rel" -name 'libtokio-*.rlib' | head -1)"
-    TOKIO_UTIL_RLIB="$(find "$rel" -name 'libtokio_util-*.rlib' | head -1)"
+    CROSSBEAM_RLIB="$(find "$rel" -name 'libcrossbeam_channel-*.rlib' | head -1)"
     DEPS_DIR="$(dirname "$DASHMAP_RLIB")"
 
-    if [[ -z "$DASHMAP_RLIB" || -z "$TOKIO_RLIB" || -z "$TOKIO_UTIL_RLIB" ]]; then
+    if [[ -z "$DASHMAP_RLIB" || -z "$TOKIO_RLIB" || -z "$CROSSBEAM_RLIB" ]]; then
         echo "error: could not find rlibs in $VERUS_DEPS_TARGET_DIR" >&2
         exit 1
     fi
@@ -40,7 +40,7 @@ run_verus() {
         "$VERUS" --edition=2021 \
             --extern dashmap="$DASHMAP_RLIB" \
             --extern tokio="$TOKIO_RLIB" \
-            --extern tokio_util="$TOKIO_UTIL_RLIB" \
+            --extern crossbeam_channel="$CROSSBEAM_RLIB" \
             -L dependency="$DEPS_DIR" \
             "$@"
     )

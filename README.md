@@ -70,7 +70,7 @@ The separate `unverified_rt/` implementation has no machine-checked connection t
 
 This draft uses verified async dependency waits with worker-local Tokio executors.
 Task bodies retain their synchronous callback API.
-See the [async experiment](docs/design.md#async-experiment) for compiler limitations, retained wrappers, and exploratory throughput results.
+See the [async experiment](docs/design.md#async-experiment) for compiler limitations, retained channels, and the performance gap against the unverified runtime.
 
 ## Key Documents
 

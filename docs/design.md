@@ -295,7 +295,7 @@ Closing prevents registration without waiting for workers; terminal harvest can 
 
 **Trust surface.**
 The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, concurrent map, async notifications, and store), which is trusted.
-The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::thread`, Tokio, `tokio-util`, `DashMap`) and the user-provided `CommitStore`.
+The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::thread`, `crossbeam-channel`, Tokio, `DashMap`) and the user-provided `CommitStore`.
 This follows the standard Verus systems pattern: verify the ghost protocol end-to-end, trust the OS and concurrency substrate.
 See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 
@@ -326,13 +326,17 @@ Final value equality requires the separate [semantic argument](task-semantics.md
 
 ## Async experiment
 
-Dependency waits and joins use verified `async fn` / `.await` control flow.
-Tokio notifications, local executors, result channels, and future boxing remain trusted wrappers.
+Dependency waits use verified `async fn` / `.await` control flow.
+Tokio notifications, local executors, Crossbeam channels, and future boxing remain trusted wrappers.
 The existing permit protocol and final refinement theorem still apply to completed runs.
 
 Verus currently crashes when a verified future must satisfy `Send` ([issue #2323](https://github.com/verus-lang/verus/issues/2323)).
 Each worker therefore creates and polls its own futures, receiving `Send` factory closures through a queue.
-This keeps lifetime checking enabled, but uses round-robin placement without work stealing.
+The original shared Crossbeam work queue and bounded result channels remain in place.
+Workers register a Tokio notification before checking the queue, so an empty queue suspends its receiver without blocking local futures.
+Any worker can claim queued work; a running future stays on its worker.
+Awaiting each `LocalSet` drains its tasks at shutdown, without an additional task-tracking dependency.
+Lifetime checking remains enabled.
 The release also rejects verified `async` blocks and destructured `Tracked`/`Ghost` parameters on async functions.
 `scripts/verus-async-support.sh` reproduces these three compiler limits alongside a passing named-function await control.
 Async functions unpack proof arguments inside their bodies.
@@ -340,7 +344,7 @@ Async functions unpack proof arguments inside their bodies.
 
 Task bodies still use the synchronous `TaskStore` callback API and must not block a worker.
 The draft ports dependency scheduling, not arbitrary async task bodies borrowing `TaskStore`.
-Synchronous joins and terminal-permit collection remain coordinator adapters; async callers can use `join_async` or `join_with_completion_async`.
+Synchronous joins keep their existing API and Crossbeam result channel; terminal-permit collection uses a coordinator adapter.
 
 Dropping a join handle detaches the task.
 Explicit shutdown drains queued and detached tasks before stopping workers.
@@ -351,21 +355,42 @@ The toolchain update uses `IMap` and `ISet` to preserve the old potentially infi
 The framework and runtime retain Verus's legacy mutable-reference postcondition attribute during this experiment.
 See the [trust inventory](verus-tcb.md) for the exact async contracts and remaining assumptions.
 
-### Exploratory throughput
+### Comparison with the unverified runtime
 
-The [recorded rounds](../results/async-port-2026-10-05.csv) compare this draft with synchronous commit `1981939`, which uses the same Verus release.
-Both optimized binaries ran on the same unpinned 32-vCPU Xeon Platinum 8175M VM.
-Each configuration used four workers, 100,000 requests, two objects per request, seed 7, and five rounds.
-The table reports median requests per second; it is an exploratory sample, not a general speedup claim.
+The comparison uses the existing `scripts/verus-compare.sh` workload and both actual runtime implementations.
+Both runners now retain one join handle per task and stop the throughput timer after all joins return.
+Previously, the verified comparison used detached tasks and stopped its timer when task bodies finished, before final commit and publication.
+The comparison now includes completed task lifecycles on both sides; worker shutdown remains outside the timed interval.
+Latency samples still record task-body completion, before commit and successor notification.
 
-| Object pool | Spin iterations | Synchronous | Async draft | Change |
-|---|---:|---:|---:|---:|
-| 4 | 0 | 275,078 | 309,760 | +12.6% |
-| 4 | 100 | 162,486 | 224,392 | +38.1% |
-| 10,000 | 0 | 261,929 | 236,164 | -9.8% |
-| 10,000 | 100 | 345,869 | 497,372 | +43.8% |
+The [recorded samples](../results/async-vs-unverified-2026-10-05.csv) use four workers, 200,000 requests, two objects per request, 10,000 objects, and seed 7.
+Each runtime receives the same Poisson arrival schedule at 1,000,000 requests per second and the same calibrated work per task.
+Five paired trials run on the same Xeon Platinum 8175M VM, with each process restricted to CPUs 0–4.
+The work-duration order alternates between trials; within each configuration, the verified runtime runs first.
+Latency sampling records one task in 100.
 
-Reproduce each row with `scripts/verus-bench.sh --workers 4 --requests 100000 --objs-per-req 2 --obj-store-size N --spin-iters S --rounds 5 --seed 7`.
-Replace `N` and `S` with the row's object pool and spin count.
-These joinable runs include commit and successor publication before completion.
-Future boxing, round-robin worker placement, and the extra task used to transport joinable panics remain optimization candidates.
+| Work (µs) | Distribution | Unverified req/s | Async draft req/s | Throughput gap | Unverified p99 (ms) | Async draft p99 (ms) |
+|---:|---|---:|---:|---:|---:|---:|
+| 0 | uniform | 364,250 | 168,658 | -53.7% | 307.2 | 895.4 |
+| 0 | zipf-0.90 | 366,408 | 175,078 | -52.2% | 303.7 | 855.1 |
+| 10 | uniform | 336,384 | 150,460 | -55.3% | 390.1 | 1,008.8 |
+| 10 | zipf-0.90 | 289,339 | 156,684 | -45.8% | 445.4 | 980.7 |
+
+The table reports medians across five trials; the gap is `(async / unverified - 1) × 100%`.
+The offered rate exceeds both runtimes' completed throughput, so the reported latency includes growing queues.
+These are saturated-load samples, not steady-state latency guarantees.
+
+Reproduce one pair with:
+
+```bash
+scripts/verus-compare.sh --help # Build the optimized comparison binary.
+taskset -c 0-4 target/verus-bin/compare --workers 4 --requests 200000 \
+  --objs-per-req 2 --obj-store-size 10000 --work-us 10 --rounds 1 \
+  --seed 7 --rates 1000000 --dists uniform,zipf-0.9 --lat-stride 100
+```
+
+Repeat five times with `--work-us 0` and `--work-us 10`, alternating their order.
+These samples compare complete implementations; they do not isolate proof overhead, because proofs are erased.
+The unverified runtime uses Tokio's multithread scheduler; the draft retains the Crossbeam queue and worker-local executors required by the Verus limitation.
+Future boxing, notification handling, controller operations, and joinable panic transport can all affect the gap.
+Task bodies return no store updates in this benchmark.

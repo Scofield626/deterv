@@ -11,6 +11,10 @@ pub struct SmokeCaseResult {
 pub fn run_smoke_cli() {
     let cases = [
         SmokeCaseResult {
+            name: "pool_queue_wakeup",
+            passed: smoke_pool_queue_wakeup(),
+        },
+        SmokeCaseResult {
             name: "async_handoff",
             passed: smoke_async_handoff(),
         },
@@ -432,4 +436,26 @@ fn smoke_async_shutdown() -> bool {
     }
     pool.shutdown();
     done.load(Ordering::SeqCst) == 64
+}
+
+/// Repeated bursts wake idle receivers on the shared Crossbeam queue.
+#[verifier::external]
+fn smoke_pool_queue_wakeup() -> bool {
+    use crate::verified_rt::pool::LocalFuture;
+    use crate::verified_rt::TrustedPool;
+
+    let pool = TrustedPool::new(4);
+    for _ in 0..64 {
+        let handles: Vec<_> = (0..8u64)
+            .map(|value| pool.submit(move || LocalFuture::new(async move { value })))
+            .collect();
+        for (value, handle) in handles.into_iter().enumerate() {
+            if handle.join() != Ok(value as u64) {
+                return false;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    pool.shutdown();
+    true
 }

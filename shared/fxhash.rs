@@ -49,11 +49,11 @@ impl Hasher for FxHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
         // General fallback: fold 8 bytes at a time, remainder byte-wise.
-        let (chunks, remainder) = bytes.as_chunks::<8>();
-        for chunk in chunks {
-            self.add(u64::from_le_bytes(*chunk));
+        let mut chunks = bytes.chunks_exact(8);
+        for c in &mut chunks {
+            self.add(u64::from_le_bytes(c.try_into().unwrap()));
         }
-        for &b in remainder {
+        for &b in chunks.remainder() {
             self.add(b as u64);
         }
     }

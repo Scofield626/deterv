@@ -96,15 +96,17 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Downstream callers: factories wrapping `run_registered_task_concurrent`.
 
 - `TrustedPool` (`external_body`) and its implementation (`external`)
-  Trusted predicate: owns worker threads and their input queues.
-  Justification: each thread drives a Tokio `LocalSet`; `TaskTracker` drains its tasks after its queue closes.
+  Trusted predicate: owns worker threads and their shared input queue.
+  Justification: workers share the existing Crossbeam queue and each drives a Tokio `LocalSet`.
+  A Tokio notification wakes idle queue receivers; registration precedes the queue check to prevent lost wakeups.
+  Closing the queue wakes all receivers, and awaiting each `LocalSet` drains its tasks.
   Factories cross threads with `Send`; futures remain on the thread that constructs them.
   This avoids [Verus issue #2323](https://github.com/verus-lang/verus/issues/2323) without disabling lifetime checks.
   Downstream callers: verified spawn paths and harness setup.
 
 - `PoolHandle<T>` (`external_body`) and `predicate` (`uninterp spec`)
   Trusted predicate: owns the one-shot result receiver for one submitted task.
-  Justification: wraps a Tokio result channel.
+  Justification: wraps the existing bounded Crossbeam result channel.
   Downstream callers: task joins.
 
 - `TrustedPool::submit` (`assume_specification`)
@@ -119,7 +121,7 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Justification: the same queue and local-executor implementation as joinable submission.
   Downstream callers: detached runtime scheduling.
 
-- `PoolHandle::{join, join_async}` (`external_body`)
+- `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.
   Justification: consuming the result receiver returns a future's output at most once.
   Dropping a handle detaches its task rather than aborting it.
@@ -130,7 +132,7 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Justification: a coordinator-local Tokio runtime polls it to completion.
   Downstream callers: terminal-permit collection; workers never use this blocking adapter.
 
-Explicit pool shutdown drains queues and tracked tasks before joining worker threads.
+Explicit pool shutdown drains the queue and local tasks before joining worker threads.
 It can wait indefinitely after a predecessor fails or abandons its permits.
 Pool destruction without explicit shutdown does not promise completion.
 The final theorem requires successful completion evidence and terminal permits; neither cancellation nor a failed join supplies them.

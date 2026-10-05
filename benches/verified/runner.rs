@@ -1,8 +1,8 @@
 //! Benchmark scheduling over the actual verified runtime.
 use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
-use super::workload::{calibrated_work, spin_until, CachePadded, Completion};
+use super::workload::{calibrated_work, spin_until, CachePadded};
 use crate::framework::types::{ObjId, SeqNum};
-use crate::verified_rt::{spawn_task_verified_concurrent_detached, TaskHandle, TaskSpec};
+use crate::verified_rt::{spawn_task_verified_concurrent, TaskHandle, TaskSpec};
 use std::sync::Arc;
 use std::time::Instant;
 use std::vec::Vec;
@@ -86,9 +86,8 @@ pub fn run_round_verified(
         workers,
         &init_objs,
     );
-    // L1: detached submit. No per-task result channel / handle Vec; instead a
-    // single shared barrier the task bodies count down.
-    let completion = Arc::new(Completion::new(requests.len()));
+    // Match the unverified runner: retain one handle per task and time full completion.
+    let mut handles = Vec::with_capacity(requests.len());
 
     // Latency is SAMPLED: only every `lat_stride`-th task records its latency,
     // into its own padded slot. This keeps the worker-side store off the hot
@@ -123,12 +122,11 @@ pub fn run_round_verified(
         } else {
             None
         };
-        let completion_body = completion.clone();
         let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
         let task = vdc.next_task_id_with_state(Tracked(&mut vdc_state)).expect(
             "task IDs exhausted",
         );
-        spawn_task_verified_concurrent_detached(
+        let handle = spawn_task_verified_concurrent(
             &pool,
             store.clone(),
             vdc.clone(),
@@ -143,14 +141,16 @@ pub fn run_round_verified(
                         let done = start.elapsed().as_nanos() as u64;
                         lat[slot].store(done.saturating_sub(sched));
                     }
-                    completion_body.complete_one();
                     ((), Vec::new())
                 },
         );
+        handles.push(handle);
         idx += 1;
     }
 
-    completion.wait();
+    for handle in handles {
+        handle.join().expect("verified comparison task panicked");
+    }
 
     let wall = start.elapsed();
     pool.shutdown();

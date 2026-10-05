@@ -2,7 +2,7 @@
 //! aware workload generation (uniform + Zipfian), and latency percentiles.
 //!
 //! This module is plain Rust (no `verus!` blocks) so it compiles unchanged in
-//! the throughput and comparison binaries. It is consumed by the verified
+//! the throughput and comparison binaries. It is consumed by the synchronous
 //! runner (`runner.rs`) and the Tokio runner in `compare.rs`.
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -17,7 +17,7 @@ pub const INITIAL_VERSION: u64 = 2;
 
 /// Shared "all tasks done" barrier.
 ///
-/// Replaces the per-task result channel that
+/// Replaces the per-task `crossbeam::bounded(1)` result channel that
 /// `TrustedPool::submit` allocates: instead of N channels + N `recv`s, each
 /// completing task body does one atomic decrement, and the *last* one performs
 /// a single condvar wakeup. The dispatcher therefore allocates nothing per
