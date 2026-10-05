@@ -6,12 +6,14 @@
 //! - spec::versions     — advance_head, head_version
 //! - spec::sequential   — Transaction, ExecutionState, local model lemmas
 //! - permissions        — per-object AccessPermit, ObjInvariant
+//! - gsm                — object-version protocol and global projection
 //! - commit             — commit_one, commit_effects_concurrent
 //! - refinement         — abstraction, lifting, determinism theorem
 pub mod commit;
 #[verifier::external]
 #[path = "../shared/fxhash.rs"]
 pub mod fxhash;
+pub mod gsm;
 pub mod permissions;
 pub mod refinement;
 pub mod spec;

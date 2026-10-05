@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use super::vdc::{TrustedVdc, TrustedVdcState};
+use crate::framework::gsm;
 use crate::framework::permissions::{init_obj_invariant, AccessPermit, ObjInvariant};
 use crate::framework::refinement::{
     abstraction, head_matches_access_counts, lemma_runtime_refines_sequential,
@@ -32,7 +33,7 @@ pub struct ConcurrentRtState {
     pub invariants: Tracked<Map<ObjId, Arc<ObjInvariant>>>,
     /// Terminal batons: the dispatcher's held per-object `AccessPermit`s,
     /// harvested at quiescence.  Empty until the post-`join` acquisition step
-    /// populates it; the abstract head is a pure read-out of these.
+    /// populates it; the final head is a pure read-out of these.
     pub terminal_permits: Tracked<Map<ObjId, AccessPermit>>,
 }
 
@@ -51,12 +52,21 @@ impl ConcurrentRtState {
             })
     }
 
-    /// The abstract head, read out of the held terminal batons.  Pure
+    /// The harvested head, read out of the held terminal batons.  Pure
     /// projection — no `agree`, no invariant-open needed to *define* it.
     pub open spec fn head(self) -> Map<ObjId, SeqNum> {
         Map::new(
             |obj: ObjId| self.terminal_permits@.contains_key(obj),
             |obj: ObjId| self.terminal_permits@[obj].version(),
+        )
+    }
+
+    /// Restrict the object protocol states to the held terminal permits.
+    /// This is a final snapshot, not the global state while workers execute.
+    pub open spec fn terminal_objects(self) -> Map<ObjId, gsm::ObjectVersion::State> {
+        Map::new(
+            |obj: ObjId| self.terminal_permits@.contains_key(obj),
+            |obj: ObjId| self.terminal_permits@[obj].state(),
         )
     }
 }
@@ -87,6 +97,10 @@ impl TrustedVdcState {
             self.terminal_matches(*concurrent),
         ensures
             self.final_state(*concurrent) == sequential_execution(self.log()),
+            gsm::well_formed(concurrent.terminal_objects()),
+            gsm::head(concurrent.terminal_objects()) == sequential_execution(
+                self.log(),
+            ).object_versions,
     {
         lemma_sequential_execution_well_formed(self.log());
         assert(self.final_state(*concurrent).well_formed()) by {
@@ -98,6 +112,7 @@ impl TrustedVdcState {
             }
         }
         lemma_harvested_refines_sequential(concurrent, self.completed(), self.log());
+        assert(gsm::head(concurrent.terminal_objects()) =~= concurrent.head());
     }
 }
 

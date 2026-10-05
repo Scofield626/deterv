@@ -1,17 +1,18 @@
 //! Per-object ghost authority for concurrent `commit_effects`.
+use super::gsm::ObjectVersion;
 use super::types::*;
 use vstd::invariant::{AtomicInvariant, InvariantPredicate};
 use vstd::map::Map;
 use vstd::prelude::*;
 use vstd::seq::{group_seq_axioms, Seq};
 use vstd::set::Set;
-use vstd::tokens::frac::{GhostVar, GhostVarAuth};
 
 verus! {
 
 /// Authoritative committed version stored inside one object invariant.
 pub tracked struct ObjVersionInner {
-    pub tracked auth: GhostVarAuth<SeqNum>,
+    pub tracked instance: ObjectVersion::Instance,
+    pub tracked auth: ObjectVersion::authority,
 }
 
 /// Invariant predicate for one object's authoritative version token.
@@ -19,8 +20,10 @@ pub struct ObjVersionPred;
 
 impl InvariantPredicate<(ObjId, int), ObjVersionInner> for ObjVersionPred {
     open spec fn inv(key: (ObjId, int), inner: ObjVersionInner) -> bool {
-        &&& inner.auth.id() == key.1
-        &&& inner.auth@.value >= INITIAL_VERSION
+        &&& inner.instance.id().0 == key.1
+        &&& inner.instance.object() == key.0
+        &&& inner.auth.instance_id() == inner.instance.id()
+        &&& inner.auth.value().value >= INITIAL_VERSION
     }
 }
 
@@ -31,19 +34,24 @@ pub type ObjInvariant = AtomicInvariant<(ObjId, int), ObjVersionInner, ObjVersio
 pub tracked struct AccessPermit {
     pub ghost obj: ObjId,
     pub ghost auth_id: int,
-    pub tracked ghost_var: GhostVar<SeqNum>,
+    pub tracked token: ObjectVersion::access,
 }
 
 impl AccessPermit {
     /// The version carried by this access permit.
     pub open spec fn version(self) -> SeqNum {
-        self.ghost_var@
+        self.token.value()
     }
 
     /// Access permit well-formedness.
     pub open spec fn wf(self) -> bool {
-        &&& self.ghost_var.id() == self.auth_id
+        &&& self.token.instance_id().0 == self.auth_id
         &&& self.version().value >= INITIAL_VERSION
+    }
+
+    /// Agreement with the matching object invariant determines the local state.
+    pub open spec fn state(self) -> ObjectVersion::State {
+        ObjectVersion::State { object: self.obj, authority: self.version(), access: self.version() }
     }
 }
 
@@ -124,11 +132,19 @@ pub proof fn init_obj_invariant(obj: ObjId, version: SeqNum, namespace: int) -> 
         result.1.obj == obj,
         result.1.version() == version,
         result.1.wf(),
+        ObjectVersion::State::new(result.1.state(), obj, version),
 {
-    let tracked (auth, ghost_var) = GhostVarAuth::new(version);
-    let ghost auth_id = auth.id();
-    let tracked inv = ObjInvariant::new((obj, auth_id), ObjVersionInner { auth }, namespace);
-    let tracked access_permit = AccessPermit { obj, auth_id, ghost_var };
+    let tracked (Tracked(instance), Tracked(auth), Tracked(token)) = ObjectVersion::Instance::new(
+        obj,
+        version,
+    );
+    let ghost auth_id = instance.id().0;
+    let tracked inv = ObjInvariant::new(
+        (obj, auth_id),
+        ObjVersionInner { instance, auth },
+        namespace,
+    );
+    let tracked access_permit = AccessPermit { obj, auth_id, token };
     (inv, access_permit)
 }
 

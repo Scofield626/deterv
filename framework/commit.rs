@@ -50,17 +50,17 @@ pub fn commit_one(
         result@.obj == access_permit.obj,
         result@.auth_id == access_permit.auth_id,
         result@.version() == access_permit.version().next_spec(),
+        super::gsm::ObjectVersion::State::advance(access_permit.state(), result@.state()),
 {
     let Tracked(credit) = create_open_invariant_credit();
-    let tracked AccessPermit { obj, auth_id, ghost_var } = access_permit;
-    let tracked mut ghost_var = ghost_var;
+    let tracked AccessPermit { obj, auth_id, token } = access_permit;
+    let tracked mut token = token;
     proof {
         open_atomic_invariant_in_proof!(credit => inv => inner => {
-            inner.auth.agree(&ghost_var);
-            inner.auth.update(&mut ghost_var, ghost_var@.next_spec());
+            inner.instance.advance(&mut inner.auth, &mut token);
         });
     }
-    Tracked(AccessPermit { obj, auth_id, ghost_var })
+    Tracked(AccessPermit { obj, auth_id, token })
 }
 
 /// Any two access permits for the same object authority carry the same version.
@@ -91,11 +91,8 @@ pub proof fn lemma_permits_agree_on_authority(
     opens_invariants any
 {
     open_atomic_invariant_in_proof!(credit => inv => inner => {
-        // inner satisfies ObjVersionPred: inner.auth.id() == inv.constant().1.
-        inner.auth.agree(&permit_a.ghost_var);
-        inner.auth.agree(&permit_b.ghost_var);
-        // inner.auth@ == permit_a.ghost_var@ and == permit_b.ghost_var@, so the
-        // two ghost vars agree; this is a fact about the persistent params.
+        inner.instance.agree(&inner.auth, &permit_a.token);
+        inner.instance.agree(&inner.auth, &permit_b.token);
     });
 }
 

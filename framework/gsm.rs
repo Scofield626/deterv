@@ -1,0 +1,131 @@
+//! Committed versions form the product of independent object protocols.
+//!
+//! Each object has a shared authority and one transferable access token.
+//! A global step advances one object and preserves all other objects.
+//! Task completion and dependency registration remain runtime obligations.
+use super::spec::versions::advance_head;
+use super::types::*;
+use verus_state_machines_macros::tokenized_state_machine;
+use vstd::prelude::*;
+
+tokenized_state_machine! { ObjectVersion {
+    fields {
+        #[sharding(constant)]
+        pub object: ObjId,
+        #[sharding(variable)]
+        pub authority: SeqNum,
+        #[sharding(variable)]
+        pub access: SeqNum,
+    }
+
+    init! {
+        new(object: ObjId, version: SeqNum) {
+            require version.value >= INITIAL_VERSION;
+            init object = object;
+            init authority = version;
+            init access = version;
+        }
+    }
+
+    transition! {
+        advance() {
+            require pre.access.value < MAX_VERSION;
+            update authority = pre.access.next_spec();
+            update access = pre.access.next_spec();
+        }
+    }
+
+    property! {
+        agree() {
+            assert pre.authority == pre.access;
+        }
+    }
+
+    #[invariant]
+    pub fn agreement(&self) -> bool {
+        self.authority == self.access
+    }
+
+    #[invariant]
+    pub fn bounded(&self) -> bool {
+        self.authority.value >= INITIAL_VERSION
+    }
+
+    #[inductive(new)]
+    fn new_inductive(post: Self, object: ObjId, version: SeqNum) {}
+
+    #[inductive(advance)]
+    fn advance_inductive(pre: Self, post: Self) {}
+}}
+
+verus! {
+
+/// Object identities remain fixed throughout one initialized run.
+pub open spec fn well_formed(objects: Map<ObjId, ObjectVersion::State>) -> bool {
+    forall|obj: ObjId| #[trigger]
+        objects.contains_key(obj) ==> objects[obj].object == obj && objects[obj].invariant()
+}
+
+pub open spec fn init(objects: Map<ObjId, ObjectVersion::State>) -> bool {
+    forall|obj: ObjId| #[trigger]
+        objects.contains_key(obj) ==> ObjectVersion::State::new(
+            objects[obj],
+            obj,
+            SeqNum { value: INITIAL_VERSION },
+        )
+}
+
+/// Omit initial entries, matching the sequential model's sparse representation.
+pub open spec fn head(objects: Map<ObjId, ObjectVersion::State>) -> Map<ObjId, SeqNum> {
+    Map::new(
+        |obj: ObjId| objects.contains_key(obj) && objects[obj].authority.value > INITIAL_VERSION,
+        |obj: ObjId| objects[obj].authority,
+    )
+}
+
+/// Lift one local transition by leaving every other object's state unchanged.
+pub open spec fn next(
+    pre: Map<ObjId, ObjectVersion::State>,
+    post: Map<ObjId, ObjectVersion::State>,
+    obj: ObjId,
+) -> bool {
+    &&& pre.contains_key(obj)
+    &&& post.dom() == pre.dom()
+    &&& ObjectVersion::State::advance(pre[obj], post[obj])
+    &&& forall|other: ObjId| #[trigger]
+        pre.contains_key(other) && other != obj ==> post[other] == pre[other]
+}
+
+pub proof fn lemma_init(objects: Map<ObjId, ObjectVersion::State>)
+    requires
+        init(objects),
+    ensures
+        well_formed(objects),
+        head(objects) == Map::<ObjId, SeqNum>::empty(),
+{
+    assert(head(objects) =~= Map::<ObjId, SeqNum>::empty());
+}
+
+/// The global projection advances exactly the object whose tokens participated.
+pub proof fn lemma_next(
+    pre: Map<ObjId, ObjectVersion::State>,
+    post: Map<ObjId, ObjectVersion::State>,
+    obj: ObjId,
+)
+    requires
+        well_formed(pre),
+        next(pre, post, obj),
+    ensures
+        well_formed(post),
+        head(post) == advance_head(head(pre), Set::empty().insert(obj)),
+{
+    assert forall|other: ObjId| #[trigger] post.contains_key(other) implies post[other].object
+        == other && post[other].invariant() by {
+        if other != obj {
+            assert(post[other] == pre[other]);
+        }
+    }
+    assert(head(post) =~= advance_head(head(pre), Set::empty().insert(obj)));
+}
+
+} // verus!
