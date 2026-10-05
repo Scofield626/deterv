@@ -35,12 +35,6 @@ tokenized_state_machine! { ObjectVersion {
         }
     }
 
-    property! {
-        agree() {
-            assert pre.authority == pre.access;
-        }
-    }
-
     #[invariant]
     pub fn agreement(&self) -> bool {
         self.authority == self.access

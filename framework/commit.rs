@@ -4,9 +4,7 @@ use super::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWi
 use super::types::*;
 use std::sync::Arc;
 use std::vec::Vec;
-use vstd::invariant::{
-    create_open_invariant_credit, open_atomic_invariant_in_proof, OpenInvariantCredit,
-};
+use vstd::invariant::{create_open_invariant_credit, open_atomic_invariant_in_proof};
 use vstd::prelude::*;
 use vstd::seq::{group_seq_axioms, Seq};
 
@@ -61,39 +59,6 @@ pub fn commit_one(
         });
     }
     Tracked(AccessPermit { obj, auth_id, token })
-}
-
-/// Any two access permits for the same object authority carry the same version.
-///
-/// Proven by a single open of the object's `ObjInvariant` plus two `agree`s
-/// against the in-invariant authority (the same open/agree shape `commit_one`
-/// uses): both permits agree with the live authority, hence with each other. The
-/// conclusion constrains the persistent parameters, so it survives the invariant
-/// close.
-///
-/// This lets a shutdown harvest treat the terminal `AccessPermit` it holds for
-/// `obj` as `obj`'s authoritative committed version: any other witness of that
-/// authority reports the same version. The open credit is supplied by the (exec)
-/// caller via `create_open_invariant_credit()`, as in `commit_one`.
-pub proof fn lemma_permits_agree_on_authority(
-    tracked credit: OpenInvariantCredit,
-    tracked inv: &ObjInvariant,
-    tracked permit_a: &AccessPermit,
-    tracked permit_b: &AccessPermit,
-)
-    requires
-        permit_a.wf(),
-        permit_b.wf(),
-        permit_a.auth_id == inv.constant().1,
-        permit_b.auth_id == inv.constant().1,
-    ensures
-        permit_a.version() == permit_b.version(),
-    opens_invariants any
-{
-    open_atomic_invariant_in_proof!(credit => inv => inner => {
-        inner.instance.agree(&inner.auth, &permit_a.token);
-        inner.instance.agree(&inner.auth, &permit_b.token);
-    });
 }
 
 /// Advance every access permit independently, one invariant per object.
