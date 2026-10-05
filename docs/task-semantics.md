@@ -18,7 +18,7 @@ requires every written key to have a permit. Invalid accesses panic before the
 offending read or write. This is a safety guarantee, not recovery or liveness:
 successors of a failed task may remain blocked.
 
-Callback invocation is verified and requires the closure's precondition for any
+Invocation of the task body is verified and requires the closure's precondition for any
 borrowed task facade. This invocation condition does not prove determinism.
 The final-value semantic argument requires all of the following assumptions about tasks and shared store state, beyond the checked version protocol:
 
@@ -36,6 +36,19 @@ The final-value semantic argument requires all of the following assumptions abou
 - Successful completion includes application and successor publication, including
   tasks with empty access sets. Panicked or incomplete runs have no final-value
   conclusion.
+
+## Deterministic task assumption
+
+For a fixed task and immutable inputs, equal declared input values produce equal results and ordered writes.
+Write this as `E_t(I) = (result, writes)`, where `I` maps each declared object to its value or `None` when absent.
+For any two successful invocations of task `t`, `I1 = I2` implies `E_t(I1) = E_t(I2)`.
+Equality of `writes` means equality of the ordered vectors, including duplicate keys.
+Defaults for absent objects are part of the fixed task behavior.
+
+This is an assumption about task behavior; Verus checks invocation of the task body but does not prove this equation for arbitrary closures.
+It does not assert that concurrent execution supplies the reference input values.
+The argument below derives that correspondence from predecessor ordering under the separate no-bypass and faithful-storage assumptions.
+Faithful storage applies equal write vectors in the same order and preserves objects outside those writes.
 
 ## Conditional value determinism
 

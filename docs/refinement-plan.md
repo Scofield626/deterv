@@ -1,15 +1,15 @@
 # Refinement implementation plan
 
-The target is final-store equality with sequential execution of the registration log, under the [task and store assumptions](task-semantics.md).
+The value argument targets final-store equality with sequential execution of the registration log, under the [task and store assumptions](task-semantics.md).
 Task determinism remains an explicit assumption: equal declared input values and immutable inputs produce equal results and writes.
 Versions identify predecessor accesses; versions alone do not establish equality of values.
 
-The proof will use induction over task positions in the reference log.
-It will not reorder runtime traces or require each intermediate store to equal a sequential prefix.
+The written argument uses induction over task positions in the reference log.
+It does not reorder runtime traces or require each intermediate store to equal a sequential prefix.
 For example, independent tasks `T0: x = 1` and `T1: y = 1` may finish in either order.
 Each task still produces its reference writes.
 
-## Proof obligations
+## Proof obligations and assumptions
 
 1. **Predecessor identification.**
    The input version for an object equals `INITIAL_VERSION` plus its access count in the earlier log prefix.
@@ -20,15 +20,17 @@ Each task still produces its reference writes.
    Registration, permit acquisition, application, and publication must preserve that predecessor relation within the same run and object authority.
    The task holds all declared permits while reading and applying writes.
    Completion evidence must follow application and publication, including for empty-footprint tasks.
-1. **Value correspondence.**
-   Formalize the [conditional value argument](task-semantics.md#conditional-value-determinism) by induction on log position.
-   Keep its task and storage assumptions explicit.
+1. **Task and storage assumptions.**
+   State the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption): equal declared inputs produce equal results and ordered writes.
+   Keep no-bypass and faithful-storage assumptions separate.
 1. **Final state.**
-   State the resulting value theorem separately from the existing verified version-and-completion theorem.
+   State the written final-value conclusion separately from the existing verified version-and-completion theorem.
 
-The value argument currently remains outside Verus.
-To check this induction in Verus, introduce only the semantic relations needed to connect observed inputs, deterministic evaluation, and applied writes.
-Do not assume that actual reads already equal reference reads: that is an obligation of the induction.
+The selected scope is to state the deterministic-task assumption while preserving the task and storage APIs.
+Equal declared input values and fixed immutable inputs must produce equal results and ordered write vectors.
+No standalone value model or checked value-induction theorem is included.
+Final-value equality remains a written argument under these assumptions, outside the checked runtime theorem.
+The deterministic-task assumption alone does not establish that actual reads equal reference inputs.
 Do not model a changing shared store with an ordinary pure `view(&self)` function.
 Any trusted storage or task adapter must state its assumptions in `verus-tcb.md`.
 
@@ -74,14 +76,14 @@ Split a step further when necessary, but keep each PR independently verifiable.
 | 1 | This plan, predecessor lemmas, and registration's connection to reference input versions | Initial and last-accessor cases verify; returned prior cells match reference versions |
 | 2 | Minimal GSM transition design and its connection to the existing authorities or replacement tokens | Initialization and transition invariants verify; document the commit-granularity decision |
 | 3 | Runtime integration through handoff, commit, completion, and final collection | The actual worker path uses the GSM resources; wrong object/run and duplicate use are rejected |
-| 4 | Minimal task and storage semantic contracts, followed by the log-position induction | Derive reference inputs and writes; keep determinism and faithful storage assumptions explicit |
-| 5 | Compose the final theorem and align existing documentation and the paper | Clearly separate verified guarantees, trusted contracts, and any remaining written argument |
+| 4 | Explicit deterministic-task assumption and written value argument | Keep determinism, no-bypass, and faithful storage separate; preserve the task API |
+| 5 | Document the theorem boundaries and required paper corrections | Separate the checked runtime version theorem from the written value argument |
 
 Slice numbers specify review order, not a requirement to add one module per slice.
 Keep local model lemmas with `framework/spec/sequential.rs` and runtime connections near their callers.
 Extend `framework/refinement.rs` only with obligations used by the composed theorem.
 Add `framework/gsm.rs` only when the protocol design is established.
-Do not add a second value store, a trace history, or an intermediate state machine without a proof obligation that needs it.
+Do not add a runtime value mirror, a trace history, or an intermediate state machine without a proof obligation that needs it.
 
 Run formatting, lint, Cargo tests, and Verus verification for each code slice.
 Run verified runtime tests and the existing negative and mutation checks for changes to registration, permits, or commit contracts.
@@ -111,5 +113,5 @@ The terminal object map is a pure projection of collected permits, not additiona
 
 The commit-granularity decision is to retain per-object transitions.
 The worker retains every access permit until physical application and all version advances finish, before publishing successors.
-This suffices for the existing conditional value induction; no whole-task atomic ghost step is claimed.
-Task completion remains a separate runtime obligation, and values remain outside the checked final theorem.
+This supports the written conditional value argument; no whole-task atomic ghost step is claimed.
+Task completion remains a separate runtime obligation, and values remain outside the checked runtime final theorem.
