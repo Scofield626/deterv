@@ -1,11 +1,8 @@
 //! Abstract types for Verus verification.
 //!
 //! These types model the behavior of external types (ObjectID, SequenceNumber)
-//! that are used in the dependency controller, plus the small spec-level
-//! framework state shared across the refinement proofs.
-use vstd::map::Map;
+//! that are used in the dependency controller.
 use vstd::prelude::*;
-use vstd::set::Set;
 
 verus! {
 
@@ -53,16 +50,6 @@ impl SeqNum {
         SeqNum { value: (self.value + 1) as u64 }
     }
 
-    /// Checks if self > other
-    pub open spec fn gt(self, other: SeqNum) -> bool {
-        self.value > other.value
-    }
-
-    /// Checks if self >= other
-    pub open spec fn gte(self, other: SeqNum) -> bool {
-        self.value >= other.value
-    }
-
     /// Create a new SeqNum from a u64 value
     pub fn from_u64(v: u64) -> (result: Self)
         ensures
@@ -93,16 +80,6 @@ pub type ObjKey = (ObjId, SeqNum);
 
 /// Maximum concrete sequence number before overflow.
 pub const MAX_VERSION: u64 = u64::MAX;
-
-/// Spec-level ghost state tracking per-object committed versions.
-///
-/// Used by the refinement/determinism theorem as the abstraction target.
-/// In the concurrent path, this state is distributed across per-object
-/// `ObjInvariant`s — `DepState` exists only at the spec level for proofs.
-pub tracked struct DepState {
-    pub ghost head: Map<ObjId, SeqNum>,
-    pub ghost completed_tasks: Set<TaskId>,
-}
 
 /// The initial version constant (matching production code)
 pub const INITIAL_VERSION: u64 = 2;

@@ -19,8 +19,9 @@ callers do not supply the substantive runtime-to-log correspondence as a premise
 
 Final **store-value** equality additionally relies on deterministic task bodies,
 faithful storage, and full access-footprint/no-bypass assumptions. The
-[equal-input induction](docs/task-semantics.md) is a conditional semantic
-argument outside Verus. The separate Tokio implementation is unverified.
+[equal-input induction](docs/task-semantics.md) is verified conditionally in Verus.
+Its connection to actual callback reads and storage remains a written argument.
+The separate Tokio implementation is unverified.
 
 ## Architecture
 
@@ -29,15 +30,15 @@ argument outside Verus. The separate Tokio implementation is unverified.
 │  Verified Ghost Model (Verus, machine-checked)               │
 │                                                              │
 │  framework/                 Mechanism-agnostic core          │
-│    types.rs                  ObjId, SeqNum, TaskId, DepState │
+│    types.rs                  ObjId, SeqNum, TaskId            │
 │    spec/versions.rs          advance_head, head_version      │
 │    permissions.rs            AccessPermit, ObjInvariant       │
 │    commit.rs                 commit_one, commit_effects_conc │
 │    store.rs                  CommitStore trait + StoreHandle │
 │    spec/sequential.rs        Transaction, sequential_exec,   │
 │                              access_count                     │
-│    refinement.rs             abstraction, determinism +      │
-│                              runtime-refines-sequential thms │
+│    refinement.rs             version equality and           │
+│                              conditional value induction    │
 ├──────────────────────────────────────────────────────────────┤
 │  Implementations                                             │
 │                                                              │

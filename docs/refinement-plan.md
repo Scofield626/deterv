@@ -115,8 +115,23 @@ The worker retains every access permit until physical application and all versio
 This suffices for the existing conditional value induction; no whole-task atomic ghost step is claimed.
 Task completion remains a separate runtime obligation, and values remain outside the checked runtime final theorem.
 
+## Current refinement boundary
+
+Slices 1–3 establish predecessor versions, generated object-version transitions, and their runtime ownership path.
+Slice 4 verifies the conditional value induction in `framework/refinement.rs`.
+The runtime final theorem still proves versions and task completion, including the GSM projection of harvested permits.
+It does not establish a global runtime-to-GSM execution trace or discharge `predecessor_delivery` for actual callback reads.
+The connection from physical storage to `completed_value` also remains a written argument under the task and storage assumptions.
+These boundaries are described in [task semantics](task-semantics.md#conditional-value-theorem-and-remaining-boundary).
+
+The refinement cleanup removes `DepState`, its identity projection, redundant version-theorem wrappers, and the unused determinism corollary.
+The runtime constructs `ExecutionState` directly; one algebraic lemma proves equality from counts, completion, and well-formedness.
+The GSM projection lemmas, access-count and predecessor lemmas, sparse-map equality proof, and conditional value induction remain necessary.
+
 ## Paper alignment
 
 Paper alignment must describe access versions, per-object GSM steps, and the conditional value theorem separately from the checked runtime version theorem.
 It must also distinguish logical committed state from physical writes during an exclusively owned task.
 The paper's claims of one atomic whole-task ghost step and no cross-object proof obligation do not describe this design.
+The paper also describes invariant-opening harvest and externally assumed runtime-to-log counts.
+The implementation projects collected permits directly and derives the counts from controller history.

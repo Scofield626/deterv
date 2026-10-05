@@ -28,20 +28,11 @@ This decomposition is the enabling decision for everything that follows: the gho
 
 ### Specification target
 
-The determinism theorem is stated over `DepState`, a ghost map from objects to committed versions.
-`DepState` is the *specification target*: the proof goal is expressed in terms of it, but workers never mutate `DepState` directly.
-Whether a dependency `(obj, ver)` has been resolved is derived from the committed version by checking `ver <= head[obj]`, a pure function of the monotone `head` map.
-
-```rust
-ghost struct DepState {
-    head: Map<ObjId, Version>,
-}
-spec fn resolved(s: DepState, obj: ObjId, ver: Version) -> bool {
-    s.head.contains_key(obj) && ver <= s.head[obj]
-}
-```
-
-By deriving resolution from `head`, the entire ghost state is O(objects), regardless of how many tasks execute.
+The runtime's final theorem compares an `ExecutionState` with sequential execution of the registration log.
+This state contains the harvested object versions and completed-task IDs.
+Workers advance distributed object authorities; they do not mutate this final snapshot.
+The live committed-version model is the product of the object protocols, projected through `gsm::head`.
+The controller's registration map records expected future versions and is separate from committed state.
 
 ### Per-object authority
 
@@ -104,64 +95,31 @@ Monotonicity (versions only increase) guarantees that a resolved dependency rema
 The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the access permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
 Consider a task that reads object A and writes object B.
 The `commit_one` call for B only checks B's access permit version; nothing in that call verifies that A's writer has already committed.
-A separate ghost structure, the `TaskPermit`, fills this gap by defining *when* a task may invoke the mechanism.
-
-```rust
-ghost struct TaskPermit {
-    deps:   Map<ObjId, Version>,   // predecessor versions this task depends on
-    writes: Set<ObjId>,            // objects this task will advance
-}
-```
-
-The ordering obligation requires that all dependencies in the task permit are resolved before the task commits:
-
-```rust
-spec fn all_deps_resolved(s: DepState, permit: TaskPermit) -> bool {
-    forall|obj| permit.deps.contains_key(obj) ==> resolved(s, obj, permit.deps[obj])
-}
-```
-
-The task permit is also linear (`tracked`), preventing reuse.
-The framework defines the obligation; the *runtime* discharges it.
-In pessimistic systems, signal-based blocking ensures dependencies are resolved before the worker reaches `commit_one`; in optimistic systems, snapshot validation at commit time establishes the same condition.
-In both cases, the per-object mechanism is identical; only the means of satisfying `all_deps_resolved` differs.
-This separation is what makes the design mechanism-agnostic: the framework specifies what must hold (task permit precondition), the per-object mechanism does the work (`commit_one`), and the runtime provides the glue between them.
+The runtime discharges this ordering obligation by acquiring the exact predecessor permit for every object in the task's declared access set.
+Registration binds those permits to the reference-prefix versions and the run's object authorities.
+The worker holds the full set through callback execution, physical application, and all version advances.
+It then publishes successor permits and constructs completion evidence.
+There is no separate `TaskPermit` type in the implementation.
 
 ## Refinement
 
-The per-object properties compose into a global refinement theorem.
-The correspondence between per-object access permit advances and the specification-level `DepState` can be expressed by the following pseudocode: advancing each access permit independently produces the same version map as `advance_head`, the specification-level operation that bumps `head[obj]` by one for each written object.
-
-```rust
-proof fn lemma_advance_access_permits_refines_head(permits: AccessPermitList)
-    ensures
-        advance_access_permit_versions(permits) == advance_head(permits.versions(), permits.objs()),
-```
-
-This proves the aggregate version effect of N independent `commit_one` calls over the access set; it does not make them one atomic step.
 The GSM composes the object protocols mathematically and projects their authorities through `gsm::head`.
 Its `lemma_init` and `lemma_next` prove the initial projection and each local step's global effect, preserving all other objects.
-The executable holds the generated tokens and invokes the corresponding transitions; the global map is not another mutable runtime object.
-Across tasks, the access permit is itself the serialization witness: each `commit_one` produces the unique permit at version v + 1 that the next writer to that object must consume before its own `commit_one`, so Verus's linear `tracked` mode makes the per-object commit chain a type-level invariant rather than a proof obligation.
-Concurrent schedules interleave freely across disjoint objects while each object's commit sequence remains structurally serialized, allowing the determinism theorem to be stated purely in terms of per-object version agreement with the reference log.
+`commit_one` invokes the generated transition with the actual authority and access tokens.
+The two-object proof in `tests/verus/gsm.rs` composes these calls with the projection lemmas.
+This establishes per-object transitions, not one atomic whole-task step or a global runtime execution trace.
 
-The abstraction function that maps `DepState` to the sequential model is a direct projection: `head` *is* the committed state, requiring no extra computation:
+`TrustedVdcState::finish` proves final version and completion equality from registration history, successful joins, and harvested terminal permits.
+It constructs `ExecutionState` directly and calls `lemma_runtime_refines_sequential` through the harvest helper.
+That algebraic lemma uses access counts, completed-task IDs, and sparse-map well-formedness to prove equality with `sequential_execution`.
+The theorem also identifies the GSM projection of terminal object states with the final reference version map.
+There is no additional `DepState` representation or identity abstraction.
 
-```rust
-spec fn abstraction(s: DepState) -> ExecutionState {
-    ExecutionState { object_versions: s.head, executed_tasks: s.completed_tasks }
-}
-
-proof fn theorem_deterministic_execution(dep_state: DepState, log: Seq<Transaction>)
-    requires
-        forall|obj| per_object_version_correct(dep_state, log, obj),
-    ensures
-        abstraction(dep_state) == sequential_execution(log),
-```
-
-The runtime discharges the precondition through `TrustedVdcState::finish`, using the controller's registration history, successful joins, and harvested terminal permits.
-The earlier `lemma_inductive_n_tasks` trace construction and separate batch-refinement helper were unused by this proof and have been removed.
-No cross-object reasoning is needed; the global result follows directly from the per-object properties and the structure of the versioned-key abstraction.
+Versions count every declared access, including read-only accesses.
+They do not establish stored-value equality.
+The [conditional value theorem](task-semantics.md#conditional-value-theorem-and-remaining-boundary) separately proves reference-input and final-value equality by induction over log positions.
+Cross-object dependencies enter through each task's complete declared input map.
+Connecting actual callback reads and storage to this theorem remains a written argument under explicit task and storage assumptions.
 
 ## Store-Integrated Exec API
 
@@ -342,48 +300,27 @@ This follows the standard Verus systems pattern: verify the ghost protocol end-t
 See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 
 **Verification chain.**
-The end-to-end proof connects worker-level commits to the determinism theorem.
-The following diagram preserves the abstract version-refinement argument from the earlier implementation; its trace and batch-refinement helpers are no longer part of the runtime.
-The current implementation connects the same per-object mechanism to `TrustedVdcState::finish` through registration counts and terminal permits, as described below:
+The runtime proof connects registration, worker execution, completion, and terminal collection:
 
 ```
-Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permits)
-    │
-    ├─ store.apply(task_id, writes)                      ← runtime effect (trusted)
-    │
-    └─ commit_effects_concurrent_ghost(invariants, permits)           ← VERIFIED
-         │
-         ├─ for each object: commit_one(inv, permit)                ← VERIFIED
-         │     opens AtomicInvariant, invokes ObjectVersion::advance
-         │
-         └─ result: AccessPermitList where
-              result.versions()[obj] == permits.versions()[obj] + 1
-                                                         │
-    lemma_advance_access_permits_refines_head ─────────────┘          ← VERIFIED
-         │
-         └─ advance_access_permit_versions(permits)
-              == advance_head(permits.versions(), permits.objs())
-              ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-              per-object access permits refine to sequential advance_head
-                                                         │
-    lemma_inductive_n_tasks ─────────────────────────────┘          ← VERIFIED
-         │
-         └─ for all obj:
-              per_object_version_correct(final_state, log, obj)
-              ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-              N steps of advance_head in reference order produce
-              head[obj] == initial + count_writers(log, obj)
-                                                         │
-    theorem_deterministic_execution ─────────────────────┘          ← VERIFIED
-         │
-         └─ abstraction(dep_state) == sequential_execution(log)
-              ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-              per-object equality lifts to global state equality
-              any concurrent schedule produces the sequential result
+Registration history
+    └─ reference-prefix versions and per-object access counts
+
+Worker acquires every predecessor permit
+    ├─ invokes callback and validates returned write keys
+    ├─ store.apply(task_id, writes)                     ← trusted storage
+    ├─ commit_one for each object                      ← ObjectVersion::advance
+    └─ publishes successor permits, returns completion evidence
+
+Successful joins + terminal harvest
+    └─ TrustedVdcState::finish
+         ├─ lemma_harvested_refines_sequential
+         │    └─ lemma_runtime_refines_sequential
+         │         └─ final_state == sequential_execution(log)
+         └─ gsm::head(terminal_objects) == reference final versions
 ```
 
-The current dispatcher connection is `TrustedVdcState::finish`: it derives the version-only sequential state from the controller's registration log, per-object access counts, harvested versions, and successful completion of every logged task.
-The diagram's abstract trace is not a separately supplied runtime history.
+The final proof uses collected permits and registration counts; it does not construct a global execution trace.
 Reads and writes to shared store state and concurrency substrate contracts remain trusted; the callback invocation is checked.
 The [conditional value theorem](task-semantics.md#conditional-value-theorem-and-remaining-boundary) verifies the induction in Verus.
 Connecting actual callbacks and storage to its premises remains a written argument.
