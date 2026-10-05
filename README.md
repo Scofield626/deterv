@@ -1,8 +1,10 @@
 # DeterV: Verified Deterministic Execution
 
-DeterV runs tasks concurrently while preserving registration order for tasks that access the same object.
-It includes a synchronous runtime checked with [Verus](https://github.com/verus-lang/verus) and a separate, unverified Tokio runtime.
-The main development branch is `verus`.
+Formal verification of deterministic concurrent execution using
+[Verus](https://github.com/verus-lang/verus), paired with:
+
+- a verified implementation in `verified_rt/`
+- an unverified Tokio implementation in `unverified_rt/`
 
 ## Overview
 
