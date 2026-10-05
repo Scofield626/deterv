@@ -27,6 +27,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 
 The [design book](design.md) explains the access-permit mechanism and store API.
 See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
+The [refinement implementation plan](refinement-plan.md) records the GSM design, implementation stages, and acceptance criteria.
 
 `framework/spec/` defines the sequential reference model and keeps its local lemmas nearby.
 `framework/refinement.rs` connects dependency state to that model.
