@@ -13,7 +13,8 @@ Every declared access advances an object's version, including read-only accesses
 For a completed run, Verus proves that final object versions and completed-task IDs match sequential execution of the registration log.
 The final theorem is `VdcState::finish` in [verified_rt/state.rs](verified_rt/state.rs).
 Stored-value equality remains a written argument under the [task and storage assumptions](docs/task-semantics.md).
-Task bodies must be deterministic, storage must apply reads and writes faithfully, and tasks must use the supplied interface for all shared-store access.
+Task bodies must be deterministic and use the supplied interface for all shared-store access.
+Storage must return current values and apply writes in order.
 
 ## Architecture
 
