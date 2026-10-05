@@ -13,7 +13,8 @@ use super::registration::{
 };
 use crate::framework::permissions::AccessPermit;
 use crate::framework::spec::sequential::{
-    access_count, log_task_ids, log_well_formed, Transaction,
+    access_count, lemma_last_accessor, lemma_seq_exec_version_is_access_count, log_task_ids,
+    log_well_formed, sequential_execution, Transaction,
 };
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::AuthorityCell;
@@ -97,6 +98,25 @@ pub tracked struct TrustedVdcState {
 }
 
 impl TrustedVdcState {
+    /// The next registered access consumes the reference prefix's version.
+    pub(crate) proof fn lemma_registered_input_version(self, obj: ObjId)
+        requires
+            self.history_wf(),
+        ensures
+            registered_version_from_view(self.registered(), obj) == sequential_execution(
+                self.log(),
+            ).get_version(obj),
+            match crate::framework::spec::sequential::last_accessor(self.log(), obj) {
+                None => registered_version_from_view(self.registered(), obj).value
+                    == INITIAL_VERSION,
+                Some(p) => registered_version_from_view(self.registered(), obj).value
+                    == INITIAL_VERSION + access_count(self.log().take(p), obj) + 1,
+            },
+    {
+        lemma_last_accessor(self.log(), obj);
+        lemma_seq_exec_version_is_access_count(self.log(), obj);
+    }
+
     pub closed spec fn completed(self) -> Set<TaskId> {
         self.completed
     }
@@ -671,6 +691,12 @@ impl TrustedVdc {
                     == prior_slot_seq(task_spec.view())[i],
             forall|i: int|
                 #![auto]
+                0 <= i < result.prior_cells.len() ==> result.prior_cells[i].slot().1
+                    == sequential_execution(old(state).log()).get_version(
+                    result.prior_cells[i].slot().0,
+                ),
+            forall|i: int|
+                #![auto]
                 0 <= i < result.prior_cells.len() ==> result.prior_cells[i].auth_id()
                     == auth_ids[prior_slot_seq(task_spec.view())[i].0],
             forall|i: int|
@@ -727,6 +753,19 @@ impl TrustedVdc {
             Tracked(next_publish_caps),
             Tracked(next_phases),
         ) = self.register_handles_primitive(task, obj_versions, Ghost(auth_ids), Tracked(&*state));
+        proof {
+            assert forall|i: int|
+                0 <= i < prior_cells.len() implies #[trigger] prior_cells[i].slot().1
+                == sequential_execution(old_log).get_version(prior_cells[i].slot().0) by {
+                lemma_prior_slot_seq_entry(task_spec.view(), i);
+                lemma_registered_match_entry_at_or_after_initial(
+                    old_registered,
+                    task_spec.view(),
+                    i,
+                );
+                state.lemma_registered_input_version(prior_cells[i].slot().0);
+            }
+        }
         // Record the task and advance the versions of every object in its access set.
         proof {
             state.registered = registered_view_after_verified_rt_registration_fn(
