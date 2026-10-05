@@ -128,11 +128,3 @@ These boundaries are described in [task semantics](task-semantics.md#conditional
 The refinement cleanup removes `DepState`, its identity projection, redundant version-theorem wrappers, and the unused determinism corollary.
 The runtime constructs `ExecutionState` directly; one algebraic lemma proves equality from counts, completion, and well-formedness.
 The GSM projection lemmas, access-count and predecessor lemmas, and sparse-map equality proof remain necessary.
-
-## Paper alignment
-
-Paper alignment must describe access versions, per-object GSM steps, and the written conditional value argument separately from the checked runtime version theorem.
-It must also distinguish logical committed state from physical writes during an exclusively owned task.
-The paper's claims of one atomic whole-task ghost step and no cross-object proof obligation do not describe this design.
-The paper also describes invariant-opening harvest and externally assumed runtime-to-log counts.
-The implementation projects collected permits directly and derives the counts from controller history.
