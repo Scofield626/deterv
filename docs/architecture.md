@@ -12,12 +12,11 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/types.rs` | Object, version, task, and authority-identity types |
 | `framework/spec/versions.rs` | Current object version and version advancement |
 | `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
-| `framework/spec/values.rs` | Deterministic task semantics and predecessor-delivery premise for the conditional value theorem |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `AccessPermit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply returned store updates and advance permits |
 | `framework/store.rs` | Store interface, checked task facade, and local application witness |
-| `framework/refinement.rs` | Version refinement from counts and completion; conditional value induction from predecessor delivery |
+| `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Held terminal permits and the final refinement proof |
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
 | `verified_rt/vdc/controller.rs` | Registration history, lifecycle, and trusted concrete map operations |
@@ -32,7 +31,7 @@ See the [task contract](task-semantics.md) for assumptions about shared store st
 The [refinement implementation plan](refinement-plan.md) records the GSM design, implementation stages, and acceptance criteria.
 
 `framework/spec/` defines the sequential reference model and keeps its local lemmas nearby.
-`framework/refinement.rs` proves final version equality and conditional value equality against that model.
+`framework/refinement.rs` proves final version and task-completion equality against that model.
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.
 

@@ -8,7 +8,7 @@
 //! - permissions        — per-object AccessPermit, ObjInvariant
 //! - gsm                — object-version protocol and global projection
 //! - commit             — commit_one, commit_effects_concurrent
-//! - refinement         — final version equality and conditional value induction
+//! - refinement         — final version equality from counts and completion
 pub mod commit;
 #[verifier::external]
 #[path = "../shared/fxhash.rs"]

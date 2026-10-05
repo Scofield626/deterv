@@ -15,10 +15,10 @@ Scope notes:
 - User-supplied task bodies and `CommitStore` implementations remain trusted
   runtime code but are not part of this annotation inventory.
 
-The conditional value theorem in `framework/refinement.rs` introduces no new trusted annotations.
-It assumes a mathematical task evaluator and predecessor delivery, then proves equality with sequential reference values.
-The connection from actual callback execution and storage reads to these premises remains the written argument in [task semantics](task-semantics.md#conditional-value-theorem-and-remaining-boundary).
-It is separate from the runtime's checked final-version and completion theorem.
+Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
+The induction from these assumptions to final-value equality is a written argument, outside Verus.
+The checked runtime theorem covers final versions and task completion.
+These semantic assumptions introduce no new trusted annotations or verified callback contracts.
 
 ## Summary of TSM-refactor trust changes
 

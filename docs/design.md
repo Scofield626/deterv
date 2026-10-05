@@ -117,9 +117,9 @@ There is no additional `DepState` representation or identity abstraction.
 
 Versions count every declared access, including read-only accesses.
 They do not establish stored-value equality.
-The [conditional value theorem](task-semantics.md#conditional-value-theorem-and-remaining-boundary) separately proves reference-input and final-value equality by induction over log positions.
+The [conditional value argument](task-semantics.md#conditional-value-determinism) uses induction over log positions under explicit task and storage assumptions.
+It remains a written argument outside Verus.
 Cross-object dependencies enter through each task's complete declared input map.
-Connecting actual callback reads and storage to this theorem remains a written argument under explicit task and storage assumptions.
 
 ## Store-Integrated Exec API
 
@@ -322,5 +322,4 @@ Successful joins + terminal harvest
 
 The final proof uses collected permits and registration counts; it does not construct a global execution trace.
 Reads and writes to shared store state and concurrency substrate contracts remain trusted; the callback invocation is checked.
-The [conditional value theorem](task-semantics.md#conditional-value-theorem-and-remaining-boundary) verifies the induction in Verus.
-Connecting actual callbacks and storage to its premises remains a written argument.
+Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.
