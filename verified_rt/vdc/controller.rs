@@ -87,7 +87,7 @@ pub tracked struct VdcState {
     ghost log: Seq<Transaction>,
     ghost completed: ISet<TaskId>,
     ghost allocated_task_ids: ISet<TaskId>,
-    /// The authority id recorded for each object at genesis publish time.
+    /// The authority id recorded for each object during setup.
     ///
     /// This pins the `Ghost(auth_ids)` discipline of the trusted primitives:
     /// `register_task_bundle_with_state` and `take_terminal_cell` require the
@@ -97,9 +97,20 @@ pub tracked struct VdcState {
     /// (e.g. by pairing the VDC with a second, freshly-minted
     /// `ConcurrentRtState`).
     ghost auth_ids: IMap<ObjId, AuthorityId>,
+    tracked initial_permits: IMap<ObjId, AccessPermit>,
 }
 
 impl VdcState {
+    /// Initial permissions remain with the coordinator until their first registration.
+    pub closed spec fn initial_permissions_wf(self) -> bool {
+        &&& self.registered().dom().subset_of(self.auth_ids().dom())
+        &&& self.initial_permits.dom() == self.auth_ids().dom().difference(self.registered().dom())
+        &&& forall|obj: ObjId| #[trigger]
+            self.initial_permits.contains_key(obj) ==> self.initial_permits[obj].wf()
+                && self.initial_permits[obj].obj == obj && self.initial_permits[obj].version().value
+                == INITIAL_VERSION && self.initial_permits[obj].auth_id == self.auth_ids()[obj]
+    }
+
     /// The next registered access consumes the reference prefix's version.
     pub(crate) proof fn lemma_registered_input_version(self, obj: ObjId)
         requires
@@ -153,6 +164,7 @@ impl VdcState {
 
     /// Each object advances one version per logged access, and task IDs cannot repeat.
     pub open spec fn history_wf(self) -> bool {
+        &&& self.initial_permissions_wf()
         &&& self.completed().subset_of(log_task_ids(self.log()))
         &&& log_well_formed(self.log())
         &&& log_task_ids(self.log()).subset_of(self.allocated_task_ids())
@@ -196,7 +208,8 @@ impl VdcState {
 pub(crate) struct VerifiedRtExecHandleBundle {
     pub prior_cells: Vec<PriorCell>,
     pub next_cells: Vec<Arc<AuthorityCell>>,
-    pub prior_take_caps: Tracked<Seq<AuthorityProtocol::take_cap>>,
+    pub prior_take_caps: Tracked<Seq<Option<AuthorityProtocol::take_cap>>>,
+    pub initial_permits: Tracked<IMap<ObjId, AccessPermit>>,
     pub next_publish_caps: Tracked<Seq<AuthorityProtocol::publish_cap>>,
     /// The `phase` token for each next cell, paired positionally with
     /// `next_publish_caps`.  The publisher flips it `Pending → Ready` in
@@ -316,7 +329,7 @@ impl Vdc {
     ) -> (result: (
         Vec<PriorCell>,
         Vec<Arc<AuthorityCell>>,
-        Tracked<Seq<AuthorityProtocol::take_cap>>,
+        Tracked<Seq<Option<AuthorityProtocol::take_cap>>>,
         Tracked<Seq<AuthorityProtocol::publish_cap>>,
         Tracked<Seq<AuthorityProtocol::phase>>,
     ))
@@ -356,6 +369,10 @@ impl Vdc {
 
             result.0.len() == prior_slot_seq(obj_versions@).len(),
             forall|i: int|
+                #![trigger result.0[i]]
+                0 <= i < result.0.len() ==> (result.0[i] is Initial <==> obj_versions@[i].1.value
+                    == INITIAL_VERSION),
+            forall|i: int|
                 #![auto]
                 0 <= i < result.0.len() ==> result.0[i].slot() == prior_slot_seq(obj_versions@)[i],
             forall|i: int|
@@ -376,10 +393,11 @@ impl Vdc {
             // Take caps linked to prior cells
             result.2@.len() == result.0.len(),
             forall|i: int|
-                #![auto]
-                0 <= i < result.0.len() ==> result.0[i].accepts(
-                    PriorToken::Predecessor(result.2@[i]),
-                ),
+                #![trigger result.0[i]]
+                0 <= i < result.0.len() ==> match result.2@[i] {
+                    Some(cap) => result.0[i].accepts(PriorToken::Predecessor(cap)),
+                    None => result.0[i] is Initial,
+                },
             // Publish caps linked to next cells
             result.3@.len() == result.1.len(),
             forall|i: int|
@@ -395,7 +413,9 @@ impl Vdc {
         let _ = task;
         let mut prior_cells: Vec<PriorCell> = Vec::new();
         let mut next_cells: Vec<Arc<AuthorityCell>> = Vec::with_capacity(obj_versions.len());
-        let tracked mut prior_take_caps = Seq::<AuthorityProtocol::take_cap>::tracked_empty();
+        let tracked mut prior_take_caps = Seq::<
+            Option<AuthorityProtocol::take_cap>,
+        >::tracked_empty();
         let tracked mut next_publish_caps = Seq::<AuthorityProtocol::publish_cap>::tracked_empty();
         let tracked mut next_phases = Seq::<AuthorityProtocol::phase>::tracked_empty();
 
@@ -406,8 +426,13 @@ impl Vdc {
             // shard, so we must release the prior guard before locking the next
             // one — otherwise the registering thread re-enters the same shard
             // RwLock and self-deadlocks. Each entry access is therefore scoped.
-            // All slots have prior cells; initial-version cells are pre-published at init time.
-            {
+            // Initial ownership comes directly from the coordinator's tracked state.
+            if seq_num.value == INITIAL_VERSION {
+                prior_cells.push(PriorCell::Initial(Ghost((*obj_id, auth_ids[*obj_id]))));
+                proof {
+                    prior_take_caps.tracked_push(None);
+                }
+            } else {
                 let mut prior_entry = self.map.entry((obj_id.id, seq_num.value)).or_insert_with(
                     ||
                         {
@@ -431,7 +456,7 @@ impl Vdc {
                 );
                 proof {
                     let Tracked(take_cap) = taken_take_cap;
-                    prior_take_caps.tracked_push(take_cap);
+                    prior_take_caps.tracked_push(Some(take_cap));
                 }
             }
 
@@ -480,53 +505,8 @@ impl Vdc {
         )
     }
 
-    /// Store a genesis cell (already published) plus its `take_cap` into the
-    /// DashMap so the first task touching `obj` can `wait_and_take` it.
-    ///
-    /// # Trust
-    ///
-    /// `external_body`: pure DashMap storage of an already-created cell and its
-    /// take token.  Makes **no** ghost-routing claim beyond preserving
-    /// the exclusive history; the cell and `take_cap` linkage were
-    /// established by the verified `pre_publish_initial_cells` orchestration.
-    #[verifier::external_body]
-    fn store_genesis_cell(
-        &self,
-        obj_id: ObjId,
-        cell: AuthorityCell,
-        Tracked(take_cap): Tracked<AuthorityProtocol::take_cap>,
-        Tracked(state): Tracked<&VdcState>,
-    )
-        requires
-            self.state_matches(*state),
-            !state.is_closed(),
-            !state.auth_ids().contains_key(obj_id),
-            cell.slot() == (obj_id, SeqNum { value: INITIAL_VERSION }),
-            take_cap.instance_id() == cell.inst_id(),
-    {
-        let _ = self.map.insert(
-            (obj_id.id, INITIAL_VERSION),
-            AuthorityCellEntry {
-                cell: Arc::new(cell),
-                publish_cap: None,
-                phase: None,
-                take_cap: Some(Tracked(take_cap)),
-            },
-        );
-    }
-
-    /// Pre-publish one `(obj, INITIAL_VERSION)` cell per object so that
-    /// initial-version prior slots are acquired through `wait_and_take`
-    /// like any other slot.  Must be called once at init time before any
-    /// tasks are spawned.
-    ///
-    /// This performs a **real genesis publish**: for each object it creates the
-    /// cell, runs the verified `do_publish` (via `publish_permit`) depositing the
-    /// genuine initial `AccessPermit` and relaying the `Ready` phase token through
-    /// the cell's channel, then stores the cell + `take_cap` (DashMap insert is
-    /// the only trusted step, isolated in `store_genesis_cell`).  The real chain
-    /// starts here.
-    pub fn pre_publish_initial_cells(
+    /// Keep initial permissions in erased coordinator state for direct first-access transfer.
+    pub fn register_initial_permissions(
         &self,
         init_objs: &Vec<ObjId>,
         Tracked(initial_permits): Tracked<IMap<ObjId, AccessPermit>>,
@@ -569,69 +549,27 @@ impl Vdc {
                 state.auth_ids().contains_key(o) <==> (old(state).auth_ids().contains_key(o)
                     || exists|i: int| 0 <= i < init_objs@.len() && init_objs@[i] == o),
     {
-        let tracked mut permits = initial_permits;
-        let ghost permits0 = initial_permits;
-        let mut i: usize = 0;
-        while i < init_objs.len()
-            invariant
-                self.state_matches(*state),
-                !state.is_closed(),
-                state.registered() == old(state).registered(),
-                state.log() == old(state).log(),
-                state.allocated_task_ids() == old(state).allocated_task_ids(),
-                state.completed() == old(state).completed(),
-                0 <= i <= init_objs@.len(),
-                forall|a: int, b: int|
-                    #![auto]
-                    0 <= a < b < init_objs@.len() ==> init_objs@[a] != init_objs@[b],
-                forall|k: int|
-                    #![auto]
-                    0 <= k < init_objs@.len() ==> !old(state).auth_ids().contains_key(
-                        init_objs@[k],
-                    ),
-                forall|k: int|
-                    #![auto]
-                    i <= k < init_objs@.len() ==> permits.contains_key(init_objs@[k])
-                        && permits[init_objs@[k]] == permits0[init_objs@[k]]
-                        && permits[init_objs@[k]].obj == init_objs@[k]
-                        && permits[init_objs@[k]].version().value == INITIAL_VERSION
-                        && permits[init_objs@[k]].wf(),
-                // Recorded so far: the first i objects, at their permit's id.
-                forall|k: int|
-                    #![auto]
-                    0 <= k < i ==> state.auth_ids().contains_key(init_objs@[k])
-                        && state.auth_ids()[init_objs@[k]] == permits0[init_objs@[k]].auth_id,
-                forall|o: ObjId|
-                    #![auto]
-                    old(state).auth_ids().contains_key(o) ==> state.auth_ids().contains_key(o)
-                        && state.auth_ids()[o] == old(state).auth_ids()[o],
-                forall|o: ObjId|
-                    #![auto]
-                    state.auth_ids().contains_key(o) <==> (old(state).auth_ids().contains_key(o)
-                        || exists|k: int| 0 <= k < i && init_objs@[k] == o),
-            decreases init_objs@.len() - i,
-        {
-            let obj_id = init_objs[i];
-            let initial_seq = SeqNum { value: INITIAL_VERSION };
-            let ghost auth_id_g = permits[obj_id].auth_id;
-            let (cell, Tracked(pub_cap), Tracked(phase), Tracked(take_cap)) = AuthorityCell::new(
-                obj_id,
-                initial_seq,
-                Ghost(auth_id_g),
+        proof {
+            broadcast use vstd::imap::group_imap_lemmas;
+            broadcast use vstd::iset::group_iset_lemmas;
+
+            let ghost objects = ISet::new(
+                |obj: ObjId|
+                    exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
             );
-            let tracked permit = permits.tracked_remove(obj_id);
-            cell.publish_permit(Tracked(pub_cap), Tracked(phase), Tracked(permit));
-            self.store_genesis_cell(obj_id, cell, Tracked(take_cap), Tracked(&*state));
-            proof {
-                state.auth_ids = state.auth_ids.insert(obj_id, auth_id_g);
-                // Removing `init_objs[i]` leaves every later (distinct) key intact.
-                assert forall|k: int|
-                    #![auto]
-                    i + 1 <= k < init_objs@.len() implies permits.contains_key(init_objs@[k]) by {
-                    assert(init_objs@[i as int] != init_objs@[k]);
-                }
-            }
-            i += 1;
+            assert(objects.subset_of(initial_permits.dom()));
+            let tracked mut available = initial_permits;
+            let tracked initial = available.tracked_remove_keys(objects);
+            let ghost ids = IMap::new(
+                |obj: ObjId| objects.contains(obj),
+                |obj: ObjId| initial[obj].auth_id,
+            );
+            state.auth_ids = state.auth_ids.union_prefer_right(ids);
+            state.initial_permits.tracked_union_prefer_right(initial);
+            assert(state.initial_permits.dom() =~= state.auth_ids().dom().difference(
+                state.registered().dom(),
+            ));
+            assert(state.initial_permissions_wf());
         }
     }
 
@@ -686,6 +624,10 @@ impl Vdc {
                 task_spec.view(),
             ),
             result.prior_cells.len() == prior_slot_seq(task_spec.view()).len(),
+            forall|i: int|
+                #![trigger result.prior_cells[i]]
+                0 <= i < result.prior_cells.len() ==> (result.prior_cells[i] is Initial
+                    <==> task_spec.view()[i].1.value == INITIAL_VERSION),
             result.next_cells.len() == next_slot_seq(task_spec.view()).len(),
             result.prior_take_caps@.len() == result.prior_cells.len(),
             result.next_publish_caps@.len() == result.next_cells.len(),
@@ -714,8 +656,9 @@ impl Vdc {
                     == auth_ids[next_slot_seq(task_spec.view())[i].0],
             forall|i: int|
                 #![auto]
-                0 <= i < result.prior_cells.len() ==> result.prior_cells[i].accepts(
-                    PriorToken::Predecessor(result.prior_take_caps@[i]),
+                0 <= i < result.prior_cells.len() ==> result.prior_cells[i].accepts_input(
+                    result.prior_take_caps@[i],
+                    result.initial_permits@,
                 ),
             forall|i: int|
                 #![auto]
@@ -770,6 +713,13 @@ impl Vdc {
                 );
                 state.lemma_registered_input_version(prior_cells[i].slot().0);
             }
+        }
+        let tracked initial_permits;
+        proof {
+            broadcast use vstd::imap::group_imap_lemmas;
+
+            let ghost keys = state.initial_permits.dom().intersect(access);
+            initial_permits = state.initial_permits.tracked_remove_keys(keys);
         }
         // Record the task and advance the versions of every object in its access set.
         proof {
@@ -828,10 +778,17 @@ impl Vdc {
                 });
             }
         }
+        proof {
+            assert(state.initial_permits.dom() =~= state.auth_ids().dom().difference(
+                state.registered().dom(),
+            ));
+            assert(state.initial_permissions_wf());
+        }
         VerifiedRtExecHandleBundle {
             prior_cells,
             next_cells,
             prior_take_caps: Tracked(prior_take_caps),
+            initial_permits: Tracked(initial_permits),
             next_publish_caps: Tracked(next_publish_caps),
             next_phases: Tracked(next_phases),
         }

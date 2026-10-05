@@ -31,8 +31,8 @@
 //! Workers call `commit_effects_concurrent` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
 //! per-object ghost access permits via `AtomicInvariant`/`GhostVar` (verified).
-//! The authority handoff is now **real**: `pre_publish_initial_cells` performs a
-//! verified genesis `do_publish`, each worker's `publish_permit` runs the
+//! Setup retains initial permissions in the coordinator's tracked state.
+//! First registration transfers them directly; each worker's `publish_permit` runs the
 //! verified `do_publish` + relays the `Ready` phase token through
 //! `GhostOneShot`, and `wait_and_take` runs the verified `do_take` withdraw
 //! (its permit content proven from `wf_authority_content` — no `assume_new`).

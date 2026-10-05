@@ -200,6 +200,21 @@ impl PriorCell {
         }
     }
 
+    pub(crate) open spec fn accepts_input(
+        &self,
+        cap: Option<AuthorityProtocol::take_cap>,
+        initial: vstd::imap::IMap<ObjId, AccessPermit>,
+    ) -> bool {
+        match self {
+            Self::Initial(ids) => initial.contains_key(ids@.0) && self.accepts(
+                PriorToken::Initial(initial[ids@.0]),
+            ),
+            Self::Predecessor(_) => cap is Some && self.accepts(
+                PriorToken::Predecessor(cap->Some_0),
+            ),
+        }
+    }
+
     pub(crate) async fn wait_and_take(&self, token: Tracked<PriorToken>) -> (result: Tracked<
         AccessPermit,
     >)

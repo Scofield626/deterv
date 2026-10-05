@@ -286,7 +286,10 @@ Successful `TaskHandle::join_with_state` calls record this evidence in the contr
 
 **Ghost state at each phase.**
 At registration, the coordinator computes the prior and next authority slots and returns the matching `AuthorityCell`s plus their one-shot SM tokens.
-Initial-version permits are pre-published into `(obj, INITIAL_VERSION)` cells at setup time, so every worker acquires authority the same way: by waiting on and taking the exact permit from its prior cells.
+Setup retains initial permissions in the coordinator's tracked state, which Verus erases at runtime.
+First registration removes each initial permission from that state and passes it directly to its task.
+Later accessors wait for predecessor publication through authority cells.
+Initial accesses allocate no notification entry and perform no predecessor lookup.
 At commit, each object's access permit is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**

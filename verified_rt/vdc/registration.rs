@@ -387,8 +387,7 @@ pub open spec fn first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>) -> IMa
     )
 }
 
-/// All task slots are prior slots — initial-version cells are pre-published
-/// at init time and acquired via `wait_and_take` the same as any other slot.
+/// Each task slot has one permission source: its initial permission or a predecessor cell.
 pub(crate) open spec fn prior_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)> {
     obj_versions
 }

@@ -52,7 +52,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     }
     let ghost authority = permits[x].auth_id;
     let ghost authority_y = permits[y].auth_id;
-    vdc.pre_publish_initial_cells(&objects, Tracked(permits), Tracked(&mut state));
+    vdc.register_initial_permissions(&objects, Tracked(permits), Tracked(&mut state));
     proof {
         assert(objects@ == seq![x, y]);
         assert forall|obj: ObjId| #[trigger]

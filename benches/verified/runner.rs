@@ -1,6 +1,6 @@
 //! Benchmark scheduling over the actual verified runtime.
 use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
-use super::workload::{calibrated_work, spin_until, CachePadded};
+use super::workload::{calibrated_work, spin_until, CachePadded, Completion};
 use crate::framework::types::{ObjId, SeqNum};
 use crate::verified_rt::{self, TaskHandle, TaskSpec};
 use std::sync::Arc;
@@ -86,8 +86,9 @@ pub fn run_round_verified(
         workers,
         &init_objs,
     );
-    // Match the unverified runner: retain one handle per task and time full completion.
-    let mut handles = Vec::with_capacity(requests.len());
+    // L1: detached submit. No per-task result channel / handle Vec; instead a
+    // single shared barrier the task bodies count down.
+    let completion = Arc::new(Completion::new(requests.len()));
 
     // Latency is SAMPLED: only every `lat_stride`-th task records its latency,
     // into its own padded slot. This keeps the worker-side store off the hot
@@ -122,11 +123,12 @@ pub fn run_round_verified(
         } else {
             None
         };
+        let completion_body = completion.clone();
         let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
         let task = vdc.next_task_id_with_state(Tracked(&mut vdc_state)).expect(
             "task IDs exhausted",
         );
-        let handle = verified_rt::spawn_task(
+        verified_rt::spawn_task_detached(
             &pool,
             store.clone(),
             vdc.clone(),
@@ -141,19 +143,18 @@ pub fn run_round_verified(
                         let done = start.elapsed().as_nanos() as u64;
                         lat[slot].store(done.saturating_sub(sched));
                     }
+                    completion_body.complete_one();
                     ((), Vec::new())
                 },
         );
-        handles.push(handle);
         idx += 1;
     }
 
-    for handle in handles {
-        handle.join().expect("verified comparison task panicked");
-    }
+    completion.wait();
 
-    let wall = start.elapsed();
+    // Drain commit and publication as well as task bodies before stopping the timer.
     pool.shutdown();
+    let wall = start.elapsed();
 
     let latencies_ns: Vec<u64> = latencies.iter().map(|a| a.load()).collect();
     (latencies_ns, wall.as_nanos() as u64)
