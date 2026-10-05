@@ -1,213 +1,112 @@
 # DeterV: Verified Deterministic Execution
 
-Formal verification of deterministic concurrent execution using
-[Verus](https://github.com/verus-lang/verus), paired with:
-
-- a verified implementation in `verified_rt/`
-- an unverified Tokio implementation in `unverified_rt/`
-
-`verus` is the canonical branch.
+DeterV runs tasks concurrently while preserving registration order for tasks that access the same object.
+It includes a synchronous runtime checked with [Verus](https://github.com/verus-lang/verus) and a separate, unverified Tokio runtime.
+The main development branch is `verus`.
 
 ## Overview
 
-DeterV's synchronous runtime checks exclusive access ordering and proves that
-its harvested versions and completed-task IDs equal a sequential reference
-execution. The public theorem is `VdcState::finish` in
-`verified_rt/state.rs`. The existing controller state constructs the erased registration log,
-derives per-object access counts, and retains successful completion evidence;
-callers do not supply the substantive runtime-to-log correspondence as a premise.
+Each task declares the objects it will access.
+The worker waits for access to all of them, runs the task body, applies its writes, and passes access to successor tasks.
+Every declared access advances an object's version, including read-only accesses.
 
-Final **store-value** equality additionally relies on deterministic task bodies,
-faithful storage, and full access-footprint/no-bypass assumptions. The
-[equal-input induction](docs/task-semantics.md) remains a written argument outside Verus.
-The separate Tokio implementation is unverified.
+For a completed run, Verus proves that final object versions and completed-task IDs match sequential execution of the registration log.
+The final theorem is `VdcState::finish` in [verified_rt/state.rs](verified_rt/state.rs).
+Stored-value equality remains a written argument under the [task and storage assumptions](docs/task-semantics.md).
+Task bodies must be deterministic, storage must apply reads and writes faithfully, and tasks must use the supplied interface for all shared-store access.
 
 ## Architecture
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│  Verified Ghost Model (Verus, machine-checked)               │
-│                                                              │
-│  framework/                 Mechanism-agnostic core          │
-│    types.rs                  ObjId, SeqNum, TaskId            │
-│    spec/versions.rs          advance_head, head_version      │
-│    permissions.rs            AccessPermit, ObjInvariant       │
-│    commit.rs                 commit_one, commit_effects_conc │
-│    store.rs                  CommitStore trait + StoreHandle │
-│    spec/sequential.rs        Transaction, sequential_exec,   │
-│                              access_count                     │
-│    refinement.rs             version equality and           │
-│                              task completion                │
-├──────────────────────────────────────────────────────────────┤
-│  Implementations                                             │
-│                                                              │
-│  verified_rt/             Verified implementation            │
-│    task.rs                verified worker lifecycle          │
-│                           (joinable + detached spawn)        │
-│    authority_protocol.rs  tokenized SM: one-shot per-slot    │
-│                           publish/take (deposit/withdraw)    │
-│    authority_cell.rs      verified cell: do_publish/do_take  │
-│                           over a GhostOneShot phase channel  │
-│    signal.rs              TrustedNotify + GhostOneShot       │
-│    vdc/                   slot table + registration model    │
-│    pool.rs                trusted thread-pool shell          │
-│    state.rs               ConcurrentRtState + terminal       │
-│                           permits                            │
-│    store.rs               InMemoryStore (DashMap)            │
-│                                                              │
-│  unverified_rt/           Unverified implementation          │
-│    versioned_dependency_controller.rs   DashMap-based VDC    │
-│    task.rs                              Tokio spawn path     │
-└──────────────────────────────────────────────────────────────┘
+```text
+framework/                 Models and shared verification code
+  types.rs                 Object, version, and task types
+  spec/                    Sequential reference model
+    versions.rs            Version lookup and advancement
+    sequential.rs          Task log, access counts, and sequential execution
+  gsm.rs                   Object-version state machine
+  permissions.rs           Exclusive access permits
+  store.rs                 Store interface and task access checks
+  commit.rs                Apply writes and advance versions
+  refinement.rs            Prove final versions and completion match the model
+verified_rt/               Synchronous runtime and its proofs
+unverified_rt/             Unverified Tokio runtime
+shared/                    Code shared by both runtimes
+harness/                   Shared test and benchmark setup
+tests/                     Runtime tests and proof checks
+benches/verified/           Benchmarks for both runtimes
 ```
 
-Tests, benchmarks, and shared support live outside the runtime directories:
-
-| Location | Purpose |
-|---|---|
-| `shared/fxhash.rs` | Plain-Rust hasher used by both runtimes |
-| `tests/*.rs` | Cargo tests of the Tokio runtime |
-| `tests/verified_runtime/` | Tests of the synchronous runtime and the verified refinement loop |
-| `tests/verus/` | Positive controls and expected verification failures |
-| `benches/verified/` | Benchmarks that execute the actual runtimes |
-| `harness/runtime.rs` | Shared test and benchmark setup |
-
-`lib.rs` is the Cargo entry point; `verify.rs` is the Verus library entry point.
-Tests and benchmarks are separate crate roots, with build outputs under `target/`.
-See [repository organization](docs/architecture.md) for the directory map and build commands, and [the design book](docs/design.md) for the design.
+`lib.rs` is the Cargo entry point; `verify.rs` is the Verus entry point.
+See [repository organization](docs/architecture.md) for the detailed file map.
 
 ## How Verification Works
 
-### Layer 1: Per-object commits (machine-checked)
+An access permit gives one task exclusive access to one object at a specific version.
+The worker holds every declared permit through task execution, write application, and version advancement.
+Each object advances separately; there is no atomic whole-task commit.
+The verified handoff protocol passes each permit to its next owner.
 
-`advance_head` increments the version of every accessed object, including read-only
-accesses. Each object's authority lives in an `AtomicInvariant`; its `AccessPermit`
-is an exclusive access capability. The worker acquires every declared permit,
-checks reads and returned writes against that set, applies physical effects, and
-advances each permit before publication. The `StoreWitness` ties the verified
-commit to the supplied writes. Invariants open separately, not as an atomic batch.
+`VdcState` records registrations and successful task completions in proof-only state, which is removed from the compiled program.
+After registration closes, successful joins and collection of the final permits provide the evidence required by `finish`.
+The proof connects each final version to the log's access count, then to the sequential model.
+Tasks with no declared accesses still need completion evidence.
 
-### Layer 2: Runtime refinement (machine-checked)
-
-`VdcState` owns registered versions, the erased log, and completion IDs.
-Both spawn variants update that log in their shared checked registration path.
-`TaskHandle::join_with_state` records successful worker completion, including for
-empty-footprint tasks. After closing registration and harvesting terminal permits,
-`VdcState::finish` derives equality with `sequential_execution` for the
-recorded log. Its reference state contains versions and task IDs, not store values.
-
-The verified loop driver in `tests/verified_runtime/refinement.rs` exercises this API on
-arbitrary-length access chains plus an empty-footprint task. Compiled smoke runs
-cover both nonempty and empty-footprint-only cases. See the
-[trust inventory](docs/verus-tcb.md).
-
-### Layer 3: The verified runtime
-
-`verified_rt/` executes the real lifecycle with the ghost state threaded
-through it:
-
-| `verified_rt` step | Ghost step |
-|-----------------------------------|-----------------------------------|
-| `register_task_concurrent` | mint per-slot SM tokens, allocate authority cells |
-| `wait_and_take` (per prior cell) | verified `do_take`: withdraw predecessor's permit |
-| Task semantics | deterministic bodies, faithful storage, no access through captured references to shared store state; see [contract](docs/task-semantics.md) |
-| `commit_effects_concurrent` | store.apply (trusted) + per-object ghost commits (verified) |
-| `publish_successor_cells` | verified `do_publish`: deposit advanced permits |
-
-Cross-thread permit transfer is specified by the `AuthorityProtocol`
-tokenized state machine (one-shot deposit/withdraw per `(obj, version)`
-slot) and executed by verified `do_publish`/`do_take`; the only trusted
-link on the handoff path is the `GhostOneShot` one-token relay in
-`signal.rs` (its `wait` transports the linear phase token). Controller construction
-and store application also mint erased state at documented trusted boundaries.
-
-`unverified_rt/` is the unverified Tokio implementation (async tasks,
-`DashMap`, `Arc<Notify>`); see [the unverified runtime notes](docs/unverified-runtime.md) for its
-structural correspondence note.
+The [refinement test](tests/verified_runtime/refinement.rs) verifies this path for arbitrary-length access chains and a task with no accesses.
+The guarantee concerns completed runs; it does not prove that every task eventually completes.
 
 ## Trust Boundary
 
-The complete, per-item trusted computing base is inventoried in
-`docs/verus-tcb.md`. In summary:
+Verified code relies on trusted implementations of thread scheduling, blocking signals, concurrent map operations, and store reads and writes.
+Some test and benchmark setup also remains outside verification.
+The [trusted-code inventory](docs/verus-tcb.md) lists the exact boundaries.
 
-- substrate: `crossbeam-channel` + `std::thread` (pool), `Mutex`/`Condvar`
-  (signals), `DashMap` (slot table), the in-memory `CommitStore`
-- `StoreHandle::apply`/`read` — the physical store effect itself is trusted;
-  `apply` returns a trusted `StoreWitness` reflecting the written values into
-  the proof, which makes the physical write load-bearing for verification
-  (`commit_effects_concurrent` cannot substitute an unrelated witness or apply
-  an empty batch). The checked theorem concerns versions and completion;
-  [value determinism](docs/task-semantics.md) has explicit additional assumptions
-- `Vdc` primitives: stable controller identity, one exclusively owned
-  history, bounded allocation, cell/token routing, and one-time terminal extraction
-- `reject_access` (unconditionally panics on an invalid access)
-- `GhostOneShot::{send,wait}` — the one-token cross-thread relay
-- the `external_body` setup in `harness/runtime.rs` and test/benchmark drivers
+Verus checks declared-access restrictions and the permit protocol.
+It does not prove that arbitrary task bodies are deterministic or that they avoid other ways to access shared store state.
+Those requirements are stated in the [task contract](docs/task-semantics.md).
+The Tokio runtime has no machine-checked connection to the synchronous runtime's proof.
 
 ## Key Documents
 
-- [Design book](docs/design.md)
-- [Documentation index](docs/README.md)
-- [Repository organization](docs/architecture.md)
-- `docs/task-semantics.md` — task/store assumptions and conditional value argument
-- `docs/archive/REFINEMENT_PLAN.md` — historical mechanization plan
-- `docs/archive/option-b-progress.md` — the verified permit-handoff retrofit
-  (Option B) and its outcome
-- `docs/verus-tcb.md` — the TCB inventory
-- `docs/archive/` — superseded design notes
+- [Design](docs/design.md) — permits, task execution, and the proof structure.
+- [Task contract](docs/task-semantics.md) — task and storage assumptions.
+- [Refinement plan](docs/refinement-plan.md) — proof scope and current status.
+- [Repository organization](docs/architecture.md) — source layout, tests, and benchmarks.
+- [Trusted-code inventory](docs/verus-tcb.md) — operations whose behavior the proofs assume.
+- [Documentation index](docs/README.md) — all guides and historical notes.
 
 ## Running Verification
 
 ### Prerequisites
 
-Install Verus from [releases](https://github.com/verus-lang/verus/releases):
+Install [Verus](https://github.com/verus-lang/verus/releases) and make `verus` available on your `PATH`.
+The scripts use Rust 1.91.0 to build external dependencies:
 
 ```bash
-wget https://github.com/verus-lang/verus/releases/latest/download/verus-x86_64-linux.zip
-unzip verus-x86_64-linux.zip
+rustup toolchain install 1.91.0
 ```
 
-External crates (`dashmap`, `crossbeam-channel`, `tokio`) are built as rlibs
-with the Verus-matching toolchain automatically by `scripts/verus-common.sh`.
-
-### Verify (Verus)
+### Verify and test
 
 ```bash
-scripts/verus-check.sh
-scripts/verus-negative-tests.sh
-scripts/verus-mutation-tests.sh
+scripts/verus-check.sh  # Verify the framework and synchronous runtime
+scripts/verus-test.sh   # Run verified runtime tests, rejection checks, and mutation checks
+cargo test             # Test the unverified Tokio runtime
 ```
 
-Expected output:
-
-```text
-verification results:: 93 verified, 0 errors
-```
-
-### Test (Runtime)
-
-```bash
-cargo test          # unverified runtime tests
-scripts/verus-test.sh   # smoke suite against the real Verus-compiled verified_rt
-```
+Verification should report zero errors.
+The rejection checks confirm that invalid uses fail verification.
+The mutation checks confirm that removing or replacing store application breaks the write contract.
 
 ### Benchmark
 
 ```bash
-scripts/verus-bench.sh     # direct throughput of the verified runtime
-scripts/verus-compare.sh   # head-to-head: verified vs unverified (tokio)
+scripts/verus-bench.sh --help    # Synchronous runtime throughput
+scripts/verus-compare.sh --help  # Compare both runtimes on the same generated workload
 ```
 
-`verus-compare.sh` compiles both real runtimes into one Verus-built binary
-and replays the same pre-generated open-loop Poisson workload (uniform +
-zipfian, calibrated per-task work) through each, reporting throughput and
-coordinated-omission-free tail latencies. Dependency rlibs are built
-`--release` and the binary at `opt-level=3`; benchmarking a debug build
-understates throughput by ~4-5x.
+Both scripts build optimized binaries and run the actual runtime implementations.
+For example:
 
 ```bash
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
-
-The former Cargo runtime mirrors have been removed.
-Runtime tests and benchmarks exercise the actual implementations through the scripts above.
