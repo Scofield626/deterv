@@ -1,23 +1,19 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! Verified runtime using synchronous primitives for deterministic execution.
+//! Experimental async runtime with verified permit and commit orchestration.
 //!
-//! A Verus-world replacement for the async `unverified_rt/` crate.  Uses
-//! a fixed-size thread pool and blocking one-shot signals (`TrustedNotify`)
-//! instead of tokio tasks and `Notify`.  Tasks run concurrently across
-//! threads; "sync" refers to the use of synchronous primitives (threads +
-//! Mutex/Condvar blocking) rather than async/await, which is incompatible with vstd.
-//! This puts the exec code directly in the Verus world, making the
-//! structural correspondence with the ghost lifecycle proofs inspectable
-//! by the verifier.
+//! Worker threads host Tokio local executors. Dependency waits suspend futures;
+//! task bodies retain the synchronous, access-checked callback API.
+//! Factories cross threads instead of futures because Verus currently rejects
+//! auto-trait checking for verified async functions (upstream issue #2323).
 //!
 //! # Module layout
 //!
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
 //! | `authority_cell` | Internal per-slot authority-transfer substrate |
-//! | `signal`  | `TrustedNotify` + `GhostOneShot<G>` (one-shot blocking signal / ghost channel) |
+//! | `signal`  | `TrustedNotify` + `GhostOneShot<G>` (legacy blocking signal / async ghost channel) |
 //! | `vdc`     | `Vdc` (`DashMap`-backed) + proof contract     |
-//! | `pool`    | `TrustedPool`, `PoolHandle` (thread pool)           |
+//! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `state`   | `ConcurrentRtState` (per-object invariants)                  |
 //! | `task`    | `spawn_task_verified_concurrent` orchestration       |
@@ -26,9 +22,9 @@
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `GhostOneShot::{send,wait}`    | cross-thread relay of the one `phase` token (Mutex+Condvar happens-before); the **only** handoff-content trust |
+//! | `GhostOneShot::{send,wait}`    | cross-thread relay of the one `phase` token (Tokio notification permit); the **only** handoff-content trust |
 //! | `Vdc` map operations    | `dashmap::DashMap` (sharded) — controller cap/cell bookkeeping |
-//! | `TrustedPool` worker loop      | `crossbeam-channel` + `std::thread`   |
+//! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!

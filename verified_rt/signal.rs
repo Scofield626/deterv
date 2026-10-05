@@ -1,11 +1,5 @@
-//! Synchronous one-shot signal for inter-task dependency synchronization.
-//!
-//! `TrustedNotify` is a blocking one-shot primitive replacing `tokio::sync::Notify`.
-//! Each instance is created once, signaled once by the predecessor task after
-//! commit, and waited on once by the successor task.
-//!
-//! The implementation uses `Mutex<bool>` + `Condvar` for parking instead of
-//! spin-waiting, so waiting threads do not burn CPU.
+//! Dependency signals: an async ghost-token relay and a legacy blocking harness signal.
+//! `AuthorityCell` uses `GhostOneShot`; `TrustedNotify` remains for existing harness callers.
 use std::marker::PhantomData;
 use std::sync::{Condvar, Mutex};
 
@@ -52,78 +46,43 @@ impl TrustedNotify {
     }
 }
 
-/// A one-shot **ghost channel**: generalizes [`TrustedNotify`] to carry a single
-/// tracked payload `G` across a thread boundary, deposited once by [`send`] and
-/// withdrawn once by [`wait`].  The payload must satisfy a fixed predicate
-/// [`pred`] chosen at construction; `send` requires it and `wait` ensures it, so
-/// the receiver learns the payload's shape without trusting the producer beyond
-/// the relay itself.
-///
-/// `G = AuthorityProtocol::phase` and
-/// `pred(p) := p.instance_id() == inst.id() && p.value() is Ready` is the
-/// authority-handoff use: the cell's publisher deposits the `Ready` phase token
-/// and the taker withdraws it (see `authority_cell.rs`).
-///
-/// # Trust surface
-///
-/// `external_body` on [`send`] / [`wait`]: the tracked payload has no exec
-/// representation, so the cross-thread move is a proof fiction backed by the
-/// Mutex+Condvar happens-before (`send` completes its `notify_one` before `wait`
-/// returns).  This is the single relayed-channel trust Option B isolates; it is
-/// strictly a one-token relay (no fabrication of payload *content* — content is
-/// constrained by `pred`).
+/// A trusted async relay for one tracked payload satisfying a fixed predicate.
+/// `Notify` retains one permit and consumes it on successful `notified().await`.
+/// Authority-cell capabilities restrict each instance to one send and one take.
+/// Cancelling a wait does not produce a tracked payload or completion evidence.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(G)]
 pub struct GhostOneShot<G> {
-    ready: Mutex<bool>,
-    cvar: Condvar,
-    // `fn() -> G` keeps `GhostOneShot<G>: Send + Sync` regardless of `G` (the
-    // payload is ghost-only; nothing of `G` is materialized at runtime).
+    notify: tokio::sync::Notify,
     _marker: PhantomData<fn () -> G>,
 }
 
 impl<G> GhostOneShot<G> {
-    /// The fixed acceptance predicate, chosen at construction.
     pub uninterp spec fn pred(&self) -> spec_fn(G) -> bool;
 
-    /// Create an empty one-shot channel with acceptance predicate `pred`.
     #[verifier::external_body]
     pub fn new(Ghost(pred): Ghost<spec_fn(G) -> bool>) -> (result: Self)
         ensures
             result.pred() == pred,
     {
-        GhostOneShot { ready: Mutex::new(false), cvar: Condvar::new(), _marker: PhantomData }
+        GhostOneShot { notify: tokio::sync::Notify::new(), _marker: PhantomData }
     }
 
-    /// Deposit the payload and wake the receiver.  Consumes `g`; callable once.
     #[verifier::external_body]
     pub fn send(&self, Tracked(g): Tracked<G>)
         requires
             (self.pred())(g),
     {
-        let mut guard = self.ready.lock().unwrap();
-        *guard = true;
-        self.cvar.notify_one();
+        self.notify.notify_one();
     }
 
-    /// Block until [`send`] has deposited, then withdraw the payload.
-    ///
-    /// Withdrawal CONSUMES the readiness flag: at most one `wait` call ever
-    /// returns per `send`. A second `wait` (or a concurrent loser) blocks
-    /// forever rather than returning — so the minted payload token cannot be
-    /// duplicated in any real execution, keeping the one-token-relay ensures
-    /// sound under partial correctness (a non-returning call justifies any
-    /// postcondition vacuously).
+    /// Transport a token only after consuming the sender's notification permit.
     #[verifier::external_body]
-    pub fn wait(&self) -> (result: Tracked<G>)
+    pub async fn wait(&self) -> (result: Tracked<G>)
         ensures
             (self.pred())(result@),
     {
-        let mut guard = self.ready.lock().unwrap();
-        while !*guard {
-            guard = self.cvar.wait(guard).unwrap();
-        }
-        *guard = false;
+        self.notify.notified().await ;
         Tracked::assume_new()
     }
 }

@@ -1,83 +1,112 @@
-//! Fixed-size thread pool for `verified_rt` task scheduling.
+//! Worker threads with Tokio local executors and explicit completion contracts.
 //!
-//! Replaces per-task `vstd::thread::spawn` with a pre-spawned pool of worker
-//! threads sharing an MPSC work queue.
-//!
-//! # Why this can't be pure vstd
-//!
-//! A thread pool requires sending new work to already-running threads.
-//! vstd provides `vstd::thread::spawn` (closure fixed at spawn time) and
-//! atomics, but no channels, `Mutex`, `Condvar`, or `UnsafeCell` — and
-//! `unsafe impl Send/Sync` is forbidden in Verus.  There is no way to
-//! build a shared mutable work queue in pure vstd.
-//!
-//! # Trust surface (minimized)
-//!
-//! | Item                | Kind            | Why external                       |
-//! |---------------------|-----------------|------------------------------------|
-//! | `TrustedPool` struct | `external_body` | Contains `crossbeam` sender + workers |
-//! | `PoolHandle` struct | `external_body` | Contains `crossbeam` receiver      |
-//! | `impl TrustedPool`  | `external`      | Channel send, thread spawn/join    |
-//! | `impl PoolHandle`   | `external`      | Channel recv                       |
-//!
-//! `crossbeam-channel` (MPMC) and `std::thread` are trusted. The MPMC channel
-//! eliminates the `Mutex` wrapper that `std::sync::mpsc` required for shared
-//! receive access among worker threads.
-use std::result::Result;
+//! Verus currently crashes when a verified future must satisfy `Send` (#2323).
+//! Workers therefore receive `Send` factories and create futures on their own
+//! thread. Each local executor suspends dependency waits without parking its worker.
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
-use std::vec::Vec;
 
+use vstd::future::*;
 use vstd::prelude::*;
 
 verus! {
 
-/// Fixed-size thread pool with a shared MPMC work queue (`crossbeam-channel`).
+/// A named future type lets Verus specify a factory closure's return value.
+/// Its future stays on the worker that constructs it; it need not be `Send`.
 #[verifier::external_body]
-pub struct TrustedPool {
-    sender: crossbeam_channel::Sender<Box<dyn FnOnce() + Send + 'static>>,
-    workers: Vec<JoinHandle<()>>,
+#[verifier::reject_recursive_types(T)]
+pub struct LocalFuture<T> {
+    future: Pin<Box<dyn Future<Output = T>>>,
 }
 
-/// Joinable handle for a pool-submitted task.  Uses a one-shot `crossbeam`
-/// bounded(1) channel for result delivery.
+impl<T> LocalFuture<T> {
+    pub uninterp spec fn predicate(&self, value: T) -> bool;
+
+    #[verifier::external_body]
+    pub fn new<F: Future<Output = T> + 'static>(future: F) -> (result: Self)
+        ensures
+            forall|value: T| #[trigger]
+                result.predicate(value) ==> future.awaited() && value == future@,
+    {
+        Self { future: Box::pin(future) }
+    }
+}
+
+#[verifier::external_body]
+pub struct TrustedPool {
+    senders: Vec<tokio::sync::mpsc::UnboundedSender<BoxedTask>>,
+    workers: Vec<JoinHandle<()>>,
+    next: AtomicUsize,
+}
+
+/// Dropping this handle detaches its task; it does not cancel it.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(T)]
 pub struct PoolHandle<T> {
-    rx: crossbeam_channel::Receiver<Result<T, String>>,
+    rx: tokio::sync::oneshot::Receiver<Result<T, String>>,
 }
 
 impl<T> PoolHandle<T> {
     pub uninterp spec fn predicate(&self, value: T) -> bool;
+
+    #[verifier::external_body]
+    pub async fn join_async(self) -> (result: Result<T, String>)
+        ensures
+            match result {
+                Ok(value) => self.predicate(value),
+                Err(_) => true,
+            },
+    {
+        self.rx.await .unwrap_or_else(|_| Err("worker dropped result sender".to_owned()))
+    }
+
+    /// Wait from a synchronous coordinator, outside any Tokio runtime.
+    #[verifier::external_body]
+    pub fn join(self) -> (result: Result<T, String>)
+        ensures
+            match result {
+                Ok(value) => self.predicate(value),
+                Err(_) => true,
+            },
+    {
+        self.rx.blocking_recv().unwrap_or_else(|_| Err("worker dropped result sender".to_owned()))
+    }
 }
 
-pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, f: F) -> (handle:
-    PoolHandle<T>) where F: FnOnce() -> T + Send + 'static, T: Send + 'static
+pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, factory: F) -> (handle:
+    PoolHandle<T>) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: Send + 'static
     requires
-        f.requires(()),
+        factory.requires(()),
     ensures
-        forall|value: T| #[trigger] handle.predicate(value) ==> f.ensures((), value),
+        forall|value: T| #[trigger]
+            handle.predicate(value) ==> exists|future: LocalFuture<T>|
+                factory.ensures((), future) && #[trigger] future.predicate(value),
 ;
 
-pub assume_specification<F>[ TrustedPool::submit_detached ](pool: &TrustedPool, f: F) where
-    F: FnOnce() + Send + 'static,
-
+pub assume_specification<F, T>[ TrustedPool::submit_detached ](
+    pool: &TrustedPool,
+    factory: F,
+) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: 'static
     requires
-        f.requires(()),
+        factory.requires(()),
 ;
 
-pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (result: Result<
-    T,
-    String,
->)
+/// Drive terminal permit collection on the coordinator, never on a worker.
+#[verifier::external_body]
+pub fn block_on<F: Future>(future: F) -> (result: F::Output)
     ensures
-        match result {
-            Ok(value) => handle.predicate(value),
-            Err(_) => true,
-        },
-;
+        future.awaited(),
+        result == future@,
+{
+    tokio::runtime::Builder::new_current_thread().build().expect(
+        "failed to create coordinator runtime",
+    ).block_on(future)
+}
 
 } // verus!
-type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
+type BoxedTask = Box<dyn FnOnce(&tokio_util::task::TaskTracker) + Send + 'static>;
 
 #[verifier::external]
 impl TrustedPool {
@@ -86,67 +115,75 @@ impl TrustedPool {
             num_threads > 0,
             "TrustedPool requires at least one worker thread"
         );
-        let (sender, receiver) = crossbeam_channel::unbounded::<BoxedTask>();
-
+        let mut senders = Vec::with_capacity(num_threads);
         let mut workers = Vec::with_capacity(num_threads);
         for _ in 0..num_threads {
-            let rx = receiver.clone();
-            workers.push(thread::spawn(move || loop {
-                match rx.recv() {
-                    Ok(f) => f(),
-                    Err(_) => break,
-                }
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BoxedTask>();
+            senders.push(tx);
+            workers.push(thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .expect("failed to create worker runtime");
+                let tasks = tokio_util::task::TaskTracker::new();
+                tokio::task::LocalSet::new().block_on(&runtime, async {
+                    while let Some(factory) = rx.recv().await {
+                        // A panicking factory must not kill the worker or strand its queue.
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            factory(&tasks);
+                        }));
+                    }
+                    tasks.close();
+                    tasks.wait().await;
+                });
             }));
         }
-
-        TrustedPool { sender, workers }
+        Self {
+            senders,
+            workers,
+            next: AtomicUsize::new(0),
+        }
     }
 
-    pub fn submit<F, T>(&self, f: F) -> PoolHandle<T>
+    pub fn submit<F, T>(&self, factory: F) -> PoolHandle<T>
     where
-        F: FnOnce() -> T + Send + 'static,
+        F: FnOnce() -> LocalFuture<T> + Send + 'static,
         T: Send + 'static,
     {
-        let (tx, rx) = crossbeam_channel::bounded(1);
-
-        let boxed: BoxedTask = Box::new(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-            let _ = tx.send(result.map_err(|e| {
-                if let Some(s) = e.downcast_ref::<&str>() {
-                    s.to_string()
-                } else if let Some(s) = e.downcast_ref::<String>() {
-                    s.clone()
-                } else {
-                    "unknown panic".to_string()
-                }
-            }));
-        });
-
-        self.sender.send(boxed).expect("pool not shut down");
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.enqueue(Box::new(move |tasks| {
+            let future = factory();
+            tasks.spawn_local(async move {
+                let result = tokio::task::spawn_local(future.future)
+                    .await
+                    .map_err(|error| error.to_string());
+                let _ = tx.send(result);
+            });
+        }));
         PoolHandle { rx }
     }
 
-    pub fn submit_detached<F>(&self, f: F)
+    pub fn submit_detached<F, T>(&self, factory: F)
     where
-        F: FnOnce() + Send + 'static,
+        F: FnOnce() -> LocalFuture<T> + Send + 'static,
+        T: 'static,
     {
-        let boxed: BoxedTask = Box::new(f);
-        self.sender.send(boxed).expect("pool not shut down");
+        self.enqueue(Box::new(move |tasks| {
+            let future = factory();
+            tasks.spawn_local(future.future);
+        }));
     }
 
+    fn enqueue(&self, task: BoxedTask) {
+        let worker = self.next.fetch_add(1, Ordering::Relaxed) % self.senders.len();
+        self.senders[worker].send(task).expect("worker stopped");
+    }
+
+    /// Drain every worker's queue and futures before joining its thread.
+    /// Failed predecessors can leave successors pending indefinitely.
     pub fn shutdown(self) {
-        drop(self.sender);
-        for w in self.workers {
-            let _ = w.join();
+        drop(self.senders);
+        for worker in self.workers {
+            worker.join().expect("worker panicked");
         }
-    }
-}
-
-#[verifier::external]
-impl<T> PoolHandle<T> {
-    pub fn join(self) -> Result<T, String> {
-        self.rx
-            .recv()
-            .expect("worker dropped sender without sending result")
     }
 }

@@ -11,6 +11,18 @@ pub struct SmokeCaseResult {
 pub fn run_smoke_cli() {
     let cases = [
         SmokeCaseResult {
+            name: "async_handoff",
+            passed: smoke_async_handoff(),
+        },
+        SmokeCaseResult {
+            name: "async_cancel_wait",
+            passed: smoke_async_cancel_wait(),
+        },
+        SmokeCaseResult {
+            name: "async_shutdown",
+            passed: smoke_async_shutdown(),
+        },
+        SmokeCaseResult {
             name: "pool_contract",
             passed: smoke_pool_contract(),
         },
@@ -287,22 +299,6 @@ pub fn smoke_access_rejection() -> (ok: bool) {
     rejected && untouched
 }
 
-/// Exercise the actual pool, including recovery after a joinable task panics.
-#[verifier::external_body]
-fn smoke_pool_contract() -> bool {
-    use crate::verified_rt::TrustedPool;
-    if std::panic::catch_unwind(|| TrustedPool::new(0)).is_ok() {
-        return false;
-    }
-    let pool = TrustedPool::new(1);
-    let failed = pool.submit(|| -> u64 { panic!("expected pool test panic") });
-    let rejected = failed.join().is_err();
-    let handles: Vec<_> = (0..10u64).map(|i| pool.submit(move || i)).collect();
-    let results: Result<Vec<_>, _> = handles.into_iter().map(|h| h.join()).collect();
-    pool.shutdown();
-    rejected && results == Ok((0..10u64).collect())
-}
-
 /// A notification is retained whether it precedes or overlaps the waiter.
 #[verifier::external_body]
 fn smoke_signal_wakeup() -> bool {
@@ -318,4 +314,122 @@ fn smoke_signal_wakeup() -> bool {
     waiter.join().is_ok()
 }
 
+#[verifier::external_body]
+fn new_test_channel() -> crate::verified_rt::signal::GhostOneShot<u64> {
+    crate::verified_rt::signal::GhostOneShot::new(Ghost(|value: u64| value == 7))
+}
+
+#[verifier::external_body]
+fn send_test_token(channel: &crate::verified_rt::signal::GhostOneShot<u64>) {
+    channel.send(Tracked(7u64));
+}
+
 } // verus!
+/// Exercise the actual pool, including recovery after a joinable task panics.
+#[verifier::external]
+fn smoke_pool_contract() -> bool {
+    use crate::verified_rt::TrustedPool;
+    if std::panic::catch_unwind(|| TrustedPool::new(0)).is_ok() {
+        return false;
+    }
+    let pool = TrustedPool::new(1);
+    let failed = pool.submit(|| {
+        crate::verified_rt::pool::LocalFuture::new(async {
+            panic!("expected pool test panic");
+            #[allow(unreachable_code)]
+            0u64
+        })
+    });
+    let rejected = failed.join().is_err();
+    let handles: Vec<_> = (0..10u64)
+        .map(|i| pool.submit(move || crate::verified_rt::pool::LocalFuture::new(async move { i })))
+        .collect();
+    let results: Result<Vec<_>, _> = handles.into_iter().map(|h| h.join()).collect();
+    pool.shutdown();
+    rejected && results == Ok((0..10u64).collect())
+}
+
+/// A waiting task must yield so its publisher can run on the same worker.
+#[verifier::external]
+fn smoke_async_handoff() -> bool {
+    use crate::verified_rt::pool::LocalFuture;
+    use crate::verified_rt::TrustedPool;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let pool = TrustedPool::new(1);
+    let channel = Arc::new(new_test_channel());
+    let receiver = channel.clone();
+    let started = Arc::new(AtomicBool::new(false));
+    let waiting_started = started.clone();
+    let waiting = pool.submit(move || {
+        LocalFuture::new(async move {
+            waiting_started.store(true, Ordering::SeqCst);
+            let _ = receiver.wait().await;
+            7u64
+        })
+    });
+    let publishing = pool.submit(move || {
+        LocalFuture::new(async move {
+            while !started.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+            send_test_token(&channel);
+        })
+    });
+    let result = waiting.join() == Ok(7) && publishing.join().is_ok();
+    pool.shutdown();
+    result
+}
+
+/// Cancellation before delivery preserves the notification; successful receipt consumes it.
+#[verifier::external]
+fn smoke_async_cancel_wait() -> bool {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    let channel = new_test_channel();
+    let mut context = Context::from_waker(Waker::noop());
+    let mut cancelled = Box::pin(channel.wait());
+    if !matches!(cancelled.as_mut().poll(&mut context), Poll::Pending) {
+        return false;
+    }
+    drop(cancelled);
+    send_test_token(&channel);
+    let mut receiver = Box::pin(channel.wait());
+    if !matches!(receiver.as_mut().poll(&mut context), Poll::Ready(_)) {
+        return false;
+    }
+    let mut duplicate = Box::pin(channel.wait());
+    matches!(duplicate.as_mut().poll(&mut context), Poll::Pending)
+}
+
+/// Shutdown drains detached and dropped-handle tasks, including suspended futures.
+#[verifier::external]
+fn smoke_async_shutdown() -> bool {
+    use crate::verified_rt::pool::LocalFuture;
+    use crate::verified_rt::TrustedPool;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let pool = TrustedPool::new(1);
+    let done = Arc::new(AtomicUsize::new(0));
+    for _ in 0..64 {
+        let channel = Arc::new(new_test_channel());
+        let receiver = channel.clone();
+        let done = done.clone();
+        pool.submit_detached(move || {
+            LocalFuture::new(async move {
+                let _ = receiver.wait().await;
+                done.fetch_add(1, Ordering::SeqCst);
+            })
+        });
+        drop(pool.submit(move || {
+            LocalFuture::new(async move {
+                send_test_token(&channel);
+            })
+        }));
+    }
+    pool.shutdown();
+    done.load(Ordering::SeqCst) == 64
+}

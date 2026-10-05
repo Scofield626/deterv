@@ -17,7 +17,7 @@
 //!
 //! | Boundary               | Reason                                            |
 //! |------------------------|---------------------------------------------------|
-//! | `GhostOneShot::{send,wait}` | the cross-thread relay of the one `phase` token (Mutex+Condvar happens-before); content is constrained by the channel predicate |
+//! | `GhostOneShot::{send,wait}` | the cross-thread relay of the one `phase` token (Tokio notification permit); content is constrained by the channel predicate |
 //!
 //! Zero `assume(false)` and zero `assume_new` in this module.  The publish and
 //! take transitions themselves are verified.
@@ -134,23 +134,24 @@ impl AuthorityCell {
         self.chan.send(Tracked(phase));
     }
 
-    /// Block until the predecessor publishes, then withdraw the permit
+    /// Await the predecessor publication, then withdraw the permit
     /// (verified `do_take`).  Its postconditions are **proven** from the SM
     /// invariants via the channel predicate — no `assume_new`.
-    pub fn wait_and_take(&self, Tracked(take_cap): Tracked<AuthorityProtocol::take_cap>) -> (result:
+    pub async fn wait_and_take(&self, take_cap: Tracked<AuthorityProtocol::take_cap>) -> (result:
         Tracked<AccessPermit>)
         requires
-            take_cap.instance_id() == self.inst_id(),
+            take_cap@.instance_id() == self.inst_id(),
         ensures
             result@.wf(),
             result@.obj == self.slot().0,
             result@.version() == self.slot().1,
             result@.auth_id == self.auth_id(),
     {
+        let Tracked(take_cap) = take_cap;
         proof {
             use_type_invariant(self);
         }
-        let Tracked(phase) = self.chan.wait();
+        let Tracked(phase) = self.chan.wait().await ;
         let tracked permit;
         proof {
             // `chan.wait` ensures `(self.chan.pred())(phase)`; the type invariant

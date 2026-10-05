@@ -251,7 +251,7 @@ Optimistic runtimes become eligible by snapshot validation rather than slot wait
 
 **Lifecycle.**
 Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), registers authority cells and their one-shot capabilities, and submits the task to a thread pool.
-The worker waits on one-shot blocking signals from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing access permits), and signals successor tasks.
+The worker awaits one-shot notifications from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing access permits), and signals successor tasks.
 
 ```rust
 // Coordinator (sequential, defines the reference order)
@@ -260,15 +260,15 @@ fn spawn_task_verified_concurrent(pool, store, vdc, task_spec, task_id,
 {
     let reg = register_task_concurrent(vdc, task_spec, task_id,
         Tracked(vdc_state), Tracked(conc_state));       // register cells + caps
-    pool.submit(move || run_registered_task_concurrent(
-        store, vdc, task_id, obj_versions, reg, body))  // submit to pool
+    pool.submit(move || LocalFuture::new(run_registered_task_concurrent(
+        store, vdc, task_id, obj_versions, reg, body)))  // submit to pool
 }
 
 // Worker (concurrent, parallel execution)
-fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_bundle,
-    Ghost(invariants), body)
+async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_bundle,
+    invariants, body)
 {
-    let permits = wait_and_take_prior_permits(exec_bundle); // exact published permits
+    let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
     let (value, writes) = invoke_task_body_with_store(&store, &obj_versions, body);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
     let (advanced, witness) = commit_effects_concurrent(&store, task_id, &writes,
@@ -294,8 +294,8 @@ No cycle is possible, but progress also requires that tasks complete successfull
 Closing prevents registration without waiting for workers; terminal harvest can block until publication.
 
 **Trust surface.**
-The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, concurrent map, blocking signals, and store), which is trusted.
-The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::sync`, `crossbeam-channel`, `DashMap`) and the user-provided `CommitStore`.
+The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, concurrent map, async notifications, and store), which is trusted.
+The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::thread`, Tokio, `tokio-util`, `DashMap`) and the user-provided `CommitStore`.
 This follows the standard Verus systems pattern: verify the ghost protocol end-to-end, trust the OS and concurrency substrate.
 See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 
@@ -323,3 +323,49 @@ Successful joins + terminal harvest
 The final proof uses collected permits and registration counts; it does not construct a global execution trace.
 Reads and writes to shared store state and concurrency substrate contracts remain trusted; the callback invocation is checked.
 Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.
+
+## Async experiment
+
+Dependency waits and joins use verified `async fn` / `.await` control flow.
+Tokio notifications, local executors, result channels, and future boxing remain trusted wrappers.
+The existing permit protocol and final refinement theorem still apply to completed runs.
+
+Verus currently crashes when a verified future must satisfy `Send` ([issue #2323](https://github.com/verus-lang/verus/issues/2323)).
+Each worker therefore creates and polls its own futures, receiving `Send` factory closures through a queue.
+This keeps lifetime checking enabled, but uses round-robin placement without work stealing.
+The release also rejects verified `async` blocks and destructured `Tracked`/`Ghost` parameters on async functions.
+`scripts/verus-async-support.sh` reproduces these three compiler limits alongside a passing named-function await control.
+Async functions unpack proof arguments inside their bodies.
+`LocalFuture` provides a concrete return type for factory contracts; direct `async` blocks remain inside trusted Rust implementations and harnesses.
+
+Task bodies still use the synchronous `TaskStore` callback API and must not block a worker.
+The draft ports dependency scheduling, not arbitrary async task bodies borrowing `TaskStore`.
+Synchronous joins and terminal-permit collection remain coordinator adapters; async callers can use `join_async` or `join_with_completion_async`.
+
+Dropping a join handle detaches the task.
+Explicit shutdown drains queued and detached tasks before stopping workers.
+Dropping the pool without shutdown, or a task panic, can leave a run incomplete.
+Cancellation and failed joins produce no successful-completion evidence; recovery of abandoned permits and eventual completion are not proved.
+
+The toolchain update uses `IMap` and `ISet` to preserve the old potentially infinite specification domains.
+The framework and runtime retain Verus's legacy mutable-reference postcondition attribute during this experiment.
+See the [trust inventory](verus-tcb.md) for the exact async contracts and remaining assumptions.
+
+### Exploratory throughput
+
+The [recorded rounds](../results/async-port-2026-10-05.csv) compare this draft with synchronous commit `1981939`, which uses the same Verus release.
+Both optimized binaries ran on the same unpinned 32-vCPU Xeon Platinum 8175M VM.
+Each configuration used four workers, 100,000 requests, two objects per request, seed 7, and five rounds.
+The table reports median requests per second; it is an exploratory sample, not a general speedup claim.
+
+| Object pool | Spin iterations | Synchronous | Async draft | Change |
+|---|---:|---:|---:|---:|
+| 4 | 0 | 275,078 | 309,760 | +12.6% |
+| 4 | 100 | 162,486 | 224,392 | +38.1% |
+| 10,000 | 0 | 261,929 | 236,164 | -9.8% |
+| 10,000 | 100 | 345,869 | 497,372 | +43.8% |
+
+Reproduce each row with `scripts/verus-bench.sh --workers 4 --requests 100000 --objs-per-req 2 --obj-store-size N --spin-iters S --rounds 5 --seed 7`.
+Replace `N` and `S` with the row's object pool and spin count.
+These joinable runs include commit and successor publication before completion.
+Future boxing, round-robin worker placement, and the extra task used to transport joinable panics remain optimization candidates.

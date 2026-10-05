@@ -76,3 +76,24 @@ for case in reject_foreign_authority reject_version_jump reject_reused_permit re
     }
     echo "$case: rejected"
 done
+
+run_verus --crate-type lib tests/verus/async_contract.rs
+for case in reject_async_token_identity reject_async_token_reuse reject_async_precondition; do
+    if run_verus --crate-type lib tests/verus/async_contract.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'assertion failed|precondition not satisfied|use of moved value' "$output" || {
+        cat "$output"; exit 1;
+    }
+    echo "$case: rejected"
+done
+
+if run_verus --crate-type lib tests/verus/pool_preconditions.rs \
+    --cfg reject_async_join_result >"$output" 2>&1; then
+    echo "error: wrong async join result unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'assertion failed' "$output" || { cat "$output"; exit 1; }
+echo "wrong async join result: rejected"

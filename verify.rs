@@ -11,12 +11,12 @@
 //!      - refinement         — abstraction, determinism theorem
 //!
 //!   2. Verified runtime (verified_rt/)
-//!      - signal         — TrustedNotify (Mutex+Condvar blocking, one-shot signal)
+//!      - signal         — GhostOneShot (Tokio notification and tracked-token relay)
 //!      - vdc            — Vdc (DashMap sharded dependency controller)
-//!      - pool           — TrustedPool, PoolHandle (crossbeam-channel thread pool)
+//!      - pool           — TrustedPool, PoolHandle (worker-local Tokio executors)
 //!      - task           — spawn_task_verified_concurrent (pool-based lifecycle)
 // Framework
 pub mod framework;
 
-// Verified runtime (Verus-world, crossbeam pool)
+// Verified runtime (Verus-world, async dependency waits)
 pub mod verified_rt;
