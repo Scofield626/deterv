@@ -1,11 +1,11 @@
 # Refinement implementation plan
 
-The target is final-store equality with sequential execution of the registration log, under the [task and store assumptions](task-semantics.md).
+The value argument targets final-store equality with sequential execution of the registration log, under the [task and store assumptions](task-semantics.md).
 Task determinism remains an explicit assumption: equal declared input values and immutable inputs produce equal results and writes.
 Versions identify predecessor accesses; versions alone do not establish equality of values.
 
-The proof will use induction over task positions in the reference log.
-It will not reorder runtime traces or require each intermediate store to equal a sequential prefix.
+The written argument uses induction over task positions in the reference log.
+It does not reorder runtime traces or require each intermediate store to equal a sequential prefix.
 For example, independent tasks `T0: x = 1` and `T1: y = 1` may finish in either order.
 Each task still produces its reference writes.
 
@@ -21,14 +21,15 @@ Each task still produces its reference writes.
    The task holds all declared permits while reading and applying writes.
    Completion evidence must follow application and publication, including for empty-footprint tasks.
 1. **Value correspondence.**
-   Formalize the [conditional value argument](task-semantics.md#conditional-value-determinism) by induction on log position.
-   Keep its task and storage assumptions explicit.
+   The [conditional value argument](task-semantics.md#conditional-value-determinism) uses induction on log position.
+   Its mechanization is deferred; keep its task and storage assumptions explicit.
 1. **Final state.**
-   State the resulting value theorem separately from the existing verified version-and-completion theorem.
+   State the written final-value conclusion separately from the existing verified version-and-completion theorem.
 
-The selected scope is to verify the conditional value induction while preserving the callback API.
-Its semantic relations connect observed inputs, deterministic evaluation, and post-access values.
-Connecting arbitrary callback results directly to this theorem is deferred; it would require additional task and storage contracts.
+The selected scope is to state the deterministic-task assumption while preserving the callback and storage APIs.
+Equal declared input values and fixed immutable inputs must produce equal results and ordered write vectors.
+No standalone value model or checked value-induction theorem is included.
+Mechanizing the value argument is deferred until task and storage contracts connect it to actual runtime execution.
 Do not assume that actual reads already equal reference reads: that is an obligation of the induction.
 Do not model a changing shared store with an ordinary pure `view(&self)` function.
 Any trusted storage or task adapter must state its assumptions in `verus-tcb.md`.
@@ -75,8 +76,8 @@ Split a step further when necessary, but keep each PR independently verifiable.
 | 1 | This plan, predecessor lemmas, and registration's connection to reference input versions | Initial and last-accessor cases verify; returned prior cells match reference versions |
 | 2 | Minimal GSM transition design and its connection to the existing authorities or replacement tokens | Initialization and transition invariants verify; document the commit-granularity decision |
 | 3 | Runtime integration through handoff, commit, completion, and final collection | The actual worker path uses the GSM resources; wrong object/run and duplicate use are rejected |
-| 4 | Mathematical task evaluator, predecessor-delivery premise, and log-position induction | Derive reference inputs and final values conditionally; preserve the callback API |
-| 5 | Document the theorem boundaries and required paper corrections | Separate the runtime version theorem, conditional value theorem, and written runtime interpretation |
+| 4 | Explicit deterministic-task assumption and written value argument | Keep determinism, no-bypass, and faithful storage separate; preserve the callback API |
+| 5 | Document the theorem boundaries and required paper corrections | Separate the checked runtime version theorem from the written value argument |
 
 Slice numbers specify review order, not a requirement to add one module per slice.
 Keep local model lemmas with `framework/spec/sequential.rs` and runtime connections near their callers.
@@ -112,11 +113,11 @@ The terminal object map is a pure projection of collected permits, not additiona
 
 The commit-granularity decision is to retain per-object transitions.
 The worker retains every access permit until physical application and all version advances finish, before publishing successors.
-This suffices for the existing conditional value induction; no whole-task atomic ghost step is claimed.
+This supports the written conditional value argument; no whole-task atomic ghost step is claimed.
 Task completion remains a separate runtime obligation, and values remain outside the checked runtime final theorem.
 
 ## Paper alignment
 
-Paper alignment must describe access versions, per-object GSM steps, and the conditional value theorem separately from the checked runtime version theorem.
+Paper alignment must describe access versions, per-object GSM steps, and the written conditional value argument separately from the checked runtime version theorem.
 It must also distinguish logical committed state from physical writes during an exclusively owned task.
 The paper's claims of one atomic whole-task ghost step and no cross-object proof obligation do not describe this design.

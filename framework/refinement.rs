@@ -1,12 +1,10 @@
-//! Version refinement and conditional value induction.
+//! Refinement: direct projection from ghost state to sequential model.
 //!
 //! The abstraction function is a trivial projection — `DepState.head` *is*
 //! the sequential model's `object_versions`, and `completed_tasks` maps
 //! directly.  The lifting lemma and determinism theorem compose per-object
 //! properties into the global result.
-//! The value theorem separately assumes predecessor delivery and deterministic evaluation.
 use super::spec::sequential::*;
-use super::spec::values::*;
 use super::spec::versions::head_version;
 use super::types::*;
 use vstd::prelude::*;
@@ -184,79 +182,6 @@ pub proof fn corollary_execution_determinism(
 {
     theorem_deterministic_execution(dep_state1, log);
     theorem_deterministic_execution(dep_state2, log);
-}
-
-/// Induct on reference-log position; each input depends only on earlier accessors.
-pub proof fn lemma_inputs_match_reference<V>(
-    log: Seq<Transaction>,
-    initial: Map<ObjId, V>,
-    evaluate: TaskEvaluation<V>,
-    inputs: TaskInputs<V>,
-    i: int,
-)
-    requires
-        predecessor_delivery(log, initial, evaluate, inputs),
-        0 <= i < log.len(),
-    ensures
-        observed_inputs(log, inputs, i) == reference_inputs(
-            log.take(i),
-            log[i].access_set,
-            initial,
-            evaluate,
-        ),
-    decreases i,
-{
-    broadcast use vstd::seq::group_seq_axioms;
-
-    assert forall|obj: ObjId| log[i].access_set.contains(obj) implies #[trigger] inputs(i, obj)
-        == reference_value(log.take(i), initial, evaluate, obj) by {
-        lemma_last_accessor(log.take(i), obj);
-        lemma_reference_last_accessor(log.take(i), initial, evaluate, obj);
-        if let Some(p) = last_accessor(log.take(i), obj) {
-            lemma_inputs_match_reference(log, initial, evaluate, inputs, p);
-            assert(log.take(i).take(p) =~= log.take(p));
-        }
-    }
-    assert(observed_inputs(log, inputs, i) =~= reference_inputs(
-        log.take(i),
-        log[i].access_set,
-        initial,
-        evaluate,
-    ));
-}
-
-/// Conditional value theorem for a complete execution with predecessor delivery.
-/// The runtime-to-premise argument remains documented in `docs/task-semantics.md`.
-pub proof fn theorem_final_value_refinement<V>(
-    log: Seq<Transaction>,
-    initial: Map<ObjId, V>,
-    evaluate: TaskEvaluation<V>,
-    inputs: TaskInputs<V>,
-)
-    requires
-        predecessor_delivery(log, initial, evaluate, inputs),
-    ensures
-        forall|obj: ObjId| #[trigger]
-            completed_value(log, initial, evaluate, inputs, obj) == reference_value(
-                log,
-                initial,
-                evaluate,
-                obj,
-            ),
-{
-    assert forall|obj: ObjId| #[trigger]
-        completed_value(log, initial, evaluate, inputs, obj) == reference_value(
-            log,
-            initial,
-            evaluate,
-            obj,
-        ) by {
-        lemma_last_accessor(log, obj);
-        lemma_reference_last_accessor(log, initial, evaluate, obj);
-        if let Some(p) = last_accessor(log, obj) {
-            lemma_inputs_match_reference(log, initial, evaluate, inputs, p);
-        }
-    }
 }
 
 } // verus!

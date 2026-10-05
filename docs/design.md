@@ -385,5 +385,4 @@ Worker calls commit_effects_concurrent(store, task_id, writes, invariants, permi
 The current dispatcher connection is `TrustedVdcState::finish`: it derives the version-only sequential state from the controller's registration log, per-object access counts, harvested versions, and successful completion of every logged task.
 The diagram's abstract trace is not a separately supplied runtime history.
 Reads and writes to shared store state and concurrency substrate contracts remain trusted; the callback invocation is checked.
-The [conditional value theorem](task-semantics.md#conditional-value-theorem-and-remaining-boundary) verifies the induction in Verus.
-Connecting actual callbacks and storage to its premises remains a written argument.
+Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.

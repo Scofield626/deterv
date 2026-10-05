@@ -76,11 +76,3 @@ for case in reject_foreign_authority reject_version_jump reject_reused_permit re
     }
     echo "$case: rejected"
 done
-
-run_verus --crate-type lib tests/verus/value_refinement.rs
-if run_verus --crate-type lib tests/verus/value_refinement.rs --cfg reject_stale_value >"$output" 2>&1; then
-    echo "error: stale predecessor value unexpectedly verified" >&2
-    exit 1
-fi
-grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "stale predecessor value: rejected"
