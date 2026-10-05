@@ -2,7 +2,7 @@
 
 `unverified_rt/` is a separate asynchronous implementation, compiled by Cargo.
 It is also linked into the Verus-built comparison benchmark as an external module.
-It is not covered by `TrustedVdcState::finish`.
+It is not covered by `VdcState::finish`.
 
 The coordinator supplies each task's `(object, version)` accesses.
 The `VersionedDependencyController` maps these to prior and successor notification slots.

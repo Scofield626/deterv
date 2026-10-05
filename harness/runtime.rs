@@ -5,7 +5,7 @@ use crate::framework::store::{ReadWrite, StoreHandle, TaskStore};
 use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
 use crate::verified_rt::{
     spawn_task_verified_concurrent, ConcurrentRtState, InMemoryStore, TaskHandle, TaskSpec,
-    TrustedPool, TrustedVdc, TrustedVdcState,
+    TrustedPool, Vdc, VdcState,
 };
 use vstd::map::Map;
 use vstd::prelude::*;
@@ -14,8 +14,8 @@ pub(crate) type DirectStore = StoreHandle<InMemoryStore<u64>, ReadWrite>;
 pub(crate) type RuntimeHandles = (
     TrustedPool,
     Arc<DirectStore>,
-    Arc<TrustedVdc>,
-    Tracked<TrustedVdcState>,
+    Arc<Vdc>,
+    Tracked<VdcState>,
     Tracked<ConcurrentRtState>,
 );
 
@@ -38,7 +38,7 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
 {
     let pool = TrustedPool::new(workers);
     let store = Arc::new(StoreHandle::new(InMemoryStore::new()));
-    let (vdc, Tracked(mut vdc_state)) = TrustedVdc::new();
+    let (vdc, Tracked(mut vdc_state)) = Vdc::new();
     let vdc = Arc::new(vdc);
     let ghost init_head = Map::new(
         |obj: ObjId| exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
@@ -55,9 +55,9 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
 pub(crate) fn spawn_task<T, F>(
     pool: &TrustedPool,
     store: Arc<DirectStore>,
-    vdc: Arc<TrustedVdc>,
+    vdc: Arc<Vdc>,
     obj_versions: Vec<(ObjId, SeqNum)>,
-    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
+    Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
 ) -> (handle: TaskHandle<T>) where

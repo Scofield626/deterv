@@ -1,7 +1,7 @@
 #![deny(unsafe_code)]
 use std::sync::Arc;
 
-use super::vdc::{TrustedVdc, TrustedVdcState};
+use super::vdc::{Vdc, VdcState};
 use crate::framework::gsm;
 use crate::framework::permissions::{init_obj_invariant, AccessPermit, ObjInvariant};
 use crate::framework::refinement::{head_matches_access_counts, lemma_runtime_refines_sequential};
@@ -69,7 +69,7 @@ impl ConcurrentRtState {
     }
 }
 
-impl TrustedVdcState {
+impl VdcState {
     pub open spec fn final_state(self, concurrent: ConcurrentRtState) -> ExecutionState {
         ExecutionState { object_versions: concurrent.head(), executed_tasks: self.completed() }
     }
@@ -114,7 +114,7 @@ impl TrustedVdcState {
     }
 }
 
-/// Algebraic bridge used by `TrustedVdcState::finish` after its owned history,
+/// Algebraic bridge used by `VdcState::finish` after its owned history,
 /// successful joins, and harvest have established these premises.
 /// This helper is not a standalone runtime-to-log theorem.
 pub(crate) proof fn lemma_harvested_refines_sequential(
@@ -281,11 +281,11 @@ proof fn init_concurrent_state_rec(init_head: Map<ObjId, SeqNum>) -> (tracked re
     }
 }
 
-impl TrustedVdc {
+impl Vdc {
     /// Build the concurrent companion state and initial access permits.
     ///
     /// Returns `(ConcurrentRtState, Map<ObjId, AccessPermit>)`.  The caller must
-    /// pass the permits to `TrustedVdc::pre_publish_initial_cells` so they are
+    /// pass the permits to `Vdc::pre_publish_initial_cells` so they are
     /// deposited into the pre-published `(obj, INITIAL_VERSION)` cells; thereafter
     /// all acquisition paths go through `wait_and_take`.
     pub proof fn init_concurrent_state(&self, init_head: Map<ObjId, SeqNum>) -> (tracked result: (

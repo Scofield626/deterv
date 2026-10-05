@@ -12,7 +12,7 @@
 //!
 //!   2. Verified runtime (verified_rt/)
 //!      - signal         — TrustedNotify (Mutex+Condvar blocking, one-shot signal)
-//!      - vdc            — TrustedVdc (DashMap sharded dependency controller)
+//!      - vdc            — Vdc (DashMap sharded dependency controller)
 //!      - pool           — TrustedPool, PoolHandle (crossbeam-channel thread pool)
 //!      - task           — spawn_task_verified_concurrent (pool-based lifecycle)
 // Framework

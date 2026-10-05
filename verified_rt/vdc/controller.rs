@@ -64,20 +64,22 @@ struct AuthorityCellEntry {
     take_cap: Option<Tracked<AuthorityProtocol::take_cap>>,
 }
 
+/// Versioned dependency controller with verified lifecycle and trusted map operations.
 #[verifier::external_body]
-pub struct TrustedVdc {
+pub struct Vdc {
     map: dashmap::DashMap<(u64, u64), AuthorityCellEntry, crate::framework::fxhash::FxBuildHasher>,
     initial_version: u64,
     next_id: AtomicU64,
 }
 
-/// Tracked ghost state for one `TrustedVdc` instance.
+/// Exclusively owned registration history and lifecycle state for one `Vdc`.
+/// Registration, completion, and final refinement reasoning over this state are verified.
 ///
 /// Compared to the prior design, `pending_take_caps` has been removed.
 /// The SM tokens (`AuthorityProtocol::take_cap` / `publish_cap`) distributed
 /// by `register_handles_primitive` provide direct cell–token linking without
 /// requiring a coordinator-side capability map.
-pub tracked struct TrustedVdcState {
+pub tracked struct VdcState {
     ghost controller: int,
     ghost closed: bool,
     ghost harvested: Set<ObjId>,
@@ -97,7 +99,7 @@ pub tracked struct TrustedVdcState {
     ghost auth_ids: Map<ObjId, AuthorityId>,
 }
 
-impl TrustedVdcState {
+impl VdcState {
     /// The next registered access consumes the reference prefix's version.
     pub(crate) proof fn lemma_registered_input_version(self, obj: ObjId)
         requires
@@ -206,10 +208,10 @@ pub(crate) open spec fn slot_set(slots: Seq<(ObjId, SeqNum)>) -> Set<(ObjId, Seq
     Set::new(|slot: (ObjId, SeqNum)| exists|i: int| 0 <= i < slots.len() && slots[i] == slot)
 }
 
-impl TrustedVdc {
+impl Vdc {
     /// Create the controller and its sole mutable history capability together.
     #[verifier::external_body]
-    pub fn new() -> (result: (Self, Tracked<TrustedVdcState>))
+    pub fn new() -> (result: (Self, Tracked<VdcState>))
         ensures
             result.0.state_matches(result.1@),
             !result.1@.is_closed(),
@@ -221,7 +223,7 @@ impl TrustedVdc {
             result.1@.auth_ids() == Map::<ObjId, AuthorityId>::empty(),
     {
         (
-            TrustedVdc {
+            Vdc {
                 map: dashmap::DashMap::with_hasher(crate::framework::fxhash::FxBuildHasher),
                 initial_version: INITIAL_VERSION,
                 next_id: AtomicU64::new(0),
@@ -233,7 +235,7 @@ impl TrustedVdc {
     /// Stable identity only: evolving history lives exclusively in `state`.
     pub uninterp spec fn id(&self) -> int;
 
-    pub open spec fn state_matches(&self, state: TrustedVdcState) -> bool {
+    pub open spec fn state_matches(&self, state: VdcState) -> bool {
         &&& self.id() == state.controller()
         &&& state.history_wf()
         &&& (!state.is_closed() ==> state.harvested() == Set::<ObjId>::empty())
@@ -243,7 +245,7 @@ impl TrustedVdc {
 
     /// Allocate without wraparound. Exhaustion leaves the history unchanged.
     #[verifier::external_body]
-    pub fn next_task_id_with_state(&self, Tracked(state): Tracked<&mut TrustedVdcState>) -> (result:
+    pub fn next_task_id_with_state(&self, Tracked(state): Tracked<&mut VdcState>) -> (result:
         Option<VTaskId>)
         requires
             self.state_matches(*old(state)),
@@ -310,7 +312,7 @@ impl TrustedVdc {
         task: VTaskId,
         obj_versions: &Vec<(ObjId, SeqNum)>,
         Ghost(auth_ids): Ghost<Map<ObjId, AuthorityId>>,
-        Tracked(state): Tracked<&TrustedVdcState>,
+        Tracked(state): Tracked<&VdcState>,
     ) -> (result: (
         Vec<Arc<AuthorityCell>>,
         Vec<Arc<AuthorityCell>>,
@@ -491,7 +493,7 @@ impl TrustedVdc {
         obj_id: ObjId,
         cell: AuthorityCell,
         Tracked(take_cap): Tracked<AuthorityProtocol::take_cap>,
-        Tracked(state): Tracked<&TrustedVdcState>,
+        Tracked(state): Tracked<&VdcState>,
     )
         requires
             self.state_matches(*state),
@@ -526,7 +528,7 @@ impl TrustedVdc {
         &self,
         init_objs: &Vec<ObjId>,
         Tracked(initial_permits): Tracked<Map<ObjId, AccessPermit>>,
-        Tracked(state): Tracked<&mut TrustedVdcState>,
+        Tracked(state): Tracked<&mut VdcState>,
     )
         requires
             self.state_matches(*old(state)),
@@ -637,7 +639,7 @@ impl TrustedVdc {
         task: VTaskId,
         task_spec: &TaskSpec,
         Ghost(auth_ids): Ghost<Map<ObjId, AuthorityId>>,
-        Tracked(state): Tracked<&mut TrustedVdcState>,
+        Tracked(state): Tracked<&mut VdcState>,
     ) -> (result: VerifiedRtExecHandleBundle)
         requires
             self.state_matches(*old(state)),
@@ -834,7 +836,7 @@ impl TrustedVdc {
 
     /// End registration permanently before extracting any terminal capability.
     /// This does not wait for workers; harvest may block until final publication.
-    pub proof fn close(&self, tracked state: &mut TrustedVdcState)
+    pub proof fn close(&self, tracked state: &mut VdcState)
         requires
             self.state_matches(*old(state)),
             !old(state).is_closed(),
@@ -866,7 +868,7 @@ impl TrustedVdc {
         obj_id: ObjId,
         seq_num: SeqNum,
         Ghost(auth_ids): Ghost<Map<ObjId, AuthorityId>>,
-        Tracked(state): Tracked<&mut TrustedVdcState>,
+        Tracked(state): Tracked<&mut VdcState>,
     ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::take_cap>))
         requires
             self.state_matches(*old(state)),

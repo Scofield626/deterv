@@ -11,8 +11,8 @@ use super::vdc::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
     lemma_registered_match_entry_at_or_after_initial, next_slot_seq, obj_versions_access_set,
     obj_versions_match_registered_view, prior_slot_seq, registered_version_from_view,
-    registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, TrustedVdc,
-    TrustedVdcState, VTaskId, VerifiedRtExecHandleBundle,
+    registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, VTaskId, Vdc,
+    VdcState, VerifiedRtExecHandleBundle,
 };
 use crate::framework::commit::{
     access_permit_seq_matches_invariants, access_permits_match_invariants,
@@ -83,7 +83,7 @@ impl<T> TaskHandle<T> {
     }
 
     /// Retain successful completion in the controller's existing proof state.
-    pub fn join_with_state(self, Tracked(state): Tracked<&mut TrustedVdcState>) -> (result: Result<
+    pub fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result: Result<
         T,
         String,
     >)
@@ -161,11 +161,11 @@ pub open spec fn invariant_auth_ids(invariants: Map<ObjId, Arc<ObjInvariant>>) -
 /// `ConcurrentRtState`'s invariants, for every object the task touches.
 ///
 /// This is the discipline that keeps the trusted `Ghost(auth_ids)` claims of
-/// the VDC primitives sound: a spawn or harvest may only pair a `TrustedVdc`
+/// the VDC primitives sound: a spawn or harvest may only pair a `Vdc`
 /// with the `ConcurrentRtState` whose authority ids were recorded at genesis
 /// (`pre_publish_initial_cells`), never a foreign re-minted one.
 pub open spec fn genesis_auth_ids_agree(
-    st: TrustedVdcState,
+    st: VdcState,
     invariants: Map<ObjId, Arc<ObjInvariant>>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
@@ -424,10 +424,10 @@ fn publish_successor_cells(
 // register_task_concurrent
 // ---------------------------------------------------------------------------
 fn register_task_concurrent(
-    vdc: &TrustedVdc,
+    vdc: &Vdc,
     task_spec: &TaskSpec,
     task: VTaskId,
-    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
+    Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
 ) -> (result: ConcurrentTaskRegistration)
     requires
@@ -610,7 +610,7 @@ fn run_registered_task_concurrent<
     T: Send + 'static,
 >(
     store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: Arc<TrustedVdc>,
+    vdc: Arc<Vdc>,
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
     exec_bundle: VerifiedRtExecHandleBundle,
@@ -908,10 +908,10 @@ pub fn spawn_task_verified_concurrent<
 >(
     pool: &TrustedPool,
     store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: Arc<TrustedVdc>,
+    vdc: Arc<Vdc>,
     task_spec: TaskSpec,
     task: VTaskId,
-    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
+    Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
 ) -> (result: TaskHandle<T>)
@@ -1025,10 +1025,10 @@ pub fn spawn_task_verified_concurrent_detached<
 >(
     pool: &TrustedPool,
     store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: Arc<TrustedVdc>,
+    vdc: Arc<Vdc>,
     task_spec: TaskSpec,
     task: VTaskId,
-    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
+    Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
 )
@@ -1130,10 +1130,10 @@ pub fn spawn_task_verified_concurrent_detached<
 /// `conc_state.terminal_permits`. The permit's `wf`/slot/version/`auth_id`
 /// facts are proven from the SM invariants, not assumed.
 pub fn harvest_terminal_permit(
-    vdc: &TrustedVdc,
+    vdc: &Vdc,
     obj: ObjId,
     terminal: SeqNum,
-    Tracked(vdc_state): Tracked<&mut TrustedVdcState>,
+    Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
 )
     requires

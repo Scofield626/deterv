@@ -12,7 +12,7 @@ Formal verification of deterministic concurrent execution using
 
 DeterV's synchronous runtime checks exclusive access ordering and proves that
 its harvested versions and completed-task IDs equal a sequential reference
-execution. The public theorem is `TrustedVdcState::finish` in
+execution. The public theorem is `VdcState::finish` in
 `verified_rt/state.rs`. The existing controller state constructs the erased registration log,
 derives per-object access counts, and retains successful completion evidence;
 callers do not supply the substantive runtime-to-log correspondence as a premise.
@@ -89,11 +89,11 @@ commit to the supplied writes. Invariants open separately, not as an atomic batc
 
 ### Layer 2: Runtime refinement (machine-checked)
 
-`TrustedVdcState` owns registered versions, the erased log, and completion IDs.
+`VdcState` owns registered versions, the erased log, and completion IDs.
 Both spawn variants update that log in their shared checked registration path.
 `TaskHandle::join_with_state` records successful worker completion, including for
 empty-footprint tasks. After closing registration and harvesting terminal permits,
-`TrustedVdcState::finish` derives equality with `sequential_execution` for the
+`VdcState::finish` derives equality with `sequential_execution` for the
 recorded log. Its reference state contains versions and task IDs, not store values.
 
 The verified loop driver in `tests/verified_runtime/refinement.rs` exercises this API on
@@ -138,7 +138,7 @@ The complete, per-item trusted computing base is inventoried in
   (`commit_effects_concurrent` cannot substitute an unrelated witness or apply
   an empty batch). The checked theorem concerns versions and completion;
   [value determinism](docs/task-semantics.md) has explicit additional assumptions
-- `TrustedVdc` primitives: stable controller identity, one exclusively owned
+- `Vdc` primitives: stable controller identity, one exclusively owned
   history, bounded allocation, cell/token routing, and one-time terminal extraction
 - `reject_access` (unconditionally panics on an invalid access)
 - `GhostOneShot::{send,wait}` — the one-token cross-thread relay

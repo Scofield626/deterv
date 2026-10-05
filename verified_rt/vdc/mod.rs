@@ -2,7 +2,7 @@
 //! Versioned dependency controller module for the verified runtime.
 //!
 //! The public `verified_rt::vdc` surface is intentionally small:
-//! `TrustedVdc`, `TrustedVdcState`, `TaskSpec`, and the spec helpers that
+//! `Vdc`, `VdcState`, `TaskSpec`, and the spec helpers that
 //! appear in the public `spawn_task_verified_concurrent` contract.
 //!
 //! - `controller.rs`: controller state, checked lifecycle, and trusted map operations
@@ -11,7 +11,7 @@
 mod controller;
 mod registration;
 
-pub use controller::{TrustedVdc, TrustedVdcState, VTaskId};
+pub use controller::{VTaskId, Vdc, VdcState};
 pub use registration::{
     obj_versions_access_set, obj_versions_match_registered_view, registered_version_from_view,
     registered_view_after_verified_rt_registration, TaskSpec,

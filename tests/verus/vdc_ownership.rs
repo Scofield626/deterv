@@ -4,13 +4,13 @@ pub mod framework;
 pub mod verified_rt;
 
 use framework::types::*;
-use verified_rt::vdc::{TrustedVdc, TrustedVdcState};
+use verified_rt::vdc::{Vdc, VdcState};
 use vstd::prelude::*;
 
 verus! {
 
 pub fn allocation() {
-    let (vdc, Tracked(mut state)) = TrustedVdc::new();
+    let (vdc, Tracked(mut state)) = Vdc::new();
     let ghost before = state.allocated_task_ids();
     if let Some(task) = vdc.next_task_id_with_state(Tracked(&mut state)) {
         proof {
@@ -25,13 +25,13 @@ pub fn allocation() {
 // Rejection requires no controller-ID inequality theorem: equality is unproven.
 #[cfg(reject_unproven_controller_match)]
 pub fn unproven_controller_match() {
-    let (first, Tracked(first_state)) = TrustedVdc::new();
-    let (second, Tracked(mut second_state)) = TrustedVdc::new();
+    let (first, Tracked(first_state)) = Vdc::new();
+    let (second, Tracked(mut second_state)) = Vdc::new();
     let _ = first.next_task_id_with_state(Tracked(&mut second_state));
 }
 
 pub fn close_once() {
-    let (vdc, Tracked(mut state)) = TrustedVdc::new();
+    let (vdc, Tracked(mut state)) = Vdc::new();
     proof {
         vdc.close(&mut state);
         #[cfg(reject_double_close)]
@@ -41,12 +41,7 @@ pub fn close_once() {
     let _ = vdc.next_task_id_with_state(Tracked(&mut state));
 }
 
-pub fn harvest_once(
-    vdc: &TrustedVdc,
-    obj: ObjId,
-    seq: SeqNum,
-    Tracked(state): Tracked<&mut TrustedVdcState>,
-)
+pub fn harvest_once(vdc: &Vdc, obj: ObjId, seq: SeqNum, Tracked(state): Tracked<&mut VdcState>)
     requires
         vdc.state_matches(*old(state)),
         old(state).is_closed(),
