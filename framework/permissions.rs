@@ -18,9 +18,9 @@ pub tracked struct ObjVersionInner {
 /// Invariant predicate for one object's authoritative version token.
 pub struct ObjVersionPred;
 
-impl InvariantPredicate<(ObjId, int), ObjVersionInner> for ObjVersionPred {
-    open spec fn inv(key: (ObjId, int), inner: ObjVersionInner) -> bool {
-        &&& inner.instance.id().0 == key.1
+impl InvariantPredicate<(ObjId, AuthorityId), ObjVersionInner> for ObjVersionPred {
+    open spec fn inv(key: (ObjId, AuthorityId), inner: ObjVersionInner) -> bool {
+        &&& inner.instance.id() == key.1
         &&& inner.instance.object() == key.0
         &&& inner.auth.instance_id() == inner.instance.id()
         &&& inner.auth.value().value >= INITIAL_VERSION
@@ -28,12 +28,12 @@ impl InvariantPredicate<(ObjId, int), ObjVersionInner> for ObjVersionPred {
 }
 
 /// Shared per-object invariant carrying the authoritative committed version.
-pub type ObjInvariant = AtomicInvariant<(ObjId, int), ObjVersionInner, ObjVersionPred>;
+pub type ObjInvariant = AtomicInvariant<(ObjId, AuthorityId), ObjVersionInner, ObjVersionPred>;
 
 /// Exclusive access permit, covering reads and writes for one version.
 pub tracked struct AccessPermit {
     pub ghost obj: ObjId,
-    pub ghost auth_id: int,
+    pub ghost auth_id: AuthorityId,
     pub tracked token: ObjectVersion::access,
 }
 
@@ -45,7 +45,7 @@ impl AccessPermit {
 
     /// Access permit well-formedness.
     pub open spec fn wf(self) -> bool {
-        &&& self.token.instance_id().0 == self.auth_id
+        &&& self.token.instance_id() == self.auth_id
         &&& self.version().value >= INITIAL_VERSION
     }
 
@@ -138,7 +138,7 @@ pub proof fn init_obj_invariant(obj: ObjId, version: SeqNum, namespace: int) -> 
         obj,
         version,
     );
-    let ghost auth_id = instance.id().0;
+    let ghost auth_id = instance.id();
     let tracked inv = ObjInvariant::new(
         (obj, auth_id),
         ObjVersionInner { instance, auth },

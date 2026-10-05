@@ -51,6 +51,7 @@ The split follows a two-part pattern, adapted from PoWER's per-key authority des
 The first part is the *authority*: each object holds an `ObjectVersion::authority` token inside an `AtomicInvariant`.
 This is the single source of truth for that object's committed version.
 The verified `ObjectVersion` protocol in `framework/gsm.rs` generates this token and its matching access token.
+`AuthorityId` names the protocol's `InstanceId`, which connects both tokens to the same object authority.
 The invariant makes the authority accessible from any thread, while the `AtomicInvariant` protocol ensures that only one thread can open it at a time.
 
 ```rust
@@ -58,7 +59,7 @@ tracked struct ObjVersionInner {
     tracked instance: ObjectVersion::Instance,
     tracked auth: ObjectVersion::authority,
 }
-type ObjInvariant = AtomicInvariant<(ObjId, int), ObjVersionInner, ObjVersionPred>;
+type ObjInvariant = AtomicInvariant<(ObjId, AuthorityId), ObjVersionInner, ObjVersionPred>;
 ```
 
 The second part is the *access permit*: each task carries one `AccessPermit` per accessed object, containing an `ObjectVersion::access` token.
@@ -69,7 +70,7 @@ The access permit can only be used when its version matches the authority, and u
 ```rust
 tracked struct AccessPermit {
     ghost obj: ObjId,
-    ghost auth_id: int,
+    ghost auth_id: AuthorityId,
     tracked token: ObjectVersion::access,
 }
 ```

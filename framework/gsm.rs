@@ -1,6 +1,10 @@
 //! Committed versions form the product of independent object protocols.
 //!
 //! Each object has a shared authority and one transferable access token.
+//! Like an authoritative resource algebra, the protocol connects shared authority
+//! to a separately owned token. Here, both tokens agree on the exact version.
+//! The TSM generates their update operation from the declared GSM transition,
+//! making the connection between token updates and the state model explicit.
 //! A global step advances one object and preserves all other objects.
 //! Task completion and dependency registration remain runtime obligations.
 use super::spec::versions::advance_head;

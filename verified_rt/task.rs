@@ -150,7 +150,10 @@ pub(crate) struct ConcurrentTaskRegistration {
     task_invariants: Ghost<Map<ObjId, Arc<ObjInvariant>>>,
 }
 
-pub open spec fn invariant_auth_ids(invariants: Map<ObjId, Arc<ObjInvariant>>) -> Map<ObjId, int> {
+pub open spec fn invariant_auth_ids(invariants: Map<ObjId, Arc<ObjInvariant>>) -> Map<
+    ObjId,
+    AuthorityId,
+> {
     Map::new(|obj: ObjId| invariants.contains_key(obj), |obj: ObjId| invariants[obj].constant().1)
 }
 
@@ -207,7 +210,7 @@ pub(crate) open spec fn permits_align_with_obj_versions(
 pub(crate) open spec fn cells_align_with_slots_and_auth(
     cells: Seq<Arc<AuthorityCell>>,
     slots: Seq<(ObjId, SeqNum)>,
-    auth_ids: Map<ObjId, int>,
+    auth_ids: Map<ObjId, AuthorityId>,
 ) -> bool {
     &&& cells.len() == slots.len()
     &&& forall|i: int|

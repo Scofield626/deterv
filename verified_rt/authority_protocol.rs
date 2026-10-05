@@ -54,7 +54,7 @@ tokenized_state_machine! { AuthorityProtocol {
 
         /// Authority id matching the `AccessPermit` that will be published.
         #[sharding(constant)]
-        pub auth_id: int,
+        pub auth_id: AuthorityId,
 
         /// Explicit lifecycle phase.
         #[sharding(variable)]
@@ -79,7 +79,7 @@ tokenized_state_machine! { AuthorityProtocol {
     // -------------------------------------------------------------------------
 
     init! {
-        new(slot: (ObjId, SeqNum), auth_id: int) {
+        new(slot: (ObjId, SeqNum), auth_id: AuthorityId) {
             init slot        = slot;
             init auth_id     = auth_id;
             init phase       = AuthorityPhase::Pending;
@@ -167,7 +167,7 @@ tokenized_state_machine! { AuthorityProtocol {
     // -------------------------------------------------------------------------
 
     #[inductive(new)]
-    fn new_inductive(post: Self, slot: (ObjId, SeqNum), auth_id: int) {
+    fn new_inductive(post: Self, slot: (ObjId, SeqNum), auth_id: AuthorityId) {
         // post: phase=Pending, publish_cap=Some, take_cap=Some, authority=None
         // All four phase-shape invariants hold by direct evaluation.
         // wf_authority_content: None is Some ==> ...  (vacuously true) ✓
@@ -210,7 +210,7 @@ verus! {
 // flows through the channel.
 /// Create a fresh protocol instance with the `phase` token returned separately
 /// (so it can be routed independently of the cell).
-pub proof fn new_authority_split(slot: (ObjId, SeqNum), auth_id: int) -> (tracked result: (
+pub proof fn new_authority_split(slot: (ObjId, SeqNum), auth_id: AuthorityId) -> (tracked result: (
     AuthorityProtocol::Instance,
     AuthorityProtocol::phase,
     AuthorityProtocol::publish_cap,
