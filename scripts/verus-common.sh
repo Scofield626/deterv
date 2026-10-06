@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERUS="${VERUS:-verus}"
+VERUS_VERSION="0.2026.10.04.426d8b0"
+VERUS_RUST_TOOLCHAIN="1.98.1"
 VERUS_DEPS_TARGET_DIR="$ROOT/target/verus-deps"
 VERUS_BIN_DIR="$ROOT/target/verus-bin"
 
@@ -11,29 +14,33 @@ prepare_verus_deps() {
     # Release rlibs are also fine for verification-only linking via run_verus.
     (
         cd "$ROOT" || exit
-        CARGO_TARGET_DIR="$VERUS_DEPS_TARGET_DIR" cargo +1.91.0 build --lib --release --quiet 2>/dev/null
+        CARGO_TARGET_DIR="$VERUS_DEPS_TARGET_DIR" cargo +"$VERUS_RUST_TOOLCHAIN" build --locked --lib --release --quiet
     )
 
     local rel="$VERUS_DEPS_TARGET_DIR/release"
     DASHMAP_RLIB="$(find "$rel" -name 'libdashmap-*.rlib' | head -1)"
-    CROSSBEAM_RLIB="$(find "$rel" -name 'libcrossbeam_channel-*.rlib' | head -1)"
     TOKIO_RLIB="$(find "$rel" -name 'libtokio-*.rlib' | head -1)"
+    CROSSBEAM_RLIB="$(find "$rel" -name 'libcrossbeam_channel-*.rlib' | head -1)"
     DEPS_DIR="$(dirname "$DASHMAP_RLIB")"
 
-    if [[ -z "$DASHMAP_RLIB" || -z "$CROSSBEAM_RLIB" || -z "$TOKIO_RLIB" ]]; then
+    if [[ -z "$DASHMAP_RLIB" || -z "$TOKIO_RLIB" || -z "$CROSSBEAM_RLIB" ]]; then
         echo "error: could not find rlibs in $VERUS_DEPS_TARGET_DIR" >&2
         exit 1
     fi
 }
 
 run_verus() {
+    if ! "$VERUS" --version | grep -Fq "Version: $VERUS_VERSION"; then
+        echo "error: use Verus $VERUS_VERSION (set VERUS to its executable path)" >&2
+        return 1
+    fi
     prepare_verus_deps
     (
         cd "$ROOT" || exit
-        verus \
+        "$VERUS" --edition=2021 \
             --extern dashmap="$DASHMAP_RLIB" \
-            --extern crossbeam_channel="$CROSSBEAM_RLIB" \
             --extern tokio="$TOKIO_RLIB" \
+            --extern crossbeam_channel="$CROSSBEAM_RLIB" \
             -L dependency="$DEPS_DIR" \
             "$@"
     )

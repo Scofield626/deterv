@@ -1,11 +1,11 @@
 #![warn(unsafe_code)]
-//! Task lifecycle using a thread pool with synchronous primitives.
+//! Verified task lifecycle with async dependency waits on worker-local executors.
 use std::sync::Arc;
 use std::vec::Vec;
 
 use super::authority_cell::AuthorityCell;
 use super::authority_protocol::AuthorityProtocol;
-use super::pool::{PoolHandle, TrustedPool};
+use super::pool::{LocalFuture, PoolHandle, TrustedPool};
 use super::state::ConcurrentRtState;
 use super::vdc::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
@@ -25,7 +25,7 @@ use crate::framework::store::{
     TaskStore,
 };
 use crate::framework::types::*;
-use vstd::map::{group_map_axioms, Map};
+use vstd::imap::{group_imap_lemmas, IMap};
 use vstd::prelude::*;
 use vstd::seq::{group_seq_axioms, Seq};
 
@@ -147,14 +147,14 @@ fn invoke_task_body_with_store<
 
 pub(crate) struct ConcurrentTaskRegistration {
     exec_bundle: VerifiedRtExecHandleBundle,
-    task_invariants: Ghost<Map<ObjId, Arc<ObjInvariant>>>,
+    task_invariants: Ghost<IMap<ObjId, Arc<ObjInvariant>>>,
 }
 
-pub open spec fn invariant_auth_ids(invariants: Map<ObjId, Arc<ObjInvariant>>) -> Map<
+pub open spec fn invariant_auth_ids(invariants: IMap<ObjId, Arc<ObjInvariant>>) -> IMap<
     ObjId,
     AuthorityId,
 > {
-    Map::new(|obj: ObjId| invariants.contains_key(obj), |obj: ObjId| invariants[obj].constant().1)
+    IMap::new(|obj: ObjId| invariants.contains_key(obj), |obj: ObjId| invariants[obj].constant().1)
 }
 
 /// The genesis-recorded authority ids agree with the ids carried by this
@@ -166,7 +166,7 @@ pub open spec fn invariant_auth_ids(invariants: Map<ObjId, Arc<ObjInvariant>>) -
 /// (`pre_publish_initial_cells`), never a foreign re-minted one.
 pub open spec fn genesis_auth_ids_agree(
     st: VdcState,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
     forall|obj: ObjId|
@@ -176,7 +176,7 @@ pub open spec fn genesis_auth_ids_agree(
 }
 
 pub open spec fn task_invariant_seq(
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> Seq<Arc<ObjInvariant>>
     recommends
@@ -189,7 +189,7 @@ pub open spec fn task_invariant_seq(
 pub(crate) open spec fn permits_align_with_obj_versions(
     permits: Seq<AccessPermit>,
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
 ) -> bool {
     &&& permits.len() == obj_versions.len()
     &&& forall|i: int|
@@ -210,7 +210,7 @@ pub(crate) open spec fn permits_align_with_obj_versions(
 pub(crate) open spec fn cells_align_with_slots_and_auth(
     cells: Seq<Arc<AuthorityCell>>,
     slots: Seq<(ObjId, SeqNum)>,
-    auth_ids: Map<ObjId, AuthorityId>,
+    auth_ids: IMap<ObjId, AuthorityId>,
 ) -> bool {
     &&& cells.len() == slots.len()
     &&& forall|i: int|
@@ -224,7 +224,7 @@ pub(crate) open spec fn cells_align_with_slots_and_auth(
 // ---------------------------------------------------------------------------
 proof fn lemma_invariants_cover_obj_versions(
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
 )
     requires
         forall|i: int|
@@ -249,7 +249,7 @@ proof fn lemma_invariants_cover_obj_versions(
 
 proof fn lemma_task_invariant_seq_entry_matches_obj(
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     i: int,
 )
     requires
@@ -273,7 +273,7 @@ proof fn lemma_task_invariant_seq_entry_matches_obj(
 
 proof fn lemma_task_invariant_seq_entry_matches_auth_id(
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     i: int,
 )
     requires
@@ -298,7 +298,7 @@ proof fn lemma_task_invariant_seq_entry_matches_auth_id(
 proof fn lemma_permits_align_with_obj_versions_entry(
     permits: Seq<AccessPermit>,
     obj_versions: Seq<(ObjId, SeqNum)>,
-    invariants: Map<ObjId, Arc<ObjInvariant>>,
+    invariants: IMap<ObjId, Arc<ObjInvariant>>,
     i: int,
 )
     requires
@@ -314,12 +314,14 @@ proof fn lemma_permits_align_with_obj_versions_entry(
     lemma_invariants_cover_obj_versions(obj_versions, invariants);
     lemma_task_invariant_seq_entry_matches_obj(obj_versions, invariants, i);
     lemma_task_invariant_seq_entry_matches_auth_id(obj_versions, invariants, i);
+    assert(permits[i].obj == task_invariant_seq(invariants, obj_versions)[i].constant().0);
+    assert(permits[i].auth_id == task_invariant_seq(invariants, obj_versions)[i].constant().1);
 }
 
 /// Verified projection: clone task-local `Arc` handles into positional order.
 proof fn materialize_task_invariant_seq(
     obj_versions: Seq<(ObjId, SeqNum)>,
-    tracked invariants: &Map<ObjId, Arc<ObjInvariant>>,
+    tracked invariants: &IMap<ObjId, Arc<ObjInvariant>>,
 ) -> (tracked result: Seq<Arc<ObjInvariant>>)
     requires
         forall|obj: ObjId|
@@ -364,6 +366,7 @@ fn publish_successor_cells(
             0 <= i < cells.len() ==> publish_caps_in[i].instance_id() == cells@[i].inst_id(),
         forall|i: int|
             #![trigger phases_in[i].instance_id()]
+            #![trigger phases_in[i].value()]
             0 <= i < cells.len() ==> phases_in[i].instance_id() == cells@[i].inst_id()
                 && phases_in[i].value() is Pending,
         forall|i: int|
@@ -397,9 +400,11 @@ fn publish_successor_cells(
                 0 <= j < publish_caps.len() ==> publish_caps[j].instance_id()
                     == cells@[j].inst_id(),
             forall|j: int|
-                #![auto]
-                0 <= j < phases.len() ==> phases[j].instance_id() == cells@[j].inst_id()
-                    && phases[j].value() is Pending,
+                #![trigger phases[j].instance_id()]
+                0 <= j < phases.len() ==> phases[j].instance_id() == cells@[j].inst_id(),
+            forall|j: int|
+                #![trigger phases[j].value()]
+                0 <= j < phases.len() ==> phases[j].value() is Pending,
             forall|j: int|
                 #![auto]
                 0 <= j < permit_seq.len() ==> permit_seq[j].wf() && permit_seq[j].obj
@@ -507,7 +512,7 @@ fn register_task_concurrent(
     let ghost auth_ids = invariant_auth_ids(old_conc_state.invariants@);
     let ghost old_vdc_state = *vdc_state;
     proof {
-        broadcast use group_map_axioms;
+        broadcast use group_imap_lemmas;
         // Bridge the genesis-agreement requires to the bundle registration's
         // pointwise precondition on `auth_ids` (= invariant_auth_ids of the
         // same invariants the predicate speaks about).
@@ -536,7 +541,7 @@ fn register_task_concurrent(
         task_invariants: Ghost(old_conc_state.invariants@),
     };
     proof {
-        broadcast use group_map_axioms;
+        broadcast use group_imap_lemmas;
         // conc_state.wf() — invariants unchanged
 
         assert(conc_state.wf()) by {
@@ -604,7 +609,7 @@ fn register_task_concurrent(
 // ---------------------------------------------------------------------------
 // run_registered_task_concurrent — new control flow
 // ---------------------------------------------------------------------------
-fn run_registered_task_concurrent<
+async fn run_registered_task_concurrent<
     S: CommitStore + 'static,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
@@ -614,8 +619,8 @@ fn run_registered_task_concurrent<
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
     exec_bundle: VerifiedRtExecHandleBundle,
-    Ghost(task_invariants): Ghost<Map<ObjId, Arc<ObjInvariant>>>,
-    Tracked(task_invariant_handles): Tracked<Seq<Arc<ObjInvariant>>>,
+    task_invariants: Ghost<IMap<ObjId, Arc<ObjInvariant>>>,
+    task_invariant_handles: Tracked<Seq<Arc<ObjInvariant>>>,
     body: F,
 ) -> (result: (T, Tracked<TaskCompletion>))
     requires
@@ -623,10 +628,10 @@ fn run_registered_task_concurrent<
         task_spec_well_formed(obj_versions@),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_access_set(obj_versions@).contains(obj) ==> task_invariants.contains_key(
+            obj_versions_access_set(obj_versions@).contains(obj) ==> task_invariants@.contains_key(
                 obj,
-            ) && task_invariants[obj].constant().0 == obj,
-        task_invariant_handles == task_invariant_seq(task_invariants, obj_versions@),
+            ) && task_invariants@[obj].constant().0 == obj,
+        task_invariant_handles@ == task_invariant_seq(task_invariants@, obj_versions@),
         forall|i: int|
             #![auto]
             0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value >= INITIAL_VERSION,
@@ -635,12 +640,12 @@ fn run_registered_task_concurrent<
         cells_align_with_slots_and_auth(
             exec_bundle.prior_cells@,
             prior_slot_seq(obj_versions@),
-            invariant_auth_ids(task_invariants),
+            invariant_auth_ids(task_invariants@),
         ),
         cells_align_with_slots_and_auth(
             exec_bundle.next_cells@,
             next_slot_seq(obj_versions@),
-            invariant_auth_ids(task_invariants),
+            invariant_auth_ids(task_invariants@),
         ),
         exec_bundle.prior_take_caps@.len() == exec_bundle.prior_cells.len(),
         forall|i: int|
@@ -663,6 +668,8 @@ fn run_registered_task_concurrent<
         result.1@.task_id() == task_id,
         result.1@.controller() == vdc.id(),
 {
+    let ghost task_invariants = task_invariants@;
+    let Tracked(task_invariant_handles) = task_invariant_handles;
     let ghost auth_ids = invariant_auth_ids(task_invariants);
     let VerifiedRtExecHandleBundle {
         prior_cells,
@@ -715,7 +722,7 @@ fn run_registered_task_concurrent<
         proof {
             take_cap = prior_take_caps_seq.tracked_pop();
         }
-        let Tracked(permit) = prior_cells[r - 1].wait_and_take(Tracked(take_cap));
+        let Tracked(permit) = prior_cells[r - 1].wait_and_take(Tracked(take_cap)).await ;
         proof {
             prior_permits_ghost.tracked_insert(0, permit);
         }
@@ -900,8 +907,8 @@ fn run_registered_task_concurrent<
     (value, Tracked(TaskCompletion { task_id, controller: vdc.id() }))
 }
 
-/// Spawn a task onto the verified thread pool with worker-side concurrent commit.
-pub fn spawn_task_verified_concurrent<
+/// Register a task and enqueue its async lifecycle on a worker-local executor.
+pub fn spawn_task<
     S: CommitStore + 'static,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
@@ -990,35 +997,37 @@ pub fn spawn_task_verified_concurrent<
     let obj_versions = task_spec.into_vec();
     let store_clone = store.clone();
     let ghost controller = vdc.id();
-    let worker = move || -> (out: (T, Tracked<TaskCompletion>))
+    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
         ensures
-            out.1@.task_id() == task_id,
-            out.1@.controller() == controller,
+            forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+                future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.controller()
+                    == controller,
         {
-            run_registered_task_concurrent(
-                store_clone,
-                vdc,
-                task_id,
-                obj_versions,
-                exec_bundle,
-                Ghost(task_invariants),
-                Tracked(task_invariant_handles),
-                body,
+            LocalFuture::new(
+                run_registered_task_concurrent(
+                    store_clone,
+                    vdc,
+                    task_id,
+                    obj_versions,
+                    exec_bundle,
+                    Ghost(task_invariants),
+                    Tracked(task_invariant_handles),
+                    body,
+                ),
             )
         };
     let handle = pool.submit(worker);
     TaskHandle { handle, task_id: Ghost(task_id), controller: Ghost(controller) }
 }
 
-/// Detached variant of [`spawn_task_verified_concurrent`].
+/// Detached variant of [`spawn_task`].
 ///
 /// Identical verified registration and ghost handoff, but submits the task via
 /// `submit_detached` so the pool allocates **no per-task result channel** and
-/// the caller retains no handle. Completion accounting (when needed) lives in
-/// the caller-supplied `body` — e.g. the open-loop harness decrements a shared
-/// `Completion` barrier inside `body`. This removes the dominant per-task fixed
-/// cost on the serial dispatch path (L1).
-pub fn spawn_task_verified_concurrent_detached<
+/// the caller retains no handle.
+/// Callers provide any completion accounting they need.
+/// Pool shutdown drains these tasks, including their commit and publication steps.
+pub fn spawn_task_detached<
     S: CommitStore + 'static,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
@@ -1106,16 +1115,18 @@ pub fn spawn_task_verified_concurrent_detached<
     pool.submit_detached(
         move ||
             {
-                let _ = run_registered_task_concurrent(
-                    store_clone,
-                    vdc,
-                    task_id,
-                    obj_versions,
-                    exec_bundle,
-                    Ghost(task_invariants),
-                    Tracked(task_invariant_handles),
-                    body,
-                );
+                LocalFuture::new(
+                    run_registered_task_concurrent(
+                        store_clone,
+                        vdc,
+                        task_id,
+                        obj_versions,
+                        exec_bundle,
+                        Ghost(task_invariants),
+                        Tracked(task_invariant_handles),
+                        body,
+                    ),
+                )
             },
     );
 }
@@ -1176,7 +1187,7 @@ pub fn harvest_terminal_permit(
         Ghost(auth_ids),
         Tracked(vdc_state),
     );
-    let Tracked(permit) = cell.wait_and_take(take_cap);
+    let Tracked(permit) = super::pool::block_on(cell.wait_and_take(take_cap));
     proof {
         conc_state.terminal_permits.borrow_mut().tracked_insert(obj, permit);
         assert forall|o: ObjId| #![auto] conc_state.terminal_permits@.contains_key(o) implies {

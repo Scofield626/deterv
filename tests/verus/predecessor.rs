@@ -12,10 +12,10 @@ pub proof fn predecessor_across_unrelated_tasks() {
     let x = ObjId { id: 1 };
     let y = ObjId { id: 2 };
     let log = seq![
-        Transaction { task_id: 0, access_set: Set::empty().insert(x) },
-        Transaction { task_id: 1, access_set: Set::empty().insert(y) },
-        Transaction { task_id: 2, access_set: Set::empty().insert(x) },
-        Transaction { task_id: 3, access_set: Set::empty() },
+        Transaction { task_id: 0, access_set: ISet::empty().insert(x) },
+        Transaction { task_id: 1, access_set: ISet::empty().insert(y) },
+        Transaction { task_id: 2, access_set: ISet::empty().insert(x) },
+        Transaction { task_id: 3, access_set: ISet::empty() },
     ];
     reveal_with_fuel(last_accessor, 5);
     reveal_with_fuel(access_count, 5);

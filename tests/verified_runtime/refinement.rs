@@ -5,7 +5,7 @@ use super::runtime::DirectStore;
 use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
 use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
-use crate::verified_rt::task::{harvest_terminal_permit, spawn_task_verified_concurrent};
+use crate::verified_rt::task::{harvest_terminal_permit, spawn_task};
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
 use crate::verified_rt::{InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc};
 use vstd::prelude::*;
@@ -26,8 +26,8 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     requires
         count < MAX_VERSION - INITIAL_VERSION,
 {
-    broadcast use vstd::map::group_map_axioms;
-    broadcast use vstd::set::group_set_axioms;
+    broadcast use vstd::imap::group_imap_lemmas;
+    broadcast use vstd::iset::group_iset_lemmas;
     broadcast use vstd::seq::group_seq_axioms;
 
     let x = ObjId { id: 1 };
@@ -36,7 +36,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let (pool, store) = e2e_pool_store(2);
     let (vdc, Tracked(mut state)) = Vdc::new();
     let vdc = Arc::new(vdc);
-    let ghost head = Map::<ObjId, SeqNum>::empty().insert(x, initial).insert(y, initial);
+    let ghost head = IMap::<ObjId, SeqNum>::empty().insert(x, initial).insert(y, initial);
     let tracked (mut concurrent, permits) = vdc.init_concurrent_state(head);
     let mut objects = Vec::new();
     objects.push(x);
@@ -57,7 +57,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         assert(objects@ == seq![x, y]);
         assert forall|obj: ObjId| #[trigger]
             state.auth_ids().contains_key(obj) <==> obj == x || obj == y by {}
-        assert(state.auth_ids().dom() =~= Set::<ObjId>::empty().insert(x).insert(y));
+        assert(state.auth_ids().dom() =~= ISet::<ObjId>::empty().insert(x).insert(y));
         assert(state.auth_ids()[x] == authority);
         assert(concurrent.invariants@[x].constant().1 == authority);
         assert(state.auth_ids()[y] == authority_y);
@@ -79,14 +79,14 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                 auth_ids.contains_key(obj) ==> invariants.contains_key(obj) && auth_ids[obj]
                     == invariants[obj].constant().1,
             !state.is_closed(),
-            state.completed() == Set::<TaskId>::empty(),
-            state.auth_ids().dom() == Set::<ObjId>::empty().insert(x).insert(y),
+            state.completed() == ISet::<TaskId>::empty(),
+            state.auth_ids().dom() == ISet::<ObjId>::empty().insert(x).insert(y),
             state.log().len() == i,
             handles.len() == i,
             state.registered() == if i == 0 {
-                Map::<ObjId, SeqNum>::empty()
+                IMap::<ObjId, SeqNum>::empty()
             } else {
-                Map::<ObjId, SeqNum>::empty().insert(
+                IMap::<ObjId, SeqNum>::empty().insert(
                     x,
                     SeqNum { value: (INITIAL_VERSION + i) as u64 },
                 ).insert(y, SeqNum { value: (INITIAL_VERSION + i) as u64 })
@@ -121,7 +121,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                     assert(ovs[1].0 == obj);
                 }
             }
-            assert(obj_versions_access_set(ovs) =~= Set::<ObjId>::empty().insert(x).insert(y));
+            assert(obj_versions_access_set(ovs) =~= ISet::<ObjId>::empty().insert(x).insert(y));
             assert forall|obj: ObjId| obj == x || obj == y implies #[trigger] first_seq_for_obj(
                 ovs,
                 obj,
@@ -145,7 +145,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             Some(task) => task,
             None => return false,
         };
-        let handle = spawn_task_verified_concurrent(
+        let handle = spawn_task(
             &pool,
             store.clone(),
             vdc.clone(),
@@ -162,7 +162,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                 },
         );
         proof {
-            assert(state.registered() =~= Map::<ObjId, SeqNum>::empty().insert(
+            assert(state.registered() =~= IMap::<ObjId, SeqNum>::empty().insert(
                 x,
                 SeqNum { value: (INITIAL_VERSION + i + 1) as u64 },
             ).insert(y, SeqNum { value: (INITIAL_VERSION + i + 1) as u64 }));
@@ -180,7 +180,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         Some(task) => task,
         None => return false,
     };
-    let empty_handle = spawn_task_verified_concurrent(
+    let empty_handle = spawn_task(
         &pool,
         store,
         vdc.clone(),
@@ -208,11 +208,11 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             state.completed().subset_of(log_task_ids(log)),
             state.is_closed(),
             state.log() == log,
-            state.harvested() == Set::<ObjId>::empty(),
+            state.harvested() == ISet::<ObjId>::empty(),
             state.registered() == if count == 0 {
-                Map::<ObjId, SeqNum>::empty()
+                IMap::<ObjId, SeqNum>::empty()
             } else {
-                Map::<ObjId, SeqNum>::empty().insert(
+                IMap::<ObjId, SeqNum>::empty().insert(
                     x,
                     SeqNum { value: (INITIAL_VERSION + count) as u64 },
                 ).insert(y, SeqNum { value: (INITIAL_VERSION + count) as u64 })

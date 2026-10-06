@@ -7,10 +7,10 @@
 //! making the abstraction a direct projection.
 use super::versions::{advance_head, head_version};
 use crate::framework::types::*;
-use vstd::map::Map;
+use vstd::imap::IMap;
+use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
-use vstd::set::Set;
 
 verus! {
 
@@ -23,7 +23,7 @@ verus! {
 /// is abstract and per-object).
 pub struct Transaction {
     pub task_id: TaskId,
-    pub access_set: Set<ObjId>,
+    pub access_set: ISet<ObjId>,
 }
 
 // =============================================================================
@@ -31,14 +31,14 @@ pub struct Transaction {
 // =============================================================================
 /// Abstract execution state for the sequential model.
 pub struct ExecutionState {
-    pub object_versions: Map<ObjId, SeqNum>,
-    pub executed_tasks: Set<TaskId>,
+    pub object_versions: IMap<ObjId, SeqNum>,
+    pub executed_tasks: ISet<TaskId>,
 }
 
 impl ExecutionState {
     /// Initial state: no objects have versions, no tasks executed.
     pub open spec fn init() -> ExecutionState {
-        ExecutionState { object_versions: Map::empty(), executed_tasks: Set::empty() }
+        ExecutionState { object_versions: IMap::empty(), executed_tasks: ISet::empty() }
     }
 
     /// Get the current version of an object.
@@ -195,9 +195,9 @@ pub proof fn lemma_sequential_step_preserves_well_formed(state: ExecutionState, 
 // =============================================================================
 // LOG PROPERTIES
 // =============================================================================
-/// Set of task IDs appearing in a log.
-pub open spec fn log_task_ids(log: Seq<Transaction>) -> Set<TaskId> {
-    Set::new(|tid: TaskId| exists|i: int| 0 <= i < log.len() && #[trigger] log[i].task_id == tid)
+/// ISet of task IDs appearing in a log.
+pub open spec fn log_task_ids(log: Seq<Transaction>) -> ISet<TaskId> {
+    ISet::new(|tid: TaskId| exists|i: int| 0 <= i < log.len() && #[trigger] log[i].task_id == tid)
 }
 
 /// Sequential execution's executed_tasks equals the set of log task IDs.
@@ -208,7 +208,7 @@ pub proof fn lemma_sequential_execution_executed_tasks(log: Seq<Transaction>)
 {
     if log.len() == 0 {
         assert(sequential_execution(log) == ExecutionState::init());
-        assert(log_task_ids(log) =~= Set::<TaskId>::empty());
+        assert(log_task_ids(log) =~= ISet::<TaskId>::empty());
     } else {
         lemma_sequential_execution_executed_tasks(log.drop_last());
         let prefix = log.drop_last();

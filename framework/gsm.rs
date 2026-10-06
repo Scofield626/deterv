@@ -59,12 +59,12 @@ tokenized_state_machine! { ObjectVersion {
 verus! {
 
 /// Object identities remain fixed throughout one initialized run.
-pub open spec fn well_formed(objects: Map<ObjId, ObjectVersion::State>) -> bool {
+pub open spec fn well_formed(objects: IMap<ObjId, ObjectVersion::State>) -> bool {
     forall|obj: ObjId| #[trigger]
         objects.contains_key(obj) ==> objects[obj].object == obj && objects[obj].invariant()
 }
 
-pub open spec fn init(objects: Map<ObjId, ObjectVersion::State>) -> bool {
+pub open spec fn init(objects: IMap<ObjId, ObjectVersion::State>) -> bool {
     forall|obj: ObjId| #[trigger]
         objects.contains_key(obj) ==> ObjectVersion::State::new(
             objects[obj],
@@ -74,8 +74,8 @@ pub open spec fn init(objects: Map<ObjId, ObjectVersion::State>) -> bool {
 }
 
 /// Omit initial entries, matching the sequential model's sparse representation.
-pub open spec fn head(objects: Map<ObjId, ObjectVersion::State>) -> Map<ObjId, SeqNum> {
-    Map::new(
+pub open spec fn head(objects: IMap<ObjId, ObjectVersion::State>) -> IMap<ObjId, SeqNum> {
+    IMap::new(
         |obj: ObjId| objects.contains_key(obj) && objects[obj].authority.value > INITIAL_VERSION,
         |obj: ObjId| objects[obj].authority,
     )
@@ -83,8 +83,8 @@ pub open spec fn head(objects: Map<ObjId, ObjectVersion::State>) -> Map<ObjId, S
 
 /// Lift one local transition by leaving every other object's state unchanged.
 pub open spec fn next(
-    pre: Map<ObjId, ObjectVersion::State>,
-    post: Map<ObjId, ObjectVersion::State>,
+    pre: IMap<ObjId, ObjectVersion::State>,
+    post: IMap<ObjId, ObjectVersion::State>,
     obj: ObjId,
 ) -> bool {
     &&& pre.contains_key(obj)
@@ -94,20 +94,20 @@ pub open spec fn next(
         pre.contains_key(other) && other != obj ==> post[other] == pre[other]
 }
 
-pub proof fn lemma_init(objects: Map<ObjId, ObjectVersion::State>)
+pub proof fn lemma_init(objects: IMap<ObjId, ObjectVersion::State>)
     requires
         init(objects),
     ensures
         well_formed(objects),
-        head(objects) == Map::<ObjId, SeqNum>::empty(),
+        head(objects) == IMap::<ObjId, SeqNum>::empty(),
 {
-    assert(head(objects) =~= Map::<ObjId, SeqNum>::empty());
+    assert(head(objects) =~= IMap::<ObjId, SeqNum>::empty());
 }
 
 /// The global projection advances exactly the object whose tokens participated.
 pub proof fn lemma_next(
-    pre: Map<ObjId, ObjectVersion::State>,
-    post: Map<ObjId, ObjectVersion::State>,
+    pre: IMap<ObjId, ObjectVersion::State>,
+    post: IMap<ObjId, ObjectVersion::State>,
     obj: ObjId,
 )
     requires
@@ -115,7 +115,7 @@ pub proof fn lemma_next(
         next(pre, post, obj),
     ensures
         well_formed(post),
-        head(post) == advance_head(head(pre), Set::empty().insert(obj)),
+        head(post) == advance_head(head(pre), ISet::empty().insert(obj)),
 {
     assert forall|other: ObjId| #[trigger] post.contains_key(other) implies post[other].object
         == other && post[other].invariant() by {
@@ -123,7 +123,7 @@ pub proof fn lemma_next(
             assert(post[other] == pre[other]);
         }
     }
-    assert(head(post) =~= advance_head(head(pre), Set::empty().insert(obj)));
+    assert(head(post) =~= advance_head(head(pre), ISet::empty().insert(obj)));
 }
 
 } // verus!

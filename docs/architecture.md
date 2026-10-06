@@ -1,8 +1,8 @@
 # Repository organization
 
 DeterV has two implementations and two build entry points.
-`lib.rs` exposes the Tokio runtime to Cargo.
-`verify.rs` verifies the shared framework and synchronous runtime with Verus.
+`lib.rs` exposes the unverified Tokio runtime to Cargo.
+`verify.rs` verifies the shared framework and async dependency runtime with Verus.
 Test and benchmark binaries include those same source modules; they do not contain another implementation of the runtime.
 
 ## Code ownership
@@ -22,7 +22,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/controller.rs` | Registration history, lifecycle, and trusted concrete map operations |
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact access permits |
-| `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Thread scheduling, blocking signals, and shared store state |
+| `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker-local Tokio scheduling, async signals, and shared store state |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by both implementations |
 
@@ -44,11 +44,11 @@ The trust inventory identifies the assumptions used by verified callers.
 | Location | Purpose | Command |
 |---|---|---|
 | `tests/*.rs` | Tokio implementation tests | `cargo test` |
-| `tests/verified_runtime/suite.rs`, `smoke.rs` | Tests of the actual synchronous implementation | `scripts/verus-test.sh` |
+| `tests/verified_runtime/suite.rs`, `smoke.rs` | Tests of the actual async dependency implementation | `scripts/verus-test.sh` |
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
 | `scripts/verus-mutation-tests.sh` | Reject omission or substitution of store application | Included in `scripts/verus-test.sh` |
-| `benches/verified/throughput.rs` | Joinable synchronous throughput run | `scripts/verus-bench.sh` |
+| `benches/verified/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
 | `benches/verified/compare.rs` | Offered-load comparison of both actual runtimes | `scripts/verus-compare.sh` |
 | `benches/verified/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
 | `harness/runtime.rs` | Shared synchronous setup and submission helpers | Included by tests and benchmarks |

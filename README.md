@@ -31,7 +31,7 @@ framework/                 Models and shared verification code
   store.rs                 Store interface and task access checks
   commit.rs                Apply writes and advance versions
   refinement.rs            Prove final versions and completion match the model
-verified_rt/               Synchronous runtime and its proofs
+verified_rt/               Async dependency runtime and its proofs
 unverified_rt/             Unverified Tokio runtime
 shared/                    Code shared by both runtimes
 harness/                   Shared test and benchmark setup
@@ -59,14 +59,18 @@ The guarantee concerns completed runs; it does not prove that every task eventua
 
 ## Trust Boundary
 
-Verified code relies on trusted implementations of thread scheduling, blocking signals, concurrent map operations, and store reads and writes.
+Verified code relies on trusted implementations of Tokio scheduling, async signals, concurrent map operations, and store reads and writes.
 Some test and benchmark setup also remains outside verification.
 The [trusted-code inventory](docs/verus-tcb.md) lists the exact boundaries.
 
 Verus checks declared-access restrictions and the permit protocol.
 It does not prove that arbitrary task bodies are deterministic or that they avoid other ways to access shared store state.
 Those requirements are stated in the [task contract](docs/task-semantics.md).
-The Tokio runtime has no machine-checked connection to the synchronous runtime's proof.
+The separate `unverified_rt/` implementation has no machine-checked connection to this runtime's proof.
+
+This draft uses verified async dependency waits with worker-local Tokio executors.
+Task bodies retain their synchronous callback API.
+See the [async experiment](docs/design.md#async-experiment) for compiler limitations, retained channels, and the performance gap against the unverified runtime.
 
 ## Key Documents
 
@@ -81,17 +85,18 @@ The Tokio runtime has no machine-checked connection to the synchronous runtime's
 
 ### Prerequisites
 
-Install [Verus](https://github.com/verus-lang/verus/releases) and make `verus` available on your `PATH`.
-The scripts use Rust 1.91.0 to build external dependencies:
+Install [Verus 0.2026.10.04.426d8b0](https://github.com/verus-lang/verus/releases/tag/release/0.2026.10.04.426d8b0) and make `verus` available on your `PATH`.
+Alternatively, set `VERUS` to its executable path.
+The scripts use Rust 1.98.1 to build external dependencies:
 
 ```bash
-rustup toolchain install 1.91.0
+rustup toolchain install 1.98.1
 ```
 
 ### Verify and test
 
 ```bash
-scripts/verus-check.sh  # Verify the framework and synchronous runtime
+scripts/verus-check.sh  # Verify the framework and async dependency runtime
 scripts/verus-test.sh   # Run verified runtime tests, rejection checks, and mutation checks
 cargo test             # Test the unverified Tokio runtime
 ```
@@ -103,7 +108,7 @@ The mutation checks confirm that removing or replacing store application breaks 
 ### Benchmark
 
 ```bash
-scripts/verus-bench.sh --help    # Synchronous runtime throughput
+scripts/verus-bench.sh --help    # Verified runtime throughput
 scripts/verus-compare.sh --help  # Compare both runtimes on the same generated workload
 ```
 

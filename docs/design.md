@@ -251,24 +251,27 @@ Optimistic runtimes become eligible by snapshot validation rather than slot wait
 
 **Lifecycle.**
 Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), registers authority cells and their one-shot capabilities, and submits the task to a thread pool.
-The worker waits on one-shot blocking signals from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing access permits), and signals successor tasks.
+The worker awaits one-shot notifications from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing access permits), and signals successor tasks.
+Each worker polls its tasks on a local Tokio executor because Verus cannot check `Send` bounds on these futures.
+Task bodies and joins remain synchronous; dependency waits yield the worker.
+Explicit shutdown drains queued and detached tasks.
 
 ```rust
 // Coordinator (sequential, defines the reference order)
-fn spawn_task_verified_concurrent(pool, store, vdc, task_spec, task_id,
+fn spawn_task(pool, store, vdc, task_spec, task_id,
     Tracked(vdc_state), Tracked(conc_state), body)
 {
     let reg = register_task_concurrent(vdc, task_spec, task_id,
         Tracked(vdc_state), Tracked(conc_state));       // register cells + caps
-    pool.submit(move || run_registered_task_concurrent(
-        store, vdc, task_id, obj_versions, reg, body))  // submit to pool
+    pool.submit(move || LocalFuture::new(run_registered_task_concurrent(
+        store, vdc, task_id, obj_versions, reg, body)))  // submit to pool
 }
 
 // Worker (concurrent, parallel execution)
-fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_bundle,
-    Ghost(invariants), body)
+async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_bundle,
+    invariants, body)
 {
-    let permits = wait_and_take_prior_permits(exec_bundle); // exact published permits
+    let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
     let (value, writes) = invoke_task_body_with_store(&store, &obj_versions, body);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
     let (advanced, witness) = commit_effects_concurrent(&store, task_id, &writes,
@@ -294,8 +297,8 @@ No cycle is possible, but progress also requires that tasks complete successfull
 Closing prevents registration without waiting for workers; terminal harvest can block until publication.
 
 **Trust surface.**
-The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, concurrent map, blocking signals, and store), which is trusted.
-The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::sync`, `crossbeam-channel`, `DashMap`) and the user-provided `CommitStore`.
+The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, concurrent map, async notifications, and store), which is trusted.
+The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::thread`, `crossbeam-channel`, Tokio, `DashMap`) and the user-provided `CommitStore`.
 This follows the standard Verus systems pattern: verify the ghost protocol end-to-end, trust the OS and concurrency substrate.
 See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 

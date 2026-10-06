@@ -1,8 +1,8 @@
 use crate::framework::types::*;
-use vstd::map::Map;
+use vstd::imap::IMap;
+use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
-use vstd::set::Set;
 
 verus! {
 
@@ -206,8 +206,8 @@ pub open spec fn unique_obj_ids(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
 ///
 /// This intentionally collapses duplicate `(obj, seq)` entries to a pure object
 /// set, matching the access-set view used by the ghost `register_task` model.
-pub open spec fn obj_versions_access_set(obj_versions: Seq<(ObjId, SeqNum)>) -> Set<ObjId> {
-    Set::new(
+pub open spec fn obj_versions_access_set(obj_versions: Seq<(ObjId, SeqNum)>) -> ISet<ObjId> {
+    ISet::new(
         |obj: ObjId|
             exists|i: int| 0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == obj,
     )
@@ -230,7 +230,7 @@ pub open spec fn first_seq_for_obj(obj_versions: Seq<(ObjId, SeqNum)>, obj: ObjI
 
 /// The defaulting registered-version view used by `Vdc`.
 pub open spec fn registered_version_from_view(
-    registered: Map<ObjId, SeqNum>,
+    registered: IMap<ObjId, SeqNum>,
     obj: ObjId,
 ) -> SeqNum {
     if registered.contains_key(obj) {
@@ -242,7 +242,7 @@ pub open spec fn registered_version_from_view(
 
 /// Runtime version-consistency phrased directly over a `Vdc` registered view.
 pub open spec fn obj_versions_match_registered_view(
-    registered: Map<ObjId, SeqNum>,
+    registered: IMap<ObjId, SeqNum>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
     forall|obj: ObjId|
@@ -253,7 +253,7 @@ pub open spec fn obj_versions_match_registered_view(
 }
 
 pub(crate) proof fn lemma_registered_match_entry_at_or_after_initial(
-    registered: Map<ObjId, SeqNum>,
+    registered: IMap<ObjId, SeqNum>,
     obj_versions: Seq<(ObjId, SeqNum)>,
     i: int,
 )
@@ -293,8 +293,8 @@ pub(crate) proof fn lemma_registered_match_entry_at_or_after_initial(
 
 /// Ghost post-state of the registered view after one verified-runtime registration.
 pub open spec fn registered_view_after_verified_rt_registration(
-    old_registered: Map<ObjId, SeqNum>,
-    new_registered: Map<ObjId, SeqNum>,
+    old_registered: IMap<ObjId, SeqNum>,
+    new_registered: IMap<ObjId, SeqNum>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool
     recommends
@@ -318,10 +318,10 @@ pub open spec fn registered_view_after_verified_rt_registration(
 
 /// The exact registered-view map after one verified-runtime registration.
 pub open spec fn registered_view_after_verified_rt_registration_fn(
-    old_registered: Map<ObjId, SeqNum>,
+    old_registered: IMap<ObjId, SeqNum>,
     obj_versions: Seq<(ObjId, SeqNum)>,
-) -> Map<ObjId, SeqNum> {
-    Map::new(
+) -> IMap<ObjId, SeqNum> {
+    IMap::new(
         |obj: ObjId|
             old_registered.contains_key(obj) || obj_versions_access_set(obj_versions).contains(obj),
         |obj: ObjId|
@@ -334,8 +334,8 @@ pub open spec fn registered_view_after_verified_rt_registration_fn(
 }
 
 pub(crate) proof fn lemma_registered_view_after_verified_rt_registration_fn(
-    old_registered: Map<ObjId, SeqNum>,
-    new_registered: Map<ObjId, SeqNum>,
+    old_registered: IMap<ObjId, SeqNum>,
+    new_registered: IMap<ObjId, SeqNum>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 )
     requires
@@ -380,8 +380,8 @@ pub(crate) proof fn lemma_registered_view_after_verified_rt_registration_fn(
 }
 
 /// The per-object first-occurrence map induced by verified-runtime dedup.
-pub open spec fn first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>) -> Map<ObjId, SeqNum> {
-    Map::new(
+pub open spec fn first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>) -> IMap<ObjId, SeqNum> {
+    IMap::new(
         |obj: ObjId| obj_versions_access_set(obj_versions).contains(obj),
         |obj: ObjId| first_seq_for_obj(obj_versions, obj),
     )

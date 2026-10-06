@@ -16,7 +16,7 @@ pub fn two_object_projection() {
     let y = ObjId { id: 2 };
     let tracked (ix, px) = init_obj_invariant(x, SeqNum { value: INITIAL_VERSION }, 1);
     let tracked (iy, py) = init_obj_invariant(y, SeqNum { value: INITIAL_VERSION }, 2);
-    let ghost initial = Map::empty().insert(x, px.state()).insert(y, py.state());
+    let ghost initial = IMap::empty().insert(x, px.state()).insert(y, py.state());
     proof {
         assert(gsm::init(initial));
         gsm::lemma_init(initial);
@@ -39,8 +39,8 @@ pub fn two_object_projection() {
         assert(gsm::next(middle, final_objects, x));
         gsm::lemma_next(middle, final_objects, x);
         assert(gsm::head(final_objects) =~= advance_head(
-            Map::empty(),
-            Set::empty().insert(x).insert(y),
+            IMap::empty(),
+            ISet::empty().insert(x).insert(y),
         ));
     }
 }

@@ -48,7 +48,7 @@ These semantic assumptions introduce no new trusted annotations or verified cont
   Trusted predicate: wraps a concrete `CommitStore` value in a `ReadWrite`
   handle.
   Justification: constructor for an opaque runtime wrapper.
-  Downstream callers: runtime setup before `spawn_task_verified_concurrent`.
+  Downstream callers: runtime setup before `spawn_task`.
 
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
   Trusted predicate: applies concrete writes to the runtime store **and mints a
@@ -85,34 +85,58 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 
 ### `verified_rt/pool.rs`
 
-- `TrustedPool` (`external_body`)
-  Trusted predicate: owns a concrete worker pool and shared MPMC queue.
-  Justification: implemented with `crossbeam-channel` and `std::thread`, which
-  are outside Verus.
-  Downstream callers: `spawn_task_verified_concurrent` and test harness setup.
+- `LocalFuture<T>` (`external_body`) and `predicate` (`uninterp spec`)
+  Trusted predicate: owns one boxed future whose completed output satisfies the predicate.
+  Justification: a concrete return type is needed for verified factory-closure postconditions.
+  Downstream callers: joinable and detached worker factories.
 
-- `PoolHandle<T>` (`external_body`)
-  Trusted predicate: owns the one-shot result channel for one submitted task.
-  Justification: wraps a concrete `crossbeam_channel::Receiver`.
-  Downstream callers: task joins returned from `TrustedPool::submit`.
+- `LocalFuture::new` (`external_body`)
+  Trusted predicate: any value satisfying the wrapper predicate equals the supplied future's output after completion.
+  Justification: boxing and dynamic future polling are outside Verus.
+  Downstream callers: factories wrapping `run_registered_task_concurrent`.
+
+- `TrustedPool` (`external_body`) and its implementation (`external`)
+  Trusted predicate: owns worker threads and their shared input queue.
+  Justification: workers share the existing Crossbeam queue and each drives a Tokio `LocalSet`.
+  A Tokio notification wakes idle queue receivers; registration precedes the queue check to prevent lost wakeups.
+  Closing the queue wakes all receivers, and awaiting each `LocalSet` drains its tasks.
+  Factories cross threads with `Send`; futures remain on the thread that constructs them.
+  This avoids [Verus issue #2323](https://github.com/verus-lang/verus/issues/2323) without disabling lifetime checks.
+  Downstream callers: verified spawn paths and harness setup.
+
+- `PoolHandle<T>` (`external_body`) and `predicate` (`uninterp spec`)
+  Trusted predicate: owns the one-shot result receiver for one submitted task.
+  Justification: wraps the existing bounded Crossbeam result channel.
+  Downstream callers: task joins.
 
 - `TrustedPool::submit` (`assume_specification`)
-  Trusted predicate: requires the closure precondition, enqueues it, and binds
-  its postcondition to the returned handle predicate.
-  Justification: channel send and worker scheduling are outside Verus.
-  Downstream callers: `verified_rt/task.rs::spawn_task_verified_concurrent`.
+  Trusted predicate: requires the factory precondition and binds successful handle results to a future satisfying the factory postcondition.
+  Each successful result must also satisfy that future's predicate.
+  Justification: channel delivery, factory execution, future polling, and panic transport remain trusted.
+  Downstream callers: `spawn_task`.
 
 - `TrustedPool::submit_detached` (`assume_specification`)
-  Trusted predicate: requires the closure precondition and enqueues it.
-  Justification: same worker-pool scheduling boundary as `submit`.
-  Downstream callers: detached runtime scheduling paths.
+  Trusted predicate: requires the factory precondition.
+  It provides no completion evidence.
+  Justification: the same queue and local-executor implementation as joinable submission.
+  Downstream callers: detached runtime scheduling.
 
-- `PoolHandle<T>::join` (`assume_specification`)
-  Trusted predicate: waits for the submitted closure result and returns either
-  the value or a panic string. Successful results satisfy the submitted
-  closure’s postcondition; failed joins provide no completion evidence.
-  Justification: channel receive and panic transport are outside Verus.
-  Downstream callers: user-facing task join path.
+- `PoolHandle::join` (`assume_specification`)
+  Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.
+  Justification: consuming the result receiver returns a future's output at most once.
+  Dropping a handle detaches its task rather than aborting it.
+  Downstream callers: verified `TaskHandle` join methods.
+
+- `block_on` (`external_body`)
+  Trusted predicate: returns the supplied future's completed output.
+  Justification: a coordinator-local Tokio runtime polls it to completion.
+  Downstream callers: terminal-permit collection; workers never use this blocking adapter.
+
+Explicit pool shutdown drains the queue and local tasks before joining worker threads.
+It can wait indefinitely after a predecessor fails or abandons its permits.
+Pool destruction without explicit shutdown does not promise completion.
+The final theorem requires successful completion evidence and terminal permits; neither cancellation nor a failed join supplies them.
+These are safety contracts for completed runs, not verified scheduling or recovery guarantees.
 
 ### `verified_rt/signal.rs`
 
@@ -125,13 +149,12 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 - `TrustedNotify::slot` (`uninterp spec`)
   Trusted predicate: names the `(ObjId, SeqNum)` slot tracked by the signal.
   Justification: spec-only identifier for the opaque runtime object.
-  Downstream callers: `TrustedNotify::new`, `AuthorityCell::new`, and slot
-  correspondence proofs.
+  Downstream callers: `TrustedNotify::new` and legacy harness callers.
 
 - `TrustedNotify::new` (`external_body`)
   Trusted predicate: constructs a signal tagged with the requested slot.
   Justification: concrete `Mutex`/`Condvar` allocation is outside Verus.
-  Downstream callers: `AuthorityCell::new`.
+  Downstream callers: legacy harness only.
 
 - `TrustedNotify::wait` (`external_body`)
   Trusted predicate: blocks until the signal fires.
@@ -147,11 +170,11 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   (`external_body`)
   Trusted predicate: a one-shot cross-thread ghost channel with an acceptance
   predicate fixed at construction. `send` consumes a token satisfying the
-  predicate and fires the signal; `wait` blocks until sent and returns a token
+  predicate and publishes one notification permit; `wait` awaits and consumes it before returning a token
   satisfying the predicate (`Tracked::assume_new` inside `wait` — **the single
   `assume_new` on the handoff path**). Content is constrained by the channel
   predicate; the trusted part is the cross-thread relay of the one linear
-  token (Mutex+Condvar happens-before).
+  token (Tokio notification delivery and consumption).
   Downstream callers: `AuthorityCell::{publish_permit, wait_and_take}`.
 
 ### `verified_rt/authority_cell.rs`
@@ -159,7 +182,7 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 **Zero trust markers (post-Option B).** `AuthorityCell` is a verified struct
 wrapping the SM `Instance` and a `GhostOneShot<phase>` channel;
 `publish_permit` runs the verified `do_publish` (deposit into SM storage) and
-relays the `Ready` phase token; `wait_and_take` receives it and runs the
+relays the `Ready` phase token; async `wait_and_take` receives it and runs the
 verified `do_take` (withdraw), with the returned permit's
 `wf`/slot/version/`auth_id` **proven** from the SM invariants. The only trust
 on the handoff path is `GhostOneShot::{send, wait}` above.
