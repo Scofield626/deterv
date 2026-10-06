@@ -25,8 +25,8 @@ verus! {
 /// only needs the VDC registration state and the per-object invariants.
 ///
 /// `invariants` are shared and never consumed.  Initial-version access permits
-/// are pre-published into `AuthorityCell`s at init time rather than held in a
-/// pool here; all acquisition paths go through `wait_and_take`.
+/// stay in the coordinator's `VdcState` until first registration.
+/// Later accessors acquire permissions from predecessor cells.
 pub struct ConcurrentRtState {
     pub invariants: Tracked<IMap<ObjId, Arc<ObjInvariant>>>,
     /// Terminal batons: the dispatcher's held per-object `AccessPermit`s,
@@ -285,9 +285,9 @@ impl Vdc {
     /// Build the concurrent companion state and initial access permits.
     ///
     /// Returns `(ConcurrentRtState, IMap<ObjId, AccessPermit>)`.  The caller must
-    /// pass the permits to `Vdc::pre_publish_initial_cells` so they are
-    /// deposited into the pre-published `(obj, INITIAL_VERSION)` cells; thereafter
-    /// all acquisition paths go through `wait_and_take`.
+    /// pass the permits to `Vdc::register_initial_permissions` so they are
+    /// retained in tracked coordinator state until each object's first registration.
+    /// Later accessors acquire permissions through predecessor notifications.
     pub proof fn init_concurrent_state(&self, init_head: IMap<ObjId, SeqNum>) -> (tracked result: (
         ConcurrentRtState,
         IMap<ObjId, AccessPermit>,

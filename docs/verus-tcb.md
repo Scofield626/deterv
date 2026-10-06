@@ -29,7 +29,7 @@ These semantic assumptions introduce no new trusted annotations or verified cont
 | `pending_take_caps` ghost-map apparatus | ~600 LOC | deleted |
 | `AuthorityCell` outer struct | `external_body` trusted shell | verified struct with SM instance |
 | `AuthorityCell::new` | `external_body` constructor | verified constructor |
-| `ConcurrentRtState.access_permit_pool` | ghost permit pool | deleted; initial permits go through `pre_publish_initial_cells` |
+| `ConcurrentRtState.access_permit_pool` | ghost permit pool | deleted; initial permits stay in coordinator-owned `VdcState` |
 
 ## Inventory
 
@@ -191,6 +191,8 @@ on the handoff path is `GhostOneShot::{send, wait}` above.
 
 `Vdc` and `VdcState` name the controller and its proof state without classifying the whole component as trusted.
 Registration-history reasoning and permit handoff are verified; the concrete controller operations listed below retain their trusted contracts.
+`register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
+Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
 
 - `Vdc` (`external_body`)
   Trusted predicate: owns the concrete dependency-controller runtime state —
@@ -215,11 +217,6 @@ Registration-history reasoning and permit handoff are verified; the concrete con
   reference log after this call. Unique history,
   aligned input versions, genesis authority IDs, and closed-state checks justify
   availability. Concrete DashMap bookkeeping remains trusted.
-
-- `store_genesis_cell` (`external_body`) stores an already-published genesis cell
-  under a shared borrow of the exclusive history. The caller records its
-  authority in a checked proof step after insertion. Initial permit publication
-  is verified; repeated genesis for an object is prohibited.
 
 - `take_terminal_cell` (`external_body`) requires closed registration and consumes
   the object's unharvested right. It retrieves the matching terminal cell and

@@ -44,7 +44,7 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
         |_obj: ObjId| SeqNum { value: INITIAL_VERSION },
     );
     let tracked (conc_state, initial_permits) = vdc.init_concurrent_state(init_head);
-    vdc.pre_publish_initial_cells(init_objs, Tracked(initial_permits), Tracked(&mut vdc_state));
+    vdc.register_initial_permissions(init_objs, Tracked(initial_permits), Tracked(&mut vdc_state));
     (pool, store, vdc, Tracked(vdc_state), Tracked(conc_state))
 }
 

@@ -11,6 +11,10 @@ pub struct SmokeCaseResult {
 pub fn run_smoke_cli() {
     let cases = [
         SmokeCaseResult {
+            name: "mixed_initial_dependencies",
+            passed: smoke_mixed_initial_dependencies(),
+        },
+        SmokeCaseResult {
             name: "pool_queue_wakeup",
             passed: smoke_pool_queue_wakeup(),
         },
@@ -124,6 +128,41 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
         && store.read(&obj_id(12)) == Some(102);
     pool.shutdown();
     joined && store_ok
+}
+
+#[verifier::external_body]
+pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
+    let a = obj_id(1);
+    let b = obj_id(2);
+    let (pool, store, vdc, Tracked(mut state), Tracked(mut concurrent)) = init_runtime(
+        1,
+        &vec![a, b],
+    );
+    let first = spawn_task(
+        &pool,
+        store.clone(),
+        vdc.clone(),
+        vec![(a, seq_num(2))],
+        Tracked(&mut state),
+        Tracked(&mut concurrent),
+        move |_| ((), vec![(a, 7)]),
+    );
+    let mixed = spawn_task(
+        &pool,
+        store.clone(),
+        vdc.clone(),
+        vec![(a, seq_num(3)), (b, seq_num(2))],
+        Tracked(&mut state),
+        Tracked(&mut concurrent),
+        move |view|
+            {
+                let value = view.read(&a).expect("predecessor did not publish its write");
+                (value, vec![(b, value + 1)])
+            },
+    );
+    let passed = first.join().is_ok() && mixed.join() == Ok(7) && store.read(&b) == Some(8);
+    pool.shutdown();
+    passed
 }
 
 #[verifier::external_body]

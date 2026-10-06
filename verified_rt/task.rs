@@ -163,7 +163,7 @@ pub open spec fn invariant_auth_ids(invariants: IMap<ObjId, Arc<ObjInvariant>>) 
 /// This is the discipline that keeps the trusted `Ghost(auth_ids)` claims of
 /// the VDC primitives sound: a spawn or harvest may only pair a `Vdc`
 /// with the `ConcurrentRtState` whose authority ids were recorded at genesis
-/// (`pre_publish_initial_cells`), never a foreign re-minted one.
+/// (`register_initial_permissions`), never a foreign re-minted one.
 pub open spec fn genesis_auth_ids_agree(
     st: VdcState,
     invariants: IMap<ObjId, Arc<ObjInvariant>>,
@@ -503,8 +503,9 @@ fn register_task_concurrent(
         forall|i: int|
             #![auto]
             0 <= i < result.exec_bundle.prior_cells.len()
-                ==> result.exec_bundle.prior_cells[i].accepts(
-                PriorToken::Predecessor(result.exec_bundle.prior_take_caps@[i]),
+                ==> result.exec_bundle.prior_cells[i].accepts_input(
+                result.exec_bundle.prior_take_caps@[i],
+                result.exec_bundle.initial_permits@,
             ),
         result.exec_bundle.next_publish_caps@.len() == result.exec_bundle.next_cells.len(),
         forall|i: int|
@@ -663,8 +664,9 @@ async fn run_registered_task_concurrent<
         exec_bundle.prior_take_caps@.len() == exec_bundle.prior_cells.len(),
         forall|i: int|
             #![auto]
-            0 <= i < exec_bundle.prior_cells.len() ==> exec_bundle.prior_cells[i].accepts(
-                PriorToken::Predecessor(exec_bundle.prior_take_caps@[i]),
+            0 <= i < exec_bundle.prior_cells.len() ==> exec_bundle.prior_cells[i].accepts_input(
+                exec_bundle.prior_take_caps@[i],
+                exec_bundle.initial_permits@,
             ),
         exec_bundle.next_publish_caps@.len() == exec_bundle.next_cells.len(),
         forall|i: int|
@@ -689,6 +691,7 @@ async fn run_registered_task_concurrent<
         prior_cells,
         next_cells,
         prior_take_caps: Tracked(mut prior_take_caps_seq),
+        initial_permits: Tracked(mut initial_permits),
         next_publish_caps: Tracked(next_publish_caps_seq),
         next_phases: Tracked(next_phases_seq),
     } = exec_bundle;
@@ -710,11 +713,14 @@ async fn run_registered_task_concurrent<
         invariant
             r <= prior_cells.len(),
             prior_take_caps_seq.len() == r,
+            task_spec_well_formed(obj_versions@),
+            prior_cells.len() == obj_versions.len(),
             prior_permits_ghost.len() == prior_cells.len() - r,
             forall|k: int|
                 #![auto]
-                0 <= k < prior_take_caps_seq.len() ==> prior_cells@[k].accepts(
-                    PriorToken::Predecessor(prior_take_caps_seq[k]),
+                0 <= k < prior_take_caps_seq.len() ==> prior_cells@[k].accepts_input(
+                    prior_take_caps_seq[k],
+                    initial_permits,
                 ),
             // Prior cells alignment (const)
             forall|k: int|
@@ -733,13 +739,29 @@ async fn run_registered_task_concurrent<
                 )[r as int + k].0],
         decreases r,
     {
-        let tracked take_cap;
+        let tracked token;
         proof {
-            take_cap = prior_take_caps_seq.tracked_pop();
+            let ghost previous_initial = initial_permits;
+            let ghost previous_caps = prior_take_caps_seq;
+            let tracked cap = prior_take_caps_seq.tracked_pop();
+            token =
+            match &prior_cells@[r - 1] {
+                PriorCell::Initial(ids) => PriorToken::Initial(
+                    initial_permits.tracked_remove(ids@.0),
+                ),
+                PriorCell::Predecessor(_) => PriorToken::Predecessor(cap.tracked_unwrap()),
+            };
+            assert forall|k: int| #![auto] 0 <= k < r - 1 implies prior_cells@[k].accepts_input(
+                prior_take_caps_seq[k],
+                initial_permits,
+            ) by {
+                assert(prior_cells@[k].accepts_input(previous_caps[k], previous_initial));
+                lemma_prior_slot_seq_entry_obj(obj_versions@, k);
+                lemma_prior_slot_seq_entry_obj(obj_versions@, r - 1);
+                assert(obj_versions@[k].0 != obj_versions@[r - 1].0);
+            }
         }
-        let Tracked(permit) = prior_cells[r - 1].wait_and_take(
-            Tracked(PriorToken::Predecessor(take_cap)),
-        ).await ;
+        let Tracked(permit) = prior_cells[r - 1].wait_and_take(Tracked(token)).await ;
         proof {
             prior_permits_ghost.tracked_insert(0, permit);
         }
@@ -757,7 +779,7 @@ async fn run_registered_task_concurrent<
         reject_access();
     }
     // --- Step 4: prior_permits_ghost IS the full permit seq ---
-    // With initial permits pre-published into authority cells,
+    // Initial and predecessor permissions retain the same positional order:
     // prior_slot_seq == obj_versions, so the collected permits
     // cover every entry in obj_versions order — no assembly needed.
 
