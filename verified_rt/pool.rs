@@ -38,7 +38,7 @@ impl<T> LocalFuture<T> {
 pub struct TrustedPool {
     sender: Option<crossbeam_channel::Sender<BoxedTask>>,
     workers: Vec<JoinHandle<()>>,
-    ready: Arc<tokio::sync::Notify>,
+    work_available: Arc<tokio::sync::Notify>,
 }
 
 /// Dropping this handle detaches its task; it does not cancel it.
@@ -104,11 +104,11 @@ impl TrustedPool {
             "TrustedPool requires at least one worker thread"
         );
         let (sender, receiver) = crossbeam_channel::unbounded::<BoxedTask>();
-        let ready = Arc::new(tokio::sync::Notify::new());
+        let work_available = Arc::new(tokio::sync::Notify::new());
         let mut workers = Vec::with_capacity(num_threads);
         for _ in 0..num_threads {
             let rx = receiver.clone();
-            let ready = ready.clone();
+            let work_available = work_available.clone();
             workers.push(thread::spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .build()
@@ -116,7 +116,7 @@ impl TrustedPool {
                 let local = tokio::task::LocalSet::new();
                 local.spawn_local(async move {
                     loop {
-                        let notified = ready.notified();
+                        let notified = work_available.notified();
                         tokio::pin!(notified);
                         // Register before checking the shared queue to avoid lost wakeups.
                         notified.as_mut().enable();
@@ -137,7 +137,7 @@ impl TrustedPool {
         Self {
             sender: Some(sender),
             workers,
-            ready,
+            work_available,
         }
     }
 
@@ -160,7 +160,7 @@ impl TrustedPool {
             .expect("pool not shut down")
             .send(boxed)
             .expect("pool not shut down");
-        self.ready.notify_one();
+        self.work_available.notify_one();
         PoolHandle { rx }
     }
 
@@ -177,14 +177,14 @@ impl TrustedPool {
             .expect("pool not shut down")
             .send(boxed)
             .expect("pool not shut down");
-        self.ready.notify_one();
+        self.work_available.notify_one();
     }
 
     /// Drain the shared queue and local futures before joining the worker threads.
     /// Failed predecessors can leave successors pending indefinitely.
     pub fn shutdown(mut self) {
         drop(self.sender.take());
-        self.ready.notify_waiters();
+        self.work_available.notify_waiters();
         for w in self.workers.drain(..) {
             let _ = w.join();
         }
@@ -196,7 +196,7 @@ impl Drop for TrustedPool {
     fn drop(&mut self) {
         // Queue closure must wake receivers even when the caller omits shutdown.
         drop(self.sender.take());
-        self.ready.notify_waiters();
+        self.work_available.notify_waiters();
     }
 }
 
