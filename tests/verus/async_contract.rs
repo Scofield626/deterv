@@ -43,4 +43,33 @@ pub fn invalid_future() {
     let _ = positive(0);
 }
 
+async fn initial_permission(permit: Tracked<framework::permissions::AccessPermit>)
+    requires
+        permit@.wf(),
+        permit@.version().value == framework::types::INITIAL_VERSION,
+{
+    use verified_rt::authority_cell::{PriorCell, PriorToken};
+    let cell = PriorCell::Initial(Ghost((permit@.obj, permit@.auth_id)));
+    let Tracked(permit) = permit;
+    let tracked token = PriorToken::Initial(permit);
+    let Tracked(received) = cell.wait_and_take(Tracked(token)).await ;
+    assert(received.obj == permit.obj);
+    assert(received.auth_id == permit.auth_id);
+    assert(received.version().value == framework::types::INITIAL_VERSION);
+    #[cfg(reject_initial_reuse)]
+    let _ = cell.wait_and_take(Tracked(token)).await ;
+}
+
+#[cfg(reject_initial_version)]
+async fn non_initial_permission(permit: Tracked<framework::permissions::AccessPermit>)
+    requires
+        permit@.wf(),
+        permit@.version().value > framework::types::INITIAL_VERSION,
+{
+    use verified_rt::authority_cell::{PriorCell, PriorToken};
+    let cell = PriorCell::Initial(Ghost((permit@.obj, permit@.auth_id)));
+    let Tracked(permit) = permit;
+    let _ = cell.wait_and_take(Tracked(PriorToken::Initial(permit))).await ;
+}
+
 } // verus!

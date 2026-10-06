@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::vec::Vec;
 
-use super::authority_cell::AuthorityCell;
+use super::authority_cell::{AuthorityCell, PriorCell, PriorToken};
 use super::authority_protocol::AuthorityProtocol;
 use super::pool::{LocalFuture, PoolHandle, TrustedPool};
 use super::state::ConcurrentRtState;
@@ -209,6 +209,18 @@ pub(crate) open spec fn permits_align_with_obj_versions(
 /// Cell-slot-auth alignment predicate (replaces old cells_align_with_auth_ids).
 pub(crate) open spec fn cells_align_with_slots_and_auth(
     cells: Seq<Arc<AuthorityCell>>,
+    slots: Seq<(ObjId, SeqNum)>,
+    auth_ids: IMap<ObjId, AuthorityId>,
+) -> bool {
+    &&& cells.len() == slots.len()
+    &&& forall|i: int|
+        #![trigger cells[i].slot()]
+        0 <= i < cells.len() ==> cells[i].slot() == slots[i] && auth_ids.contains_key(slots[i].0)
+            && cells[i].auth_id() == auth_ids[slots[i].0]
+}
+
+pub(crate) open spec fn prior_cells_align_with_slots_and_auth(
+    cells: Seq<PriorCell>,
     slots: Seq<(ObjId, SeqNum)>,
     auth_ids: IMap<ObjId, AuthorityId>,
 ) -> bool {
@@ -477,7 +489,7 @@ fn register_task_concurrent(
         conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
         result.exec_bundle.prior_cells.len() == prior_slot_seq(task_spec.view()).len(),
         result.exec_bundle.next_cells.len() == next_slot_seq(task_spec.view()).len(),
-        cells_align_with_slots_and_auth(
+        prior_cells_align_with_slots_and_auth(
             result.exec_bundle.prior_cells@,
             prior_slot_seq(task_spec.view()),
             invariant_auth_ids(old(conc_state).invariants@),
@@ -491,8 +503,9 @@ fn register_task_concurrent(
         forall|i: int|
             #![auto]
             0 <= i < result.exec_bundle.prior_cells.len()
-                ==> result.exec_bundle.prior_take_caps@[i].instance_id()
-                == result.exec_bundle.prior_cells[i].inst_id(),
+                ==> result.exec_bundle.prior_cells[i].accepts(
+                PriorToken::Predecessor(result.exec_bundle.prior_take_caps@[i]),
+            ),
         result.exec_bundle.next_publish_caps@.len() == result.exec_bundle.next_cells.len(),
         forall|i: int|
             #![auto]
@@ -554,7 +567,7 @@ fn register_task_concurrent(
             }
         }
         // cells_align_with_slots_and_auth for prior cells
-        assert(cells_align_with_slots_and_auth(
+        assert(prior_cells_align_with_slots_and_auth(
             result.exec_bundle.prior_cells@,
             prior_slot_seq(task_spec.view()),
             auth_ids,
@@ -637,7 +650,7 @@ async fn run_registered_task_concurrent<
             0 <= i < obj_versions@.len() ==> obj_versions@[i].1.value >= INITIAL_VERSION,
         exec_bundle.prior_cells.len() == prior_slot_seq(obj_versions@).len(),
         exec_bundle.next_cells.len() == next_slot_seq(obj_versions@).len(),
-        cells_align_with_slots_and_auth(
+        prior_cells_align_with_slots_and_auth(
             exec_bundle.prior_cells@,
             prior_slot_seq(obj_versions@),
             invariant_auth_ids(task_invariants@),
@@ -649,9 +662,10 @@ async fn run_registered_task_concurrent<
         ),
         exec_bundle.prior_take_caps@.len() == exec_bundle.prior_cells.len(),
         forall|i: int|
-            #![trigger exec_bundle.prior_take_caps@[i].instance_id()]
-            0 <= i < exec_bundle.prior_cells.len() ==> exec_bundle.prior_take_caps@[i].instance_id()
-                == exec_bundle.prior_cells[i].inst_id(),
+            #![auto]
+            0 <= i < exec_bundle.prior_cells.len() ==> exec_bundle.prior_cells[i].accepts(
+                PriorToken::Predecessor(exec_bundle.prior_take_caps@[i]),
+            ),
         exec_bundle.next_publish_caps@.len() == exec_bundle.next_cells.len(),
         forall|i: int|
             #![trigger exec_bundle.next_publish_caps@[i].instance_id()]
@@ -699,8 +713,9 @@ async fn run_registered_task_concurrent<
             prior_permits_ghost.len() == prior_cells.len() - r,
             forall|k: int|
                 #![auto]
-                0 <= k < prior_take_caps_seq.len() ==> prior_take_caps_seq[k].instance_id()
-                    == prior_cells@[k].inst_id(),
+                0 <= k < prior_take_caps_seq.len() ==> prior_cells@[k].accepts(
+                    PriorToken::Predecessor(prior_take_caps_seq[k]),
+                ),
             // Prior cells alignment (const)
             forall|k: int|
                 #![auto]
@@ -722,7 +737,9 @@ async fn run_registered_task_concurrent<
         proof {
             take_cap = prior_take_caps_seq.tracked_pop();
         }
-        let Tracked(permit) = prior_cells[r - 1].wait_and_take(Tracked(take_cap)).await ;
+        let Tracked(permit) = prior_cells[r - 1].wait_and_take(
+            Tracked(PriorToken::Predecessor(take_cap)),
+        ).await ;
         proof {
             prior_permits_ghost.tracked_insert(0, permit);
         }

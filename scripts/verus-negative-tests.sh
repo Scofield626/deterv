@@ -78,7 +78,8 @@ for case in reject_foreign_authority reject_version_jump reject_reused_permit re
 done
 
 run_verus --crate-type lib tests/verus/async_contract.rs
-for case in reject_async_token_identity reject_async_token_reuse reject_async_precondition; do
+for case in reject_async_token_identity reject_async_token_reuse reject_async_precondition \
+    reject_initial_reuse reject_initial_version; do
     if run_verus --crate-type lib tests/verus/async_contract.rs \
         --cfg "$case" >"$output" 2>&1; then
         echo "error: $case unexpectedly verified" >&2
