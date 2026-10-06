@@ -286,10 +286,8 @@ Successful `TaskHandle::join_with_state` calls record this evidence in the contr
 
 **Ghost state at each phase.**
 At registration, the coordinator computes the prior and next authority slots and returns the matching `AuthorityCell`s plus their one-shot SM tokens.
-Setup retains initial permissions in the coordinator's tracked state, which Verus erases at runtime.
-First registration removes each initial permission from that state and passes it directly to its task.
+Setup retains initial permissions in tracked coordinator state; first registration transfers them directly to the task without notifications.
 Later accessors wait for predecessor publication through authority cells.
-Initial accesses allocate no notification entry and perform no predecessor lookup.
 At commit, each object's access permit is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**
