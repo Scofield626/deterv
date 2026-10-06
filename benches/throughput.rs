@@ -2,14 +2,16 @@ use std::env;
 use std::process;
 use std::vec::Vec;
 
-#[path = "../../framework/mod.rs"]
+#[path = "../framework/mod.rs"]
 pub mod framework;
-#[path = "../../harness/runtime.rs"]
+#[path = "../tests/support/runtime.rs"]
 mod runtime;
-#[path = "../../verified_rt/mod.rs"]
+#[path = "../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+#[path = "support/runner.rs"]
 mod runner;
+#[path = "support/workload.rs"]
 mod workload;
 
 use runner::run_throughput_round;

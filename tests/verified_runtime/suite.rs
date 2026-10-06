@@ -2,7 +2,7 @@
 //! Compiled via `scripts/verus-test.sh`.
 #[path = "../../framework/mod.rs"]
 pub mod framework;
-#[path = "../../harness/runtime.rs"]
+#[path = "../support/runtime.rs"]
 mod runtime;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;

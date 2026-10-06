@@ -265,8 +265,8 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 
 ### Test and benchmark harnesses
 
-`harness/runtime.rs` supplies shared setup.
-Runtime tests live in `tests/verified_runtime/`; benchmarks live in `benches/verified/`.
+`tests/support/runtime.rs` supplies shared setup.
+Runtime tests live in `tests/verified_runtime/`; benchmarks live in `benches/`.
 
 Most smoke/benchmark setup and scheduling helpers are `external_body` drivers.
 Their dynamic `TaskSpec` validation checks shape; it is not a proof of every

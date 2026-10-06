@@ -2,6 +2,8 @@
 name = "deterv"
 version = "0.1.0"
 edition = "2021"
+# Benchmark binaries require Verus and are built by scripts/verus-*.sh.
+autobenches = false
 
 [lib]
 path = "lib.rs"
