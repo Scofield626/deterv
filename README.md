@@ -33,10 +33,11 @@ framework/                 Models and shared verification code
   refinement.rs            Prove final versions and completion match the model
 verified_rt/               Async dependency runtime and its proofs
 unverified_rt/             Unverified Tokio runtime
-shared/                    Code shared by both runtimes
-harness/                   Shared test and benchmark setup
+shared/                    Hasher used by both runtimes
 tests/                     Runtime tests and proof checks
-benches/verified/           Benchmarks for both runtimes
+  support/                 Setup used by tests and benchmarks
+benches/                   Benchmarks for both runtimes
+  support/                 Workload generation, timing, and scheduling
 ```
 
 `lib.rs` is the Cargo entry point; `verify.rs` is the Verus entry point.

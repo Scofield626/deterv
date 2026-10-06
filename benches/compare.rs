@@ -8,18 +8,20 @@
 //!
 //! Methodology mirrors tokio-boc: pre-generated replayable request stream,
 //! calibrated spin emulating real work, per-task latency, throughput.
-#[path = "../../framework/mod.rs"]
+#[path = "../framework/mod.rs"]
 pub mod framework;
-#[path = "../../harness/runtime.rs"]
+#[path = "../tests/support/runtime.rs"]
 mod runtime;
-#[path = "../../verified_rt/mod.rs"]
+#[path = "../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+#[path = "support/runner.rs"]
 mod runner;
+#[path = "support/workload.rs"]
 mod workload;
 
 #[verifier::external]
-#[path = "../../unverified_rt/mod.rs"]
+#[path = "../unverified_rt/mod.rs"]
 pub mod unverified_rt;
 
 use std::env;

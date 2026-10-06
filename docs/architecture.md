@@ -48,10 +48,10 @@ The trust inventory identifies the assumptions used by verified callers.
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
 | `scripts/verus-mutation-tests.sh` | Reject omission or substitution of store application | Included in `scripts/verus-test.sh` |
-| `benches/verified/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
-| `benches/verified/compare.rs` | Offered-load comparison of both actual runtimes | `scripts/verus-compare.sh` |
-| `benches/verified/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
-| `harness/runtime.rs` | Shared synchronous setup and submission helpers | Included by tests and benchmarks |
+| `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
+| `benches/compare.rs` | Offered-load comparison of both actual runtimes | `scripts/verus-compare.sh` |
+| `benches/support/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
+| `tests/support/runtime.rs` | Shared synchronous setup and submission helpers | Included by tests and benchmarks |
 
 Harness setup and benchmark scheduling are outside checked caller reasoning.
 The refinement example verifies its actual calls.
@@ -62,6 +62,8 @@ Both spawn paths maintain registration history, but benchmark scheduling does no
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.
 The `suite.rs` test entry is deliberately not named `main.rs`: Cargo auto-discovers a test directory containing `main.rs`, while this suite requires the Verus toolchain.
+Cargo benchmark discovery is disabled because the benchmark entry points also require Verus.
+Use the benchmark scripts listed above to build and run them.
 
 ## Cleanup decisions
 

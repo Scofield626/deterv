@@ -8,7 +8,7 @@ set -euo pipefail
 
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
-compile_verus_bin benches/verified/compare.rs compare
+compile_verus_bin benches/compare.rs compare
 
 cd "$ROOT"
 exec "$VERUS_BIN_DIR/compare" "$@"
