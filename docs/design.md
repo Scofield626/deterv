@@ -255,7 +255,7 @@ The worker awaits one-shot notifications from predecessor tasks, executes a pure
 
 ```rust
 // Coordinator (sequential, defines the reference order)
-fn spawn_task_verified_concurrent(pool, store, vdc, task_spec, task_id,
+fn spawn_task(pool, store, vdc, task_spec, task_id,
     Tracked(vdc_state), Tracked(conc_state), body)
 {
     let reg = register_task_concurrent(vdc, task_spec, task_id,

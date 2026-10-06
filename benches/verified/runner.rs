@@ -2,7 +2,7 @@
 use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
 use super::workload::{calibrated_work, spin_until, CachePadded};
 use crate::framework::types::{ObjId, SeqNum};
-use crate::verified_rt::{spawn_task_verified_concurrent, TaskHandle, TaskSpec};
+use crate::verified_rt::{self, TaskHandle, TaskSpec};
 use std::sync::Arc;
 use std::time::Instant;
 use std::vec::Vec;
@@ -126,7 +126,7 @@ pub fn run_round_verified(
         let task = vdc.next_task_id_with_state(Tracked(&mut vdc_state)).expect(
             "task IDs exhausted",
         );
-        let handle = spawn_task_verified_concurrent(
+        let handle = verified_rt::spawn_task(
             &pool,
             store.clone(),
             vdc.clone(),

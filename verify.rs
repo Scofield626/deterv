@@ -14,7 +14,7 @@
 //!      - signal         — GhostOneShot (Tokio notification and tracked-token relay)
 //!      - vdc            — Vdc (DashMap sharded dependency controller)
 //!      - pool           — TrustedPool, PoolHandle (worker-local Tokio executors)
-//!      - task           — spawn_task_verified_concurrent (pool-based lifecycle)
+//!      - task           — spawn_task (pool-based lifecycle)
 // Framework
 pub mod framework;
 

@@ -908,7 +908,7 @@ async fn run_registered_task_concurrent<
 }
 
 /// Register a task and enqueue its async lifecycle on a worker-local executor.
-pub fn spawn_task_verified_concurrent<
+pub fn spawn_task<
     S: CommitStore + 'static,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
@@ -1020,14 +1020,14 @@ pub fn spawn_task_verified_concurrent<
     TaskHandle { handle, task_id: Ghost(task_id), controller: Ghost(controller) }
 }
 
-/// Detached variant of [`spawn_task_verified_concurrent`].
+/// Detached variant of [`spawn_task`].
 ///
 /// Identical verified registration and ghost handoff, but submits the task via
 /// `submit_detached` so the pool allocates **no per-task result channel** and
 /// the caller retains no handle.
 /// Callers provide any completion accounting they need.
 /// Pool shutdown drains these tasks, including their commit and publication steps.
-pub fn spawn_task_verified_concurrent_detached<
+pub fn spawn_task_detached<
     S: CommitStore + 'static,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,

@@ -4,8 +4,7 @@ use std::vec::Vec;
 use crate::framework::store::{ReadWrite, StoreHandle, TaskStore};
 use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
 use crate::verified_rt::{
-    spawn_task_verified_concurrent, ConcurrentRtState, InMemoryStore, TaskHandle, TaskSpec,
-    TrustedPool, Vdc, VdcState,
+    self, ConcurrentRtState, InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc, VdcState,
 };
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -66,7 +65,7 @@ pub(crate) fn spawn_task<T, F>(
  {
     let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
     let task = vdc.next_task_id_with_state(Tracked(vdc_state)).expect("task IDs exhausted");
-    spawn_task_verified_concurrent(
+    verified_rt::spawn_task(
         pool,
         store,
         vdc,

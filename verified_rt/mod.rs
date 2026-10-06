@@ -16,7 +16,7 @@
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `state`   | `ConcurrentRtState` (per-object invariants)                  |
-//! | `task`    | `spawn_task_verified_concurrent` orchestration       |
+//! | `task`    | `spawn_task` orchestration       |
 //!
 //! # Trust surface
 //!
@@ -59,7 +59,6 @@ pub use signal::TrustedNotify;
 pub use state::ConcurrentRtState;
 pub use store::InMemoryStore;
 pub use task::{
-    harvest_terminal_permit, spawn_task_verified_concurrent,
-    spawn_task_verified_concurrent_detached, TaskCompletion, TaskHandle,
+    harvest_terminal_permit, spawn_task, spawn_task_detached, TaskCompletion, TaskHandle,
 };
 pub use vdc::{TaskSpec, VTaskId, Vdc, VdcState};

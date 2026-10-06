@@ -48,7 +48,7 @@ These semantic assumptions introduce no new trusted annotations or verified cont
   Trusted predicate: wraps a concrete `CommitStore` value in a `ReadWrite`
   handle.
   Justification: constructor for an opaque runtime wrapper.
-  Downstream callers: runtime setup before `spawn_task_verified_concurrent`.
+  Downstream callers: runtime setup before `spawn_task`.
 
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
   Trusted predicate: applies concrete writes to the runtime store **and mints a
@@ -113,7 +113,7 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Trusted predicate: requires the factory precondition and binds successful handle results to a future satisfying the factory postcondition.
   Each successful result must also satisfy that future's predicate.
   Justification: channel delivery, factory execution, future polling, and panic transport remain trusted.
-  Downstream callers: `spawn_task_verified_concurrent`.
+  Downstream callers: `spawn_task`.
 
 - `TrustedPool::submit_detached` (`assume_specification`)
   Trusted predicate: requires the factory precondition.

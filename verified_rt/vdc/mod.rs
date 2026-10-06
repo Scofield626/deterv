@@ -3,7 +3,7 @@
 //!
 //! The public `verified_rt::vdc` surface is intentionally small:
 //! `Vdc`, `VdcState`, `TaskSpec`, and the spec helpers that
-//! appear in the public `spawn_task_verified_concurrent` contract.
+//! appear in the public `spawn_task` contract.
 //!
 //! - `controller.rs`: controller state, checked lifecycle, and trusted map operations
 //! - `registration.rs`: pure list/slot modeling for registrations

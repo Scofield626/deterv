@@ -5,7 +5,7 @@ use super::runtime::DirectStore;
 use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
 use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
-use crate::verified_rt::task::{harvest_terminal_permit, spawn_task_verified_concurrent};
+use crate::verified_rt::task::{harvest_terminal_permit, spawn_task};
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
 use crate::verified_rt::{InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc};
 use vstd::prelude::*;
@@ -145,7 +145,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             Some(task) => task,
             None => return false,
         };
-        let handle = spawn_task_verified_concurrent(
+        let handle = spawn_task(
             &pool,
             store.clone(),
             vdc.clone(),
@@ -180,7 +180,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         Some(task) => task,
         None => return false,
     };
-    let empty_handle = spawn_task_verified_concurrent(
+    let empty_handle = spawn_task(
         &pool,
         store,
         vdc.clone(),
