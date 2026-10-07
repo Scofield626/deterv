@@ -71,12 +71,12 @@ This rules out double-advancement by the type system rather than by a runtime ch
 
 ### Per-object commit: the mechanism
 
-The boundary operation that workers invoke is `commit_effect_ghost`: it opens the invariant and invokes `ObjectVersion::advance` with both tokens.
+The boundary operation that workers invoke is `commit_one`: it opens the invariant and invokes `ObjectVersion::advance` with both tokens.
 The transition advances both versions by one and requires that the version does not overflow.
-Because each object's invariant is independent, workers writing disjoint objects call `commit_effect_ghost` concurrently with no shared mutable access.
+Because each object's invariant is independent, workers writing disjoint objects call `commit_one` concurrently with no shared mutable access.
 
 ```rust
-fn commit_effect_ghost(
+fn commit_one(
     Tracked(inv): Tracked<&ObjInvariant>,
     Tracked(permit): Tracked<Permit>,
 ) -> (result: Tracked<Permit>)
@@ -85,16 +85,16 @@ fn commit_effect_ghost(
     ensures  result@.version() == permit.version() + 1,
 ```
 
-A task accessing N objects calls `commit_effect_ghost` N times, once per accessed object.
+A task accessing N objects calls `commit_one` N times, once per accessed object.
 Each call advances the version required by the next accessor, including read-only accesses.
 This creates a sequential inductive chain per object: the proof proceeds by induction over the reference total order despite concurrent execution.
 Monotonicity (versions only increase) guarantees that a resolved dependency remains resolved, so a satisfied precondition cannot be invalidated by concurrent steps.
 
 ### Ordering obligation: the task permit
 
-The per-object mechanism (`commit_effect_ghost`) is intentionally minimal: it advances versions whenever the permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
+The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
 Consider a task that reads object A and writes object B.
-The `commit_effect_ghost` call for B only checks B's permit version; nothing in that call verifies that A's writer has already committed.
+The `commit_one` call for B only checks B's permit version; nothing in that call verifies that A's writer has already committed.
 The runtime discharges this ordering obligation by acquiring the exact predecessor permit for every object in the task's declared access set.
 Registration binds those permits to the reference-prefix versions and the run's object authorities.
 The worker holds the full set through callback execution, physical application, and all version advances.
@@ -105,7 +105,7 @@ There is no separate `TaskPermit` type in the implementation.
 
 The GSM composes the object protocols mathematically and projects their authorities through `gsm::head`.
 Its `lemma_init` and `lemma_next` prove the initial projection and each local step's global effect, preserving all other objects.
-`commit_effect_ghost` invokes the generated transition with the actual authority and permit tokens.
+`commit_one` invokes the generated transition with the actual authority and permit tokens.
 The two-object proof in `tests/verus/gsm.rs` composes these calls with the projection lemmas.
 This establishes per-object transitions, not one atomic whole-task step or a global runtime execution trace.
 
@@ -205,7 +205,7 @@ fn commit_effects<S: CommitStore>(
     ensures  result.0.advanced_from(permits),
 {
     let witness = store.apply(task_id, writes);          // runtime (trusted)
-    let advanced = advance_permits(Tracked(invariants), permits);
+    let advanced = commit_effects_ghost(Tracked(invariants), permits);
     (advanced, witness)
 }
 ```
@@ -243,7 +243,7 @@ tokenized_state_machine! { AuthorityProtocol {
 The alignment between SM lifecycle and permit lifecycle is the design's leverage point.
 Each transition fires at most once because `publish_cap` and `take_cap` are linear tokens consumed on use, and the SM invariants, derived mechanically from the transition definitions, tie the stored `authority` to the slot's `(obj, seq, auth_id)` whenever the slot is `Ready`.
 A successor therefore withdraws the exact `Permit` that the predecessor deposited, never a reconstruction, so no trusted step bridges wait-and-commit at the task boundary.
-Per-slot SM instances compose with the per-object ghost authority of §Ghost State and Boundary Contract through the `auth_id` field: a taken permit is immediately proof-ready for `commit_effect_ghost`, and the runtime's `wait_and_take → commit_effects → publish_permit` sequence realizes one step of the authority chain without any intermediate lemma.
+Per-slot SM instances compose with the per-object ghost authority of §Ghost State and Boundary Contract through the `auth_id` field: a taken permit is immediately proof-ready for `commit_one`, and the runtime's `wait_and_take → commit_effects → publish_permit` sequence realizes one step of the authority chain without any intermediate lemma.
 
 **Reusability boundary.**
 All pessimistic runtimes share the same permit-passing shape (become eligible for `(obj, seq)`, take the permit, cross the commit boundary, publish the advanced permit for `(obj, seq + 1)`), so the authority-transfer SM stays constant across runtime variants that differ only in how they compute dependencies or index slots.
@@ -288,7 +288,7 @@ Successful `TaskHandle::join_with_state` calls record this evidence in the contr
 At registration, the coordinator computes the prior and next authority slots and returns the matching `AuthorityCell`s plus their one-shot SM tokens.
 Setup retains initial permissions in tracked coordinator state; first registration transfers them directly to the task without notifications.
 Later accessors wait for predecessor publication through authority cells.
-At commit, each object's permit is advanced through its `ObjInvariant` via `commit_effect_ghost`, and the store receives a single batched `apply` call.
+At commit, each object's permit is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**
 The framework guarantees safety (if all tasks commit, the result is deterministic) but not liveness (every task eventually commits), which depends on the runtime.
@@ -313,7 +313,7 @@ Registration history
 Worker acquires every predecessor permit
     ├─ invokes callback and validates returned write keys
     ├─ store.apply(task_id, writes)                     ← trusted storage
-    ├─ commit_effect_ghost for each object                      ← ObjectVersion::advance
+    ├─ commit_one for each object                      ← ObjectVersion::advance
     └─ publishes successor permits, returns completion evidence
 
 Successful joins + terminal harvest

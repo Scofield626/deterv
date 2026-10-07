@@ -19,7 +19,7 @@ physical write and then advances ghost state:
 
 ```rust
 store.apply(task_id, writes);
-advance_permits(Tracked(invariants), permits)
+commit_effects_ghost(Tracked(invariants), permits)
 ```
 
 **The physical `store.apply` is invisible to the proof.** Commenting it out
@@ -34,7 +34,7 @@ Four structural facts cause this:
    `ensures`. From Verus's view it is a pure side effect on an opaque object.
 1. **`commit_effects`'s postconditions are version-ghost only.**
    They describe the returned `PermitList`, produced entirely by
-   `advance_permits`. None mention store values.
+   `commit_effects_ghost`. None mention store values.
 1. **The spec model has no values.** `Transaction { task_id, write_set }`;
    `ExecutionState { object_versions, executed_tasks }`. `sequential_execution`
    evolves *versions only*. The refinement chain in `framework/refinement.rs`

@@ -53,7 +53,7 @@ authority. Picture it as a **baton** in a relay:
 - exactly **one per object**, minted at init at `INITIAL_VERSION`
   (`init_obj_invariant`, `concurrent_ghost.rs:117`);
 - each writing task runs one leg: `wait_and_take` the baton (`task.rs:524`) →
-  `commit_effect_ghost` bumps it `+1` (`concurrent_boundary.rs:41`) → `publish` it to the
+  `commit_one` bumps it `+1` (`concurrent_boundary.rs:41`) → `publish` it to the
   next cell (`task.rs:668`);
 - after the last writer, the baton rests in the **terminal cell**
   `(obj, final)`, where `final = INITIAL + write_count(obj)`. The runtime already
@@ -247,7 +247,7 @@ ______________________________________________________________________
 - **R3 — `agree` needs an open credit.** `head()` itself is credit-free (pure
   projection). Only the optional map-assembly-vs-authority reconciliation uses
   `lemma_permits_agree_on_authority` (`concurrent_boundary.rs:80`), which needs an
-  `OpenInvariantCredit` — allocate it at the (exec) harvest site, as `commit_effect_ghost`
+  `OpenInvariantCredit` — allocate it at the (exec) harvest site, as `commit_one`
   does.
 - **R4 — empty/partial runs.** Objects never written have no baton; `head()`
   omits them and `head_version` falls back to `INITIAL` — matches

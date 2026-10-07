@@ -93,7 +93,7 @@ and therefore must *live somewhere*. Many worker threads need to advance that
 value, but only the thread holding the matching `GhostVar` fragment may do so —
 and it must *reach* the auth to run `agree`+`update`. The `AtomicInvariant` is the
 shared home that lets a worker **transiently open** the auth, mutate it, and close
-(`commit_effect_ghost`, `concurrent_boundary.rs:59-63`: `open_atomic_invariant_in_proof!`).
+(`commit_one`, `concurrent_boundary.rs:59-63`: `open_atomic_invariant_in_proof!`).
 In other words, the invariant is the mechanism for *concurrent access to a shared
 ghost value the thread does not own*.
 
@@ -169,7 +169,7 @@ ______________________________________________________________________
 |---|---|
 | `ObjVersionInner`/`ObjVersionPred`/`ObjInvariant` (`concurrent_ghost.rs:15-30`) | **deleted** (no auth object, no invariant) |
 | `WritePermit { obj, auth_id, ghost_var: GhostVar }` (`concurrent_ghost.rs:33-50`) | newtype over `VersionLog::versions[obj]` token (or replaced by it) |
-| `commit_effect_ghost` open+agree+update (`concurrent_boundary.rs:39-66`) | `VersionLog::commit(obj)` transition call; no credit, no open |
+| `commit_one` open+agree+update (`concurrent_boundary.rs:39-66`) | `VersionLog::commit(obj)` transition call; no credit, no open |
 | `lemma_permits_agree_on_authority` (`concurrent_boundary.rs:80-102`) | **gone** (agreement is generated; harvest = hold the token) |
 | `harvested_head` / free `terminal_permits` (`refinement.rs:472-519`) | abstract head = `VersionLog::State.versions`, bound to held tokens |
 | `AuthorityProtocol` stores `WritePermit` (`authority_protocol.rs:66`) | stores the `versions[obj]` token (same storage sharding) |
@@ -208,9 +208,9 @@ ______________________________________________________________________
 
 **Phase 3 — delete `GhostVarAuth`/`AtomicInvariant`; rewrite the commit path (medium-high).**
 
-- Replace `commit_effect_ghost`'s open+agree+update with a `VersionLog::commit(obj)` call;
+- Replace `commit_one`'s open+agree+update with a `VersionLog::commit(obj)` call;
   delete `ObjInvariant`/`ObjVersionInner`/`ObjVersionPred` and the open-credit
-  use. Update `advance_permits`'s loop to thread tokens.
+  use. Update `commit_effects_ghost`'s loop to thread tokens.
 - Discharge **Risk R1** audit first (Section 2 caveat).
 - *Exit:* no `GhostVarAuth`, no `AtomicInvariant` on the commit path; TCB shrinks
   by the open-credit/invariant surface.
@@ -239,7 +239,7 @@ ______________________________________________________________________
 - **R3 — `completed` set vs confluence framing.** If the spec drops
   `executed_tasks` (confluence-only determinism), omit the `#[sharding(set)] completed` field and `finish_read` entirely; revisit per the determinism
   phrasing chosen in `REFINEMENT_PLAN.md`.
-- **R4 — proof churn in `advance_permits`** loop invariants when
+- **R4 — proof churn in `commit_effects_ghost`** loop invariants when
   threading tokens (`concurrent_boundary.rs:105-178`). Mechanical but touches the
   hot proof.
 

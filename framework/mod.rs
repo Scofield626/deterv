@@ -8,7 +8,7 @@
 //! - spec::sequential   — Transaction, ExecutionState, local model lemmas
 //! - permissions        — per-object Permit, ObjInvariant
 //! - gsm                — object-version protocol and global projection
-//! - commit             — commit_effect_ghost, commit_effects
+//! - commit             — commit_one, commit_effects
 //! - refinement         — final version equality from counts and completion
 pub mod commit;
 #[verifier::external]

@@ -21,7 +21,7 @@ verus! {
 /// Per-object concurrent commit state paired with the verified runtime.
 ///
 /// Head advancement happens on the *worker* side via per-object permit
-/// commits (`commit_effect_ghost`), not on the coordinator side.  The coordinator
+/// commits (`commit_one`), not on the coordinator side.  The coordinator
 /// only needs the VDC registration state and the per-object invariants.
 ///
 /// `invariants` are shared and never consumed.  Initial-version permits

@@ -36,7 +36,7 @@ The runtime has three layers.
 - the spec-level target state and refinement theorem
 - `WritePermit` / `WritePermitList`
 - `ObjInvariant`
-- `commit_effect_ghost` and `commit_effects`
+- `commit_one` and `commit_effects`
 
 This layer says what it means for concurrent commits to refine the sequential
 reference order. It does not prescribe how a runtime decides when a task is

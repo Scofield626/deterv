@@ -48,7 +48,7 @@ Three facts, each confirmed against the code:
    terminal permit is produced by the last writer *on a worker thread*. Reaching
    the dispatcher means crossing either the cell handoff (`external_body`) or the
    pool join (`PoolHandle::join` is `assume_specification`). The
-   `GhostVar`/`GhostVarAuth` pair is whole here (commit_effect_ghost's `update` needs the
+   `GhostVar`/`GhostVarAuth` pair is whole here (commit_one's `update` needs the
    full fraction, `framework/concurrent_boundary.rs:60`), so the dispatcher cannot
    pre-hold a witness fragment either. **Some thread-crossing boundary must become
    verified.**

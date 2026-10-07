@@ -18,7 +18,7 @@ forall|obj| terminal_permits[obj].contains_key
 ```
 
 The doc calls the runtime side `chain_length(obj)` (= terminal permit version −
-INITIAL = number of real `commit_effect_ghost`s on `obj` = `registered_view[obj] − INITIAL`).
+INITIAL = number of real `commit_one`s on `obj` = `registered_view[obj] − INITIAL`).
 
 **Finding (audit of `verified_rt/vdc/vdc_model.rs`):** there is **no** `chain_length`
 symbol, no per-object commit accumulator, and **no `Seq<Transaction>` log** anywhere

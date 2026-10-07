@@ -218,7 +218,7 @@ liveness-only.
 **Correction to the "before" column (see [Refinement](#refinement-2026-06-04-why-this-is-mandatory-not-just-nicer)).**
 The framing "shrinks trust" undersells what changes. `assume_new()` does not just
 *assume* the permit's fields — it fabricates a `WritePermit` whose version is
-**unanchored to any real commit**, and `commit_effect_ghost` then advances `ObjVersionInner.auth`
+**unanchored to any real commit**, and `commit_one` then advances `ObjVersionInner.auth`
 from that fabricated fragment. So today the per-object authority is itself faked at
 every handoff: there is no sound non-empty instantiation of
 `theorem_runtime_refines_sequential` (only `write_count == 0`, per
@@ -278,20 +278,20 @@ survives it.
 ### The version authority is faked **today**, so there is nothing to read in place
 
 A natural "lighter" instinct is: the authoritative version already lives in
-`ObjVersionInner.auth` (`concurrent_ghost.rs:16`), and `commit_effect_ghost` advances it via
+`ObjVersionInner.auth` (`concurrent_ghost.rs:16`), and `commit_one` advances it via
 `inner.auth.update(...)` (`concurrent_boundary.rs:62`); `lemma_permits_agree_on_authority`
 (`concurrent_boundary.rs:80`) already reads it by `agree` with **no** withdrawal. So
 why transport anything — just open the invariant at quiescence and read `auth`.
 
 This does not work, for a structural reason:
 
-- The permit `commit_effect_ghost` consumes comes from `wait_and_take` → `assume_new()` — a
+- The permit `commit_one` consumes comes from `wait_and_take` → `assume_new()` — a
   **fabricated** `WritePermit` with an unanchored version.
 - `frac::agree` (`frac.rs:381`) will prove `auth == fragment.value` for *any*
   fragment with a matching id, and `frac::update` (`frac.rs:391`) takes
   `&mut GhostVar`. So a fabricated fragment doesn't merely fail to help — it
   **overwrites** the proof's knowledge of `auth` at the first handoff. `auth` is
-  corrupted by the fake on every `commit_effect_ghost`.
+  corrupted by the fake on every `commit_one`.
 
 So in the current architecture **there is no real version anywhere to read** —
 not in the traveling permit, not in the invariant. The "read it in place" shortcut
@@ -303,9 +303,9 @@ and the in-place read buys nothing.
 
 `project_version_refinement_plan` line 25 proposes: strengthen `ObjVersionPred` to
 carry a ghost commit-count `k` with `auth@.value == INITIAL + k`, increment `k` in
-`commit_effect_ghost`'s open block, harvest = one `agree` per `ObjInvariant` (no withdrawal,
+`commit_one`'s open block, harvest = one `agree` per `ObjInvariant` (no withdrawal,
 sidesteps B1/B2). **This is unsound in the faked architecture.** The increment is
-gated on the permit's authority to be in `commit_effect_ghost` at all, and that authority is
+gated on the permit's authority to be in `commit_one` at all, and that authority is
 fabricated by `assume_new`. `k` would count *faked* commits. Like the in-place read,
 it only becomes sound once the handoff is real — and then it is redundant. Record
 this so a future session does not burn a cycle on it.
@@ -320,7 +320,7 @@ Giving that fragment a real cross-thread carrier **is** the problem, and Option 
 
 Because the fake corrupts `auth` at *every* handoff, you cannot keep inter-task
 handoff trusted and still harvest a sound terminal version — the terminal fragment
-is produced by the last task's `commit_effect_ghost` from the fragment it received, so the
+is produced by the last task's `commit_one` from the fragment it received, so the
 **whole chain from genesis must be real**. Two implications for the plan above:
 
 - **Phase 4's `pre_publish_initial` genesis publish is the root of soundness, not
@@ -338,7 +338,7 @@ is produced by the last task's `commit_effect_ghost` from the fragment it receiv
 ### The one premise that survives Option B (shared by every approach)
 
 After the chain is real, `permit.version() == INITIAL + write_count(obj, log)`
-reduces to: *the number of real `commit_effect_ghost` calls on `obj` equals
+reduces to: *the number of real `commit_one` calls on `obj` equals
 `write_count(obj, log)`* — the sequential VDC accounting
 (`chain_length(obj) == write_count(obj, log)`, still `[UNVERIFIED]`, needs the
 `vdc_model.rs` audit). This is the residual `theorem_runtime_refines_sequential`

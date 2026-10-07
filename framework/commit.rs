@@ -39,7 +39,7 @@ pub fn commit_effects<S: CommitStore>(
                 && result.1@.store_map()[writes@[i].0] == writes@[i].1,
 {
     let witness = store.apply(task_id, writes);
-    let advanced = advance_permits(Tracked(invariants), permits);
+    let advanced = commit_effects_ghost(Tracked(invariants), permits);
     (advanced, witness)
 }
 
@@ -67,7 +67,7 @@ pub open spec fn permits_match_invariants(
 ///
 /// This is `exec` only in the Verus sense: it allocates the invariant-opening
 /// credit internally, while the state transition itself is ghost.
-pub fn commit_effect_ghost(
+pub fn commit_one(
     Tracked(inv): Tracked<&ObjInvariant>,
     Tracked(permit): Tracked<Permit>,
 ) -> (result: Tracked<Permit>)
@@ -95,7 +95,7 @@ pub fn commit_effect_ghost(
 }
 
 /// Advance every permit independently, one invariant per object.
-fn advance_permits(
+pub fn commit_effects_ghost(
     Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
 ) -> (result: PermitList)
@@ -133,7 +133,7 @@ fn advance_permits(
         }
         let tracked inv = invariants.tracked_borrow(i as int);
         let tracked permit = tokens.tracked_remove(i as int);
-        let Tracked(advanced) = commit_effect_ghost(Tracked(inv), Tracked(permit));
+        let Tracked(advanced) = commit_one(Tracked(inv), Tracked(permit));
         proof {
             tokens.tracked_insert(i as int, advanced);
         }
