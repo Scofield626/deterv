@@ -29,7 +29,7 @@ These semantic assumptions introduce no new trusted annotations or verified cont
 | `pending_take_caps` ghost-map apparatus | ~600 LOC | deleted |
 | `AuthorityCell` outer struct | `external_body` trusted shell | verified struct with SM instance |
 | `AuthorityCell::new` | `external_body` constructor | verified constructor |
-| `ConcurrentRtState.access_permit_pool` | ghost permit pool | deleted; initial permits stay in coordinator-owned `VdcState` |
+| Former coordinator permit pool | ghost permit pool | deleted; initial permits stay in coordinator-owned `VdcState` |
 
 ## Inventory
 

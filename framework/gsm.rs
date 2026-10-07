@@ -1,6 +1,6 @@
 //! Committed versions form the product of independent object protocols.
 //!
-//! Each object has a shared authority and one transferable access token.
+//! Each object has a shared authority and one transferable permit token.
 //! Like an authoritative resource algebra, the protocol connects shared authority
 //! to a separately owned token. Here, both tokens agree on the exact version.
 //! The TSM generates their update operation from the declared GSM transition,
@@ -19,7 +19,7 @@ tokenized_state_machine! { ObjectVersion {
         #[sharding(variable)]
         pub authority: SeqNum,
         #[sharding(variable)]
-        pub access: SeqNum,
+        pub permit: SeqNum,
     }
 
     init! {
@@ -27,21 +27,21 @@ tokenized_state_machine! { ObjectVersion {
             require version.value >= INITIAL_VERSION;
             init object = object;
             init authority = version;
-            init access = version;
+            init permit = version;
         }
     }
 
     transition! {
         advance() {
-            require pre.access.value < MAX_VERSION;
-            update authority = pre.access.next_spec();
-            update access = pre.access.next_spec();
+            require pre.permit.value < MAX_VERSION;
+            update authority = pre.permit.next_spec();
+            update permit = pre.permit.next_spec();
         }
     }
 
     #[invariant]
     pub fn agreement(&self) -> bool {
-        self.authority == self.access
+        self.authority == self.permit
     }
 
     #[invariant]

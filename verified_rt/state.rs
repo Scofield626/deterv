@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::vdc::{Vdc, VdcState};
 use crate::framework::gsm;
-use crate::framework::permissions::{init_obj_invariant, AccessPermit, ObjInvariant};
+use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit};
 use crate::framework::refinement::{head_matches_access_counts, lemma_runtime_refines_sequential};
 use crate::framework::spec::sequential::{
     access_count, lemma_sequential_execution_well_formed, log_task_ids, log_well_formed,
@@ -20,19 +20,19 @@ verus! {
 
 /// Per-object concurrent commit state paired with the verified runtime.
 ///
-/// Head advancement happens on the *worker* side via per-object access permit
+/// Head advancement happens on the *worker* side via per-object permit
 /// commits (`commit_one`), not on the coordinator side.  The coordinator
 /// only needs the VDC registration state and the per-object invariants.
 ///
-/// `invariants` are shared and never consumed.  Initial-version access permits
+/// `invariants` are shared and never consumed.  Initial-version permits
 /// stay in the coordinator's `VdcState` until first registration.
 /// Later accessors acquire permissions from predecessor cells.
 pub struct ConcurrentRtState {
     pub invariants: Tracked<IMap<ObjId, Arc<ObjInvariant>>>,
-    /// Terminal batons: the dispatcher's held per-object `AccessPermit`s,
+    /// Terminal batons: the dispatcher's held per-object `Permit`s,
     /// harvested at quiescence.  Empty until the post-`join` acquisition step
     /// populates it; the final head is a pure read-out of these.
-    pub terminal_permits: Tracked<IMap<ObjId, AccessPermit>>,
+    pub terminal_permits: Tracked<IMap<ObjId, Permit>>,
 }
 
 impl ConcurrentRtState {
@@ -209,7 +209,7 @@ proof fn lemma_insert_preserves_wf(
 
 proof fn init_concurrent_state_rec(init_head: IMap<ObjId, SeqNum>) -> (tracked result: (
     ConcurrentRtState,
-    IMap<ObjId, AccessPermit>,
+    IMap<ObjId, Permit>,
 ))
     requires
         init_head.dom().finite(),
@@ -218,7 +218,7 @@ proof fn init_concurrent_state_rec(init_head: IMap<ObjId, SeqNum>) -> (tracked r
             init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
     ensures
         result.0.wf(),
-        result.0.terminal_permits@ == IMap::<ObjId, AccessPermit>::empty(),
+        result.0.terminal_permits@ == IMap::<ObjId, Permit>::empty(),
         result.0.invariants@.dom() == init_head.dom(),
         result.1.dom() == init_head.dom(),
         forall|obj: ObjId|
@@ -231,16 +231,16 @@ proof fn init_concurrent_state_rec(init_head: IMap<ObjId, SeqNum>) -> (tracked r
     decreases init_head.len(),
 {
     if init_head.len() == 0 {
-        let tracked access_permits = IMap::<ObjId, AccessPermit>::tracked_empty();
+        let tracked permits = IMap::<ObjId, Permit>::tracked_empty();
         let tracked invariants = IMap::<ObjId, Arc<ObjInvariant>>::tracked_empty();
-        let tracked terminal_permits = IMap::<ObjId, AccessPermit>::tracked_empty();
+        let tracked terminal_permits = IMap::<ObjId, Permit>::tracked_empty();
         let tracked state = ConcurrentRtState {
             invariants: Tracked(invariants),
             terminal_permits: Tracked(terminal_permits),
         };
         broadcast use group_imap_lemmas;
 
-        (state, access_permits)
+        (state, permits)
     } else {
         broadcast use group_imap_lemmas;
         broadcast use group_iset_lemmas;
@@ -257,7 +257,7 @@ proof fn init_concurrent_state_rec(init_head: IMap<ObjId, SeqNum>) -> (tracked r
         let tracked inv_for_map = inv.clone();
         invariants.tracked_insert(obj, inv_for_map);
         sub_permits.tracked_insert(obj, ghost_var);
-        let tracked terminal_permits = IMap::<ObjId, AccessPermit>::tracked_empty();
+        let tracked terminal_permits = IMap::<ObjId, Permit>::tracked_empty();
         let tracked state = ConcurrentRtState {
             invariants: Tracked(invariants),
             terminal_permits: Tracked(terminal_permits),
@@ -282,15 +282,15 @@ proof fn init_concurrent_state_rec(init_head: IMap<ObjId, SeqNum>) -> (tracked r
 }
 
 impl Vdc {
-    /// Build the concurrent companion state and initial access permits.
+    /// Build the concurrent companion state and initial permits.
     ///
-    /// Returns `(ConcurrentRtState, IMap<ObjId, AccessPermit>)`.  The caller must
+    /// Returns `(ConcurrentRtState, IMap<ObjId, Permit>)`.  The caller must
     /// pass the permits to `Vdc::register_initial_permissions` so they are
     /// retained in tracked coordinator state until each object's first registration.
     /// Later accessors acquire permissions through predecessor notifications.
     pub proof fn init_concurrent_state(&self, init_head: IMap<ObjId, SeqNum>) -> (tracked result: (
         ConcurrentRtState,
-        IMap<ObjId, AccessPermit>,
+        IMap<ObjId, Permit>,
     ))
         requires
             init_head.dom().finite(),
@@ -299,7 +299,7 @@ impl Vdc {
                 init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
         ensures
             result.0.wf(),
-            result.0.terminal_permits@ == IMap::<ObjId, AccessPermit>::empty(),
+            result.0.terminal_permits@ == IMap::<ObjId, Permit>::empty(),
             result.0.invariants@.dom() == init_head.dom(),
             result.1.dom() == init_head.dom(),
             forall|obj: ObjId|

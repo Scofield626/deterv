@@ -9,7 +9,7 @@ The `VersionedDependencyController` maps these to prior and successor notificati
 A Tokio task waits for its predecessors, executes its async body, and notifies its successors.
 Reads and writes use the same dependency rule.
 
-This resembles the verified worker's ordering, but it does not carry linear access permits, completion proof tokens, or a checked controller log.
+This resembles the verified worker's ordering, but it does not carry linear permits, completion proof tokens, or a checked controller log.
 Its optional dependency-bypass flags are outside the verified theorem's scope.
 The two runtimes share only the plain-Rust hasher in `shared/fxhash.rs`.
 

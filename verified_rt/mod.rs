@@ -30,7 +30,7 @@
 //!
 //! Workers call `commit_effects_concurrent` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
-//! per-object ghost access permits via `AtomicInvariant`/`GhostVar` (verified).
+//! per-object ghost permits via `AtomicInvariant`/`GhostVar` (verified).
 //! Setup retains initial permissions in the coordinator's tracked state.
 //! First registration transfers them directly; each worker's `publish_permit` runs the
 //! verified `do_publish` + relays the `Ready` phase token through
@@ -38,7 +38,7 @@
 //! (its permit content proven from `wf_authority_content` — no `assume_new`).
 //! `publish_cap` / `take_cap` / `phase` tokens come from the verified
 //! `AuthorityProtocol` state machine, which enforces the full
-//! `Pending -> Ready(AccessPermit) -> Taken` lifecycle.
+//! `Pending -> Ready(Permit) -> Taken` lifecycle.
 //!
 //! `VdcState` records registration history and successful completion tokens.
 //! Closing freezes registration; harvest obtains terminal permits. Its `finish`

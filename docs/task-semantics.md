@@ -75,7 +75,7 @@ and immutable inputs have equal final maps. Empty-footprint tasks leave the map
 unchanged but still require successful completion.
 
 Physical writes are not an atomic batch.
-Compliant tasks cannot observe partial application because the worker holds all access permits until after application.
+Compliant tasks cannot observe partial application because the worker holds all permits until after application.
 This argument neither assumes a live store equal to a sequential prefix nor establishes general linearizability.
 Equal final access counts alone are insufficient.
 `StoreWitness` supplies local evidence for the intended writes; mutation checks reject an omitted apply call or an empty batch substituted for those writes.

@@ -13,7 +13,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/spec/versions.rs` | Current object version and version advancement |
 | `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
-| `framework/permissions.rs` | Exclusive `AccessPermit` ownership and per-object invariants |
+| `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply returned store updates and advance permits |
 | `framework/store.rs` | Store interface, checked task facade, and local application witness |
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
@@ -21,7 +21,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
 | `verified_rt/vdc/controller.rs` | Registration history, lifecycle, and trusted concrete map operations |
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
-| `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact access permits |
+| `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker-local Tokio scheduling, async signals, and shared store state |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by both implementations |

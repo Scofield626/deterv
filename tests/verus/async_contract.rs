@@ -43,7 +43,7 @@ pub fn invalid_future() {
     let _ = positive(0);
 }
 
-async fn initial_permission(permit: Tracked<framework::permissions::AccessPermit>)
+async fn initial_permission(permit: Tracked<framework::permissions::Permit>)
     requires
         permit@.wf(),
         permit@.version().value == framework::types::INITIAL_VERSION,
@@ -61,7 +61,7 @@ async fn initial_permission(permit: Tracked<framework::permissions::AccessPermit
 }
 
 #[cfg(reject_initial_version)]
-async fn non_initial_permission(permit: Tracked<framework::permissions::AccessPermit>)
+async fn non_initial_permission(permit: Tracked<framework::permissions::Permit>)
     requires
         permit@.wf(),
         permit@.version().value > framework::types::INITIAL_VERSION,

@@ -30,20 +30,20 @@ impl InvariantPredicate<(ObjId, AuthorityId), ObjVersionInner> for ObjVersionPre
 /// Shared per-object invariant carrying the authoritative committed version.
 pub type ObjInvariant = AtomicInvariant<(ObjId, AuthorityId), ObjVersionInner, ObjVersionPred>;
 
-/// Exclusive access permit, covering reads and writes for one version.
-pub tracked struct AccessPermit {
+/// Exclusive permit, covering reads and writes for one version.
+pub tracked struct Permit {
     pub ghost obj: ObjId,
     pub ghost auth_id: AuthorityId,
-    pub tracked token: ObjectVersion::access,
+    pub tracked token: ObjectVersion::permit,
 }
 
-impl AccessPermit {
-    /// The version carried by this access permit.
+impl Permit {
+    /// The version carried by this permit.
     pub open spec fn version(self) -> SeqNum {
         self.token.value()
     }
 
-    /// Access permit well-formedness.
+    /// Permit well-formedness.
     pub open spec fn wf(self) -> bool {
         &&& self.token.instance_id() == self.auth_id
         &&& self.version().value >= INITIAL_VERSION
@@ -51,29 +51,29 @@ impl AccessPermit {
 
     /// Agreement with the matching object invariant determines the local state.
     pub open spec fn state(self) -> ObjectVersion::State {
-        ObjectVersion::State { object: self.obj, authority: self.version(), access: self.version() }
+        ObjectVersion::State { object: self.obj, authority: self.version(), permit: self.version() }
     }
 }
 
 /// One task's exclusive permits, one per declared access object.
-pub struct AccessPermitList {
+pub struct PermitList {
     pub len: usize,
-    pub permits: Tracked<Seq<AccessPermit>>,
+    pub permits: Tracked<Seq<Permit>>,
 }
 
-/// The objects referenced by an access permit sequence.
-pub open spec fn access_permit_objs(permits: Seq<AccessPermit>) -> ISet<ObjId> {
+/// The objects referenced by a permit sequence.
+pub open spec fn permit_objs(permits: Seq<Permit>) -> ISet<ObjId> {
     ISet::new(
         |obj: ObjId| exists|i: int| 0 <= i < permits.len() && #[trigger] permits[i].obj == obj,
     )
 }
 
-/// The current per-object versions carried by an access permit sequence.
+/// The current per-object versions carried by a permit sequence.
 ///
-/// This folds from the right by peeling off the last access permit. The map is
-/// therefore "last entry wins", so callers rely on `AccessPermitList::wf()` to
+/// This folds from the right by peeling off the last permit. The map is
+/// therefore "last entry wins", so callers rely on `PermitList::wf()` to
 /// ensure each object appears at most once.
-pub open spec fn access_permit_versions(permits: Seq<AccessPermit>) -> IMap<ObjId, SeqNum>
+pub open spec fn permit_versions(permits: Seq<Permit>) -> IMap<ObjId, SeqNum>
     decreases permits.len(),
 {
     if permits.len() == 0 {
@@ -81,16 +81,16 @@ pub open spec fn access_permit_versions(permits: Seq<AccessPermit>) -> IMap<ObjI
     } else {
         let prefix = permits.take(permits.len() - 1);
         let last = permits[permits.len() - 1];
-        access_permit_versions(prefix).insert(last.obj, last.version())
+        permit_versions(prefix).insert(last.obj, last.version())
     }
 }
 
-impl AccessPermitList {
-    pub open spec fn view(self) -> Seq<AccessPermit> {
+impl PermitList {
+    pub open spec fn view(self) -> Seq<Permit> {
         self.permits@
     }
 
-    /// Every access permit is well-formed and each object appears at most once.
+    /// Every permit is well-formed and each object appears at most once.
     pub open spec fn wf(self) -> bool {
         &&& self.len == self.view().len()
         &&& forall|i: int| #![auto] 0 <= i < self.view().len() ==> self.view()[i].wf()
@@ -99,7 +99,7 @@ impl AccessPermitList {
             0 <= i < j < self.view().len() ==> self.view()[i].obj != self.view()[j].obj
     }
 
-    /// Every access permit can still be advanced by one step.
+    /// Every permit can still be advanced by one step.
     pub open spec fn no_overflow(self) -> bool {
         forall|i: int|
             #![auto]
@@ -108,23 +108,23 @@ impl AccessPermitList {
 
     /// The accessed objects represented by this list.
     pub open spec fn objs(self) -> ISet<ObjId> {
-        access_permit_objs(self.view())
+        permit_objs(self.view())
     }
 
     /// The per-object versions represented by this list.
     pub open spec fn versions(self) -> IMap<ObjId, SeqNum> {
-        access_permit_versions(self.view())
+        permit_versions(self.view())
     }
 }
 
-/// Initialization for one object: build the invariant and the initial access permit.
+/// Initialization for one object: build the invariant and the initial permit.
 ///
 /// Callers choose the invariant namespace. Distinct namespaces are only needed
 /// when multiple object invariants may be opened simultaneously in one proof
 /// context; the concurrent commit path in this module opens them one at a time.
 pub proof fn init_obj_invariant(obj: ObjId, version: SeqNum, namespace: int) -> (tracked result: (
     ObjInvariant,
-    AccessPermit,
+    Permit,
 ))
     requires
         version.value >= INITIAL_VERSION,
@@ -146,17 +146,14 @@ pub proof fn init_obj_invariant(obj: ObjId, version: SeqNum, namespace: int) -> 
         ObjVersionInner { instance, auth },
         namespace,
     );
-    let tracked access_permit = AccessPermit { obj, auth_id, token };
-    (inv, access_permit)
+    let tracked permit = Permit { obj, auth_id, token };
+    (inv, permit)
 }
 
-/// Appending one access permit appends one map entry.
-pub(crate) proof fn lemma_access_permit_versions_push(
-    permits: Seq<AccessPermit>,
-    ghost_var: AccessPermit,
-)
+/// Appending one permit appends one map entry.
+pub(crate) proof fn lemma_permit_versions_push(permits: Seq<Permit>, ghost_var: Permit)
     ensures
-        access_permit_versions(permits.push(ghost_var)) == access_permit_versions(permits).insert(
+        permit_versions(permits.push(ghost_var)) == permit_versions(permits).insert(
             ghost_var.obj,
             ghost_var.version(),
         ),

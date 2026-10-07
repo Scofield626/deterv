@@ -27,7 +27,7 @@ framework/                 Models and shared verification code
     versions.rs            Version lookup and advancement
     sequential.rs          Task log, access counts, and sequential execution
   gsm.rs                   Object-version state machine
-  permissions.rs           Exclusive access permits
+  permissions.rs           Exclusive permits
   store.rs                 Store interface and task access checks
   commit.rs                Apply writes and advance versions
   refinement.rs            Prove final versions and completion match the model
@@ -45,7 +45,7 @@ See [repository organization](docs/architecture.md) for the detailed file map.
 
 ## How Verification Works
 
-An access permit gives one task exclusive access to one object at a specific version.
+A permit gives one task exclusive access to one object at a specific version.
 The worker holds every declared permit through task execution, write application, and version advancement.
 Each object advances separately; there is no atomic whole-task commit.
 The verified handoff protocol passes each permit to its next owner.

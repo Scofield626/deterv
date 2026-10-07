@@ -41,7 +41,7 @@ The split follows a two-part pattern, adapted from PoWER's per-key authority des
 
 The first part is the *authority*: each object holds an `ObjectVersion::authority` token inside an `AtomicInvariant`.
 This is the single source of truth for that object's committed version.
-The verified `ObjectVersion` protocol in `framework/gsm.rs` generates this token and its matching access token.
+The verified `ObjectVersion` protocol in `framework/gsm.rs` generates this token and its matching permit token.
 `AuthorityId` names the protocol's `InstanceId`, which connects both tokens to the same object authority.
 The invariant makes the authority accessible from any thread, while the `AtomicInvariant` protocol ensures that only one thread can open it at a time.
 
@@ -53,20 +53,20 @@ tracked struct ObjVersionInner {
 type ObjInvariant = AtomicInvariant<(ObjId, AuthorityId), ObjVersionInner, ObjVersionPred>;
 ```
 
-The second part is the *access permit*: each task carries one `AccessPermit` per accessed object, containing an `ObjectVersion::access` token.
+The second part is the *permit*: each task carries one `Permit` per accessed object, containing an `ObjectVersion::permit` token.
 The protocol invariant requires this token's version to equal the authority's version.
-An access permit is a claim that says "I know this object is at version V, and I am authorized to advance it."
-The access permit can only be used when its version matches the authority, and using it advances both to the next version atomically.
+A permit is a claim that says "I know this object is at version V, and I am authorized to advance it."
+The permit can only be used when its version matches the authority, and using it advances both to the next version atomically.
 
 ```rust
-tracked struct AccessPermit {
+tracked struct Permit {
     ghost obj: ObjId,
     ghost auth_id: AuthorityId,
-    tracked token: ObjectVersion::access,
+    tracked token: ObjectVersion::permit,
 }
 ```
 
-Access permits are linear: Verus's `tracked` mode enforces affine ownership at compile time, so passing an access permit by value into a function statically prevents any subsequent use.
+Permits are linear: Verus's `tracked` mode enforces affine ownership at compile time, so passing a permit by value into a function statically prevents any subsequent use.
 This rules out double-advancement by the type system rather than by a runtime check.
 
 ### Per-object commit: the mechanism
@@ -78,8 +78,8 @@ Because each object's invariant is independent, workers writing disjoint objects
 ```rust
 fn commit_one(
     Tracked(inv): Tracked<&ObjInvariant>,
-    Tracked(permit): Tracked<AccessPermit>,
-) -> (result: Tracked<AccessPermit>)
+    Tracked(permit): Tracked<Permit>,
+) -> (result: Tracked<Permit>)
     requires permit.wf(), permit.obj == inv.constant().0,
              permit.version().value < u64::MAX,
     ensures  result@.version() == permit.version() + 1,
@@ -92,9 +92,9 @@ Monotonicity (versions only increase) guarantees that a resolved dependency rema
 
 ### Ordering obligation: the task permit
 
-The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the access permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
+The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
 Consider a task that reads object A and writes object B.
-The `commit_one` call for B only checks B's access permit version; nothing in that call verifies that A's writer has already committed.
+The `commit_one` call for B only checks B's permit version; nothing in that call verifies that A's writer has already committed.
 The runtime discharges this ordering obligation by acquiring the exact predecessor permit for every object in the task's declared access set.
 Registration binds those permits to the reference-prefix versions and the run's object authorities.
 The worker holds the full set through callback execution, physical application, and all version advances.
@@ -105,7 +105,7 @@ There is no separate `TaskPermit` type in the implementation.
 
 The GSM composes the object protocols mathematically and projects their authorities through `gsm::head`.
 Its `lemma_init` and `lemma_next` prove the initial projection and each local step's global effect, preserving all other objects.
-`commit_one` invokes the generated transition with the actual authority and access tokens.
+`commit_one` invokes the generated transition with the actual authority and permit tokens.
 The two-object proof in `tests/verus/gsm.rs` composes these calls with the projection lemmas.
 This establishes per-object transitions, not one atomic whole-task step or a global runtime execution trace.
 
@@ -125,13 +125,13 @@ Cross-object dependencies enter through each task's complete declared input map.
 
 Both pessimistic and optimistic schemes share a common structure: each task has an *effects boundary*, the moment the system commits to producing externally visible state changes and unblocks successor tasks.
 At this boundary, ordering constraints must hold.
-Writes to shared store state need not form an atomic batch: compliant successors cannot observe a partial batch because the worker retains all access permits until application finishes.
+Writes to shared store state need not form an atomic batch: compliant successors cannot observe a partial batch because the worker retains all permits until application finishes.
 This maps naturally to a Hoare-style contract: the precondition encodes the ordering facts that must already hold (predecessor dependencies resolved in pessimistic systems, snapshot still valid in optimistic ones), and the postcondition commits the task's effects and resolves successor dependency slots, establishing the preconditions of downstream tasks.
 
 The store-integrated exec API makes this contract concrete.
 It expresses the effects boundary as a single callable `exec fn`, `commit_effects`, whose Hoare-style pre/postconditions are machine-checked by Verus.
 Because the contract shape is mechanism-agnostic (pessimistic waiting and optimistic validation are both just ways to satisfy the same precondition), a single API serves both designs.
-The framework verifies that the store is called in dependency-consistent order (each returned write batch applied before advancing access permits) but does not verify the store's implementation, making it usable with different representations of shared store state.
+The framework verifies that the store is called in dependency-consistent order (each returned write batch applied before advancing permits) but does not verify the store's implementation, making it usable with different representations of shared store state.
 
 ### Store handle and task interface
 
@@ -184,12 +184,12 @@ These restrictions cover the supplied interface; access through captured referen
 The task interface enables a clean task model.
 The body has type `FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, Value)>)`: it reads from the store and returns its writes as data.
 Under the task contract's determinism and no-bypass assumptions, the returned write vector is the only channel for effects.
-`writes_within_access` checks the linking precondition, `write_data_objs(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired access permit.
-The write set may be a strict subset of the access set, including empty for a read-only task; all access permits still advance.
+`writes_within_access` checks the linking precondition, `write_data_objs(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired permit.
+The write set may be a strict subset of the access set, including empty for a read-only task; all permits still advance.
 
 ### Commit entry point
 
-The commit boundary is an `exec fn` that performs two actions in a single call: apply the task's writes to the store (runtime, trusted), and advance per-object access permits (verified).
+The commit boundary is an `exec fn` that performs two actions in a single call: apply the task's writes to the store (runtime, trusted), and advance per-object permits (verified).
 
 ```rust
 fn commit_effects_concurrent<S: CommitStore>(
@@ -197,11 +197,11 @@ fn commit_effects_concurrent<S: CommitStore>(
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
-    permits: AccessPermitList,
-) -> (result: (AccessPermitList, Tracked<StoreWitness<S::Value>>))
+    permits: PermitList,
+) -> (result: (PermitList, Tracked<StoreWitness<S::Value>>))
     requires permits.wf(), permits.no_overflow(),
              write_data_objs(writes@).subset_of(permits.objs()),
-             access_permits_match_invariants(invariants, permits),
+             permits_match_invariants(invariants, permits),
     ensures  forall|obj| permits.objs().contains(obj) ==>
                  result.0.versions()[obj] == permits.versions()[obj] + 1,
 {
@@ -214,8 +214,8 @@ fn commit_effects_concurrent<S: CommitStore>(
 The returned `StoreWitness` supplies local evidence of application for uniquely keyed writes; it does not establish final value equality on its own.
 The full witness postcondition is in [commit.rs](../framework/commit.rs).
 
-The two layers compose independently: the store does not know about access permits, and the access permits do not know about the store.
-The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, access permits, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.
+The two layers compose independently: the store does not know about permits, and the permits do not know about the store.
+The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, permits, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.
 Ghost proofs are erased, but access validation has runtime cost: each read scans the declared access list, and write validation scans it once per returned write.
 
 ## Example: Pessimistic Verified Runtime
@@ -225,24 +225,24 @@ The coordinator processes tasks in reference order (sequential spawn); workers e
 
 ### Authority transfer via token state machines
 
-A pessimistic runtime must hand each object's access permit from one writer to the next.
+A pessimistic runtime must hand each object's permit from one writer to the next.
 We present this transfer as an instance of Verus's *token state machine* pattern (`tokenized_state_machine!`): each `(obj, seq)` slot carries its own one-shot SM whose lifecycle `Pending → Ready → Taken` matches the permit's own publish/take lifecycle, and whose transitions consume exactly the capabilities the runtime exchanges.
 
 ```rust
 tokenized_state_machine! { AuthorityProtocol {
     field phase: Phase,                      // Pending | Ready | Taken
-    field authority: Option<AccessPermit>,    // stored while phase == Ready
+    field authority: Option<Permit>,    // stored while phase == Ready
     field publish_cap: Option<()>,           // one-shot capability for publisher
     field take_cap: Option<()>,              // one-shot capability for successor
 
-    transition!{ publish(p: AccessPermit) { /* Pending → Ready, store p */ } }
-    transition!{ take() -> AccessPermit    { /* Ready → Taken, yield authority */ } }
+    transition!{ publish(p: Permit) { /* Pending → Ready, store p */ } }
+    transition!{ take() -> Permit    { /* Ready → Taken, yield authority */ } }
 }}
 ```
 
 The alignment between SM lifecycle and permit lifecycle is the design's leverage point.
 Each transition fires at most once because `publish_cap` and `take_cap` are linear tokens consumed on use, and the SM invariants, derived mechanically from the transition definitions, tie the stored `authority` to the slot's `(obj, seq, auth_id)` whenever the slot is `Ready`.
-A successor therefore withdraws the exact `AccessPermit` that the predecessor deposited, never a reconstruction, so no trusted step bridges wait-and-commit at the task boundary.
+A successor therefore withdraws the exact `Permit` that the predecessor deposited, never a reconstruction, so no trusted step bridges wait-and-commit at the task boundary.
 Per-slot SM instances compose with the per-object ghost authority of §Ghost State and Boundary Contract through the `auth_id` field: a taken permit is immediately proof-ready for `commit_one`, and the runtime's `wait_and_take → commit_effects_concurrent → publish_permit` sequence realizes one step of the authority chain without any intermediate lemma.
 
 **Reusability boundary.**
@@ -251,7 +251,7 @@ Optimistic runtimes become eligible by snapshot validation rather than slot wait
 
 **Lifecycle.**
 Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), registers authority cells and their one-shot capabilities, and submits the task to a thread pool.
-The worker awaits one-shot notifications from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing access permits), and signals successor tasks.
+The worker awaits one-shot notifications from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing permits), and signals successor tasks.
 Each worker polls its tasks on a local Tokio executor because Verus cannot check `Send` bounds on these futures.
 Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
@@ -288,7 +288,7 @@ Successful `TaskHandle::join_with_state` calls record this evidence in the contr
 At registration, the coordinator computes the prior and next authority slots and returns the matching `AuthorityCell`s plus their one-shot SM tokens.
 Setup retains initial permissions in tracked coordinator state; first registration transfers them directly to the task without notifications.
 Later accessors wait for predecessor publication through authority cells.
-At commit, each object's access permit is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
+At commit, each object's permit is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**
 The framework guarantees safety (if all tasks commit, the result is deterministic) but not liveness (every task eventually commits), which depends on the runtime.

@@ -10,10 +10,10 @@ use vstd::seq::{group_seq_axioms, Seq};
 
 verus! {
 
-/// One invariant per access permit, aligned positionally.
-pub open spec fn access_permit_seq_matches_invariants(
+/// One invariant per permit, aligned positionally.
+pub open spec fn permit_seq_matches_invariants(
     invariants: Seq<Arc<ObjInvariant>>,
-    permits: Seq<AccessPermit>,
+    permits: Seq<Permit>,
 ) -> bool {
     &&& invariants.len() == permits.len()
     &&& forall|i: int|
@@ -22,12 +22,12 @@ pub open spec fn access_permit_seq_matches_invariants(
             && permits[i].auth_id == invariants[i].constant().1
 }
 
-/// One invariant per access permit, aligned positionally.
-pub open spec fn access_permits_match_invariants(
+/// One invariant per permit, aligned positionally.
+pub open spec fn permits_match_invariants(
     invariants: Seq<Arc<ObjInvariant>>,
-    permits: AccessPermitList,
+    permits: PermitList,
 ) -> bool {
-    access_permit_seq_matches_invariants(invariants, permits.view())
+    permit_seq_matches_invariants(invariants, permits.view())
 }
 
 /// Advance one object's committed version.
@@ -36,40 +36,40 @@ pub open spec fn access_permits_match_invariants(
 /// credit internally, while the state transition itself is ghost.
 pub fn commit_one(
     Tracked(inv): Tracked<&ObjInvariant>,
-    Tracked(access_permit): Tracked<AccessPermit>,
-) -> (result: Tracked<AccessPermit>)
+    Tracked(permit): Tracked<Permit>,
+) -> (result: Tracked<Permit>)
     requires
-        access_permit.wf(),
-        access_permit.obj == inv.constant().0,
-        access_permit.auth_id == inv.constant().1,
-        access_permit.version().value < MAX_VERSION,
+        permit.wf(),
+        permit.obj == inv.constant().0,
+        permit.auth_id == inv.constant().1,
+        permit.version().value < MAX_VERSION,
     ensures
         result@.wf(),
-        result@.obj == access_permit.obj,
-        result@.auth_id == access_permit.auth_id,
-        result@.version() == access_permit.version().next_spec(),
-        super::gsm::ObjectVersion::State::advance(access_permit.state(), result@.state()),
+        result@.obj == permit.obj,
+        result@.auth_id == permit.auth_id,
+        result@.version() == permit.version().next_spec(),
+        super::gsm::ObjectVersion::State::advance(permit.state(), result@.state()),
 {
     let Tracked(credit) = create_open_invariant_credit();
-    let tracked AccessPermit { obj, auth_id, token } = access_permit;
+    let tracked Permit { obj, auth_id, token } = permit;
     let tracked mut token = token;
     proof {
         open_atomic_invariant_in_proof!(credit => inv => inner => {
             inner.instance.advance(&mut inner.auth, &mut token);
         });
     }
-    Tracked(AccessPermit { obj, auth_id, token })
+    Tracked(Permit { obj, auth_id, token })
 }
 
-/// Advance every access permit independently, one invariant per object.
+/// Advance every permit independently, one invariant per object.
 pub fn commit_effects_concurrent_ghost(
     Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
-    permits: AccessPermitList,
-) -> (result: AccessPermitList)
+    permits: PermitList,
+) -> (result: PermitList)
     requires
         permits.wf(),
         permits.no_overflow(),
-        access_permits_match_invariants(invariants, permits),
+        permits_match_invariants(invariants, permits),
     ensures
         result.wf(),
         result.len == permits.len,
@@ -90,8 +90,8 @@ pub fn commit_effects_concurrent_ghost(
     let ghost old_view = permits.view();
 
     let tracked mut invs = invariants;
-    let AccessPermitList { len: _, permits: Tracked(mut permit_seq) } = permits;
-    let tracked mut advanced_seq: Seq<AccessPermit> = Seq::<AccessPermit>::tracked_empty();
+    let PermitList { len: _, permits: Tracked(mut permit_seq) } = permits;
+    let tracked mut advanced_seq: Seq<Permit> = Seq::<Permit>::tracked_empty();
 
     let mut i: usize = 0;
     while i < old_len
@@ -135,7 +135,7 @@ pub fn commit_effects_concurrent_ghost(
         i += 1;
     }
 
-    let advanced = AccessPermitList { len: old_len, permits: Tracked(advanced_seq) };
+    let advanced = PermitList { len: old_len, permits: Tracked(advanced_seq) };
 
     proof {
         // After the loop advanced.view() has length old_len and matches old_view pointwise
@@ -149,10 +149,7 @@ pub fn commit_effects_concurrent_ghost(
 /// Given two equal-length permit sequences where each `advanced[k]` is the
 /// `commit_one`-successor of `old[k]`, the object sets match and the versions
 /// map of `advanced` is the versions map of `old` with every entry advanced.
-proof fn lemma_advanced_versions_correspondence(
-    old_view: Seq<AccessPermit>,
-    advanced_view: Seq<AccessPermit>,
-)
+proof fn lemma_advanced_versions_correspondence(old_view: Seq<Permit>, advanced_view: Seq<Permit>)
     requires
         old_view.len() == advanced_view.len(),
         forall|k: int|
@@ -167,19 +164,19 @@ proof fn lemma_advanced_versions_correspondence(
             0 <= k < advanced_view.len() ==> advanced_view[k].obj == old_view[k].obj
                 && advanced_view[k].version() == old_view[k].version().next_spec(),
     ensures
-        access_permit_objs(advanced_view) == access_permit_objs(old_view),
+        permit_objs(advanced_view) == permit_objs(old_view),
         forall|obj: ObjId|
             #![auto]
-            access_permit_objs(old_view).contains(obj) ==> access_permit_versions(
-                advanced_view,
-            ).contains_key(obj) && access_permit_versions(advanced_view)[obj]
-                == access_permit_versions(old_view)[obj].next_spec(),
+            permit_objs(old_view).contains(obj) ==> permit_versions(advanced_view).contains_key(obj)
+                && permit_versions(advanced_view)[obj] == permit_versions(
+                old_view,
+            )[obj].next_spec(),
     decreases old_view.len(),
 {
     broadcast use group_seq_axioms;
 
     if old_view.len() == 0 {
-        assert(access_permit_objs(advanced_view) =~= access_permit_objs(old_view));
+        assert(permit_objs(advanced_view) =~= permit_objs(old_view));
     } else {
         let old_prefix = old_view.take(old_view.len() - 1);
         let adv_prefix = advanced_view.take(advanced_view.len() - 1);
@@ -194,36 +191,32 @@ proof fn lemma_advanced_versions_correspondence(
             == advanced_view[k] by {}
 
         lemma_advanced_versions_correspondence(old_prefix, adv_prefix);
-        lemma_access_permit_versions_push(old_prefix, old_last);
-        lemma_access_permit_versions_push(adv_prefix, adv_last);
+        lemma_permit_versions_push(old_prefix, old_last);
+        lemma_permit_versions_push(adv_prefix, adv_last);
 
         // Object-set equality after adding the common obj.
         assert(adv_last.obj == old_last.obj);
         assert forall|obj: ObjId|
             #![auto]
-            access_permit_objs(advanced_view).contains(obj) == access_permit_objs(
-                old_view,
-            ).contains(obj) by {
-            if access_permit_objs(advanced_view).contains(obj) {
+            permit_objs(advanced_view).contains(obj) == permit_objs(old_view).contains(obj) by {
+            if permit_objs(advanced_view).contains(obj) {
                 let k = choose|k: int|
                     0 <= k < advanced_view.len() && #[trigger] advanced_view[k].obj == obj;
                 assert(old_view[k].obj == obj);
-            } else if access_permit_objs(old_view).contains(obj) {
+            } else if permit_objs(old_view).contains(obj) {
                 let k = choose|k: int| 0 <= k < old_view.len() && #[trigger] old_view[k].obj == obj;
                 assert(advanced_view[k].obj == obj);
             }
         }
-        assert(access_permit_objs(advanced_view) =~= access_permit_objs(old_view));
+        assert(permit_objs(advanced_view) =~= permit_objs(old_view));
 
         // old_prefix's objs sit inside the recursive hypothesis.
-        let old_prefix_objs = access_permit_objs(old_prefix);
+        let old_prefix_objs = permit_objs(old_prefix);
         assert forall|obj: ObjId|
             #![auto]
-            access_permit_objs(old_view).contains(obj) implies access_permit_versions(
-            advanced_view,
-        ).contains_key(obj) && access_permit_versions(advanced_view)[obj] == access_permit_versions(
-            old_view,
-        )[obj].next_spec() by {
+            permit_objs(old_view).contains(obj) implies permit_versions(advanced_view).contains_key(
+            obj,
+        ) && permit_versions(advanced_view)[obj] == permit_versions(old_view)[obj].next_spec() by {
             if obj == old_last.obj {
                 // Fresh insert on both sides writes `old_last.version().next_spec()`.
             } else {
@@ -243,7 +236,7 @@ proof fn lemma_advanced_versions_correspondence(
 
 /// Concurrent runtime + ghost commit step.
 ///
-/// Returns the advanced access permits (version refinement) together with a
+/// Returns the advanced permits (version refinement) together with a
 /// [`StoreWitness`] attesting that the physical store now holds the written
 /// values (value refinement). The witness can only originate from
 /// `store.apply`, so removing the physical write breaks the postcondition —
@@ -253,13 +246,13 @@ pub fn commit_effects_concurrent<S: CommitStore>(
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
-    permits: AccessPermitList,
-) -> (result: (AccessPermitList, Tracked<StoreWitness<S::Value>>))
+    permits: PermitList,
+) -> (result: (PermitList, Tracked<StoreWitness<S::Value>>))
     requires
         permits.wf(),
         write_data_objs(writes@).subset_of(permits.objs()),
         permits.no_overflow(),
-        access_permits_match_invariants(invariants, permits),
+        permits_match_invariants(invariants, permits),
     ensures
         result.0.wf(),
         result.0.len == permits.len,
