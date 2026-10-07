@@ -202,15 +202,15 @@ fn commit_effects_concurrent<S: CommitStore>(
     requires permits.wf(), permits.no_overflow(),
              write_data_objs(writes@).subset_of(permits.objs()),
              permits_match_invariants(invariants, permits),
-    ensures  forall|obj| permits.objs().contains(obj) ==>
-                 result.0.versions()[obj] == permits.versions()[obj] + 1,
+    ensures  result.0.advanced_from(permits),
 {
     let witness = store.apply(task_id, writes);          // runtime (trusted)
-    let advanced = commit_effects_concurrent_ghost(Tracked(invariants), permits);
+    let advanced = advance_permits(Tracked(invariants), permits);
     (advanced, witness)
 }
 ```
 
+`PermitList::advanced_from` preserves permit order, object and authority identities, and advances every version by one.
 The returned `StoreWitness` supplies local evidence of application for uniquely keyed writes; it does not establish final value equality on its own.
 The full witness postcondition is in [commit.rs](../framework/commit.rs).
 

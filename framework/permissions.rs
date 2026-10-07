@@ -5,7 +5,7 @@ use vstd::imap::IMap;
 use vstd::invariant::{AtomicInvariant, InvariantPredicate};
 use vstd::iset::ISet;
 use vstd::prelude::*;
-use vstd::seq::{group_seq_axioms, Seq};
+use vstd::seq::{group_seq_lemmas, Seq};
 
 verus! {
 
@@ -106,6 +106,22 @@ impl PermitList {
             0 <= i < self.view().len() ==> self.view()[i].version().value < MAX_VERSION
     }
 
+    /// Same permits in the same order, each advanced by exactly one version.
+    pub open spec fn advanced_from(self, prior: Self) -> bool {
+        &&& self.wf()
+        &&& self.len == prior.len
+        &&& self.objs() == prior.objs()
+        &&& forall|i: int|
+            #![auto]
+            0 <= i < self.view().len() ==> self.view()[i].obj == prior.view()[i].obj
+                && self.view()[i].auth_id == prior.view()[i].auth_id && self.view()[i].version()
+                == prior.view()[i].version().next_spec()
+        &&& forall|obj: ObjId|
+            #![auto]
+            prior.objs().contains(obj) ==> self.versions().contains_key(obj) && self.versions()[obj]
+                == prior.versions()[obj].next_spec()
+    }
+
     /// The accessed objects represented by this list.
     pub open spec fn objs(self) -> ISet<ObjId> {
         permit_objs(self.view())
@@ -150,17 +166,68 @@ pub proof fn init_obj_invariant(obj: ObjId, version: SeqNum, namespace: int) -> 
     (inv, permit)
 }
 
-/// Appending one permit appends one map entry.
-pub(crate) proof fn lemma_permit_versions_push(permits: Seq<Permit>, ghost_var: Permit)
+/// Advancing each permit preserves the object set and advances its version map.
+pub(crate) proof fn lemma_advanced_versions_correspondence(
+    old_view: Seq<Permit>,
+    advanced_view: Seq<Permit>,
+)
+    requires
+        old_view.len() == advanced_view.len(),
+        forall|k: int|
+            #![auto]
+            0 <= k < old_view.len() ==> old_view[k].version().value < MAX_VERSION,
+        forall|k: int|
+            #![auto]
+            0 <= k < advanced_view.len() ==> advanced_view[k].obj == old_view[k].obj
+                && advanced_view[k].version() == old_view[k].version().next_spec(),
     ensures
-        permit_versions(permits.push(ghost_var)) == permit_versions(permits).insert(
-            ghost_var.obj,
-            ghost_var.version(),
-        ),
+        permit_objs(advanced_view) == permit_objs(old_view),
+        forall|obj: ObjId|
+            #![auto]
+            permit_objs(old_view).contains(obj) ==> permit_versions(advanced_view).contains_key(obj)
+                && permit_versions(advanced_view)[obj] == permit_versions(
+                old_view,
+            )[obj].next_spec(),
+    decreases old_view.len(),
 {
-    broadcast use group_seq_axioms;
+    broadcast use group_seq_lemmas;
 
-    assert(permits.push(ghost_var).take(permits.push(ghost_var).len() - 1) =~= permits);
+    if old_view.len() == 0 {
+        assert(permit_objs(advanced_view) =~= permit_objs(old_view));
+    } else {
+        let old_prefix = old_view.take(old_view.len() - 1);
+        let advanced_prefix = advanced_view.take(advanced_view.len() - 1);
+        let old_last = old_view[old_view.len() - 1];
+
+        lemma_advanced_versions_correspondence(old_prefix, advanced_prefix);
+
+        assert forall|obj: ObjId|
+            #![auto]
+            permit_objs(advanced_view).contains(obj) == permit_objs(old_view).contains(obj) by {
+            if permit_objs(advanced_view).contains(obj) {
+                let k = choose|k: int|
+                    0 <= k < advanced_view.len() && #[trigger] advanced_view[k].obj == obj;
+                assert(old_view[k].obj == obj);
+            } else if permit_objs(old_view).contains(obj) {
+                let k = choose|k: int| 0 <= k < old_view.len() && #[trigger] old_view[k].obj == obj;
+                assert(advanced_view[k].obj == obj);
+            }
+        }
+        assert(permit_objs(advanced_view) =~= permit_objs(old_view));
+
+        assert forall|obj: ObjId|
+            #![auto]
+            permit_objs(old_view).contains(obj) implies permit_versions(advanced_view).contains_key(
+            obj,
+        ) && permit_versions(advanced_view)[obj] == permit_versions(old_view)[obj].next_spec() by {
+            if obj != old_last.obj {
+                let k = choose|k: int| 0 <= k < old_view.len() && #[trigger] old_view[k].obj == obj;
+                assert(k < old_prefix.len());
+                assert(old_prefix[k].obj == obj);
+                assert(permit_objs(old_prefix).contains(obj));
+            }
+        }
+    }
 }
 
 } // verus!

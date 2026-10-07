@@ -1,4 +1,4 @@
-//! Concurrent `commit_effects` boundary built from per-object invariants.
+//! Apply task writes and advance the permits that authorize them.
 use super::permissions::*;
 use super::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use super::types::*;
@@ -6,9 +6,42 @@ use std::sync::Arc;
 use std::vec::Vec;
 use vstd::invariant::{create_open_invariant_credit, open_atomic_invariant_in_proof};
 use vstd::prelude::*;
-use vstd::seq::{group_seq_axioms, Seq};
+use vstd::seq::{group_seq_lemmas, Seq};
 
 verus! {
+
+/// Apply the task's writes, then advance every held permit by one version.
+///
+/// The caller must hold a permit for every written object.
+/// Returned permits preserve their order, object identities, and authority identities.
+/// Each object advances separately; the task's commit is not one atomic operation.
+/// The storage implementation supplies trusted evidence for uniquely keyed writes.
+pub fn commit_effects_concurrent<S: CommitStore>(
+    store: &StoreHandle<S, ReadWrite>,
+    task_id: u64,
+    writes: &Vec<(ObjId, S::Value)>,
+    Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
+    permits: PermitList,
+) -> (result: (PermitList, Tracked<StoreWitness<S::Value>>))
+    requires
+        permits.wf(),
+        write_data_objs(writes@).subset_of(permits.objs()),
+        permits.no_overflow(),
+        permits_match_invariants(invariants, permits),
+    ensures
+        result.0.advanced_from(permits),
+        // The witness describes values for keys written exactly once.
+        forall|i: int|
+            #![trigger writes@[i]]
+            0 <= i < writes.len() && (forall|j: int|
+                0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
+                ==> result.1@.store_map().contains_key(writes@[i].0)
+                && result.1@.store_map()[writes@[i].0] == writes@[i].1,
+{
+    let witness = store.apply(task_id, writes);
+    let advanced = advance_permits(Tracked(invariants), permits);
+    (advanced, witness)
+}
 
 /// One invariant per permit, aligned positionally.
 pub open spec fn permit_seq_matches_invariants(
@@ -62,7 +95,7 @@ pub fn commit_one(
 }
 
 /// Advance every permit independently, one invariant per object.
-pub fn commit_effects_concurrent_ghost(
+fn advance_permits(
     Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
 ) -> (result: PermitList)
@@ -71,213 +104,47 @@ pub fn commit_effects_concurrent_ghost(
         permits.no_overflow(),
         permits_match_invariants(invariants, permits),
     ensures
-        result.wf(),
-        result.len == permits.len,
-        result.objs() == permits.objs(),
-        forall|i: int|
-            #![auto]
-            0 <= i < result.view().len() ==> result.view()[i].obj == permits.view()[i].obj
-                && result.view()[i].auth_id == permits.view()[i].auth_id
-                && result.view()[i].version() == permits.view()[i].version().next_spec(),
-        forall|obj: ObjId|
-            #![auto]
-            permits.objs().contains(obj) ==> result.versions().contains_key(obj)
-                && result.versions()[obj] == permits.versions()[obj].next_spec(),
+        result.advanced_from(permits),
 {
-    broadcast use group_seq_axioms;
+    broadcast use group_seq_lemmas;
 
-    let old_len = permits.len;
-    let ghost old_view = permits.view();
-
-    let tracked mut invs = invariants;
-    let PermitList { len: _, permits: Tracked(mut permit_seq) } = permits;
-    let tracked mut advanced_seq: Seq<Permit> = Seq::<Permit>::tracked_empty();
-
-    let mut i: usize = 0;
-    while i < old_len
+    let ghost prior = permits;
+    let PermitList { len, permits: Tracked(mut tokens) } = permits;
+    let mut i = 0;
+    while i < len
         invariant
-            i <= old_len,
-            old_len == old_view.len(),
-            invs.len() == old_len - i,
-            permit_seq.len() == old_len - i,
-            advanced_seq.len() == i,
-            // Remaining input corresponds to old_view[i..].
+            i <= len,
+            len == prior.len,
+            prior.wf(),
+            prior.no_overflow(),
+            permits_match_invariants(invariants, prior),
+            tokens.len() == len,
+            // The processed prefix has advanced; the remaining suffix is unchanged.
             forall|k: int|
                 #![auto]
-                0 <= k < permit_seq.len() ==> permit_seq[k] == old_view[i as int + k],
-            // Invariants remain positionally aligned with remaining permits.
-            forall|k: int|
-                #![auto]
-                0 <= k < invs.len() ==> permit_seq[k].obj == invs[k].constant().0
-                    && permit_seq[k].auth_id == invs[k].constant().1,
-            // Input well-formedness, no-overflow, and uniqueness (facts of old_view).
-            forall|k: int|
-                #![auto]
-                0 <= k < old_view.len() ==> old_view[k].wf() && old_view[k].version().value
-                    < MAX_VERSION,
-            forall|a: int, b: int|
-                #![auto]
-                0 <= a < b < old_view.len() ==> old_view[a].obj != old_view[b].obj,
-            // advanced_seq[k] is old_view[k]'s committed successor for 0 <= k < i.
-            forall|k: int|
-                #![auto]
-                0 <= k < advanced_seq.len() ==> advanced_seq[k].obj == old_view[k].obj
-                    && advanced_seq[k].wf() && advanced_seq[k].auth_id == old_view[k].auth_id
-                    && advanced_seq[k].version() == old_view[k].version().next_spec(),
-        decreases old_len - i,
+                0 <= k < i ==> tokens[k].wf() && tokens[k].obj == prior.view()[k].obj
+                    && tokens[k].auth_id == prior.view()[k].auth_id && tokens[k].version()
+                    == prior.view()[k].version().next_spec(),
+            forall|k: int| #![auto] i <= k < len ==> tokens[k] == prior.view()[k],
+        decreases len - i,
     {
-        let tracked head_inv = invs.tracked_remove(0);
-        let tracked head_permit = permit_seq.tracked_remove(0);
-        let Tracked(advanced_last) = commit_one(Tracked(&head_inv), Tracked(head_permit));
         proof {
-            advanced_seq.tracked_push(advanced_last);
+            assert(prior.view()[i as int].obj == invariants[i as int].constant().0);
+        }
+        let tracked inv = invariants.tracked_borrow(i as int);
+        let tracked permit = tokens.tracked_remove(i as int);
+        let Tracked(advanced) = commit_one(Tracked(inv), Tracked(permit));
+        proof {
+            tokens.tracked_insert(i as int, advanced);
         }
         i += 1;
     }
 
-    let advanced = PermitList { len: old_len, permits: Tracked(advanced_seq) };
-
+    let advanced = PermitList { len, permits: Tracked(tokens) };
     proof {
-        // After the loop advanced.view() has length old_len and matches old_view pointwise
-        // under `advance`. Derive the objs/versions map correspondence from that.
-        lemma_advanced_versions_correspondence(old_view, advanced.view());
+        lemma_advanced_versions_correspondence(prior.view(), advanced.view());
     }
-
     advanced
-}
-
-/// Given two equal-length permit sequences where each `advanced[k]` is the
-/// `commit_one`-successor of `old[k]`, the object sets match and the versions
-/// map of `advanced` is the versions map of `old` with every entry advanced.
-proof fn lemma_advanced_versions_correspondence(old_view: Seq<Permit>, advanced_view: Seq<Permit>)
-    requires
-        old_view.len() == advanced_view.len(),
-        forall|k: int|
-            #![auto]
-            0 <= k < old_view.len() ==> old_view[k].wf() && old_view[k].version().value
-                < MAX_VERSION,
-        forall|a: int, b: int|
-            #![auto]
-            0 <= a < b < old_view.len() ==> old_view[a].obj != old_view[b].obj,
-        forall|k: int|
-            #![auto]
-            0 <= k < advanced_view.len() ==> advanced_view[k].obj == old_view[k].obj
-                && advanced_view[k].version() == old_view[k].version().next_spec(),
-    ensures
-        permit_objs(advanced_view) == permit_objs(old_view),
-        forall|obj: ObjId|
-            #![auto]
-            permit_objs(old_view).contains(obj) ==> permit_versions(advanced_view).contains_key(obj)
-                && permit_versions(advanced_view)[obj] == permit_versions(
-                old_view,
-            )[obj].next_spec(),
-    decreases old_view.len(),
-{
-    broadcast use group_seq_axioms;
-
-    if old_view.len() == 0 {
-        assert(permit_objs(advanced_view) =~= permit_objs(old_view));
-    } else {
-        let old_prefix = old_view.take(old_view.len() - 1);
-        let adv_prefix = advanced_view.take(advanced_view.len() - 1);
-        let old_last = old_view[old_view.len() - 1];
-        let adv_last = advanced_view[advanced_view.len() - 1];
-
-        assert(old_view == old_prefix.push(old_last));
-        assert(advanced_view == adv_prefix.push(adv_last));
-        assert forall|k: int| #![auto] 0 <= k < old_prefix.len() implies old_prefix[k]
-            == old_view[k] by {}
-        assert forall|k: int| #![auto] 0 <= k < adv_prefix.len() implies adv_prefix[k]
-            == advanced_view[k] by {}
-
-        lemma_advanced_versions_correspondence(old_prefix, adv_prefix);
-        lemma_permit_versions_push(old_prefix, old_last);
-        lemma_permit_versions_push(adv_prefix, adv_last);
-
-        // Object-set equality after adding the common obj.
-        assert(adv_last.obj == old_last.obj);
-        assert forall|obj: ObjId|
-            #![auto]
-            permit_objs(advanced_view).contains(obj) == permit_objs(old_view).contains(obj) by {
-            if permit_objs(advanced_view).contains(obj) {
-                let k = choose|k: int|
-                    0 <= k < advanced_view.len() && #[trigger] advanced_view[k].obj == obj;
-                assert(old_view[k].obj == obj);
-            } else if permit_objs(old_view).contains(obj) {
-                let k = choose|k: int| 0 <= k < old_view.len() && #[trigger] old_view[k].obj == obj;
-                assert(advanced_view[k].obj == obj);
-            }
-        }
-        assert(permit_objs(advanced_view) =~= permit_objs(old_view));
-
-        // old_prefix's objs sit inside the recursive hypothesis.
-        let old_prefix_objs = permit_objs(old_prefix);
-        assert forall|obj: ObjId|
-            #![auto]
-            permit_objs(old_view).contains(obj) implies permit_versions(advanced_view).contains_key(
-            obj,
-        ) && permit_versions(advanced_view)[obj] == permit_versions(old_view)[obj].next_spec() by {
-            if obj == old_last.obj {
-                // Fresh insert on both sides writes `old_last.version().next_spec()`.
-            } else {
-                // The prefix case: object was in old_prefix and advanced_prefix.
-                let k = choose|k: int| 0 <= k < old_view.len() && #[trigger] old_view[k].obj == obj;
-                assert(k < old_prefix.len()) by {
-                    if k == old_view.len() - 1 {
-                        assert(old_view[k].obj == old_last.obj);
-                    }
-                }
-                assert(old_prefix[k].obj == obj);
-                assert(old_prefix_objs.contains(obj));
-            }
-        }
-    }
-}
-
-/// Concurrent runtime + ghost commit step.
-///
-/// Returns the advanced permits (version refinement) together with a
-/// [`StoreWitness`] attesting that the physical store now holds the written
-/// values (value refinement). The witness can only originate from
-/// `store.apply`, so removing the physical write breaks the postcondition —
-/// the store is no longer decoupled from the proof.
-pub fn commit_effects_concurrent<S: CommitStore>(
-    store: &StoreHandle<S, ReadWrite>,
-    task_id: u64,
-    writes: &Vec<(ObjId, S::Value)>,
-    Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
-    permits: PermitList,
-) -> (result: (PermitList, Tracked<StoreWitness<S::Value>>))
-    requires
-        permits.wf(),
-        write_data_objs(writes@).subset_of(permits.objs()),
-        permits.no_overflow(),
-        permits_match_invariants(invariants, permits),
-    ensures
-        result.0.wf(),
-        result.0.len == permits.len,
-        result.0.objs() == permits.objs(),
-        forall|i: int|
-            #![auto]
-            0 <= i < result.0.view().len() ==> result.0.view()[i].obj == permits.view()[i].obj
-                && result.0.view()[i].auth_id == permits.view()[i].auth_id
-                && result.0.view()[i].version() == permits.view()[i].version().next_spec(),
-        forall|obj: ObjId|
-            #![auto]
-            permits.objs().contains(obj) ==> result.0.versions().contains_key(obj)
-                && result.0.versions()[obj] == permits.versions()[obj].next_spec(),
-        // Value coupling: the store reflects the applied writes (claim stated
-        // per uniquely-keyed write; see `StoreHandle::apply` on duplicates).
-        forall|i: int|
-            #![trigger writes@[i]]
-            0 <= i < writes.len() && (forall|j: int|
-                0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
-                ==> result.1@.store_map().contains_key(writes@[i].0)
-                && result.1@.store_map()[writes@[i].0] == writes@[i].1,
-{
-    let witness = store.apply(task_id, writes);
-    let advanced = commit_effects_concurrent_ghost(Tracked(invariants), permits);
-    (advanced, witness)
 }
 
 } // verus!
