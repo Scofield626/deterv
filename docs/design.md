@@ -263,12 +263,12 @@ fn spawn_task(pool, store, vdc, task_spec, task_id,
 {
     let reg = register_task_concurrent(vdc, task_spec, task_id,
         Tracked(vdc_state), Tracked(conc_state));       // register cells + caps
-    pool.submit(move || LocalFuture::new(run_registered_task_concurrent(
+    pool.submit(move || LocalFuture::new(run_registered_task(
         store, vdc, task_id, obj_versions, reg, body)))  // submit to pool
 }
 
 // Worker (concurrent, parallel execution)
-async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, registration, body)
+async fn run_registered_task(store, vdc, task_id, obj_versions, registration, body)
 {
     let ConcurrentTaskRegistration {
         exec_bundle, task_invariant_handles: Tracked(invariants), ..

@@ -203,14 +203,7 @@ pub fn spawn_task<
                     == controller,
         {
             LocalFuture::new(
-                run_registered_task_concurrent(
-                    store,
-                    vdc,
-                    task_id,
-                    obj_versions,
-                    registration,
-                    body,
-                ),
+                run_registered_task(store, vdc, task_id, obj_versions, registration, body),
             )
         };
     let handle = pool.submit(worker);
@@ -291,14 +284,7 @@ pub fn spawn_task_detached<
         move ||
             {
                 LocalFuture::new(
-                    run_registered_task_concurrent(
-                        store,
-                        vdc,
-                        task_id,
-                        obj_versions,
-                        registration,
-                        body,
-                    ),
+                    run_registered_task(store, vdc, task_id, obj_versions, registration, body),
                 )
             },
     );
@@ -659,7 +645,7 @@ fn register_task_concurrent(
     result
 }
 
-async fn run_registered_task_concurrent<
+async fn run_registered_task<
     S: CommitStore + 'static,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,

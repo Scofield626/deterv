@@ -93,7 +93,7 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 - `LocalFuture::new` (`external_body`)
   Trusted predicate: any value satisfying the wrapper predicate equals the supplied future's output after completion.
   Justification: boxing and dynamic future polling are outside Verus.
-  Downstream callers: factories wrapping `run_registered_task_concurrent`.
+  Downstream callers: factories wrapping `run_registered_task`.
 
 - `TrustedPool` (`external_body`) and its implementation (`external`)
   Trusted predicate: owns worker threads and their shared input queue.
