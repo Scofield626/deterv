@@ -13,7 +13,7 @@ does not define another dependency set. Every updated key must belong to the
 access set, but the task need not update every accessed object.
 
 `TaskStore::read` rejects undeclared reads. The worker validates returned write
-keys before entering `commit_effects_concurrent`; that boundary independently
+keys before entering `commit_effects`; that boundary independently
 requires every written key to have a permit. Invalid accesses panic before the
 offending read or write. This is a safety guarantee, not recovery or liveness:
 successors of a failed task may remain blocked.

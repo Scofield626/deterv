@@ -57,20 +57,20 @@ These semantic assumptions introduce no new trusted annotations or verified cont
   value**. This postcondition is the value-refinement trust boundary: the
   framework trusts the store to perform the write, and the witness is the
   proof-side reflection of that fact. Because the witness type has no other
-  constructor, `commit_effects_concurrent` cannot return without the physical
+  constructor, `commit_effects` cannot return without the physical
   write actually running.
   The value claim is stated only for keys occurring **once** in `writes`: an
   unconditional claim would be self-contradictory (hence unsound) for
   duplicate keys, and `writes` comes from an arbitrary user task body, so
   uniqueness cannot be required. Duplicated keys yield no claim.
   Justification: `CommitStore::store_apply` is an external runtime effect.
-  Downstream callers: `framework/commit.rs::commit_effects_concurrent`.
+  Downstream callers: `framework/commit.rs::commit_effects`.
 
 - `StoreWitness<V>` (`external_body` tracked struct) + `store_map`
   (`uninterp spec`)
   Trusted predicate: a ghost token attesting to store contents after a write;
   only minted by `apply`.
-  Downstream callers: `commit_effects_concurrent`'s value-coupling ensures.
+  Downstream callers: `commit_effects`'s value-coupling ensures.
 
 - `StoreHandle<S, ReadWrite>::read` (`external_body`)
   Trusted predicate: returns the runtime store's current concrete value for one

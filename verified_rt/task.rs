@@ -15,7 +15,7 @@ use super::vdc::{
     VdcState, VerifiedRtExecHandleBundle,
 };
 use crate::framework::commit::{
-    commit_effects_concurrent, permit_seq_matches_invariants, permits_match_invariants,
+    commit_effects, permit_seq_matches_invariants, permits_match_invariants,
 };
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
@@ -888,7 +888,7 @@ async fn run_registered_task_concurrent<
     // deleting the physical write is no longer invisible to verification. Its
     // value guarantee is local to this application. The separate semantic
     // induction is documented in docs/task-semantics.md.
-    let (advanced, Tracked(store_witness)) = commit_effects_concurrent(
+    let (advanced, Tracked(store_witness)) = commit_effects(
         &*store,
         task_id,
         &write_data,

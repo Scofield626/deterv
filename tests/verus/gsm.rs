@@ -1,7 +1,7 @@
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 
-use framework::commit::commit_one;
+use framework::commit::commit_effect_ghost;
 use framework::gsm;
 use framework::permissions::init_obj_invariant;
 use framework::spec::versions::advance_head;
@@ -21,7 +21,7 @@ pub fn two_object_projection() {
         assert(gsm::init(initial));
         gsm::lemma_init(initial);
     }
-    let Tracked(py) = commit_one(Tracked(&iy), Tracked(py));
+    let Tracked(py) = commit_effect_ghost(Tracked(&iy), Tracked(py));
     let ghost middle = initial.insert(y, py.state());
     proof {
         assert(middle.dom() =~= initial.dom());
@@ -31,7 +31,7 @@ pub fn two_object_projection() {
         assert(!gsm::head(middle).contains_key(x));
         assert(gsm::head(middle)[y].value == INITIAL_VERSION + 1);
     }
-    let Tracked(px) = commit_one(Tracked(&ix), Tracked(px));
+    let Tracked(px) = commit_effect_ghost(Tracked(&ix), Tracked(px));
     proof {
         let final_objects = middle.insert(x, px.state());
         assert(final_objects.dom() =~= middle.dom());
@@ -55,15 +55,15 @@ pub fn authority_and_version_contract() {
             SeqNum { value: INITIAL_VERSION },
             2,
         );
-        let _ = commit_one(Tracked(&inv), Tracked(foreign));
+        let _ = commit_effect_ghost(Tracked(&inv), Tracked(foreign));
     }
-    let Tracked(advanced) = commit_one(Tracked(&inv), Tracked(permit));
+    let Tracked(advanced) = commit_effect_ghost(Tracked(&inv), Tracked(permit));
     proof {
         #[cfg(reject_version_jump)]
         assert(advanced.version().value == INITIAL_VERSION + 2);
     }
     #[cfg(reject_reused_permit)]
-    let _ = commit_one(Tracked(&inv), Tracked(permit));
+    let _ = commit_effect_ghost(Tracked(&inv), Tracked(permit));
 }
 
 #[cfg(reject_overflow)]
@@ -73,7 +73,7 @@ pub fn overflow() {
         SeqNum { value: MAX_VERSION },
         1,
     );
-    let _ = commit_one(Tracked(&inv), Tracked(permit));
+    let _ = commit_effect_ghost(Tracked(&inv), Tracked(permit));
 }
 
 } // verus!

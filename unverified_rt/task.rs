@@ -81,7 +81,7 @@ where
         controller.remove_dependency(deduped);
 
         // Ghost: business logic (orthogonal to ghost state)
-        // Ghost: commit_effects_concurrent(store, permits)
+        // Ghost: commit_effects(store, permits)
         let value = body().await;
 
         // Ghost: notify successors (transfers permits)

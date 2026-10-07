@@ -16,7 +16,7 @@ verus! {
 /// Returned permits preserve their order, object identities, and authority identities.
 /// Each object advances separately; the task's commit is not one atomic operation.
 /// The storage implementation supplies trusted evidence for uniquely keyed writes.
-pub fn commit_effects_concurrent<S: CommitStore>(
+pub fn commit_effects<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
@@ -67,7 +67,7 @@ pub open spec fn permits_match_invariants(
 ///
 /// This is `exec` only in the Verus sense: it allocates the invariant-opening
 /// credit internally, while the state transition itself is ghost.
-pub fn commit_one(
+pub fn commit_effect_ghost(
     Tracked(inv): Tracked<&ObjInvariant>,
     Tracked(permit): Tracked<Permit>,
 ) -> (result: Tracked<Permit>)
@@ -133,7 +133,7 @@ fn advance_permits(
         }
         let tracked inv = invariants.tracked_borrow(i as int);
         let tracked permit = tokens.tracked_remove(i as int);
-        let Tracked(advanced) = commit_one(Tracked(inv), Tracked(permit));
+        let Tracked(advanced) = commit_effect_ghost(Tracked(inv), Tracked(permit));
         proof {
             tokens.tracked_insert(i as int, advanced);
         }

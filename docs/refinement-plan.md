@@ -100,13 +100,13 @@ Registration now proves that each prior cell carries its reference-prefix versio
 These generated tokens replace the previous `GhostVarAuth` and `GhostVar` pair.
 The authority remains inside the object's `AtomicInvariant`; its instance identity remains the permit's `auth_id`.
 The existing handoff protocol transports the same permit through acquisition, commit, publication, and terminal collection.
-`commit_one` invokes the generated `advance` transition and exposes that transition in its postcondition.
+`commit_effect_ghost` invokes the generated `advance` transition and exposes that transition in its postcondition.
 No additional trusted contract is introduced.
 
 The global state is the mathematical product of the object protocols, not another mutable map held by the runtime.
 `gsm::head` projects committed authorities and omits untouched initial entries, matching the sequential model's representation.
 `gsm::lemma_init` and `gsm::lemma_next` prove initialization and the effect of one object transition, including preservation of other objects.
-The verified two-object example composes actual `commit_one` calls with these projection lemmas.
+The verified two-object example composes actual `commit_effect_ghost` calls with these projection lemmas.
 `VdcState::finish` also proves that the GSM projection of harvested object states equals the sequential model's final version map.
 This conclusion uses the existing terminal collection and access-count proof, rather than a global GSM execution trace.
 The terminal object map is a pure projection of collected permits, not additional stored ghost state.

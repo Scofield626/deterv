@@ -36,7 +36,7 @@ The runtime has three layers.
 - the spec-level target state and refinement theorem
 - `WritePermit` / `WritePermitList`
 - `ObjInvariant`
-- `commit_one` and `commit_effects_concurrent`
+- `commit_effect_ghost` and `commit_effects`
 
 This layer says what it means for concurrent commits to refine the sequential
 reference order. It does not prescribe how a runtime decides when a task is
@@ -91,7 +91,7 @@ obtain:
 submit closure to pool  ------------------>  wait_and_take prior permits
                                              remove spent prior slots
                                              run body with read-only store
-                                             commit_effects_concurrent
+                                             commit_effects
                                              publish advanced permits
                                              return result
 ```
@@ -120,7 +120,7 @@ runtime setup.
 ### Commit
 
 Once the worker has assembled the `WritePermitList`, it calls
-`commit_effects_concurrent`, which:
+`commit_effects`, which:
 
 - applies the concrete writes to the trusted store
 - advances each per-object ghost authority through its `ObjInvariant`
@@ -140,7 +140,7 @@ Two tracked state objects matter at the coordinator boundary.
 ### `ConcurrentRtState`
 
 `ConcurrentRtState` stores the shared per-object invariants used by
-`commit_effects_concurrent`. It no longer stores a separate write-permit pool.
+`commit_effects`. It no longer stores a separate write-permit pool.
 Initial permits are created at setup time and immediately moved into authority
 cells.
 

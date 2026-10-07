@@ -19,8 +19,8 @@ call = "let witness = store.apply(task_id, writes);"
 assert source.count(call) == 1
 if sys.argv[2] == "omitted_apply":
     # Even an existing, unrelated witness cannot replace this application.
-    source = source.replace("pub fn commit_effects_concurrent<S: CommitStore>(",
-        "pub fn commit_effects_concurrent<S: CommitStore>(\n"
+    source = source.replace("pub fn commit_effects<S: CommitStore>(",
+        "pub fn commit_effects<S: CommitStore>(\n"
         "    unrelated: Tracked<StoreWitness<S::Value>>,")
     source = source.replace(call, "let witness = unrelated;")
 else:

@@ -99,7 +99,7 @@ Files read: `framework/{refinement,types,sequential_model,boundary,concurrent_gh
 
 ### Bottom layer is real and mechanized — CONFIRMED
 
-- `commit_one` (`framework/concurrent_boundary.rs:39-64`) allocates an
+- `commit_effect_ghost` (`framework/concurrent_boundary.rs:39-64`) allocates an
   invariant-open credit and, inside `open_atomic_invariant_in_proof!`, does
   `inner.auth.agree(&ghost_var)` then
   `inner.auth.update(&mut ghost_var, ghost_var@.next_spec())` — a genuine
@@ -114,9 +114,9 @@ Files read: `framework/{refinement,types,sequential_model,boundary,concurrent_gh
 - `WritePermitList::wf` enforces per-object fragment exclusivity ("each object
   at most once") — `concurrent_ghost.rs:86-92` (the `i<j ==> obj_i != obj_j`
   clause at line 89-91).
-- `commit_effects_concurrent` (`concurrent_boundary.rs:247-274`) = trusted
+- `commit_effects` (`concurrent_boundary.rs:247-274`) = trusted
   `store.apply` (272) then the ghost batch advance
-  `commit_effects_concurrent_ghost` (273); it is the **sole** exec commit API
+  `advance_permits` (273); it is the **sole** exec commit API
   and is actually called from the worker path at `verified_rt/task.rs:628`.
 
 ### `DepState`/`head` is spec-only, never a stepped instance — CONFIRMED
@@ -153,7 +153,7 @@ Files read: `framework/{refinement,types,sequential_model,boundary,concurrent_gh
   `valid_execution_trace`. What is missing is *producing the
   `valid_execution_trace` from the actual run*.
 - L1 and L2 are not composed: nothing applies L1 to turn a sequence of
-  `commit_effects_concurrent` batches into the `advance_head` steps that
+  `commit_effects` batches into the `advance_head` steps that
   `valid_execution_trace` requires, and `valid_execution_trace` is never
   instantiated outside lemma hypotheses (grep confirms only `refinement.rs`).
 
@@ -172,7 +172,7 @@ See [verus-tcb.md](../verus-tcb.md) for current items.)
 | Marker | Location | On the version-refinement path? |
 |---|---|---|
 | `store.apply` `external_body` | `framework/store.rs:80-83` (also `StoreHandle` struct/new/as_read_only/read 53-95) | **Yes** — value apply is invisible to proof (separate value-refinement gap; see notes) |
-| `commit_effects_concurrent` calls trusted `store.apply` | `concurrent_boundary.rs:272` | Yes (only the value side; the ghost side 273 is verified) |
+| `commit_effects` calls trusted `store.apply` | `concurrent_boundary.rs:272` | Yes (only the value side; the ghost side 273 is verified) |
 | `AuthorityCell::publish_permit` `external_body` | `verified_rt/authority_cell.rs:90-104` | **Yes** — ghost permit handoff is trusted here |
 | `AuthorityCell::wait_and_take` `external_body` + `Tracked::assume_new()` | `authority_cell.rs:115-128` | **Yes** — fabricates the taken `WritePermit` (trust = `TrustedNotify` ordering) |
 | `TrustedVdc::pre_publish_initial_cells` `external_body` + `Tracked::assume_new()` | `verified_rt/vdc/vdc_exec.rs:367-401` (assume_new 391) | **Yes** — seeds the initial `(obj, INITIAL_VERSION)` permits |
@@ -222,12 +222,12 @@ lemma (L2, already written) — **no bisimulation, no `r_points`, no
 ### The gap, in one paragraph
 
 DeterV has a real mechanized bottom (per-object `GhostVarAuth` increments under
-`AtomicInvariant` via `commit_one`, serialized by the inductive
+`AtomicInvariant` via `commit_effect_ghost`, serialized by the inductive
 `AuthorityProtocol` tokenized SM and `WritePermitList::wf` exclusivity) and a
 real mechanized top half (L2: any `valid_execution_trace` of a well-formed log
 yields `per_object_version_correct`, hence `abstraction == sequential_execution`
 via `theorem_deterministic_execution`). **What is missing is the connective
-tissue between them:** (a) nothing aggregates the per-object `commit_one`
+tissue between them:** (a) nothing aggregates the per-object `commit_effect_ghost`
 increments of a single task into the one `advance_head` step that L1 describes
 *at a call site* (L1 is unused), and (b) nothing constructs a
 `valid_execution_trace` — or, more directly, a final `DepState` whose `head[obj]`
@@ -288,7 +288,7 @@ one `AuthorityCell` per slot `(obj, v)`:
   (`vdc_exec.rs:367-401`), which deposits the initial `WritePermit` (version
   `INITIAL_VERSION`).
 - A task that writes `obj` must `wait_and_take` the permit from the *current*
-  cell (`authority_cell.rs:115-128`), call `commit_one` which advances the
+  cell (`authority_cell.rs:115-128`), call `commit_effect_ghost` which advances the
   permit's version by exactly one (`concurrent_boundary.rs:48-53`:
   `result@.version() == write_permit.version().next_spec()`), then
   `publish_permit` the successor into cell `(obj, v+1)`
@@ -327,7 +327,7 @@ the literal "construct `valid_execution_trace`" option.**
   `final_head_matches_run_trace`: the harvested `final_head` (Decision 4.2
   harvest below) equals `run_trace(log)[log.len()].head`. That lemma is proved
   per object by the write-count argument, using L1 once per task to relate "this
-  task's batch of `commit_one`s" to "one `advance_head(.. , write_set_i)`".
+  task's batch of `commit_effect_ghost`s" to "one `advance_head(.. , write_set_i)`".
   Then `lemma_inductive_n_tasks` (`refinement.rs:367`) finishes. **The trace is
   the log; no interleaving is ever named.**
 
@@ -377,7 +377,7 @@ dispatcher already holds:
    value is provably the consumed-take-cap count.** Strengthen the per-object
    invariant (`concurrent_ghost.rs:22-27`) from the current
    `auth@.value >= INITIAL_VERSION` to also carry a ghost commit-count `k` with
-   `auth@.value == INITIAL_VERSION + k`, incremented inside `commit_one`'s
+   `auth@.value == INITIAL_VERSION + k`, incremented inside `commit_effect_ghost`'s
    existing open block (`concurrent_boundary.rs:57-61`) in lockstep with the
    `inner.auth.update(...)`. Then the harvest collapses to a **single `agree`
    per object** against an invariant we *already* open in exactly that pattern
@@ -404,8 +404,8 @@ ______________________________________________________________________
 
 **Composition (Route B primary, Route A bridge):**
 
-1. **Per task (L1 application).** When `commit_effects_concurrent` runs a task's
-   batch (`task.rs:628`), `commit_effects_concurrent_ghost`'s postcondition
+1. **Per task (L1 application).** When `commit_effects` runs a task's
+   batch (`task.rs:628`), `advance_permits`'s postcondition
    already gives "each permit advanced by one" (`concurrent_boundary.rs:79-87`).
    Apply **L1** (`lemma_advance_write_permits_refines_head`,
    `concurrent_refinement.rs:21`) at this site to package that batch as a single
@@ -441,7 +441,7 @@ pub proof fn theorem_runtime_refines_sequential<S: CommitStore>(
         terminal_caps_wf(terminal_take_caps, conc_state, log),
     ensures
         // harvest is INTERNAL and verified: one `agree` per ObjInvariant (opened as
-        // in commit_one, concurrent_boundary.rs:59) using the strengthened
+        // in commit_effect_ghost, concurrent_boundary.rs:59) using the strengthened
         // ObjVersionPred `auth@.value == INITIAL + k`; no permit dug out at shutdown.
         abstraction(harvest_dep_state(terminal_take_caps, conc_state, log))
             == sequential_execution(log),
@@ -479,7 +479,7 @@ Each phase: concrete edits · NR analogue · feasibility/risk.
 **Phase 1 — Call L1 at the commit site; accumulate per-task step facts (medium).**
 
 - *Edits:* in the worker commit path (`task.rs` around 628-668), after
-  `commit_effects_concurrent`, invoke
+  `commit_effects`, invoke
   `lemma_advance_write_permits_refines_head` (`concurrent_refinement.rs:21`) to
   obtain the `advance_head` fact for the task's `write_set`. Thread it into a
   ghost accumulator (`Tracked` per-object counter map, or Route-A trace builder).
@@ -496,14 +496,14 @@ crux; medium-high, but NO new trusted boundary).**
   - **Strengthen the per-object invariant.** Add a ghost commit-count to
     `ObjVersionInner`/`ObjVersionPred` (`concurrent_ghost.rs:15-27`) so the
     predicate carries `auth@.value == INITIAL_VERSION + k`; increment `k` inside
-    `commit_one`'s existing open block (`concurrent_boundary.rs:57-61`) in
+    `commit_effect_ghost`'s existing open block (`concurrent_boundary.rs:57-61`) in
     lockstep with `inner.auth.update(...)`.
   - **Retain terminal caps from allocation.** Extend `ConcurrentRtState`
     (`state.rs:24`) with `Tracked<Map<ObjId, AuthorityProtocol::take_cap>>`
     populated at cell-chain allocation (`vdc_exec.rs:367-401` and the
     registration path), holding each object's terminal `take_cap`.
   - **Internal verified harvest.** `proof fn harvest_dep_state(...) -> DepState`:
-    per object, one `agree` against `ObjInvariant` opened as in `commit_one`
+    per object, one `agree` against `ObjInvariant` opened as in `commit_effect_ghost`
     (`concurrent_boundary.rs:59`), reading `head[obj] == INITIAL + k` directly
     from the strengthened invariant — no permit withdrawal, no `wait_and_take`.
   - **Sequential lemmas:** cap conservation (minted == consumed + retained) and
@@ -514,8 +514,8 @@ crux; medium-high, but NO new trusted boundary).**
   obligation** (the whole point of the receipts-from-start design). Two
   sub-risks, both *sequential*:
   (i) **Threading `k` through the commit loop.** The strengthened invariant must
-  pass through every `commit_one` caller without breaking
-  `commit_effects_concurrent_ghost`'s loop invariant
+  pass through every `commit_effect_ghost` caller without breaking
+  `advance_permits`'s loop invariant
   (`concurrent_boundary.rs:100-129`) — mechanical, but touches the hot proof.
   (ii) **`chain_length(obj) == write_count(obj, log)`** depends on the VDC
   allocating exactly one slot per (object, writing-task) in log order. That fact
@@ -552,11 +552,11 @@ ______________________________________________________________________
 
 | Claim | Status |
 |---|---|
-| Per-object version monotone increment under `AtomicInvariant` | **mechanized** (`commit_one`, `concurrent_boundary.rs:39`) |
+| Per-object version monotone increment under `AtomicInvariant` | **mechanized** (`commit_effect_ghost`, `concurrent_boundary.rs:39`) |
 | One-shot permit handoff serializes per-object commits | **mechanized SM** (`AuthorityProtocol`, `authority_protocol.rs`); the exec *use* was trusted `external_body` when this plan was written — **superseded by Option B**: `publish_permit`/`wait_and_take` are now verified (`do_publish`/`do_take`), see `option-b-progress.md` |
 | One task's batch = one `advance_head` (L1) | **mechanized** (`concurrent_refinement.rs:21`), now *used* |
 | `valid_execution_trace ⇒ per_object_version_correct` (L2) | **mechanized** (`refinement.rs:367`) |
-| `auth@.value == INITIAL + commit_count` (strengthened `ObjVersionPred`) | **mechanized** (Phase 2; invariant maintained by `commit_one`) |
+| `auth@.value == INITIAL + commit_count` (strengthened `ObjVersionPred`) | **mechanized** (Phase 2; invariant maintained by `commit_effect_ghost`) |
 | Harvest of final per-object version from live authorities | **mechanized** — single `agree` against `ObjInvariant` (`concurrent_boundary.rs:59` pattern) using caps the dispatcher *retained from allocation*; **no `external_body` drain, no concurrency obligation** |
 | `final_head[obj] == INITIAL + write_count(obj,log)` (crux) | **mechanized** modulo the one `[UNVERIFIED]` VDC counting fact below |
 | VDC `chain_length(obj) == write_count(obj, log)` | **[UNVERIFIED]** — sequential fact, depends on `vdc/vdc_model.rs` specs (Phase 2 risk ii) |
@@ -637,8 +637,8 @@ ______________________________________________________________________
 - `sequential_execution` / `sequential_step`: `framework/sequential_model.rs:122-131` / `:112-117`
 - `lemma_sequential_step_get_version`: `framework/sequential_model.rs:153-181`
 - `DepState` (tracked, spec-only): `framework/types.rs:101-104`
-- `commit_one` (agree+update under invariant): `framework/concurrent_boundary.rs:39-64`
-- `commit_effects_concurrent` (+ trusted `store.apply`): `framework/concurrent_boundary.rs:247-274`; called at `verified_rt/task.rs:628`
+- `commit_effect_ghost` (agree+update under invariant): `framework/concurrent_boundary.rs:39-64`
+- `commit_effects` (+ trusted `store.apply`): `framework/concurrent_boundary.rs:247-274`; called at `verified_rt/task.rs:628`
 - `WritePermitList::wf` (per-object uniqueness): `framework/concurrent_ghost.rs:86-92`
 - `AuthorityProtocol` tokenized SM: `verified_rt/authority_protocol.rs:49-189`
 - `AuthorityCell` trusted handoff: `verified_rt/authority_cell.rs:90-128`
@@ -721,7 +721,7 @@ determinism, the honest framing given the trusted store.
 
 - **No counter field on `ObjVersionInner`.** The plan proposed a ghost `k` with
   `auth@.value == INITIAL + k`. But `auth@.value` *is* the committed version and
-  every `commit_one` does exactly `+1`, so `k` is definitionally
+  every `commit_effect_ghost` does exactly `+1`, so `k` is definitionally
   `auth@.value - INITIAL` and adds no content. The real gap is the *harvest*
   (getting the in-invariant version into a durable `DepState`), which is what
   `lemma_permits_agree_on_authority` provides. The authoritative version lives
