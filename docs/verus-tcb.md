@@ -241,9 +241,8 @@ Callers supply input versions matching the controller's registered versions when
 
 ### `verified_rt/task.rs`
 
-`invoke_task_body_with_store` now verifies invocation of the task body against its
-closure precondition. Task determinism remains a workload assumption, not a
-postcondition of invocation.
+The worker verifies invocation of the task body against its closure precondition.
+Task determinism remains a workload assumption, not a postcondition of invocation.
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
 Its fields are private, but code within the same module can construct tokens, so each construction site must preserve this ordering.

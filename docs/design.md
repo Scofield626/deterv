@@ -175,7 +175,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 ```
 
 The task body's type requires `&TaskStore<S>`, which exposes reads but no `apply` method.
-`invoke_task_body_with_store` constructs this borrowed facade and invokes the callback with a checked precondition; the former `ReadOnly` cast and trusted invocation wrapper have been removed.
+The worker constructs this borrowed facade and invokes the callback with a checked precondition; the former `ReadOnly` cast and trusted invocation wrapper have been removed.
 `TaskStore::read` rejects undeclared reads before reading shared store state through `StoreHandle`.
 These restrictions cover the supplied interface; access through captured references to shared store state or external writers remains excluded by the [task contract](task-semantics.md).
 
@@ -268,11 +268,14 @@ fn spawn_task(pool, store, vdc, task_spec, task_id,
 }
 
 // Worker (concurrent, parallel execution)
-async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_bundle,
-    invariants, body)
+async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, registration, body)
 {
+    let ConcurrentTaskRegistration {
+        exec_bundle, task_invariant_handles: Tracked(invariants), ..
+    } = registration;
     let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
-    let (value, writes) = invoke_task_body_with_store(&store, &obj_versions, body);
+    let view = TaskStore::new(&store, &obj_versions);
+    let (value, writes) = body(&view);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
     let (advanced, witness) = commit_effects(&store, task_id, &writes,
         Tracked(invariants), permits);                     // store + ghost commit
@@ -281,6 +284,7 @@ async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_
 }
 ```
 
+Verus verifies the registration result's cell and capability alignment before the worker consumes it.
 The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors.
 Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
 
