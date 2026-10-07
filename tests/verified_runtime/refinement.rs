@@ -4,6 +4,7 @@ use std::sync::Arc;
 use super::runtime::DirectStore;
 use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
 use crate::framework::store::{StoreHandle, TaskStore};
+use crate::framework::task::{DeterministicTask, TaskInputs, TaskOutput};
 use crate::framework::types::*;
 use crate::verified_rt::task::{harvest_terminal_permit, spawn_task};
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
@@ -11,6 +12,40 @@ use crate::verified_rt::{InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc};
 use vstd::prelude::*;
 
 verus! {
+
+/// Copy the previous x value to y and replace x with a fixed task input.
+pub open spec fn copy_spec(inputs: TaskInputs<u64>, next: u64) -> TaskOutput<u64, ()> {
+    let previous = match inputs[ObjId { id: 1 }] {
+        Some(value) => value,
+        None => 0,
+    };
+    ((), seq![(ObjId { id: 1 }, next), (ObjId { id: 2 }, previous)])
+}
+
+#[cfg(reject_external_input)]
+#[verifier::external_body]
+fn external_input() -> u64 {
+    17
+}
+
+pub fn copy_task(view: &TaskStore<InMemoryStore<u64>>, next: u64) -> (out: ((), Vec<(ObjId, u64)>))
+    ensures
+        (out.0, out.1@) == copy_spec(view.inputs(), next),
+{
+    let previous = match view.read(&ObjId { id: 1 }) {
+        Some(value) => value,
+        None => 0,
+    };
+    #[cfg(reject_external_input)]
+    let previous = external_input();
+    let mut writes = Vec::new();
+    writes.push((ObjId { id: 1 }, next));
+    #[cfg(not(reject_task_output))]
+    writes.push((ObjId { id: 2 }, previous));
+    #[cfg(reject_task_output)]
+    writes.push((ObjId { id: 2 }, 99));
+    ((), writes)
+}
 
 /// Construction only; carries no history, execution, or completion claims.
 #[verifier::external_body]
@@ -65,7 +100,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     }
     let ghost auth_ids = state.auth_ids();
     let ghost invariants = concurrent.invariants@;
-    let mut handles: Vec<TaskHandle<()>> = Vec::new();
+    let mut handles: Vec<TaskHandle<(), u64>> = Vec::new();
     let mut i = 0u64;
     while i < count
         invariant
@@ -91,6 +126,11 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                     SeqNum { value: (INITIAL_VERSION + i) as u64 },
                 ).insert(y, SeqNum { value: (INITIAL_VERSION + i) as u64 })
             },
+            forall|j: int, inputs: TaskInputs<u64>, output: TaskOutput<u64, ()>|
+                0 <= j < handles.len() && j < count ==> (#[trigger] handles@[j].accepts(
+                    inputs,
+                    output,
+                )) == (output == copy_spec(inputs, j as u64)),
             forall|j: int|
                 0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].controller()
                     == state.controller() && handles@[j].task_id() == state.log()[j].task_id,
@@ -153,13 +193,22 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             task,
             Tracked(&mut state),
             Tracked(&mut concurrent),
-            move |_view: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>)
-                {
-                    let mut writes = Vec::new();
-                    writes.push((x, i));
-                    writes.push((y, i));
-                    ((), writes)
-                },
+            DeterministicTask::new(
+                move |view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
+                    requires
+                        cfg!(not(reject_task_precondition)),
+                    ensures
+                        (out.0, out.1@) == copy_spec(view.inputs(), i),
+                    { copy_task(view, i) },
+                Ghost(
+                    |inputs: TaskInputs<u64>|
+                        if cfg!(reject_task_model) {
+                            ((), Seq::empty())
+                        } else {
+                            copy_spec(inputs, i)
+                        },
+                ),
+            ),
         );
         proof {
             assert(state.registered() =~= IMap::<ObjId, SeqNum>::empty().insert(
@@ -182,7 +231,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     };
     let empty_handle = spawn_task(
         &pool,
-        store,
+        store.clone(),
         vdc.clone(),
         empty,
         task,
@@ -218,6 +267,11 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                 ).insert(y, SeqNum { value: (INITIAL_VERSION + count) as u64 })
             },
             handles.len() <= log.len(),
+            forall|j: int, inputs: TaskInputs<u64>, output: TaskOutput<u64, ()>|
+                0 <= j < handles.len() && j < count ==> (#[trigger] handles@[j].accepts(
+                    inputs,
+                    output,
+                )) == (output == copy_spec(inputs, j as u64)),
             forall|j: int|
                 0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].controller()
                     == state.controller() && handles@[j].task_id() == log[j].task_id,
@@ -234,8 +288,22 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         proof {
             assert(log_task_ids(log).contains(handle.task_id()));
         }
-        if let Err(_) = handle.join_with_state(Tracked(&mut state)) {
-            return false;
+        match handle.join_with_completion() {
+            Ok((value, completion)) => {
+                let Tracked(done) = completion;
+                proof {
+                    if handles.len() < count {
+                        assert((value, done.writes()) == copy_spec(
+                            done.inputs(),
+                            handles.len() as u64,
+                        ));
+                        #[cfg(reject_applied_value)]
+                        assert(done.writes()[1].1 == 99);
+                    }
+                    state.record_completion(done);
+                }
+            },
+            Err(_) => return false,
         }
     }
     if count > 0 {
@@ -264,7 +332,17 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         state.finish(&concurrent);
         assert(state.final_state(concurrent) == sequential_execution(log));
     }
-    true
+    if count == 0 {
+        store.read(&x).is_none() && store.read(&y).is_none()
+    } else {
+        store.read(&x) == Some(count - 1) && store.read(&y) == Some(
+            if count > 1 {
+                count - 2
+            } else {
+                0
+            },
+        )
+    }
 }
 
 } // verus!

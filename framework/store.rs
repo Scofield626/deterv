@@ -1,6 +1,8 @@
 //! Trusted runtime store abstraction for exec-level `commit_effects`.
 use std::vec::Vec;
 
+use super::permissions::AccessPermitList;
+use super::task::TaskInputs;
 use super::types::{ObjId, SeqNum};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -40,6 +42,9 @@ pub tracked struct StoreWitness<V> {
 }
 
 impl<V> StoreWitness<V> {
+    /// Exact ordered batch supplied to this application, including duplicate keys.
+    pub uninterp spec fn writes(self) -> Seq<(ObjId, V)>;
+
     /// The store contents this witness attests to.
     pub uninterp spec fn store_map(self) -> IMap<ObjId, V>;
 }
@@ -92,6 +97,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         StoreWitness<S::Value>,
     >)
         ensures
+            witness@.writes() == writes@,
             forall|i: int|
                 #![trigger writes@[i]]
                 0 <= i < writes.len() && (forall|j: int|
@@ -121,20 +127,51 @@ pub(crate) fn reject_access() -> ! {
 pub struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
     access: &'a Vec<(ObjId, SeqNum)>,
+    permits: Tracked<&'a AccessPermitList>,
+    inputs: Ghost<TaskInputs<S::Value>>,
 }
 
 impl<'a, S: CommitStore> TaskStore<'a, S> {
+    pub closed spec fn inputs(&self) -> TaskInputs<S::Value> {
+        self.inputs@
+    }
+
+    /// Capture declared values while the borrowed permits prevent their handoff.
+    /// Faithful storage and the no-bypass restriction remain trusted.
+    #[verifier::external_body]
     pub(crate) fn new(
         store: &'a StoreHandle<S, ReadWrite>,
         access: &'a Vec<(ObjId, SeqNum)>,
-    ) -> Self {
-        Self { store, access }
+        permits: Tracked<&'a AccessPermitList>,
+    ) -> (view: Self)
+        requires
+            permits@.wf(),
+            permits@.objs() == write_data_objs(access@),
+        ensures
+            view.inputs().dom() == write_data_objs(access@),
+    {
+        Self { store, access, permits, inputs: Ghost::assume_new() }
     }
 
-    pub fn read(&self, obj: &ObjId) -> Option<S::Value> {
+    pub fn read(&self, obj: &ObjId) -> (value: Option<S::Value>)
+        ensures
+            self.inputs().contains_key(*obj),
+            value == self.inputs()[*obj],
+    {
         if !access_contains(self.access, obj) {
             reject_access();
         }
+        self.read_declared(obj)
+    }
+
+    #[verifier::external_body]
+    fn read_declared(&self, obj: &ObjId) -> (value: Option<S::Value>)
+        requires
+            write_data_objs(self.access@).contains(*obj),
+        ensures
+            self.inputs().contains_key(*obj),
+            value == self.inputs()[*obj],
+    {
         self.store.read(obj)
     }
 }

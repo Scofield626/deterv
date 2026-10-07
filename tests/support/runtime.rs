@@ -59,7 +59,7 @@ pub(crate) fn spawn_task<T, F>(
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
-) -> (handle: TaskHandle<T>) where
+) -> (handle: TaskHandle<T, u64>) where
     F: FnOnce(&TaskStore<InMemoryStore<u64>>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
     T: Send + 'static,
  {

@@ -18,8 +18,8 @@ requires every written key to have a permit. Invalid accesses panic before the
 offending read or write. This is a safety guarantee, not recovery or liveness:
 successors of a failed task may remain blocked.
 
-Invocation of the task body is verified and requires the closure's precondition for any
-borrowed task facade. This invocation condition does not prove determinism.
+Invocation of the task body is verified and requires its `TaskBody::callable` condition for every borrowed task facade.
+Ordinary closures retain their existing precondition and make no formal value claim.
 The final-value semantic argument requires all of the following assumptions about tasks and shared store state, beyond the checked version protocol:
 
 - Runs use the same initial map, ordered task list, and immutable task inputs.
@@ -45,8 +45,20 @@ For any two successful invocations of task `t`, `I1 = I2` implies `E_t(I1) = E_t
 Equality of `writes` means equality of the ordered vectors, including duplicate keys.
 Defaults for absent objects are part of the fixed task behavior.
 
-This is an assumption about task behavior; Verus checks invocation of the task body but does not prove this equation for arbitrary closures.
-It does not assert that concurrent execution supplies the reference input values.
+`DeterministicTask::new(body, Ghost(semantics))` binds a callback to one fixed specification function of type `TaskSemantics<Value, Result>`.
+Verus requires the callback's postcondition to establish that function's result and ordered writes for every invocation.
+Immutable task parameters belong in the function's captures and must agree across compared runs.
+An application can prove this postcondition or supply an explicitly trusted task implementation through `TaskBody`.
+
+`TaskStore::inputs()` records the declared values for one invocation, including `None` for absent objects.
+The facade borrows all declared permits, preventing their advancement or handoff while the facade remains in use.
+Its trusted constructor and read operation connect that snapshot to physical reads under faithful-storage and no-bypass assumptions.
+The worker proves the task's output contract, applies those exact writes, and retains the input snapshot, writes, and `StoreWitness` in `TaskCompletion<Value>`.
+`TaskHandle<Result, Value>::join_with_completion` exposes the output contract and exact ordered batch recorded by the application witness.
+This historical batch includes duplicate keys; it does not describe current values after successor tasks run.
+The [refinement test](../tests/verified_runtime/refinement.rs) checks this connection for tasks that copy a predecessor value, then consumes completion in the existing version proof.
+
+The local task contract does not assert that concurrent execution supplies the reference input values.
 The argument below derives that correspondence from predecessor ordering under the separate no-bypass and faithful-storage assumptions.
 Faithful storage applies equal write vectors in the same order and preserves objects outside those writes.
 

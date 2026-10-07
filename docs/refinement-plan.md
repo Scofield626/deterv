@@ -31,6 +31,7 @@ Equal declared input values and fixed immutable inputs must produce equal result
 No standalone value model or checked value-induction theorem is included.
 Final-value equality remains a written argument under these assumptions, outside the checked runtime theorem.
 The deterministic-task assumption alone does not establish that actual reads equal reference inputs.
+The subsequent [typed task contract](task-semantics.md#deterministic-task-assumption) connects local invocation and application evidence without adding the whole-run value induction.
 Do not model a changing shared store with an ordinary pure `view(&self)` function.
 Any trusted storage or task adapter must state its assumptions in `verus-tcb.md`.
 

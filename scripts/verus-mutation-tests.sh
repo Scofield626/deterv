@@ -37,3 +37,24 @@ PY
     fi
     echo "$mutation: rejected at the written-value postcondition"
 done
+
+# Replacing the worker's task writes must break its retained completion evidence.
+cp -R "$ROOT/verified_rt" "$mutation_dir/"
+printf 'pub mod framework;\npub mod verified_rt;\n' >"$mutation_dir/probe.rs"
+python3 - "$mutation_dir/verified_rt/task.rs" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+call = "        &write_data,\n        Tracked(task_invariant_handles),"
+assert source.count(call) == 1
+path.write_text(source.replace(call, "        &Vec::new(),\n        Tracked(task_invariant_handles),"))
+PY
+# Restore the unmodified commit contract after the preceding mutations.
+cp "$ROOT/framework/commit.rs" "$mutation_dir/framework/commit.rs"
+if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+    echo "error: substituted task writes unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'postcondition not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+echo "substituted task writes: rejected at the worker postcondition"

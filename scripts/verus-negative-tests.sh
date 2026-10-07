@@ -19,6 +19,20 @@ for case in reject_submit reject_detached; do
     echo "$case: rejected at the submission precondition"
 done
 
+# The real worker path must preserve task semantics through application and join.
+for case in reject_task_output reject_external_input reject_task_model \
+    reject_task_precondition reject_applied_value; do
+    if run_verus --crate-type bin tests/verified_runtime/suite.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'postcondition not satisfied|precondition not satisfied|assertion failed' "$output" || {
+        cat "$output"; exit 1;
+    }
+    echo "$case: rejected"
+done
+
 if run_verus --crate-type lib tests/verus/pool_preconditions.rs --cfg reject_join_result >"$output" 2>&1; then
     echo "error: wrong join result unexpectedly verified" >&2
     exit 1
@@ -46,6 +60,13 @@ if run_verus --crate-type lib tests/verus/access_contract.rs --cfg reject_unperm
 fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
 echo "unpermitted write: rejected"
+
+if run_verus --crate-type lib tests/verus/access_contract.rs --cfg reject_snapshot_handoff >"$output" 2>&1; then
+    echo "error: snapshot outlived its permits" >&2
+    exit 1
+fi
+grep -q 'cannot move out of .* because it is borrowed' "$output" || { cat "$output"; exit 1; }
+echo "snapshot handoff: rejected by permit borrowing"
 
 if run_verus --crate-type lib tests/verus/completion.rs --cfg reject_missing_completion >"$output" 2>&1; then
     echo "error: missing completion unexpectedly verified" >&2

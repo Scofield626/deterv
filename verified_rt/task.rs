@@ -22,8 +22,9 @@ use crate::framework::permissions::{AccessPermit, AccessPermitList, ObjInvariant
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
 use crate::framework::store::{
     reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
-    TaskStore,
+    StoreWitness, TaskStore,
 };
+use crate::framework::task::{TaskBody, TaskInputs, TaskOutput};
 use crate::framework::types::*;
 use vstd::imap::{group_imap_lemmas, IMap};
 use vstd::prelude::*;
@@ -32,12 +33,24 @@ use vstd::seq::{group_seq_axioms, Seq};
 verus! {
 
 /// Evidence returned only after a worker has applied effects and published successors.
-pub tracked struct TaskCompletion {
+#[verifier::reject_recursive_types(V)]
+pub tracked struct TaskCompletion<V> {
     ghost task_id: TaskId,
     ghost controller: int,
+    ghost inputs: TaskInputs<V>,
+    witness: StoreWitness<V>,
 }
 
-impl TaskCompletion {
+impl<V> TaskCompletion<V> {
+    pub closed spec fn inputs(self) -> TaskInputs<V> {
+        self.inputs
+    }
+
+    /// Exact batch passed to storage, retained in the application witness.
+    pub closed spec fn writes(self) -> Seq<(ObjId, V)> {
+        self.witness.writes()
+    }
+
     pub closed spec fn task_id(self) -> TaskId {
         self.task_id
     }
@@ -48,13 +61,19 @@ impl TaskCompletion {
 }
 
 #[verifier::reject_recursive_types(T)]
-pub struct TaskHandle<T> {
-    handle: PoolHandle<(T, Tracked<TaskCompletion>)>,
+#[verifier::reject_recursive_types(V)]
+pub struct TaskHandle<T, V> {
+    handle: PoolHandle<(T, Tracked<TaskCompletion<V>>)>,
     task_id: Ghost<TaskId>,
     controller: Ghost<int>,
+    contract: Ghost<spec_fn(TaskInputs<V>, TaskOutput<V, T>) -> bool>,
 }
 
-impl<T> TaskHandle<T> {
+impl<T, V> TaskHandle<T, V> {
+    pub closed spec fn accepts(&self, inputs: TaskInputs<V>, output: TaskOutput<V, T>) -> bool {
+        (self.contract@)(inputs, output)
+    }
+
     pub closed spec fn task_id(&self) -> TaskId {
         self.task_id@
     }
@@ -64,18 +83,18 @@ impl<T> TaskHandle<T> {
     }
 
     pub closed spec fn wf(&self) -> bool {
-        forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+        forall|out: (T, Tracked<TaskCompletion<V>>)| #[trigger]
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.controller()
-                == self.controller()
+                == self.controller() && self.accepts(out.1@.inputs(), (out.0, out.1@.writes()))
     }
 
-    pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
+    pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion<V>>), String>)
         requires
             self.wf(),
         ensures
             match result {
                 Ok(out) => out.1@.task_id() == self.task_id() && out.1@.controller()
-                    == self.controller(),
+                    == self.controller() && self.accepts(out.1@.inputs(), (out.0, out.1@.writes())),
                 Err(_) => true,
             },
     {
@@ -128,21 +147,6 @@ impl<T> TaskHandle<T> {
             Err(error) => Err(error),
         }
     }
-}
-
-fn invoke_task_body_with_store<
-    S: CommitStore + 'static,
-    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
-    T: Send + 'static,
->(store: &StoreHandle<S, ReadWrite>, access: &Vec<(ObjId, SeqNum)>, body: F) -> (result: (
-    T,
-    Vec<(ObjId, S::Value)>,
-))
-    requires
-        forall|view: &TaskStore<S>| body.requires((view,)),
-{
-    let view = TaskStore::new(store, access);
-    body(&view)
 }
 
 pub(crate) struct ConcurrentTaskRegistration {
@@ -625,7 +629,7 @@ fn register_task_concurrent(
 // ---------------------------------------------------------------------------
 async fn run_registered_task_concurrent<
     S: CommitStore + 'static,
-    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: TaskBody<S, T> + Send + 'static,
     T: Send + 'static,
 >(
     store: Arc<StoreHandle<S, ReadWrite>>,
@@ -636,9 +640,9 @@ async fn run_registered_task_concurrent<
     task_invariants: Ghost<IMap<ObjId, Arc<ObjInvariant>>>,
     task_invariant_handles: Tracked<Seq<Arc<ObjInvariant>>>,
     body: F,
-) -> (result: (T, Tracked<TaskCompletion>))
+) -> (result: (T, Tracked<TaskCompletion<S::Value>>))
     requires
-        forall|view: &TaskStore<S>| body.requires((view,)),
+        forall|view: &TaskStore<S>| body.callable(view),
         task_spec_well_formed(obj_versions@),
         forall|obj: ObjId|
             #![auto]
@@ -683,6 +687,7 @@ async fn run_registered_task_concurrent<
     ensures
         result.1@.task_id() == task_id,
         result.1@.controller() == vdc.id(),
+        body.accepts(result.1@.inputs(), (result.0, result.1@.writes())),
 {
     let ghost task_invariants = task_invariants@;
     let Tracked(task_invariant_handles) = task_invariant_handles;
@@ -772,13 +777,7 @@ async fn run_registered_task_concurrent<
     if prior_cells.len() > 0 {
         vdc.remove_prior(&obj_versions, &prior_cells, Tracked(&prior_permits_ghost));
     }
-    // --- Step 3: execute task body ---
-
-    let (value, write_data) = invoke_task_body_with_store(&*store, &obj_versions, body);
-    if !writes_within_access(&write_data, &obj_versions) {
-        reject_access();
-    }
-    // --- Step 4: prior_permits_ghost IS the full permit seq ---
+    // --- Step 3: establish ownership before constructing the task facade ---
     // Initial and predecessor permissions retain the same positional order:
     // prior_slot_seq == obj_versions, so the collected permits
     // cover every entry in obj_versions order — no assembly needed.
@@ -821,7 +820,7 @@ async fn run_registered_task_concurrent<
         assert(permits_align_with_obj_versions(permit_seq, obj_versions@, task_invariants));
     }
 
-    // --- Step 5: commit against the task-local invariant handles ---
+    // Package the declared permits and establish the commit preconditions.
     let permits = AccessPermitList { len: obj_versions.len(), permits: Tracked(permit_seq) };
     let ghost old_permits = permits.view();
     proof {
@@ -884,11 +883,19 @@ async fn run_registered_task_concurrent<
             }
         }
     }
+    // --- Step 4: invoke the task while borrowing all declared permits ---
+    let view = TaskStore::new(&*store, &obj_versions, Tracked(&permits));
+    let ghost inputs = view.inputs();
+    let (value, write_data) = body.run(&view);
+    if !writes_within_access(&write_data, &obj_versions) {
+        reject_access();
+    }
     // The returned `StoreWitness` is the proof-side reflection of the physical
     // write: it can only originate from `store.apply` inside the commit, so
     // deleting the physical write is no longer invisible to verification. Its
     // value guarantee is local to this application. The separate semantic
     // induction is documented in docs/task-semantics.md.
+
     let (advanced, Tracked(store_witness)) = commit_effects_concurrent(
         &*store,
         task_id,
@@ -896,9 +903,6 @@ async fn run_registered_task_concurrent<
         Tracked(task_invariant_handles),
         permits,
     );
-    proof {
-        let tracked _ = store_witness;
-    }
 
     // --- Step 6: prove advanced permits match next_cells, then publish ---
     proof {
@@ -943,15 +947,14 @@ async fn run_registered_task_concurrent<
         Tracked(next_phases_seq),
         advanced,
     );
-    (value, Tracked(TaskCompletion { task_id, controller: vdc.id() }))
+    (
+        value,
+        Tracked(TaskCompletion { task_id, controller: vdc.id(), inputs, witness: store_witness }),
+    )
 }
 
 /// Register a task and enqueue its async lifecycle on a worker-local executor.
-pub fn spawn_task<
-    S: CommitStore + 'static,
-    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
-    T: Send + 'static,
->(
+pub fn spawn_task<S: CommitStore + 'static, F: TaskBody<S, T> + Send + 'static, T: Send + 'static>(
     pool: &TrustedPool,
     store: Arc<StoreHandle<S, ReadWrite>>,
     vdc: Arc<Vdc>,
@@ -960,9 +963,9 @@ pub fn spawn_task<
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
     body: F,
-) -> (result: TaskHandle<T>)
+) -> (result: TaskHandle<T, S::Value>)
     requires
-        forall|view: &TaskStore<S>| body.requires((view,)),
+        forall|view: &TaskStore<S>| body.callable(view),
         vdc.state_matches(*old(vdc_state)),
         !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),
@@ -986,6 +989,8 @@ pub fn spawn_task<
         result.wf(),
         result.task_id() == task.id(),
         result.controller() == vdc.id(),
+        forall|inputs: TaskInputs<S::Value>, output: TaskOutput<S::Value, T>| #[trigger]
+            result.accepts(inputs, output) == body.accepts(inputs, output),
         vdc.state_matches(*vdc_state),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
@@ -1036,11 +1041,13 @@ pub fn spawn_task<
     let obj_versions = task_spec.into_vec();
     let store_clone = store.clone();
     let ghost controller = vdc.id();
-    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
+    let ghost contract = |inputs: TaskInputs<S::Value>, output: TaskOutput<S::Value, T>|
+        body.accepts(inputs, output);
+    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion<S::Value>>)>)
         ensures
-            forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+            forall|out: (T, Tracked<TaskCompletion<S::Value>>)| #[trigger]
                 future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.controller()
-                    == controller,
+                    == controller && contract(out.1@.inputs(), (out.0, out.1@.writes())),
         {
             LocalFuture::new(
                 run_registered_task_concurrent(
@@ -1056,7 +1063,12 @@ pub fn spawn_task<
             )
         };
     let handle = pool.submit(worker);
-    TaskHandle { handle, task_id: Ghost(task_id), controller: Ghost(controller) }
+    TaskHandle {
+        handle,
+        task_id: Ghost(task_id),
+        controller: Ghost(controller),
+        contract: Ghost(contract),
+    }
 }
 
 /// Detached variant of [`spawn_task`].
@@ -1068,7 +1080,7 @@ pub fn spawn_task<
 /// Pool shutdown drains these tasks, including their commit and publication steps.
 pub fn spawn_task_detached<
     S: CommitStore + 'static,
-    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: TaskBody<S, T> + Send + 'static,
     T: Send + 'static,
 >(
     pool: &TrustedPool,
@@ -1081,7 +1093,7 @@ pub fn spawn_task_detached<
     body: F,
 )
     requires
-        forall|view: &TaskStore<S>| body.requires((view,)),
+        forall|view: &TaskStore<S>| body.callable(view),
         vdc.state_matches(*old(vdc_state)),
         !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),

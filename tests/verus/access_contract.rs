@@ -5,13 +5,31 @@ pub mod verified_rt;
 
 use framework::commit::commit_effects_concurrent;
 use framework::permissions::{AccessPermit, AccessPermitList, ObjInvariant};
-use framework::store::{ReadWrite, StoreHandle};
-use framework::types::ObjId;
+use framework::store::{write_data_objs, ReadWrite, StoreHandle, TaskStore};
+use framework::types::{ObjId, SeqNum};
 use std::sync::Arc;
 use verified_rt::store::InMemoryStore;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn snapshot_borrows_permits(
+    store: &StoreHandle<InMemoryStore<u64>, ReadWrite>,
+    access: &Vec<(ObjId, SeqNum)>,
+    permits: AccessPermitList,
+    obj: &ObjId,
+)
+    requires
+        permits.wf(),
+        permits.objs() == write_data_objs(access@),
+{
+    let view = TaskStore::new(store, access, Tracked(&permits));
+    #[cfg(reject_snapshot_handoff)]
+    let _moved = permits;
+    let first = view.read(obj);
+    let second = view.read(obj);
+    assert(first == second);
+}
 
 pub fn write_without_permit(store: &StoreHandle<InMemoryStore<u64>, ReadWrite>) {
     let tracked permits = Seq::<AccessPermit>::tracked_empty();

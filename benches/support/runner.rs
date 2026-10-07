@@ -1,8 +1,9 @@
 //! Benchmark scheduling over the actual verified runtime.
 use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
 use super::workload::{calibrated_work, spin_until, CachePadded, Completion};
+use crate::framework::store::TaskStore;
 use crate::framework::types::{ObjId, SeqNum};
-use crate::verified_rt::{self, TaskHandle, TaskSpec};
+use crate::verified_rt::{self, InMemoryStore, TaskHandle, TaskSpec};
 use std::sync::Arc;
 use std::time::Instant;
 use std::vec::Vec;
@@ -25,7 +26,7 @@ pub(crate) fn run_throughput_round(
         workers,
         &init_objs,
     );
-    let mut handles: Vec<TaskHandle<()>> = Vec::with_capacity(requests.len());
+    let mut handles: Vec<TaskHandle<(), u64>> = Vec::with_capacity(requests.len());
 
     let start = Instant::now();
 
@@ -40,7 +41,7 @@ pub(crate) fn run_throughput_round(
             obj_versions,
             Tracked(&mut vdc_state),
             Tracked(&mut conc_state),
-            move |_store|
+            move |_store: &TaskStore<InMemoryStore<u64>>|
                 {
                     for _ in std::iter::repeat_n((), spin_iters as usize) {
                         std::hint::spin_loop();
@@ -136,7 +137,7 @@ pub fn run_round_verified(
             task,
             Tracked(&mut vdc_state),
             Tracked(&mut conc_state),
-            move |_store|
+            move |_store: &TaskStore<InMemoryStore<u64>>|
                 {
                     calibrated_work(spin_iters);
                     if let Some((lat, slot)) = lat {

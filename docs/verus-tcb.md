@@ -18,7 +18,8 @@ Scope notes:
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 The induction from these assumptions to final-value equality is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
-These semantic assumptions introduce no new trusted annotations or verified contracts for task bodies.
+Typed task contracts now connect callback outputs to local application evidence.
+They do not establish the remaining induction from actual inputs to sequential reference values.
 
 ## Summary of TSM-refactor trust changes
 
@@ -63,10 +64,11 @@ These semantic assumptions introduce no new trusted annotations or verified cont
   unconditional claim would be self-contradictory (hence unsound) for
   duplicate keys, and `writes` comes from an arbitrary user task body, so
   uniqueness cannot be required. Duplicated keys yield no claim.
+  The witness also records the exact ordered write vector, including duplicates, so completion cannot substitute another batch.
   Justification: `CommitStore::store_apply` is an external runtime effect.
   Downstream callers: `framework/commit.rs::commit_effects_concurrent`.
 
-- `StoreWitness<V>` (`external_body` tracked struct) + `store_map`
+- `StoreWitness<V>` (`external_body` tracked struct) + `writes` and `store_map`
   (`uninterp spec`)
   Trusted predicate: a ghost token attesting to store contents after a write;
   only minted by `apply`.
@@ -79,9 +81,17 @@ These semantic assumptions introduce no new trusted annotations or verified cont
   Downstream callers: framework helpers and runtime tests that read through a
   `ReadWrite` handle.
 
-`TaskStore::read` is verified and checks declared access before using the trusted read above.
+`TaskStore::read` is verified and checks declared access before using `read_declared`.
 `reject_access` is a trusted, unconditionally panicking failure shell.
 See [task semantics](task-semantics.md) for assumptions about access to shared store state, including through captured references.
+
+- `TaskStore::new` and `TaskStore::read_declared` (`external_body`)
+  The constructor records one immutable ghost snapshot of declared values while borrowing the matching access permits.
+  A successful read returns the snapshot's value, including `None` for an absent object.
+  This contract trusts faithful storage and excludes writes through captured handles, external writers, or another run using the same shared store state.
+  The snapshot belongs to one facade; it is not a mutable pure view of `StoreHandle`.
+  Verified code checks declared access and keeps the permits borrowed throughout task execution.
+  Arbitrary `TaskBody` implementations must be verified or explicitly inventoried by the application as trusted code.
 
 ### `verified_rt/pool.rs`
 

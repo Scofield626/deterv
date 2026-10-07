@@ -275,6 +275,7 @@ pub fn commit_effects_concurrent<S: CommitStore>(
                 && result.0.versions()[obj] == permits.versions()[obj].next_spec(),
         // Value coupling: the store reflects the applied writes (claim stated
         // per uniquely-keyed write; see `StoreHandle::apply` on duplicates).
+        result.1@.writes() == writes@,
         forall|i: int|
             #![trigger writes@[i]]
             0 <= i < writes.len() && (forall|j: int|

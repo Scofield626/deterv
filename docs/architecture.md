@@ -16,6 +16,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/permissions.rs` | Exclusive `AccessPermit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply returned store updates and advance permits |
 | `framework/store.rs` | Store interface, checked task facade, and local application witness |
+| `framework/task.rs` | Task output contracts and callbacks bound to deterministic specification functions |
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Held terminal permits and the final refinement proof |
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |

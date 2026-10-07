@@ -19,4 +19,5 @@ pub mod permissions;
 pub mod refinement;
 pub mod spec;
 pub mod store;
+pub mod task;
 pub mod types;

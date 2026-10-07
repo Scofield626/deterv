@@ -160,6 +160,8 @@ struct StoreHandle<S: CommitStore, Mode> { inner: S }
 struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
     access: &'a Vec<(ObjId, SeqNum)>,
+    permits: Tracked<&'a AccessPermitList>,
+    inputs: Ghost<TaskInputs<S::Value>>,
 }
 
 impl<'a, S: CommitStore> TaskStore<'a, S> {
@@ -175,14 +177,14 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 ```
 
 The task body's type requires `&TaskStore<S>`, which exposes reads but no `apply` method.
-`invoke_task_body_with_store` constructs this borrowed facade and invokes the callback with a checked precondition; the former `ReadOnly` cast and trusted invocation wrapper have been removed.
+The worker constructs this facade while borrowing its acquired permits, then invokes `TaskBody::run` with a checked precondition.
 `TaskStore::read` rejects undeclared reads before reading shared store state through `StoreHandle`.
 These restrictions cover the supplied interface; access through captured references to shared store state or external writers remains excluded by the [task contract](task-semantics.md).
 
 ### Pure computation and the linking precondition
 
 The task interface enables a clean task model.
-The body has type `FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, Value)>)`: it reads from the store and returns its writes as data.
+The `TaskBody` interface accepts ordinary `FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, Value)>)` callbacks and [typed deterministic tasks](task-semantics.md#deterministic-task-assumption).
 Under the task contract's determinism and no-bypass assumptions, the returned write vector is the only channel for effects.
 `writes_within_access` checks the linking precondition, `write_data_objs(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired access permit.
 The write set may be a strict subset of the access set, including empty for a read-only task; all access permits still advance.
@@ -272,7 +274,8 @@ async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_
     invariants, body)
 {
     let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
-    let (value, writes) = invoke_task_body_with_store(&store, &obj_versions, body);
+    let view = TaskStore::new(&store, &obj_versions, Tracked(&permits));
+    let (value, writes) = body.run(&view);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
     let (advanced, witness) = commit_effects_concurrent(&store, task_id, &writes,
         Tracked(invariants), permits);                     // store + ghost commit
@@ -281,7 +284,8 @@ async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_
 }
 ```
 
-The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors.
+The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion<Value>` only after publishing successors.
+Completion retains the task inputs, returned writes, and historical application witness.
 Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
 
 **Ghost state at each phase.**
