@@ -119,3 +119,22 @@ For example:
 ```bash
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
+
+### Local performance regression check
+
+Run on an idle Linux machine:
+
+```bash
+python3 scripts/perf-check.py baseline  # Save or replace a local baseline.
+python3 scripts/perf-check.py check     # Reuse its settings and compare.
+```
+
+The uniform workload accesses five objects per request and performs 50 µs of work.
+Worker count and offered rate adapt to the available CPU set unless overridden.
+Use `--cpus`, `--workers`, `--requests`, and `--rate` when creating a baseline; see `--help` for details.
+Create a new baseline when changing machines or CPU allocation; `--baseline PATH` keeps separate baselines.
+Also refresh the baseline after changing the toolchain or benchmark code.
+
+The check fails if verified throughput or the paired verified/unverified ratio drops by more than 5%.
+Noisy or incompatible runs are inconclusive.
+Results stay under `target/perf/`, and checks never replace the baseline.
