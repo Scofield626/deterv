@@ -25,6 +25,8 @@ mod workload;
 pub mod unverified_rt;
 
 use std::env;
+use std::fs::File;
+use std::io::Write;
 use std::process;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -48,6 +50,9 @@ struct Config {
     obj_store_size: u64,
     work_us: u64,
     rounds: usize,
+    warmups: usize,
+    csv: Option<String>,
+    spin_iters: Option<u64>,
     seed: u64,
     dists: Vec<Dist>,
     /// Open-loop offered rates (requests/sec). Each runtime is replayed at
@@ -68,6 +73,9 @@ impl Config {
             obj_store_size: 10_000_000,
             work_us: 50,
             rounds: 1,
+            warmups: 0,
+            csv: None,
+            spin_iters: None,
             seed: 7,
             dists: vec![
                 Dist::Uniform,
@@ -129,6 +137,11 @@ fn parse_config() -> Config {
             }
             "--work-us" => c.work_us = val().parse().unwrap_or_else(|_| die("bad --work-us")),
             "--rounds" => c.rounds = val().parse().unwrap_or_else(|_| die("bad --rounds")),
+            "--warmups" => c.warmups = val().parse().unwrap_or_else(|_| die("bad --warmups")),
+            "--csv" => c.csv = Some(val()),
+            "--spin-iters" => {
+                c.spin_iters = Some(val().parse().unwrap_or_else(|_| die("bad --spin-iters")))
+            }
             "--seed" => c.seed = val().parse().unwrap_or_else(|_| die("bad --seed")),
             "--dists" => {
                 c.dists = val().split(',').map(parse_dist).collect();
@@ -159,6 +172,15 @@ fn parse_config() -> Config {
     if c.obj_store_size < c.obj_per_req as u64 {
         die("--obj-store-size must be >= --objs-per-req");
     }
+    if c.rounds == 0 || c.rounds.checked_add(c.warmups).is_none() {
+        die("--rounds must be positive and rounds + warmups must fit usize");
+    }
+    if c.rates.iter().any(|rate| !rate.is_finite() || *rate <= 0.0) {
+        die("--rates must contain positive finite rates");
+    }
+    if !c.run_verified && !c.run_unverified {
+        die("--runtimes must select at least one runtime");
+    }
     c
 }
 
@@ -172,6 +194,9 @@ fn print_help() {
     println!("  --obj-store-size <n>  Object id namespace     (default 10000000)");
     println!("  --work-us <n>         Per-task work, µs       (default 50)");
     println!("  --rounds <n>          Measured rounds         (default 1)");
+    println!("  --warmups <n>        Discarded round pairs  (default 0)");
+    println!("  --csv <path>         Write each measured round as CSV");
+    println!("  --spin-iters <n>     Reuse a previous work calibration");
     println!("  --seed <n>            Workload seed           (default 7)");
     println!("  --dists <list>        uniform,zipf-0.5,...    (default uniform,zipf-0.5,zipf-0.75,zipf-0.9)");
     println!("  --rates <list>        offered req/s (Poisson) (default 50000,100000,200000)");
@@ -198,20 +223,23 @@ fn run_round_unverified(
         .build()
         .unwrap();
 
+    let controller = Arc::new(VersionedDependencyController::new());
+    let n = requests.len();
+    let stride = if lat_stride == 0 {
+        1
+    } else {
+        lat_stride as usize
+    };
+    let latencies: Arc<Vec<CachePadded>> = Arc::new(
+        (0..n.div_ceil(stride))
+            .map(|_| CachePadded::new())
+            .collect(),
+    );
+    let mut handles = Vec::with_capacity(n);
+
+    let start = Instant::now();
+
     rt.block_on(async {
-        let controller = Arc::new(VersionedDependencyController::new());
-        let n = requests.len();
-        let stride = if lat_stride == 0 {
-            1
-        } else {
-            lat_stride as usize
-        };
-        let latencies: Arc<Vec<CachePadded>> =
-            Arc::new((0..n / stride + 1).map(|_| CachePadded::new()).collect());
-        let mut handles = Vec::with_capacity(n);
-
-        let start = Instant::now();
-
         for (idx, request) in requests.iter().enumerate() {
             // Pace this submission to the Poisson arrival schedule.
             spin_until(start, arrivals_ns[idx]);
@@ -241,11 +269,12 @@ fn run_round_unverified(
         for h in handles {
             h.await.unwrap();
         }
-
-        let wall = start.elapsed();
-        let latencies_ns: Vec<u64> = latencies.iter().map(|a| a.load()).collect();
-        summarize(latencies_ns, n, wall)
-    })
+    });
+    // Match the verified runner: include worker shutdown after all tasks finish.
+    drop(rt);
+    let wall = start.elapsed();
+    let latencies_ns: Vec<u64> = latencies.iter().map(|a| a.load()).collect();
+    summarize(latencies_ns, n, wall)
 }
 
 // ---------------------------------------------------------------------------
@@ -292,7 +321,9 @@ fn main() {
     // Calibrate the spin loop to the requested per-task work duration.
     let target = Duration::from_micros(cfg.work_us);
     print!("Calibrating spin for {}µs work... ", cfg.work_us);
-    let spin_iters = calibrate_spin_iters(target);
+    let spin_iters = cfg
+        .spin_iters
+        .unwrap_or_else(|| calibrate_spin_iters(target));
     let achieved = measure_work(spin_iters, 9);
     println!(
         "{} iters ≈ {:.2}µs",
@@ -300,6 +331,16 @@ fn main() {
         achieved.as_nanos() as f64 / 1000.0
     );
     println!();
+
+    let mut csv = cfg.csv.as_ref().map(|path| {
+        let mut file = File::create(path).unwrap_or_else(|e| die(&format!("{path}: {e}")));
+        writeln!(
+            file,
+            "distribution,rate,round,runtime,spin_iters,measured_work_us,throughput,p99_us"
+        )
+        .unwrap();
+        file
+    });
 
     let params = |seed: u64| WorkloadParams {
         obj_store_size: cfg.obj_store_size,
@@ -327,38 +368,77 @@ fn main() {
             );
             print_table_header();
 
-            if cfg.run_verified {
-                let mut rounds = Vec::with_capacity(cfg.rounds);
-                for _ in 0..cfg.rounds {
-                    let (latencies_ns, wall_ns) = run_round_verified(
-                        cfg.workers,
-                        spin_iters,
-                        cfg.lat_stride,
-                        &workload.touched_objs,
-                        &workload.requests,
-                        &arrivals,
-                    );
-                    rounds.push(summarize(
-                        latencies_ns,
-                        workload.requests.len(),
-                        Duration::from_nanos(wall_ns),
-                    ));
+            let mut verified = Vec::with_capacity(cfg.rounds);
+            let mut unverified = Vec::with_capacity(cfg.rounds);
+            for round in 0..cfg.warmups + cfg.rounds {
+                // Alternate the first runtime in measured pairs to limit order bias.
+                let order = if round.saturating_sub(cfg.warmups) % 2 == 0 {
+                    [true, false]
+                } else {
+                    [false, true]
+                };
+                for is_verified in order {
+                    if (is_verified && !cfg.run_verified) || (!is_verified && !cfg.run_unverified) {
+                        continue;
+                    }
+                    let stats = if is_verified {
+                        let (latencies, wall_ns) = run_round_verified(
+                            cfg.workers,
+                            spin_iters,
+                            cfg.lat_stride,
+                            &workload.touched_objs,
+                            &workload.requests,
+                            &arrivals,
+                        );
+                        summarize(
+                            latencies,
+                            workload.requests.len(),
+                            Duration::from_nanos(wall_ns),
+                        )
+                    } else {
+                        run_round_unverified(
+                            cfg.workers,
+                            spin_iters,
+                            cfg.lat_stride,
+                            &workload.requests,
+                            &arrivals,
+                        )
+                    };
+                    if round < cfg.warmups {
+                        continue;
+                    }
+                    let label = if is_verified {
+                        "verified"
+                    } else {
+                        "unverified"
+                    };
+                    if let Some(file) = csv.as_mut() {
+                        writeln!(
+                            file,
+                            "{},{},{},{},{},{:.6},{:.6},{:.6}",
+                            dist.label(),
+                            rate,
+                            round - cfg.warmups + 1,
+                            label,
+                            spin_iters,
+                            measure_work(spin_iters, 9).as_secs_f64() * 1e6,
+                            stats.throughput,
+                            stats.p99_us,
+                        )
+                        .unwrap();
+                    }
+                    if is_verified {
+                        verified.push(stats);
+                    } else {
+                        unverified.push(stats);
+                    }
                 }
-                print_row("verified", &median_stats(&rounds));
             }
-
+            if cfg.run_verified {
+                print_row("verified", &median_stats(&verified));
+            }
             if cfg.run_unverified {
-                let mut rounds = Vec::with_capacity(cfg.rounds);
-                for _ in 0..cfg.rounds {
-                    rounds.push(run_round_unverified(
-                        cfg.workers,
-                        spin_iters,
-                        cfg.lat_stride,
-                        &workload.requests,
-                        &arrivals,
-                    ));
-                }
-                print_row("unverified", &median_stats(&rounds));
+                print_row("unverified", &median_stats(&unverified));
             }
             println!();
         }

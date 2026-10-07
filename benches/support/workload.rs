@@ -285,7 +285,7 @@ pub fn generate_workload(dist: Dist, p: &WorkloadParams) -> Workload {
         Dist::Zipf(theta) => Some(Zipf::new(p.obj_store_size, theta)),
     };
 
-    let mut sample_obj = |rng: &mut Lcg| -> u64 {
+    let sample_obj = |rng: &mut Lcg| -> u64 {
         match &zipf {
             None => rng.gen_range(p.obj_store_size),
             Some(z) => z.sample(rng.next_f64()),
@@ -314,6 +314,7 @@ pub fn generate_workload(dist: Dist, p: &WorkloadParams) -> Workload {
             }
             *seq += 1;
         }
+        request.sort_unstable_by_key(|(obj, _)| *obj);
         requests.push(request);
     }
 
@@ -418,7 +419,7 @@ pub fn median_stats(rounds: &[RoundStats]) -> RoundStats {
     fn med(mut v: Vec<f64>) -> f64 {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let m = v.len() / 2;
-        if v.len() % 2 == 0 {
+        if v.len().is_multiple_of(2) {
             (v[m - 1] + v[m]) / 2.0
         } else {
             v[m]
