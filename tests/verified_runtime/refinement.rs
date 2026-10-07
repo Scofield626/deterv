@@ -233,21 +233,21 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             return false;
         }
     }
-    let tracked mut terminal = TerminalPermits::empty();
+    let tracked mut terminal_permits = TerminalPermits::empty();
     if count > 0 {
         harvest_terminal_permit(
             &vdc,
             x,
             SeqNum { value: INITIAL_VERSION + count },
             Tracked(&mut state),
-            Tracked(&mut terminal),
+            Tracked(&mut terminal_permits),
         );
         harvest_terminal_permit(
             &vdc,
             y,
             SeqNum { value: INITIAL_VERSION + count },
             Tracked(&mut state),
-            Tracked(&mut terminal),
+            Tracked(&mut terminal_permits),
         );
     }
     proof {
@@ -257,8 +257,8 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                 let j = choose|j: int| 0 <= j < log.len() && #[trigger] log[j].task_id == tid;
             }
         }
-        state.finish(&terminal);
-        assert(state.final_state(terminal) == sequential_execution(log));
+        state.finish(&terminal_permits);
+        assert(state.final_state(terminal_permits) == sequential_execution(log));
     }
     true
 }

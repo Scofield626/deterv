@@ -13,21 +13,24 @@ verus! {
 
 // Harvesting every object does not certify empty-footprint task completion.
 #[cfg(reject_missing_completion)]
-pub proof fn finish_without_joins(tracked state: &VdcState, tracked terminal: &TerminalPermits)
+pub proof fn finish_without_joins(
+    tracked state: &VdcState,
+    tracked terminal_permits: &TerminalPermits,
+)
     requires
         state.history_wf(),
         state.is_closed(),
         state.harvested() == state.registered().dom(),
-        state.terminal_matches(*terminal),
+        state.terminal_matches(*terminal_permits),
 {
-    state.finish(terminal);
+    state.finish(terminal_permits);
 }
 
 // Object and version agreement cannot substitute for the controller's authority identity.
 #[cfg(reject_foreign_terminal)]
 pub proof fn finish_with_foreign_permit(
     tracked state: &VdcState,
-    tracked terminal: &TerminalPermits,
+    tracked terminal_permits: &TerminalPermits,
     obj: ObjId,
 )
     requires
@@ -35,23 +38,23 @@ pub proof fn finish_with_foreign_permit(
         state.is_closed(),
         state.completed() == log_task_ids(state.log()),
         state.harvested() == state.registered().dom(),
-        terminal.wf(),
-        terminal.permits.dom() == state.harvested(),
+        terminal_permits.wf(),
+        terminal_permits.permits.dom() == state.harvested(),
         forall|o: ObjId| #[trigger]
-            terminal.permits.contains_key(o) ==> state.registered().contains_key(o)
-                && state.auth_ids().contains_key(o) && terminal.permits[o].version()
+            terminal_permits.permits.contains_key(o) ==> state.registered().contains_key(o)
+                && state.auth_ids().contains_key(o) && terminal_permits.permits[o].version()
                 == state.registered()[o],
-        terminal.permits.contains_key(obj),
-        terminal.permits[obj].auth_id != state.auth_ids()[obj],
+        terminal_permits.permits.contains_key(obj),
+        terminal_permits.permits[obj].auth_id != state.auth_ids()[obj],
 {
-    state.finish(terminal);
+    state.finish(terminal_permits);
 }
 
 // A permit from the correct authority must still carry the final registered version.
 #[cfg(reject_wrong_terminal_version)]
 pub proof fn finish_with_wrong_version(
     tracked state: &VdcState,
-    tracked terminal: &TerminalPermits,
+    tracked terminal_permits: &TerminalPermits,
     obj: ObjId,
 )
     requires
@@ -59,16 +62,16 @@ pub proof fn finish_with_wrong_version(
         state.is_closed(),
         state.completed() == log_task_ids(state.log()),
         state.harvested() == state.registered().dom(),
-        terminal.wf(),
-        terminal.permits.dom() == state.harvested(),
+        terminal_permits.wf(),
+        terminal_permits.permits.dom() == state.harvested(),
         forall|o: ObjId| #[trigger]
-            terminal.permits.contains_key(o) ==> state.registered().contains_key(o)
-                && state.auth_ids().contains_key(o) && terminal.permits[o].auth_id
+            terminal_permits.permits.contains_key(o) ==> state.registered().contains_key(o)
+                && state.auth_ids().contains_key(o) && terminal_permits.permits[o].auth_id
                 == state.auth_ids()[o],
-        terminal.permits.contains_key(obj),
-        terminal.permits[obj].version() != state.registered()[obj],
+        terminal_permits.permits.contains_key(obj),
+        terminal_permits.permits[obj].version() != state.registered()[obj],
 {
-    state.finish(terminal);
+    state.finish(terminal_permits);
 }
 
 } // verus!

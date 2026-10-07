@@ -68,46 +68,50 @@ impl TerminalPermits {
 }
 
 impl VdcState {
-    pub open spec fn final_state(self, terminal: TerminalPermits) -> ExecutionState {
-        ExecutionState { object_versions: terminal.head(), executed_tasks: self.completed() }
+    pub open spec fn final_state(self, terminal_permits: TerminalPermits) -> ExecutionState {
+        ExecutionState {
+            object_versions: terminal_permits.head(),
+            executed_tasks: self.completed(),
+        }
     }
 
     /// Local ownership facts established by terminal harvest; no reference-log premise.
-    pub open spec fn terminal_matches(self, terminal: TerminalPermits) -> bool {
-        &&& terminal.wf()
-        &&& terminal.permits.dom() == self.harvested()
+    pub open spec fn terminal_matches(self, terminal_permits: TerminalPermits) -> bool {
+        &&& terminal_permits.wf()
+        &&& terminal_permits.permits.dom() == self.harvested()
         &&& forall|obj: ObjId| #[trigger]
-            terminal.permits.contains_key(obj) ==> self.registered().contains_key(obj)
-                && self.auth_ids().contains_key(obj) && terminal.permits[obj].auth_id
-                == self.auth_ids()[obj] && terminal.permits[obj].version() == self.registered()[obj]
+            terminal_permits.permits.contains_key(obj) ==> self.registered().contains_key(obj)
+                && self.auth_ids().contains_key(obj) && terminal_permits.permits[obj].auth_id
+                == self.auth_ids()[obj] && terminal_permits.permits[obj].version()
+                == self.registered()[obj]
     }
 
     /// Counts follow from registration history; completion requires successful joins.
-    pub proof fn finish(tracked &self, tracked terminal: &TerminalPermits)
+    pub proof fn finish(tracked &self, tracked terminal_permits: &TerminalPermits)
         requires
             self.history_wf(),
             self.is_closed(),
             self.completed() == log_task_ids(self.log()),
             self.harvested() == self.registered().dom(),
-            self.terminal_matches(*terminal),
+            self.terminal_matches(*terminal_permits),
         ensures
-            self.final_state(*terminal) == sequential_execution(self.log()),
-            gsm::well_formed(terminal.terminal_objects()),
-            gsm::head(terminal.terminal_objects()) == sequential_execution(
+            self.final_state(*terminal_permits) == sequential_execution(self.log()),
+            gsm::well_formed(terminal_permits.terminal_objects()),
+            gsm::head(terminal_permits.terminal_objects()) == sequential_execution(
                 self.log(),
             ).object_versions,
     {
         lemma_sequential_execution_well_formed(self.log());
-        assert(self.final_state(*terminal).well_formed()) by {
+        assert(self.final_state(*terminal_permits).well_formed()) by {
             assert forall|obj: ObjId| #[trigger]
-                terminal.head().contains_key(obj) implies terminal.head()[obj].value
+                terminal_permits.head().contains_key(obj) implies terminal_permits.head()[obj].value
                 > INITIAL_VERSION by {
                 assert(self.registered().contains_key(obj));
                 assert(access_count(self.log(), obj) > 0);
             }
         }
-        lemma_harvested_refines_sequential(terminal, self.completed(), self.log());
-        assert(gsm::head(terminal.terminal_objects()) =~= terminal.head());
+        lemma_harvested_refines_sequential(terminal_permits, self.completed(), self.log());
+        assert(gsm::head(terminal_permits.terminal_objects()) =~= terminal_permits.head());
     }
 }
 
@@ -115,37 +119,42 @@ impl VdcState {
 /// successful joins, and harvest have established these premises.
 /// This helper is not a standalone runtime-to-log theorem.
 pub(crate) proof fn lemma_harvested_refines_sequential(
-    tracked terminal: &TerminalPermits,
+    tracked terminal_permits: &TerminalPermits,
     completed_tasks: ISet<TaskId>,
     log: Seq<Transaction>,
 )
     requires
-        terminal.wf(),
+        terminal_permits.wf(),
         log_well_formed(log),
         completed_tasks == log_task_ids(log),
         sequential_execution(log).well_formed(),
         (ExecutionState {
-            object_versions: terminal.head(),
+            object_versions: terminal_permits.head(),
             executed_tasks: completed_tasks,
         }).well_formed(),
         forall|obj: ObjId| #![auto] INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
         // Established by the controller history and terminal harvest:
         forall|obj: ObjId|
             #![auto]
-            terminal.permits.contains_key(obj) ==> terminal.permits[obj].version().value
-                == INITIAL_VERSION + access_count(log, obj),
+            terminal_permits.permits.contains_key(obj)
+                ==> terminal_permits.permits[obj].version().value == INITIAL_VERSION + access_count(
+                log,
+                obj,
+            ),
         // Coverage of every accessed object:
         forall|obj: ObjId|
             #![auto]
-            access_count(log, obj) > 0 ==> terminal.permits.contains_key(obj),
+            access_count(log, obj) > 0 ==> terminal_permits.permits.contains_key(obj),
     ensures
-        (ExecutionState { object_versions: terminal.head(), executed_tasks: completed_tasks })
-            == sequential_execution(log),
+        (ExecutionState {
+            object_versions: terminal_permits.head(),
+            executed_tasks: completed_tasks,
+        }) == sequential_execution(log),
 {
     broadcast use group_imap_lemmas;
 
     let final_state = ExecutionState {
-        object_versions: terminal.head(),
+        object_versions: terminal_permits.head(),
         executed_tasks: completed_tasks,
     };
     assert(head_matches_access_counts(final_state, log)) by {
@@ -155,9 +164,9 @@ pub(crate) proof fn lemma_harvested_refines_sequential(
             final_state.object_versions,
             obj,
         ).value == INITIAL_VERSION + access_count(log, obj) by {
-            if terminal.permits.contains_key(obj) {
+            if terminal_permits.permits.contains_key(obj) {
                 assert(final_state.object_versions.contains_key(obj));
-                assert(final_state.object_versions[obj] == terminal.permits[obj].version());
+                assert(final_state.object_versions[obj] == terminal_permits.permits[obj].version());
             } else {
                 // coverage contrapositive: no permit ==> access_count == 0
                 assert(access_count(log, obj) == 0);
