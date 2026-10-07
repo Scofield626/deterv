@@ -133,6 +133,7 @@ The uniform workload accesses five objects per request and performs 50 µs of wo
 Worker count and offered rate adapt to the available CPU set unless overridden.
 Use `--cpus`, `--workers`, `--requests`, and `--rate` when creating a baseline; see `--help` for details.
 Create a new baseline when changing machines or CPU allocation; `--baseline PATH` keeps separate baselines.
+Also refresh the baseline after changing the toolchain or benchmark code.
 
 The check fails if verified throughput or the paired verified/unverified ratio drops by more than 5%.
 Noisy or incompatible runs are inconclusive.
