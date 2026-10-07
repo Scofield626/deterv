@@ -122,40 +122,18 @@ scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,
 
 ### Local performance regression check
 
-Run this check on the same idle Linux machine before and after a refactoring:
+Run on an idle Linux machine:
 
 ```bash
-python3 scripts/perf-check.py baseline  # Save or explicitly replace the local baseline.
-python3 scripts/perf-check.py check     # Compare the current code with that baseline.
+python3 scripts/perf-check.py baseline  # Save or replace a local baseline.
+python3 scripts/perf-check.py check     # Reuse its settings and compare.
 ```
 
-The fixed uniform workload uses five distinct objects per request from a 10-million-object namespace.
-It runs 200,000 requests with 16 workers, 50 µs of calibrated work, seed 7, and an offered rate of one million requests/s.
-One warm-up pair is discarded, followed by six measured pairs with alternating runtime order.
-Both runtimes receive identical requests and arrivals; checks reuse the baseline's spin iteration count.
-Throughput includes task completion and worker shutdown, but excludes setup and workload generation.
-Task bodies perform no store updates, so this measures scheduling and dependency costs rather than storage performance.
+The uniform workload accesses five objects per request and performs 50 µs of work.
+Worker count and offered rate adapt to the available CPU set unless overridden.
+Use `--cpus`, `--workers`, `--requests`, and `--rate` when creating a baseline; see `--help` for details.
+Create a new baseline when changing machines or CPU allocation; `--baseline PATH` keeps separate baselines.
 
-The check fails if median verified throughput or the median paired `verified / unverified` ratio falls by more than 5%.
-This is a relative change in the ratio, not a percentage-point change in the throughput gap.
-Each runtime's throughput and the paired ratios must stay within 5% of their respective medians.
-Work calibration must stay within 5% of 50 µs.
-Noisy runs, missing results, or incompatible baselines are inconclusive, never passing checks.
-Exit codes are 0 for success, 1 for regression, and 2 for an inconclusive run or error.
-Repeat unchanged-code checks to validate the default tolerance on your machine.
-Use `--threshold` and `--max-noise` to adjust the regression and noise limits independently.
-
-The script rebuilds optimized binaries and fixes affinity to the current CPU set.
-Use `--cpus 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15` to select a specific set of at least 16 CPUs.
-Use the same set for baseline and check; choose CPUs with your machine's physical-core topology in mind.
-CPU, host, kernel, affinity, toolchain, dependencies, and benchmark code must match the baseline.
-Set `VERUS` as described above if the required version is not on `PATH`.
-
-The baseline defaults to `target/perf/baseline.json`; `--baseline PATH` selects another location.
-Raw rounds, logs, commit IDs, and machine details remain in timestamped directories under `target/perf/`.
-The script never updates the baseline during a check.
-Latency samples measure scheduled arrival to task-body completion and include growing queues at this offered rate.
-They are diagnostic output, not a latency regression gate.
-No GitHub CI job is required.
-
-Run the regression-decision tests with `python3 -m unittest discover -s tests -p 'test_perf_check.py'`.
+The check fails if verified throughput or the paired verified/unverified ratio drops by more than 5%.
+Noisy or incompatible runs are inconclusive.
+Results stay under `target/perf/`, and checks never replace the baseline.
