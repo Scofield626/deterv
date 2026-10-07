@@ -1,5 +1,6 @@
 #[path = "../shared/fxhash.rs"]
 pub mod fxhash;
+pub mod optimistic;
 pub mod task;
 pub mod types;
 pub mod versioned_dependency_controller;

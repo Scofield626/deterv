@@ -18,6 +18,36 @@ Stored-value equality remains a written argument under the [task and storage ass
 Task bodies must be deterministic and use the supplied interface for all shared-store access.
 Storage must return current values and apply writes in order.
 
+## Optimistic prototype
+
+`unverified_rt::optimistic::Runtime` executes batches without declared access sets.
+Callbacks read through `ReadView` and return a result and an ordered write vector.
+The runtime joins all speculative jobs, validates reads, and commits in batch order.
+A stale read causes one retry against the committed prefix.
+
+```rust
+use std::collections::HashMap;
+use deterv::unverified_rt::{optimistic::{ReadView, Runtime}, ObjId};
+
+#[tokio::main]
+async fn main() {
+    let object = ObjId::new(0);
+    let mut runtime = Runtime::new(HashMap::new(), 4.try_into().unwrap());
+    let output = runtime.run_epoch(vec![move |read: &mut ReadView<'_, u64>| {
+        let value = read.get(object).copied().unwrap_or(0) + 1;
+        (value, vec![(object, value)])
+    }]).await.unwrap();
+    assert_eq!(output.results, [1]);
+}
+```
+
+Callbacks must be repeatable, have no external effects, and handle missing epoch-start objects.
+Values must remain stable through shared references; do not retain mutable aliases.
+Buffered writes do not affect reads within an attempt.
+Worker count bounds active blocking jobs; batch size controls buffered attempts.
+Failure or cancellation makes the runtime unusable, with no rollback of earlier commits.
+This prototype has no Verus proof; sequential comparisons test its behavior under these assumptions.
+
 ## Architecture
 
 ```text
