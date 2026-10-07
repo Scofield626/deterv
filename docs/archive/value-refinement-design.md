@@ -33,7 +33,7 @@ Four structural facts cause this:
 1. **`apply` has no postcondition.** It is `external_body`, returns `()`, no
    `ensures`. From Verus's view it is a pure side effect on an opaque object.
 1. **`commit_effects_concurrent`'s postconditions are version-ghost only.**
-   They describe the returned `AccessPermitList`, produced entirely by
+   They describe the returned `PermitList`, produced entirely by
    `commit_effects_concurrent_ghost`. None mention store values.
 1. **The spec model has no values.** `Transaction { task_id, write_set }`;
    `ExecutionState { object_versions, executed_tasks }`. `sequential_execution`
@@ -101,7 +101,7 @@ external object a verifiable write is a **tracked per-object store permission**
 it updates.
 
 That permission is the dual of the read-side value witness: the store's value
-authority is **partitioned the same way access permits already are**, and rides
+authority is **partitioned the same way permits already are**, and rides
 the permit. This is the VeriSMo / verified-memory-allocator pattern (tracked
 permissions as separation-logic tokens across a trust boundary). It is the
 load-bearing piece and belongs in the first implementation step.
@@ -190,9 +190,9 @@ the version model through one `task_fn`.
 
 ### Phase 2 — Make `store.apply` load-bearing via a trusted witness *(local coupling)*
 
-**Design constraint discovered during implementation:** `AccessPermit` is a
+**Design constraint discovered during implementation:** `Permit` is a
 field of the `AuthorityProtocol` `tokenized_state_machine!`
-(`authority_protocol.rs`: `authority: Option<AccessPermit>`, `publish(p: AccessPermit)`). Carrying a value fragment *inside* `AccessPermit` would force a
+(`authority_protocol.rs`: `authority: Option<Permit>`, `publish(p: Permit)`). Carrying a value fragment *inside* `Permit` would force a
 generic tokenized state machine — high-risk and far from "bare-minimal".
 Likewise, a `spec view()` on the shared `&self` `StoreHandle` whose value
 "changes" across `apply` is **unsound** (a `&self` view is a fixed function of
@@ -214,7 +214,7 @@ gating it by the committed version is deferred to Phases 4–5.
 - [x] `StoreHandle::apply` returns `Tracked<StoreWitness<S::Value>>` whose
   `store_map()` is *ensured* to map each written object to its value; the
   witness is the new, audited TCB line. → `framework/store.rs`.
-- [x] `commit_effects_concurrent` returns `(AccessPermitList,     Tracked<StoreWitness<S::Value>>)` and *ensures* the store reflects exactly
+- [x] `commit_effects_concurrent` returns `(PermitList,     Tracked<StoreWitness<S::Value>>)` and *ensures* the store reflects exactly
   the applied writes (value coupling), alongside the existing version
   postconditions. → `framework/concurrent_boundary.rs`.
 - [x] **Regression of the gap:** the witness cannot be reconstructed without

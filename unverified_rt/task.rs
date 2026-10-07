@@ -18,11 +18,11 @@ use super::versioned_dependency_controller::{dedup_obj_versions, VersionedDepend
 ///
 /// | Runtime step                          | Ghost step                                  |
 /// |---------------------------------------|---------------------------------------------|
-/// | `get_prior_dependency_and_update`     | VDC registration (distributes `AccessPermit`)|
-/// | `prior_notify.notified().await`       | wait on signals (access permits available)   |
+/// | `get_prior_dependency_and_update`     | VDC registration (distributes `Permit`)|
+/// | `prior_notify.notified().await`       | wait on signals (permits available)   |
 /// | `remove_dependency`                   | (no ghost counterpart — cleanup only)       |
 /// | `body().await`                        | (business logic, orthogonal to ghost)       |
-/// | `notify.notify_one()`                 | notify successors (transfers access permits) |
+/// | `notify.notify_one()`                 | notify successors (transfers permits) |
 ///
 /// The `remove_dependency` call is a runtime cleanup operation with no
 /// ghost-model counterpart.
@@ -30,7 +30,7 @@ use super::versioned_dependency_controller::{dedup_obj_versions, VersionedDepend
 /// The commit-before-signal ordering is structurally enforced: `body().await`
 /// completes before the `notify_one()` loop runs, because they are sequential
 /// statements in the same `async` block. In the ghost model this is enforced
-/// by `AccessPermit` linearity — successors cannot proceed until the
+/// by `Permit` linearity — successors cannot proceed until the
 /// predecessor's commit advances the per-object version.
 ///
 /// The modeled protocol covers normal completion only: successors are signaled
@@ -68,12 +68,12 @@ where
     // leading to successor deadlocks.
     let deduped = dedup_obj_versions(obj_versions);
 
-    // Ghost: VDC registration (distributes AccessPermit tokens)
+    // Ghost: VDC registration (distributes Permit tokens)
     let (prior_handles, next_handles) =
         controller.get_prior_dependency_and_update_unique(task_id, &deduped, false, false);
 
     tokio::spawn(async move {
-        // Ghost: wait on signals (access permits become available)
+        // Ghost: wait on signals (permits become available)
         for prior_notify in prior_handles {
             prior_notify.notified().await;
         }
@@ -84,7 +84,7 @@ where
         // Ghost: commit_effects_concurrent(store, permits)
         let value = body().await;
 
-        // Ghost: notify successors (transfers access permits)
+        // Ghost: notify successors (transfers permits)
         for notify in next_handles {
             notify.notify_one();
         }

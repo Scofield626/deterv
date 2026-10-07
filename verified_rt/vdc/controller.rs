@@ -11,7 +11,7 @@ use super::registration::{
     registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
     TaskSpec,
 };
-use crate::framework::permissions::AccessPermit;
+use crate::framework::permissions::Permit;
 use crate::framework::spec::sequential::{
     access_count, lemma_last_accessor, lemma_seq_exec_version_is_access_count, log_task_ids,
     log_well_formed, sequential_execution, Transaction,
@@ -97,7 +97,7 @@ pub tracked struct VdcState {
     /// (e.g. by pairing the VDC with a second, freshly-minted
     /// `ConcurrentRtState`).
     ghost auth_ids: IMap<ObjId, AuthorityId>,
-    tracked initial_permits: IMap<ObjId, AccessPermit>,
+    tracked initial_permits: IMap<ObjId, Permit>,
 }
 
 impl VdcState {
@@ -209,7 +209,7 @@ pub(crate) struct VerifiedRtExecHandleBundle {
     pub prior_cells: Vec<PriorCell>,
     pub next_cells: Vec<Arc<AuthorityCell>>,
     pub prior_take_caps: Tracked<Seq<Option<AuthorityProtocol::take_cap>>>,
-    pub initial_permits: Tracked<IMap<ObjId, AccessPermit>>,
+    pub initial_permits: Tracked<IMap<ObjId, Permit>>,
     pub next_publish_caps: Tracked<Seq<AuthorityProtocol::publish_cap>>,
     /// The `phase` token for each next cell, paired positionally with
     /// `next_publish_caps`.  The publisher flips it `Pending → Ready` in
@@ -509,7 +509,7 @@ impl Vdc {
     pub fn register_initial_permissions(
         &self,
         init_objs: &Vec<ObjId>,
-        Tracked(initial_permits): Tracked<IMap<ObjId, AccessPermit>>,
+        Tracked(initial_permits): Tracked<IMap<ObjId, Permit>>,
         Tracked(state): Tracked<&mut VdcState>,
     )
         requires
@@ -868,7 +868,7 @@ impl Vdc {
         &self,
         obj_versions: &Vec<(ObjId, SeqNum)>,
         cells: &Vec<PriorCell>,
-        Tracked(permits): Tracked<&Seq<AccessPermit>>,
+        Tracked(permits): Tracked<&Seq<Permit>>,
     )
         requires
             obj_versions.len() == cells.len(),

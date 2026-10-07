@@ -8,7 +8,7 @@
 //! # The handoff is real (Option B)
 //!
 //! `publish_permit` runs the verified `do_publish` (Pending→Ready deposit of the
-//! `AccessPermit` into SM storage) and then `chan.send`s the now-`Ready` phase
+//! `Permit` into SM storage) and then `chan.send`s the now-`Ready` phase
 //! token.  `wait_and_take` `chan.wait`s for that token and runs the verified
 //! `do_take` (withdraw).  The returned permit's `wf`/slot/version/`auth_id` are
 //! **proven** from the SM `wf_authority_content` invariant — no `assume_new`.
@@ -23,7 +23,7 @@
 //! take transitions themselves are verified.
 use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
 use super::signal::GhostOneShot;
-use crate::framework::permissions::AccessPermit;
+use crate::framework::permissions::Permit;
 use crate::framework::types::*;
 use std::sync::Arc;
 use vstd::prelude::*;
@@ -53,7 +53,7 @@ impl AuthorityCell {
         self.inst@.slot()
     }
 
-    /// The authority id that a deposited `AccessPermit` must carry.
+    /// The authority id that a deposited `Permit` must carry.
     pub closed spec fn auth_id(&self) -> AuthorityId {
         self.inst@.auth_id()
     }
@@ -106,13 +106,13 @@ impl AuthorityCell {
         (cell, Tracked(pub_cap), Tracked(phase), Tracked(take_cap))
     }
 
-    /// Deposit the access permit (verified `do_publish`) and relay the now-`Ready`
+    /// Deposit the permit (verified `do_publish`) and relay the now-`Ready`
     /// phase token to the taker.
     pub fn publish_permit(
         &self,
         Tracked(publish_cap): Tracked<AuthorityProtocol::publish_cap>,
         Tracked(phase): Tracked<AuthorityProtocol::phase>,
-        Tracked(permit): Tracked<AccessPermit>,
+        Tracked(permit): Tracked<Permit>,
     )
         requires
             publish_cap.instance_id() == self.inst_id(),
@@ -139,7 +139,7 @@ impl AuthorityCell {
     /// (verified `do_take`).  Its postconditions are **proven** from the SM
     /// invariants via the channel predicate — no `assume_new`.
     pub async fn wait_and_take(&self, take_cap: Tracked<AuthorityProtocol::take_cap>) -> (result:
-        Tracked<AccessPermit>)
+        Tracked<Permit>)
         requires
             take_cap@.instance_id() == self.inst_id(),
         ensures
@@ -171,7 +171,7 @@ pub(crate) enum PriorCell {
 }
 
 pub(crate) tracked enum PriorToken {
-    Initial(AccessPermit),
+    Initial(Permit),
     Predecessor(AuthorityProtocol::take_cap),
 }
 
@@ -203,7 +203,7 @@ impl PriorCell {
     pub(crate) open spec fn accepts_input(
         &self,
         cap: Option<AuthorityProtocol::take_cap>,
-        initial: vstd::imap::IMap<ObjId, AccessPermit>,
+        initial: vstd::imap::IMap<ObjId, Permit>,
     ) -> bool {
         match self {
             Self::Initial(ids) => initial.contains_key(ids@.0) && self.accepts(
@@ -216,7 +216,7 @@ impl PriorCell {
     }
 
     pub(crate) async fn wait_and_take(&self, token: Tracked<PriorToken>) -> (result: Tracked<
-        AccessPermit,
+        Permit,
     >)
         requires
             self.accepts(token@),

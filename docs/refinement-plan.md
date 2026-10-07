@@ -96,10 +96,10 @@ Passing the existing version proofs does not by itself establish the final-value
 Registration now proves that each prior cell carries its reference-prefix version.
 `last_accessor` identifies the preceding access and excludes intervening accesses to the object.
 
-`framework/gsm.rs` defines `ObjectVersion`, with one authority and one access token per object instance.
+`framework/gsm.rs` defines `ObjectVersion`, with one authority and one permit token per object instance.
 These generated tokens replace the previous `GhostVarAuth` and `GhostVar` pair.
 The authority remains inside the object's `AtomicInvariant`; its instance identity remains the permit's `auth_id`.
-The existing handoff protocol transports the same access permit through acquisition, commit, publication, and terminal collection.
+The existing handoff protocol transports the same permit through acquisition, commit, publication, and terminal collection.
 `commit_one` invokes the generated `advance` transition and exposes that transition in its postcondition.
 No additional trusted contract is introduced.
 
@@ -112,7 +112,7 @@ This conclusion uses the existing terminal collection and access-count proof, ra
 The terminal object map is a pure projection of collected permits, not additional stored ghost state.
 
 The commit-granularity decision is to retain per-object transitions.
-The worker retains every access permit until physical application and all version advances finish, before publishing successors.
+The worker retains every permit until physical application and all version advances finish, before publishing successors.
 This supports the written conditional value argument; no whole-task atomic ghost step is claimed.
 Task completion remains a separate runtime obligation, and values remain outside the checked runtime final theorem.
 

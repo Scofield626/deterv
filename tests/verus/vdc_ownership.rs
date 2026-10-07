@@ -58,7 +58,7 @@ pub fn harvest_once(vdc: &Vdc, obj: ObjId, seq: SeqNum, Tracked(state): Tracked<
         slots.push((obj, seq));
         let mut cells = Vec::new();
         cells.push(verified_rt::authority_cell::PriorCell::Predecessor(cell));
-        let tracked permits = Seq::<framework::permissions::AccessPermit>::tracked_empty();
+        let tracked permits = Seq::<framework::permissions::Permit>::tracked_empty();
         vdc.remove_prior(&slots, &cells, Tracked(&permits));
     }
     #[cfg(reject_double_harvest)]

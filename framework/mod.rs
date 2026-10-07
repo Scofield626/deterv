@@ -6,7 +6,7 @@
 //! - store              — trusted runtime store abstraction
 //! - spec::versions     — advance_head, head_version
 //! - spec::sequential   — Transaction, ExecutionState, local model lemmas
-//! - permissions        — per-object AccessPermit, ObjInvariant
+//! - permissions        — per-object Permit, ObjInvariant
 //! - gsm                — object-version protocol and global projection
 //! - commit             — commit_one, commit_effects_concurrent
 //! - refinement         — final version equality from counts and completion
