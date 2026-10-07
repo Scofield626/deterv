@@ -186,28 +186,17 @@ pub fn spawn_task<
         conc_state.invariants@ == old(conc_state).invariants@,
         conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
 {
-    let task_id: TaskId = task.get_id();
-    let registration = register_task_concurrent(
-        &vdc,
-        &task_spec,
+    spawn_task_impl(
+        pool,
+        store,
+        vdc,
+        task_spec,
         task,
         Tracked(vdc_state),
         Tracked(conc_state),
-    );
-    let obj_versions = task_spec.into_vec();
-    let ghost controller = vdc.id();
-    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
-        ensures
-            forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
-                future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.controller()
-                    == controller,
-        {
-            LocalFuture::new(
-                run_registered_task(store, vdc, task_id, obj_versions, registration, body),
-            )
-        };
-    let handle = pool.submit(worker);
-    TaskHandle { handle, task_id: Ghost(task_id), controller: Ghost(controller) }
+        body,
+        false,
+    ).unwrap()
 }
 
 /// Detached variant of [`spawn_task`].
@@ -271,22 +260,16 @@ pub fn spawn_task_detached<
         conc_state.invariants@ == old(conc_state).invariants@,
         conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
 {
-    let task_id: TaskId = task.get_id();
-    let registration = register_task_concurrent(
-        &vdc,
-        &task_spec,
+    let _ = spawn_task_impl(
+        pool,
+        store,
+        vdc,
+        task_spec,
         task,
         Tracked(vdc_state),
         Tracked(conc_state),
-    );
-    let obj_versions = task_spec.into_vec();
-    pool.submit_detached(
-        move ||
-            {
-                LocalFuture::new(
-                    run_registered_task(store, vdc, task_id, obj_versions, registration, body),
-                )
-            },
+        body,
+        true,
     );
 }
 
@@ -561,14 +544,24 @@ fn publish_successor_cells(
     }
 }
 
-fn register_task_concurrent(
-    vdc: &Vdc,
-    task_spec: &TaskSpec,
+/// Share registration and worker construction; only result delivery differs.
+fn spawn_task_impl<
+    S: CommitStore + 'static,
+    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
+    T: Send + 'static,
+>(
+    pool: &TrustedPool,
+    store: Arc<StoreHandle<S, ReadWrite>>,
+    vdc: Arc<Vdc>,
+    task_spec: TaskSpec,
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
-) -> (result: ConcurrentTaskRegistration)
+    body: F,
+    detached: bool,
+) -> (result: Option<TaskHandle<T>>)
     requires
+        forall|view: &TaskStore<S>| body.requires((view,)),
         vdc.state_matches(*old(vdc_state)),
         !old(vdc_state).is_closed(),
         task.controller() == vdc.id(),
@@ -608,17 +601,22 @@ fn register_task_concurrent(
         conc_state.wf(),
         conc_state.invariants@ == old(conc_state).invariants@,
         conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
-        result.wf(task_spec.view()),
-        result.task_invariants@ == old(conc_state).invariants@,
+        match result {
+            Some(handle) => !detached && handle.wf() && handle.task_id() == task.id()
+                && handle.controller() == vdc.id(),
+            None => detached,
+        },
 {
+    let task_id = task.get_id();
+    let ghost controller = vdc.id();
     let ghost invariants = conc_state.invariants@;
     let ghost auth_ids = invariant_auth_ids(invariants);
     proof {
-        use_type_invariant(task_spec);
+        use_type_invariant(&task_spec);
     }
     let exec_bundle = vdc.register_task_bundle_with_state(
         task,
-        task_spec,
+        &task_spec,
         Ghost(auth_ids),
         Tracked(vdc_state),
     );
@@ -626,7 +624,7 @@ fn register_task_concurrent(
         task_spec.view(),
         conc_state.invariants.borrow(),
     );
-    let result = ConcurrentTaskRegistration {
+    let registration = ConcurrentTaskRegistration {
         exec_bundle,
         task_invariants: Ghost(invariants),
         task_invariant_handles: Tracked(task_invariant_handles),
@@ -642,7 +640,24 @@ fn register_task_concurrent(
             assert(obj_versions_access_set(task_spec.view()).contains(task_spec.view()[i].0));
         }
     }
-    result
+    let obj_versions = task_spec.into_vec();
+    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
+        ensures
+            forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+                future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.controller()
+                    == controller,
+        {
+            LocalFuture::new(
+                run_registered_task(store, vdc, task_id, obj_versions, registration, body),
+            )
+        };
+    if detached {
+        pool.submit_detached(worker);
+        None
+    } else {
+        let handle = pool.submit(worker);
+        Some(TaskHandle { handle, task_id: Ghost(task_id), controller: Ghost(controller) })
+    }
 }
 
 async fn run_registered_task<
