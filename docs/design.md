@@ -175,7 +175,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 ```
 
 The task body's type requires `&TaskStore<S>`, which exposes reads but no `apply` method.
-`invoke_task_body_with_store` constructs this borrowed facade and invokes the callback with a checked precondition; the former `ReadOnly` cast and trusted invocation wrapper have been removed.
+The worker constructs this borrowed facade and invokes the callback with a checked precondition; the former `ReadOnly` cast and trusted invocation wrapper have been removed.
 `TaskStore::read` rejects undeclared reads before reading shared store state through `StoreHandle`.
 These restrictions cover the supplied interface; access through captured references to shared store state or external writers remains excluded by the [task contract](task-semantics.md).
 
@@ -255,32 +255,41 @@ The worker awaits one-shot notifications from predecessor tasks, executes a pure
 Each worker polls its tasks on a local Tokio executor because Verus cannot check `Send` bounds on these futures.
 Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
+Both spawn APIs share registration and worker construction in `spawn_task_impl`.
+Its private `detached` flag selects pool submission with or without a result channel.
+`Authorities` holds shared authority handles; spawning borrows it without mutation.
+`TaskRegistration` carries dependency cells and tracked authority handles in task order.
+`TerminalPermits` separately owns the permits collected after execution.
+Harvest checks each permit against the authority ID and final version recorded in `VdcState`.
+`VdcState::finish` uses these permits and successful completion evidence; it does not need the shared handles.
 
 ```rust
 // Coordinator (sequential, defines the reference order)
 fn spawn_task(pool, store, vdc, task_spec, task_id,
-    Tracked(vdc_state), Tracked(conc_state), body)
+    Tracked(vdc_state), Tracked(authorities), body)
 {
-    let reg = register_task_concurrent(vdc, task_spec, task_id,
-        Tracked(vdc_state), Tracked(conc_state));       // register cells + caps
-    pool.submit(move || LocalFuture::new(run_registered_task_concurrent(
-        store, vdc, task_id, obj_versions, reg, body)))  // submit to pool
+    spawn_task_impl(pool, store, vdc, task_spec, task_id,
+        Tracked(vdc_state), Tracked(authorities), body, false).unwrap()
 }
 
 // Worker (concurrent, parallel execution)
-async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_bundle,
-    invariants, body)
+async fn run_registered_task(store, vdc, task_id, obj_versions, registration, body)
 {
+    let TaskRegistration {
+        exec_bundle, authority_handles: Tracked(authority_handles)
+    } = registration;
     let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
-    let (value, writes) = invoke_task_body_with_store(&store, &obj_versions, body);
+    let view = TaskStore::new(&store, &obj_versions);
+    let (value, writes) = body(&view);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
     let (advanced, witness) = commit_effects(&store, task_id, &writes,
-        Tracked(invariants), permits);                     // store + ghost commit
+        Tracked(authority_handles), permits);                     // store + ghost commit
     publish_successor_permits(exec_bundle, advanced);      // publish next authority
     value
 }
 ```
 
+Verus verifies the registration result's cell and capability alignment before the worker consumes it.
 The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors.
 Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
 

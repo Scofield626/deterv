@@ -243,7 +243,7 @@ it read.
   contract: each written value equals `task_fn(task_id, reads)[obj]`, with
   `reads` the (ghost) map of observed values. → `verified_rt/task.rs`.
 - [x] The chain closes **with no `assume`/`admit`**: after commit,
-  `run_registered_task_concurrent` proves `store_witness.store_map()[o] ==     task_fn(task_id, reads)[o]` for every written `o` — Phase 2 coupling ∘
+  `run_registered_task` proves `store_witness.store_map()[o] ==     task_fn(task_id, reads)[o]` for every written `o` — Phase 2 coupling ∘
   Phase 3 determinism = the store holds the deterministic function of reads.
 - [x] Trust delta is exactly the determinism contract on the **pre-existing**
   `external_body` seam — no new `external_body`/`assume_specification`.
@@ -272,7 +272,7 @@ witness directly gives the value to be read.
 - [x] `AuthorityCell::publish_permit` / `wait_and_take` carry a
   `StoreSlotWitness<V>`: the producer deposits it (via `project_slot` of the
   post-commit `StoreWitness`), the consumer withdraws it. Threaded through
-  both reverse-iteration loops in `run_registered_task_concurrent` and the
+  both reverse-iteration loops in `run_registered_task` and the
   initial seeding in `pre_publish_initial_cells`. → `verified_rt/`.
 - [x] The withdrawn witnesses discharge the **read** precondition: they are
   passed to `invoke_task_body_with_store`, whose contract ensures the body's

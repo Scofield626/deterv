@@ -7,7 +7,9 @@ use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
 use crate::verified_rt::task::{harvest_terminal_permit, spawn_task};
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
-use crate::verified_rt::{InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc};
+use crate::verified_rt::{
+    Authorities, InMemoryStore, TaskHandle, TaskSpec, TerminalPermits, TrustedPool, Vdc,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -37,7 +39,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let (vdc, Tracked(mut state)) = Vdc::new();
     let vdc = Arc::new(vdc);
     let ghost head = IMap::<ObjId, SeqNum>::empty().insert(x, initial).insert(y, initial);
-    let tracked (mut concurrent, permits) = vdc.init_concurrent_state(head);
+    let tracked (authorities, permits) = Authorities::new(head);
     let mut objects = Vec::new();
     objects.push(x);
     objects.push(y);
@@ -59,12 +61,11 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             state.auth_ids().contains_key(obj) <==> obj == x || obj == y by {}
         assert(state.auth_ids().dom() =~= ISet::<ObjId>::empty().insert(x).insert(y));
         assert(state.auth_ids()[x] == authority);
-        assert(concurrent.invariants@[x].constant().1 == authority);
+        assert(authorities.handles[x].constant().1 == authority);
         assert(state.auth_ids()[y] == authority_y);
-        assert(concurrent.invariants@[y].constant().1 == authority_y);
+        assert(authorities.handles[y].constant().1 == authority_y);
     }
     let ghost auth_ids = state.auth_ids();
-    let ghost invariants = concurrent.invariants@;
     let mut handles: Vec<TaskHandle<()>> = Vec::new();
     let mut i = 0u64;
     while i < count
@@ -72,12 +73,11 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             i <= count,
             count < MAX_VERSION - INITIAL_VERSION,
             vdc.state_matches(state),
-            state.terminal_matches(concurrent),
+            authorities.wf(),
             state.auth_ids() == auth_ids,
-            concurrent.invariants@ == invariants,
             forall|obj: ObjId| #[trigger]
-                auth_ids.contains_key(obj) ==> invariants.contains_key(obj) && auth_ids[obj]
-                    == invariants[obj].constant().1,
+                auth_ids.contains_key(obj) ==> authorities.handles.contains_key(obj)
+                    && auth_ids[obj] == authorities.handles[obj].constant().1,
             !state.is_closed(),
             state.completed() == ISet::<TaskId>::empty(),
             state.auth_ids().dom() == ISet::<ObjId>::empty().insert(x).insert(y),
@@ -152,7 +152,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             spec,
             task,
             Tracked(&mut state),
-            Tracked(&mut concurrent),
+            Tracked(&authorities),
             move |_view: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>)
                 {
                     let mut writes = Vec::new();
@@ -187,7 +187,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         empty,
         task,
         Tracked(&mut state),
-        Tracked(&mut concurrent),
+        Tracked(&authorities),
         |_view: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>) { ((), Vec::new()) },
     );
     handles.push(empty_handle);
@@ -199,12 +199,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         invariant
             count < MAX_VERSION - INITIAL_VERSION,
             vdc.state_matches(state),
-            state.terminal_matches(concurrent),
-            state.auth_ids() == auth_ids,
-            concurrent.invariants@ == invariants,
-            forall|obj: ObjId| #[trigger]
-                auth_ids.contains_key(obj) ==> invariants.contains_key(obj) && auth_ids[obj]
-                    == invariants[obj].constant().1,
+            state.auth_ids().dom() == ISet::<ObjId>::empty().insert(x).insert(y),
             state.completed().subset_of(log_task_ids(log)),
             state.is_closed(),
             state.log() == log,
@@ -238,20 +233,21 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             return false;
         }
     }
+    let tracked mut terminal_permits = TerminalPermits::empty();
     if count > 0 {
         harvest_terminal_permit(
             &vdc,
             x,
             SeqNum { value: INITIAL_VERSION + count },
             Tracked(&mut state),
-            Tracked(&mut concurrent),
+            Tracked(&mut terminal_permits),
         );
         harvest_terminal_permit(
             &vdc,
             y,
             SeqNum { value: INITIAL_VERSION + count },
             Tracked(&mut state),
-            Tracked(&mut concurrent),
+            Tracked(&mut terminal_permits),
         );
     }
     proof {
@@ -261,8 +257,8 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                 let j = choose|j: int| 0 <= j < log.len() && #[trigger] log[j].task_id == tid;
             }
         }
-        state.finish(&concurrent);
-        assert(state.final_state(concurrent) == sequential_execution(log));
+        state.finish(&terminal_permits);
+        assert(state.final_state(terminal_permits) == sequential_execution(log));
     }
     true
 }

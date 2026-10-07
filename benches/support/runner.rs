@@ -21,7 +21,7 @@ pub(crate) fn run_throughput_round(
         workers > 0,
 {
     let init_objs: Vec<ObjId> = touched_objs.iter().map(|obj| obj_id(*obj)).collect();
-    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(mut conc_state)) = init_runtime(
+    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
         workers,
         &init_objs,
     );
@@ -39,7 +39,7 @@ pub(crate) fn run_throughput_round(
             vdc.clone(),
             obj_versions,
             Tracked(&mut vdc_state),
-            Tracked(&mut conc_state),
+            Tracked(&authorities),
             move |_store|
                 {
                     for _ in std::iter::repeat_n((), spin_iters as usize) {
@@ -82,7 +82,7 @@ pub fn run_round_verified(
         workers > 0,
 {
     let init_objs: Vec<ObjId> = touched_objs.iter().map(|obj| obj_id(*obj)).collect();
-    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(mut conc_state)) = init_runtime(
+    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
         workers,
         &init_objs,
     );
@@ -135,7 +135,7 @@ pub fn run_round_verified(
             task_spec,
             task,
             Tracked(&mut vdc_state),
-            Tracked(&mut conc_state),
+            Tracked(&authorities),
             move |_store|
                 {
                     calibrated_work(spin_iters);

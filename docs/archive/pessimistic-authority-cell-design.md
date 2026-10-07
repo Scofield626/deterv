@@ -205,7 +205,7 @@ sync with the concrete dependency table.
 
 ### Worker acquisition
 
-In `run_registered_task_concurrent`, the worker now acquires authority directly
+In `run_registered_task`, the worker now acquires authority directly
 from cells:
 
 1. iterate `prior_cells` in task order

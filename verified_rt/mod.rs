@@ -15,7 +15,7 @@
 //! | `vdc`     | `Vdc` (`DashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
-//! | `state`   | `ConcurrentRtState` (per-object invariants)                  |
+//! | `state`   | `Authorities` and `TerminalPermits`                  |
 //! | `task`    | `spawn_task` orchestration       |
 //!
 //! # Trust surface
@@ -56,7 +56,7 @@ pub mod vdc;
 
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
-pub use state::ConcurrentRtState;
+pub use state::{Authorities, TerminalPermits};
 pub use store::InMemoryStore;
 pub use task::{
     harvest_terminal_permit, spawn_task, spawn_task_detached, TaskCompletion, TaskHandle,

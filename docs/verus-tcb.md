@@ -93,7 +93,7 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 - `LocalFuture::new` (`external_body`)
   Trusted predicate: any value satisfying the wrapper predicate equals the supplied future's output after completion.
   Justification: boxing and dynamic future polling are outside Verus.
-  Downstream callers: factories wrapping `run_registered_task_concurrent`.
+  Downstream callers: factories wrapping `run_registered_task`.
 
 - `TrustedPool` (`external_body`) and its implementation (`external`)
   Trusted predicate: owns worker threads and their shared input queue.
@@ -241,14 +241,13 @@ Callers supply input versions matching the controller's registered versions when
 
 ### `verified_rt/task.rs`
 
-`invoke_task_body_with_store` now verifies invocation of the task body against its
-closure precondition. Task determinism remains a workload assumption, not a
-postcondition of invocation.
+The worker verifies invocation of the task body against its closure precondition.
+Task determinism remains a workload assumption, not a postcondition of invocation.
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
 Its fields are private, but code within the same module can construct tokens, so each construction site must preserve this ordering.
 
-(`materialize_task_invariant_seq` is now verified — it is a recursive proof
+(`collect_authority_handles` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional
 order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 
