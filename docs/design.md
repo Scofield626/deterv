@@ -192,7 +192,7 @@ The write set may be a strict subset of the access set, including empty for a re
 The commit boundary is an `exec fn` that performs two actions in a single call: apply the task's writes to the store (runtime, trusted), and advance per-object permits (verified).
 
 ```rust
-fn commit_effects_concurrent<S: CommitStore>(
+fn commit_effects<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
@@ -202,15 +202,15 @@ fn commit_effects_concurrent<S: CommitStore>(
     requires permits.wf(), permits.no_overflow(),
              write_data_objs(writes@).subset_of(permits.objs()),
              permits_match_invariants(invariants, permits),
-    ensures  forall|obj| permits.objs().contains(obj) ==>
-                 result.0.versions()[obj] == permits.versions()[obj] + 1,
+    ensures  result.0.advanced_from(permits),
 {
     let witness = store.apply(task_id, writes);          // runtime (trusted)
-    let advanced = commit_effects_concurrent_ghost(Tracked(invariants), permits);
+    let advanced = commit_effects_ghost(Tracked(invariants), permits);
     (advanced, witness)
 }
 ```
 
+`PermitList::advanced_from` preserves permit order, object and authority identities, and advances every version by one.
 The returned `StoreWitness` supplies local evidence of application for uniquely keyed writes; it does not establish final value equality on its own.
 The full witness postcondition is in [commit.rs](../framework/commit.rs).
 
@@ -243,15 +243,15 @@ tokenized_state_machine! { AuthorityProtocol {
 The alignment between SM lifecycle and permit lifecycle is the design's leverage point.
 Each transition fires at most once because `publish_cap` and `take_cap` are linear tokens consumed on use, and the SM invariants, derived mechanically from the transition definitions, tie the stored `authority` to the slot's `(obj, seq, auth_id)` whenever the slot is `Ready`.
 A successor therefore withdraws the exact `Permit` that the predecessor deposited, never a reconstruction, so no trusted step bridges wait-and-commit at the task boundary.
-Per-slot SM instances compose with the per-object ghost authority of §Ghost State and Boundary Contract through the `auth_id` field: a taken permit is immediately proof-ready for `commit_one`, and the runtime's `wait_and_take → commit_effects_concurrent → publish_permit` sequence realizes one step of the authority chain without any intermediate lemma.
+Per-slot SM instances compose with the per-object ghost authority of §Ghost State and Boundary Contract through the `auth_id` field: a taken permit is immediately proof-ready for `commit_one`, and the runtime's `wait_and_take → commit_effects → publish_permit` sequence realizes one step of the authority chain without any intermediate lemma.
 
 **Reusability boundary.**
 All pessimistic runtimes share the same permit-passing shape (become eligible for `(obj, seq)`, take the permit, cross the commit boundary, publish the advanced permit for `(obj, seq + 1)`), so the authority-transfer SM stays constant across runtime variants that differ only in how they compute dependencies or index slots.
-Optimistic runtimes become eligible by snapshot validation rather than slot waiting, so they should reuse the shared framework boundary (`commit_effects_concurrent`) but not this per-slot SM.
+Optimistic runtimes become eligible by snapshot validation rather than slot waiting, so they should reuse the shared framework boundary (`commit_effects`) but not this per-slot SM.
 
 **Lifecycle.**
 Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), registers authority cells and their one-shot capabilities, and submits the task to a thread pool.
-The worker awaits one-shot notifications from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects_concurrent` (applying writes and advancing permits), and signals successor tasks.
+The worker awaits one-shot notifications from predecessor tasks, executes a pure-computation body that reads from the store and returns write data, calls `commit_effects` (applying writes and advancing permits), and signals successor tasks.
 Each worker polls its tasks on a local Tokio executor because Verus cannot check `Send` bounds on these futures.
 Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
@@ -274,7 +274,7 @@ async fn run_registered_task_concurrent(store, vdc, task_id, obj_versions, exec_
     let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
     let (value, writes) = invoke_task_body_with_store(&store, &obj_versions, body);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
-    let (advanced, witness) = commit_effects_concurrent(&store, task_id, &writes,
+    let (advanced, witness) = commit_effects(&store, task_id, &writes,
         Tracked(invariants), permits);                     // store + ghost commit
     publish_successor_permits(exec_bundle, advanced);      // publish next authority
     value

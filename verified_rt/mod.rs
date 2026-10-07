@@ -28,7 +28,7 @@
 //! | `store::reject_access`         | Unconditional panic on invalid access |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
 //!
-//! Workers call `commit_effects_concurrent` after executing the task body,
+//! Workers call `commit_effects` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
 //! per-object ghost permits via `AtomicInvariant`/`GhostVar` (verified).
 //! Setup retains initial permissions in the coordinator's tracked state.

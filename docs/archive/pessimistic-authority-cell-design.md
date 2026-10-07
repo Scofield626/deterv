@@ -10,7 +10,7 @@ Updated: 2026-04-16
 
 Each object's write authority is represented by a linear ghost token — a write permit — carrying an object identifier, a sequence number, and an authority identifier.
 The runtime maintains a per-object atomic invariant that binds the authority identifier to the current ground-truth sequence number through a ghost variable (GhostVar<SeqNum>).
-The sole operation that advances this variable is commit_effects_concurrent, which atomically consumes a write permit at version v and yields one at version v + 1.
+The sole operation that advances this variable is commit_effects, which atomically consumes a write permit at version v and yields one at version v + 1.
 
 To transfer write authority between successive tasks without a trusted reconstruction step, each (object, version) slot is governed
 by a one-shot state machine instance (AuthorityProtocol).
@@ -46,7 +46,7 @@ The framework-level deterministic-execution story is already mechanism-agnostic:
 
 - per-object authority is represented by `WritePermit`
 - tasks cross the shared effects boundary through
-  `commit_effects_concurrent`
+  `commit_effects`
 - the postcondition returns the same authority advanced by one version
 
 That part lives in:
@@ -211,21 +211,21 @@ from cells:
 1. iterate `prior_cells` in task order
 1. call `wait_and_take` with the corresponding `take_cap`
 1. collect the returned `WritePermit`s into the exact `WritePermitList` passed
-   to `commit_effects_concurrent`
+   to `commit_effects`
 
 There is no separate trusted reconstruction step. The collected permits are the
 permits that were actually published into those slots.
 
 ### Successor publication
 
-After `commit_effects_concurrent` returns the advanced permits, the worker walks
+After `commit_effects` returns the advanced permits, the worker walks
 `next_cells` and calls `publish_permit` with the matching `publish_cap` and the
 advanced per-object permit.
 
 So the runtime-level lifecycle is now:
 
 ```text
-wait_and_take -> commit_effects_concurrent -> publish_permit
+wait_and_take -> commit_effects -> publish_permit
 ```
 
 That is the concrete manifestation of the SM lifecycle.
@@ -261,7 +261,7 @@ What is verified:
 - the SM phase machine and its invariants
 - one-shot token linearity for publish/take
 - alignment between a ready slot and the stored `WritePermit`
-- per-object commit correctness in `commit_effects_concurrent`
+- per-object commit correctness in `commit_effects`
 - the fact that initial and non-initial writes share the same ghost protocol
 
 What remains trusted:

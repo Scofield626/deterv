@@ -3,7 +3,7 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use framework::commit::commit_effects_concurrent;
+use framework::commit::commit_effects;
 use framework::permissions::{ObjInvariant, Permit, PermitList};
 use framework::store::{ReadWrite, StoreHandle};
 use framework::types::ObjId;
@@ -20,7 +20,7 @@ pub fn write_without_permit(store: &StoreHandle<InMemoryStore<u64>, ReadWrite>) 
     let mut writes = Vec::new();
     #[cfg(reject_unpermitted_write)]
     writes.push((ObjId { id: 99 }, 42));
-    let _ = commit_effects_concurrent(store, 0, &writes, Tracked(invariants), permits);
+    let _ = commit_effects(store, 0, &writes, Tracked(invariants), permits);
 }
 
 } // verus!

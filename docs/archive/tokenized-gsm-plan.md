@@ -210,7 +210,7 @@ ______________________________________________________________________
 
 - Replace `commit_one`'s open+agree+update with a `VersionLog::commit(obj)` call;
   delete `ObjInvariant`/`ObjVersionInner`/`ObjVersionPred` and the open-credit
-  use. Update `commit_effects_concurrent_ghost`'s loop to thread tokens.
+  use. Update `commit_effects_ghost`'s loop to thread tokens.
 - Discharge **Risk R1** audit first (Section 2 caveat).
 - *Exit:* no `GhostVarAuth`, no `AtomicInvariant` on the commit path; TCB shrinks
   by the open-credit/invariant surface.
@@ -239,7 +239,7 @@ ______________________________________________________________________
 - **R3 — `completed` set vs confluence framing.** If the spec drops
   `executed_tasks` (confluence-only determinism), omit the `#[sharding(set)] completed` field and `finish_read` entirely; revisit per the determinism
   phrasing chosen in `REFINEMENT_PLAN.md`.
-- **R4 — proof churn in `commit_effects_concurrent_ghost`** loop invariants when
+- **R4 — proof churn in `commit_effects_ghost`** loop invariants when
   threading tokens (`concurrent_boundary.rs:105-178`). Mechanical but touches the
   hot proof.
 

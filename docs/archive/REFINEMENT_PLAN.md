@@ -114,9 +114,9 @@ Files read: `framework/{refinement,types,sequential_model,boundary,concurrent_gh
 - `WritePermitList::wf` enforces per-object fragment exclusivity ("each object
   at most once") — `concurrent_ghost.rs:86-92` (the `i<j ==> obj_i != obj_j`
   clause at line 89-91).
-- `commit_effects_concurrent` (`concurrent_boundary.rs:247-274`) = trusted
+- `commit_effects` (`concurrent_boundary.rs:247-274`) = trusted
   `store.apply` (272) then the ghost batch advance
-  `commit_effects_concurrent_ghost` (273); it is the **sole** exec commit API
+  `commit_effects_ghost` (273); it is the **sole** exec commit API
   and is actually called from the worker path at `verified_rt/task.rs:628`.
 
 ### `DepState`/`head` is spec-only, never a stepped instance — CONFIRMED
@@ -153,7 +153,7 @@ Files read: `framework/{refinement,types,sequential_model,boundary,concurrent_gh
   `valid_execution_trace`. What is missing is *producing the
   `valid_execution_trace` from the actual run*.
 - L1 and L2 are not composed: nothing applies L1 to turn a sequence of
-  `commit_effects_concurrent` batches into the `advance_head` steps that
+  `commit_effects` batches into the `advance_head` steps that
   `valid_execution_trace` requires, and `valid_execution_trace` is never
   instantiated outside lemma hypotheses (grep confirms only `refinement.rs`).
 
@@ -172,7 +172,7 @@ See [verus-tcb.md](../verus-tcb.md) for current items.)
 | Marker | Location | On the version-refinement path? |
 |---|---|---|
 | `store.apply` `external_body` | `framework/store.rs:80-83` (also `StoreHandle` struct/new/as_read_only/read 53-95) | **Yes** — value apply is invisible to proof (separate value-refinement gap; see notes) |
-| `commit_effects_concurrent` calls trusted `store.apply` | `concurrent_boundary.rs:272` | Yes (only the value side; the ghost side 273 is verified) |
+| `commit_effects` calls trusted `store.apply` | `concurrent_boundary.rs:272` | Yes (only the value side; the ghost side 273 is verified) |
 | `AuthorityCell::publish_permit` `external_body` | `verified_rt/authority_cell.rs:90-104` | **Yes** — ghost permit handoff is trusted here |
 | `AuthorityCell::wait_and_take` `external_body` + `Tracked::assume_new()` | `authority_cell.rs:115-128` | **Yes** — fabricates the taken `WritePermit` (trust = `TrustedNotify` ordering) |
 | `TrustedVdc::pre_publish_initial_cells` `external_body` + `Tracked::assume_new()` | `verified_rt/vdc/vdc_exec.rs:367-401` (assume_new 391) | **Yes** — seeds the initial `(obj, INITIAL_VERSION)` permits |
@@ -404,8 +404,8 @@ ______________________________________________________________________
 
 **Composition (Route B primary, Route A bridge):**
 
-1. **Per task (L1 application).** When `commit_effects_concurrent` runs a task's
-   batch (`task.rs:628`), `commit_effects_concurrent_ghost`'s postcondition
+1. **Per task (L1 application).** When `commit_effects` runs a task's
+   batch (`task.rs:628`), `commit_effects_ghost`'s postcondition
    already gives "each permit advanced by one" (`concurrent_boundary.rs:79-87`).
    Apply **L1** (`lemma_advance_write_permits_refines_head`,
    `concurrent_refinement.rs:21`) at this site to package that batch as a single
@@ -479,7 +479,7 @@ Each phase: concrete edits · NR analogue · feasibility/risk.
 **Phase 1 — Call L1 at the commit site; accumulate per-task step facts (medium).**
 
 - *Edits:* in the worker commit path (`task.rs` around 628-668), after
-  `commit_effects_concurrent`, invoke
+  `commit_effects`, invoke
   `lemma_advance_write_permits_refines_head` (`concurrent_refinement.rs:21`) to
   obtain the `advance_head` fact for the task's `write_set`. Thread it into a
   ghost accumulator (`Tracked` per-object counter map, or Route-A trace builder).
@@ -515,7 +515,7 @@ crux; medium-high, but NO new trusted boundary).**
   sub-risks, both *sequential*:
   (i) **Threading `k` through the commit loop.** The strengthened invariant must
   pass through every `commit_one` caller without breaking
-  `commit_effects_concurrent_ghost`'s loop invariant
+  `commit_effects_ghost`'s loop invariant
   (`concurrent_boundary.rs:100-129`) — mechanical, but touches the hot proof.
   (ii) **`chain_length(obj) == write_count(obj, log)`** depends on the VDC
   allocating exactly one slot per (object, writing-task) in log order. That fact
@@ -638,7 +638,7 @@ ______________________________________________________________________
 - `lemma_sequential_step_get_version`: `framework/sequential_model.rs:153-181`
 - `DepState` (tracked, spec-only): `framework/types.rs:101-104`
 - `commit_one` (agree+update under invariant): `framework/concurrent_boundary.rs:39-64`
-- `commit_effects_concurrent` (+ trusted `store.apply`): `framework/concurrent_boundary.rs:247-274`; called at `verified_rt/task.rs:628`
+- `commit_effects` (+ trusted `store.apply`): `framework/concurrent_boundary.rs:247-274`; called at `verified_rt/task.rs:628`
 - `WritePermitList::wf` (per-object uniqueness): `framework/concurrent_ghost.rs:86-92`
 - `AuthorityProtocol` tokenized SM: `verified_rt/authority_protocol.rs:49-189`
 - `AuthorityCell` trusted handoff: `verified_rt/authority_cell.rs:90-128`

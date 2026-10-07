@@ -14,12 +14,12 @@ to a *value refinement*. For the runtime architecture see
 
 ## 1. The gap
 
-`commit_effects_concurrent` (`framework/concurrent_boundary.rs`) runs the
+`commit_effects` (`framework/concurrent_boundary.rs`) runs the
 physical write and then advances ghost state:
 
 ```rust
 store.apply(task_id, writes);
-commit_effects_concurrent_ghost(Tracked(invariants), permits)
+commit_effects_ghost(Tracked(invariants), permits)
 ```
 
 **The physical `store.apply` is invisible to the proof.** Commenting it out
@@ -32,9 +32,9 @@ Four structural facts cause this:
    knowledge of store contents.
 1. **`apply` has no postcondition.** It is `external_body`, returns `()`, no
    `ensures`. From Verus's view it is a pure side effect on an opaque object.
-1. **`commit_effects_concurrent`'s postconditions are version-ghost only.**
+1. **`commit_effects`'s postconditions are version-ghost only.**
    They describe the returned `PermitList`, produced entirely by
-   `commit_effects_concurrent_ghost`. None mention store values.
+   `commit_effects_ghost`. None mention store values.
 1. **The spec model has no values.** `Transaction { task_id, write_set }`;
    `ExecutionState { object_versions, executed_tasks }`. `sequential_execution`
    evolves *versions only*. The refinement chain in `framework/refinement.rs`
@@ -72,7 +72,7 @@ This **cannot** work in the current architecture, for two reasons:
   (`framework/concurrent_ghost.rs`) sees only `key` and `inner`. It cannot
   reference the external `store@` at all.
 - **`log` is not present anywhere in the runtime.** No runtime object — not
-  `commit_effects_concurrent`, not `ObjInvariant` — carries the global log.
+  `commit_effects`, not `ObjInvariant` — carries the global log.
   `ref_val(log, …)` is inherently global (the value at `v` depends recursively
   on who wrote it and what they read), so embedding it in a per-object
   invariant forces threading `log` as ghost through every commit.
@@ -203,7 +203,7 @@ returns a `StoreWitness<S::Value>` whose `store_map()` attests that the store
 now maps each written object to the applied value. It is a *fresh* tracked
 token (no `&self`-view claim), and it can be produced **only** by the trusted
 `apply` — verified code cannot fabricate one (`Tracked::assume_new` is rejected
-outside `external_body`). `commit_effects_concurrent` surfaces the witness in
+outside `external_body`). `commit_effects` surfaces the witness in
 its return, with a postcondition stating the store reflects the writes. That
 postcondition is unsatisfiable without `apply` actually running — the store is
 no longer decoupled from the proof. Persisting the witness across versions /
@@ -214,7 +214,7 @@ gating it by the committed version is deferred to Phases 4–5.
 - [x] `StoreHandle::apply` returns `Tracked<StoreWitness<S::Value>>` whose
   `store_map()` is *ensured* to map each written object to its value; the
   witness is the new, audited TCB line. → `framework/store.rs`.
-- [x] `commit_effects_concurrent` returns `(PermitList,     Tracked<StoreWitness<S::Value>>)` and *ensures* the store reflects exactly
+- [x] `commit_effects` returns `(PermitList,     Tracked<StoreWitness<S::Value>>)` and *ensures* the store reflects exactly
   the applied writes (value coupling), alongside the existing version
   postconditions. → `framework/concurrent_boundary.rs`.
 - [x] **Regression of the gap:** the witness cannot be reconstructed without
@@ -325,7 +325,7 @@ is **proved**, not assumed.
 
 Sections 1–7 are historical design exploration, not current implementation claims.
 The original omission-detection objective remains: `StoreWitness` and the exact
-written-value postconditions on `apply` and `commit_effects_concurrent` are kept.
+written-value postconditions on `apply` and `commit_effects` are kept.
 `scripts/verus-mutation-tests.sh` rejects both omission of the apply call with an
 unrelated supplied witness and substitution of an empty write batch.
 
