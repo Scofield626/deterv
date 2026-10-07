@@ -90,7 +90,7 @@ verus! {
 #[verifier::external_body]
 pub fn smoke_independent_tasks() -> (ok: bool) {
     let init_objs = vec![obj_id(10), obj_id(11), obj_id(12)];
-    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(mut conc_state)) = init_runtime(
+    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
         4,
         &init_objs,
     );
@@ -101,7 +101,7 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
         vdc.clone(),
         vec![(obj_id(10), seq_num(2))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj_id(10), 100)]),
     );
     let h2 = spawn_task(
@@ -110,7 +110,7 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
         vdc.clone(),
         vec![(obj_id(11), seq_num(2))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj_id(11), 101)]),
     );
     let h3 = spawn_task(
@@ -119,7 +119,7 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
         vdc.clone(),
         vec![(obj_id(12), seq_num(2))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj_id(12), 102)]),
     );
 
@@ -134,17 +134,14 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
 pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
     let a = obj_id(1);
     let b = obj_id(2);
-    let (pool, store, vdc, Tracked(mut state), Tracked(mut concurrent)) = init_runtime(
-        1,
-        &vec![a, b],
-    );
+    let (pool, store, vdc, Tracked(mut state), Tracked(authorities)) = init_runtime(1, &vec![a, b]);
     let first = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
         vec![(a, seq_num(2))],
         Tracked(&mut state),
-        Tracked(&mut concurrent),
+        Tracked(&authorities),
         move |_| ((), vec![(a, 7)]),
     );
     let mixed = spawn_task(
@@ -153,7 +150,7 @@ pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
         vdc.clone(),
         vec![(a, seq_num(3)), (b, seq_num(2))],
         Tracked(&mut state),
-        Tracked(&mut concurrent),
+        Tracked(&authorities),
         move |view|
             {
                 let value = view.read(&a).expect("predecessor did not publish its write");
@@ -169,7 +166,7 @@ pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
 pub fn smoke_linear_chain() -> (ok: bool) {
     let obj = obj_id(42);
     let init_objs = vec![obj];
-    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(mut conc_state)) = init_runtime(
+    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
         4,
         &init_objs,
     );
@@ -180,7 +177,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         vdc.clone(),
         vec![(obj, seq_num(2))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj, 1)]),
     );
     let h2 = spawn_task(
@@ -189,7 +186,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         vdc.clone(),
         vec![(obj, seq_num(3))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj, 2)]),
     );
     let h3 = spawn_task(
@@ -198,7 +195,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         vdc.clone(),
         vec![(obj, seq_num(4))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj, 3)]),
     );
 
@@ -213,7 +210,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
     let obj_a = obj_id(1);
     let obj_b = obj_id(2);
     let init_objs = vec![obj_a, obj_b];
-    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(mut conc_state)) = init_runtime(
+    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
         4,
         &init_objs,
     );
@@ -224,7 +221,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
         vdc.clone(),
         vec![(obj_a, seq_num(2)), (obj_b, seq_num(2))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj_a, 10), (obj_b, 20)]),
     );
     let t2 = spawn_task(
@@ -233,7 +230,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
         vdc.clone(),
         vec![(obj_a, seq_num(3))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj_a, 11)]),
     );
     let t3 = spawn_task(
@@ -242,7 +239,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
         vdc.clone(),
         vec![(obj_b, seq_num(3))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj_b, 21)]),
     );
     let t4 = spawn_task(
@@ -251,7 +248,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
         vdc.clone(),
         vec![(obj_a, seq_num(4)), (obj_b, seq_num(4))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj_a, 12), (obj_b, 22)]),
     );
 
@@ -265,7 +262,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
 pub fn smoke_store_visibility() -> (ok: bool) {
     let obj = obj_id(7);
     let init_objs = vec![obj];
-    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(mut conc_state)) = init_runtime(
+    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
         4,
         &init_objs,
     );
@@ -276,7 +273,7 @@ pub fn smoke_store_visibility() -> (ok: bool) {
         vdc.clone(),
         vec![(obj, seq_num(2))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |_store| ((), vec![(obj, 55)]),
     );
     let t2 = spawn_task(
@@ -285,7 +282,7 @@ pub fn smoke_store_visibility() -> (ok: bool) {
         vdc.clone(),
         vec![(obj, seq_num(3))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |read_store|
             {
                 let observed = read_store.read(&obj) == Some(55);
@@ -299,7 +296,7 @@ pub fn smoke_store_visibility() -> (ok: bool) {
         vdc.clone(),
         vec![(obj, seq_num(4))],
         Tracked(&mut vdc_state),
-        Tracked(&mut conc_state),
+        Tracked(&authorities),
         move |read_store| (read_store.read(&obj) == Some(55), vec![(obj, 99)]),
     );
     let first_ok = t1.join().is_ok();
@@ -317,14 +314,14 @@ pub fn smoke_store_visibility() -> (ok: bool) {
 pub fn smoke_access_rejection() -> (ok: bool) {
     let x = obj_id(81);
     let y = obj_id(82);
-    let (pool, store, vdc, Tracked(mut state), Tracked(mut conc)) = init_runtime(2, &vec![x, y]);
+    let (pool, store, vdc, Tracked(mut state), Tracked(authorities)) = init_runtime(2, &vec![x, y]);
     let writer = spawn_task(
         &pool,
         store.clone(),
         vdc.clone(),
         vec![(x, seq_num(2))],
         Tracked(&mut state),
-        Tracked(&mut conc),
+        Tracked(&authorities),
         move |_| ((), vec![(y, 1)]),
     );
     let reader = spawn_task(
@@ -333,7 +330,7 @@ pub fn smoke_access_rejection() -> (ok: bool) {
         vdc.clone(),
         vec![(y, seq_num(2))],
         Tracked(&mut state),
-        Tracked(&mut conc),
+        Tracked(&authorities),
         move |view| (view.read(&x), vec![]),
     );
     let rejected = writer.join().is_err() && reader.join().is_err();

@@ -247,7 +247,7 @@ Task determinism remains a workload assumption, not a postcondition of invocatio
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
 Its fields are private, but code within the same module can construct tokens, so each construction site must preserve this ordering.
 
-(`materialize_task_invariant_seq` is now verified — it is a recursive proof
+(`collect_authority_handles` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional
 order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 

@@ -17,7 +17,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/commit.rs` | Apply returned store updates and advance permits |
 | `framework/store.rs` | Store interface, checked task facade, and local application witness |
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
-| `verified_rt/state.rs` | Held terminal permits and the final refinement proof |
+| `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
 | `verified_rt/vdc/controller.rs` | Registration history, lifecycle, and trusted concrete map operations |
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |

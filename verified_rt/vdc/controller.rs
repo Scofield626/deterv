@@ -95,7 +95,7 @@ pub tracked struct VdcState {
     /// verified caller can obtain a trusted auth-id claim about an object's
     /// cells that differs from the ids its cells were actually created with
     /// (e.g. by pairing the VDC with a second, freshly-minted
-    /// `ConcurrentRtState`).
+    /// `Authorities`).
     ghost auth_ids: IMap<ObjId, AuthorityId>,
     tracked initial_permits: IMap<ObjId, Permit>,
 }

@@ -4,7 +4,7 @@ use std::vec::Vec;
 use crate::framework::store::{ReadWrite, StoreHandle, TaskStore};
 use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
 use crate::verified_rt::{
-    self, ConcurrentRtState, InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc, VdcState,
+    self, Authorities, InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc, VdcState,
 };
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -15,7 +15,7 @@ pub(crate) type RuntimeHandles = (
     Arc<DirectStore>,
     Arc<Vdc>,
     Tracked<VdcState>,
-    Tracked<ConcurrentRtState>,
+    Tracked<Authorities>,
 );
 
 #[inline]
@@ -43,9 +43,9 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
         |obj: ObjId| exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
         |_obj: ObjId| SeqNum { value: INITIAL_VERSION },
     );
-    let tracked (conc_state, initial_permits) = vdc.init_concurrent_state(init_head);
+    let tracked (authorities, initial_permits) = Authorities::new(init_head);
     vdc.register_initial_permissions(init_objs, Tracked(initial_permits), Tracked(&mut vdc_state));
-    (pool, store, vdc, Tracked(vdc_state), Tracked(conc_state))
+    (pool, store, vdc, Tracked(vdc_state), Tracked(authorities))
 }
 
 /// Unchecked harness adapter: validate the footprint and allocate an ID before spawning.
@@ -57,7 +57,7 @@ pub(crate) fn spawn_task<T, F>(
     vdc: Arc<Vdc>,
     obj_versions: Vec<(ObjId, SeqNum)>,
     Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
+    Tracked(authorities): Tracked<&Authorities>,
     body: F,
 ) -> (handle: TaskHandle<T>) where
     F: FnOnce(&TaskStore<InMemoryStore<u64>>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
@@ -72,7 +72,7 @@ pub(crate) fn spawn_task<T, F>(
         task_spec,
         task,
         Tracked(vdc_state),
-        Tracked(conc_state),
+        Tracked(authorities),
         body,
     )
 }

@@ -6,7 +6,7 @@ use std::vec::Vec;
 use super::authority_cell::{AuthorityCell, PriorCell, PriorToken};
 use super::authority_protocol::AuthorityProtocol;
 use super::pool::{LocalFuture, PoolHandle, TrustedPool};
-use super::state::ConcurrentRtState;
+use super::state::{Authorities, TerminalPermits};
 use super::vdc::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
     next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
@@ -138,7 +138,7 @@ pub fn spawn_task<
     task_spec: TaskSpec,
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
+    Tracked(authorities): Tracked<&Authorities>,
     body: F,
 ) -> (result: TaskHandle<T>)
     requires
@@ -155,13 +155,12 @@ pub fn spawn_task<
                 vdc_state,
             ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
                 < MAX_VERSION,
-        old(conc_state).wf(),
+        authorities.wf(),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_access_set(task_spec.view()).contains(obj) ==> old(
-                conc_state,
-            ).invariants@.contains_key(obj),
-        genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
+            obj_versions_access_set(task_spec.view()).contains(obj)
+                ==> authorities.handles.contains_key(obj),
+        genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
         result.wf(),
         result.task_id() == task.id(),
@@ -182,9 +181,6 @@ pub fn spawn_task<
             vdc_state.registered(),
             task_spec.view(),
         ),
-        conc_state.wf(),
-        conc_state.invariants@ == old(conc_state).invariants@,
-        conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
 {
     spawn_task_impl(
         pool,
@@ -193,7 +189,7 @@ pub fn spawn_task<
         task_spec,
         task,
         Tracked(vdc_state),
-        Tracked(conc_state),
+        Tracked(authorities),
         body,
         false,
     ).unwrap()
@@ -215,7 +211,7 @@ pub fn spawn_task_detached<
     task_spec: TaskSpec,
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
+    Tracked(authorities): Tracked<&Authorities>,
     body: F,
 )
     requires
@@ -232,13 +228,12 @@ pub fn spawn_task_detached<
                 vdc_state,
             ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
                 < MAX_VERSION,
-        old(conc_state).wf(),
+        authorities.wf(),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_access_set(task_spec.view()).contains(obj) ==> old(
-                conc_state,
-            ).invariants@.contains_key(obj),
-        genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
+            obj_versions_access_set(task_spec.view()).contains(obj)
+                ==> authorities.handles.contains_key(obj),
+        genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
         !vdc_state.is_closed(),
@@ -256,9 +251,6 @@ pub fn spawn_task_detached<
             vdc_state.registered(),
             task_spec.view(),
         ),
-        conc_state.wf(),
-        conc_state.invariants@ == old(conc_state).invariants@,
-        conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
 {
     let _ = spawn_task_impl(
         pool,
@@ -267,22 +259,20 @@ pub fn spawn_task_detached<
         task_spec,
         task,
         Tracked(vdc_state),
-        Tracked(conc_state),
+        Tracked(authorities),
         body,
         true,
     );
 }
 
-/// Harvest one object's terminal permit at quiescence.
-///
-/// After the controller closes, wait for the last task's permit and retain it in `conc_state`.
-/// The handoff protocol establishes the permit's object, version, and authority identity.
+/// Collect one object's final permit after the controller closes.
+/// The controller's recorded authority identity binds the permit to this run.
 pub fn harvest_terminal_permit(
     vdc: &Vdc,
     obj: ObjId,
     terminal: SeqNum,
     Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
+    Tracked(terminal_permits): Tracked<&mut TerminalPermits>,
 )
     requires
         vdc.state_matches(*old(vdc_state)),
@@ -290,11 +280,8 @@ pub fn harvest_terminal_permit(
         !old(vdc_state).harvested().contains(obj),
         old(vdc_state).registered().contains_key(obj),
         old(vdc_state).registered()[obj] == terminal,
-        old(conc_state).wf(),
-        old(conc_state).invariants@.contains_key(obj),
-        // Collect from the same object authority used during registration.
         old(vdc_state).auth_ids().contains_key(obj),
-        old(vdc_state).auth_ids()[obj] == old(conc_state).invariants@[obj].constant().1,
+        old(vdc_state).terminal_matches(*old(terminal_permits)),
     ensures
         vdc.state_matches(*vdc_state),
         vdc_state.is_closed(),
@@ -304,18 +291,14 @@ pub fn harvest_terminal_permit(
         vdc_state.completed() == old(vdc_state).completed(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
         vdc_state.harvested() == old(vdc_state).harvested().insert(obj),
-        conc_state.wf(),
-        conc_state.invariants@ == old(conc_state).invariants@,
-        conc_state.terminal_permits@.dom() == old(conc_state).terminal_permits@.dom().insert(obj),
-        forall|o: ObjId|
-            #![auto]
-            o != obj && old(conc_state).terminal_permits@.contains_key(o)
-                ==> conc_state.terminal_permits@.contains_key(o) && conc_state.terminal_permits@[o]
-                == old(conc_state).terminal_permits@[o],
-        conc_state.terminal_permits@.contains_key(obj),
-        conc_state.terminal_permits@[obj].version() == terminal,
+        vdc_state.terminal_matches(*terminal_permits),
+        terminal_permits.permits == old(terminal_permits).permits.insert(
+            obj,
+            terminal_permits.permits[obj],
+        ),
+        terminal_permits.permits[obj].version() == terminal,
 {
-    let ghost auth_ids = invariant_auth_ids(old(conc_state).invariants@);
+    let ghost auth_ids = vdc_state.auth_ids();
     let (cell, take_cap) = vdc.take_terminal_cell(
         obj,
         terminal,
@@ -324,46 +307,48 @@ pub fn harvest_terminal_permit(
     );
     let Tracked(permit) = super::pool::block_on(cell.wait_and_take(take_cap));
     proof {
-        conc_state.terminal_permits.borrow_mut().tracked_insert(obj, permit);
-        assert forall|o: ObjId| #![auto] conc_state.terminal_permits@.contains_key(o) implies {
-            &&& conc_state.terminal_permits@[o].wf()
-            &&& conc_state.terminal_permits@[o].obj == o
-            &&& conc_state.invariants@.contains_key(o)
-            &&& conc_state.terminal_permits@[o].auth_id == conc_state.invariants@[o].constant().1
+        terminal_permits.permits.tracked_insert(obj, permit);
+        assert forall|o: ObjId| #[trigger] terminal_permits.permits.contains_key(o) implies {
+            &&& terminal_permits.permits[o].wf()
+            &&& terminal_permits.permits[o].obj == o
+            &&& vdc_state.registered().contains_key(o)
+            &&& vdc_state.auth_ids().contains_key(o)
+            &&& terminal_permits.permits[o].auth_id == vdc_state.auth_ids()[o]
+            &&& terminal_permits.permits[o].version() == vdc_state.registered()[o]
         } by {
             if o != obj {
-                assert(old(conc_state).terminal_permits@.contains_key(o));
+                assert(old(terminal_permits).permits.contains_key(o));
             }
         }
-        assert(conc_state.terminal_permits@.dom() =~= old(
-            conc_state,
-        ).terminal_permits@.dom().insert(obj));
+        assert(terminal_permits.permits.dom() =~= vdc_state.harvested());
     }
 }
 
-/// One task's dependency cells and invariant handles, aligned in task order.
+/// One task's dependency cells and authority handles, aligned in task order.
 struct TaskRegistration {
     exec_bundle: VerifiedRtExecHandleBundle,
-    invariants: Tracked<Seq<Arc<ObjInvariant>>>,
+    authority_handles: Tracked<Seq<Arc<ObjInvariant>>>,
 }
 
 impl TaskRegistration {
     /// Registration binds every cell and capability to this task's objects and authorities.
     spec fn wf(self, obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
         &&& task_spec_well_formed(obj_versions)
-        &&& self.invariants@.len() == obj_versions.len()
+        &&& self.authority_handles@.len() == obj_versions.len()
         &&& self.exec_bundle.prior_cells.len() == obj_versions.len()
         &&& self.exec_bundle.next_cells.len() == obj_versions.len()
         &&& forall|i: int|
-            #![trigger self.invariants@[i].constant()]
+            #![trigger self.authority_handles@[i].constant()]
             #![trigger self.exec_bundle.prior_cells[i].slot()]
             #![trigger self.exec_bundle.next_cells[i].slot()]
             0 <= i < obj_versions.len() ==> {
-                &&& self.invariants@[i].constant().0 == obj_versions[i].0
+                &&& self.authority_handles@[i].constant().0 == obj_versions[i].0
                 &&& self.exec_bundle.prior_cells[i].slot() == prior_slot_seq(obj_versions)[i]
-                &&& self.exec_bundle.prior_cells[i].auth_id() == self.invariants@[i].constant().1
+                &&& self.exec_bundle.prior_cells[i].auth_id()
+                    == self.authority_handles@[i].constant().1
                 &&& self.exec_bundle.next_cells[i].slot() == next_slot_seq(obj_versions)[i]
-                &&& self.exec_bundle.next_cells[i].auth_id() == self.invariants@[i].constant().1
+                &&& self.exec_bundle.next_cells[i].auth_id()
+                    == self.authority_handles@[i].constant().1
             }
         &&& self.exec_bundle.prior_take_caps@.len() == self.exec_bundle.prior_cells.len()
         &&& forall|i: int|
@@ -390,35 +375,41 @@ impl TaskRegistration {
     }
 }
 
-pub open spec fn invariant_auth_ids(invariants: IMap<ObjId, Arc<ObjInvariant>>) -> IMap<
+pub open spec fn authority_ids(authority_handles: IMap<ObjId, Arc<ObjInvariant>>) -> IMap<
     ObjId,
     AuthorityId,
 > {
-    IMap::new(|obj: ObjId| invariants.contains_key(obj), |obj: ObjId| invariants[obj].constant().1)
+    IMap::new(
+        |obj: ObjId| authority_handles.contains_key(obj),
+        |obj: ObjId| authority_handles[obj].constant().1,
+    )
 }
 
 /// Each accessed object uses the authority recorded when the controller was initialized.
 /// Registration requires this agreement before using the controller's stored cells.
 pub open spec fn genesis_auth_ids_agree(
     st: VdcState,
-    invariants: IMap<ObjId, Arc<ObjInvariant>>,
+    authority_handles: IMap<ObjId, Arc<ObjInvariant>>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
     forall|obj: ObjId|
         #![auto]
         obj_versions_access_set(obj_versions).contains(obj) ==> st.auth_ids().contains_key(obj)
-            && invariants.contains_key(obj) && st.auth_ids()[obj] == invariants[obj].constant().1
+            && authority_handles.contains_key(obj) && st.auth_ids()[obj]
+            == authority_handles[obj].constant().1
 }
 
-pub open spec fn task_invariant_seq(
-    invariants: IMap<ObjId, Arc<ObjInvariant>>,
+pub open spec fn task_authority_handles(
+    authority_handles: IMap<ObjId, Arc<ObjInvariant>>,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> Seq<Arc<ObjInvariant>>
     recommends
         forall|obj: ObjId|
-            obj_versions_access_set(obj_versions).contains(obj) ==> invariants.contains_key(obj),
+            obj_versions_access_set(obj_versions).contains(obj) ==> authority_handles.contains_key(
+                obj,
+            ),
 {
-    Seq::new(obj_versions.len(), |i: int| invariants[obj_versions[i].0])
+    Seq::new(obj_versions.len(), |i: int| authority_handles[obj_versions[i].0])
 }
 
 /// Each successor cell matches its dependency slot and object authority.
@@ -448,31 +439,33 @@ pub(crate) open spec fn prior_cells_align_with_slots_and_auth(
 }
 
 /// Verified projection: clone task-local `Arc` handles into positional order.
-proof fn materialize_task_invariant_seq(
+proof fn collect_authority_handles(
     obj_versions: Seq<(ObjId, SeqNum)>,
-    tracked invariants: &IMap<ObjId, Arc<ObjInvariant>>,
+    tracked authority_handles: &IMap<ObjId, Arc<ObjInvariant>>,
 ) -> (tracked result: Seq<Arc<ObjInvariant>>)
     requires
         forall|obj: ObjId|
-            obj_versions_access_set(obj_versions).contains(obj) ==> invariants.contains_key(obj),
+            obj_versions_access_set(obj_versions).contains(obj) ==> authority_handles.contains_key(
+                obj,
+            ),
     ensures
-        result == task_invariant_seq(*invariants, obj_versions),
+        result == task_authority_handles(*authority_handles, obj_versions),
     decreases obj_versions.len(),
 {
     if obj_versions.len() == 0 {
         Seq::<Arc<ObjInvariant>>::tracked_empty()
     } else {
         let prefix = obj_versions.take(obj_versions.len() - 1);
-        let tracked mut result = materialize_task_invariant_seq(prefix, invariants);
-        let tracked last = invariants.tracked_borrow(
+        let tracked mut result = collect_authority_handles(prefix, authority_handles);
+        let tracked last = authority_handles.tracked_borrow(
             obj_versions[obj_versions.len() - 1].0,
         ).clone();
         result.tracked_push(last);
         assert(obj_versions == prefix.push(obj_versions[obj_versions.len() - 1]));
-        assert(task_invariant_seq(*invariants, obj_versions) == task_invariant_seq(
-            *invariants,
+        assert(task_authority_handles(*authority_handles, obj_versions) == task_authority_handles(
+            *authority_handles,
             prefix,
-        ).push(invariants[obj_versions[obj_versions.len() - 1].0]));
+        ).push(authority_handles[obj_versions[obj_versions.len() - 1].0]));
         result
     }
 }
@@ -553,7 +546,7 @@ fn spawn_task_impl<
     task_spec: TaskSpec,
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(conc_state): Tracked<&mut ConcurrentRtState>,
+    Tracked(authorities): Tracked<&Authorities>,
     body: F,
     detached: bool,
 ) -> (result: Option<TaskHandle<T>>)
@@ -571,13 +564,12 @@ fn spawn_task_impl<
                 vdc_state,
             ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
                 < MAX_VERSION,
-        old(conc_state).wf(),
+        authorities.wf(),
         forall|obj: ObjId|
             #![auto]
-            obj_versions_access_set(task_spec.view()).contains(obj) ==> old(
-                conc_state,
-            ).invariants@.contains_key(obj),
-        genesis_auth_ids_agree(*old(vdc_state), old(conc_state).invariants@, task_spec.view()),
+            obj_versions_access_set(task_spec.view()).contains(obj)
+                ==> authorities.handles.contains_key(obj),
+        genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
         vdc.state_matches(*vdc_state),
         !vdc_state.is_closed(),
@@ -595,9 +587,6 @@ fn spawn_task_impl<
             vdc_state.registered(),
             task_spec.view(),
         ),
-        conc_state.wf(),
-        conc_state.invariants@ == old(conc_state).invariants@,
-        conc_state.terminal_permits@ == old(conc_state).terminal_permits@,
         match result {
             Some(handle) => !detached && handle.wf() && handle.task_id() == task.id()
                 && handle.controller() == vdc.id(),
@@ -606,7 +595,7 @@ fn spawn_task_impl<
 {
     let task_id = task.get_id();
     let ghost controller = vdc.id();
-    let ghost auth_ids = invariant_auth_ids(conc_state.invariants@);
+    let ghost auth_ids = authority_ids(authorities.handles);
     proof {
         use_type_invariant(&task_spec);
     }
@@ -616,23 +605,26 @@ fn spawn_task_impl<
         Ghost(auth_ids),
         Tracked(vdc_state),
     );
-    let tracked invariants = materialize_task_invariant_seq(
+    let tracked authority_handles = collect_authority_handles(
         task_spec.view(),
-        conc_state.invariants.borrow(),
+        &authorities.handles,
     );
-    let registration = TaskRegistration { exec_bundle, invariants: Tracked(invariants) };
+    let registration = TaskRegistration {
+        exec_bundle,
+        authority_handles: Tracked(authority_handles),
+    };
     proof {
         lemma_next_slot_seq_len(task_spec.view());
         assert forall|i: int| #![auto] 0 <= i < task_spec.view().len() implies {
-            &&& registration.invariants@[i].constant().0 == task_spec.view()[i].0
+            &&& registration.authority_handles@[i].constant().0 == task_spec.view()[i].0
             &&& registration.exec_bundle.prior_cells[i].slot() == prior_slot_seq(
                 task_spec.view(),
             )[i]
             &&& registration.exec_bundle.prior_cells[i].auth_id()
-                == registration.invariants@[i].constant().1
+                == registration.authority_handles@[i].constant().1
             &&& registration.exec_bundle.next_cells[i].slot() == next_slot_seq(task_spec.view())[i]
             &&& registration.exec_bundle.next_cells[i].auth_id()
-                == registration.invariants@[i].constant().1
+                == registration.authority_handles@[i].constant().1
         } by {
             lemma_prior_slot_seq_entry_obj(task_spec.view(), i);
             lemma_next_slot_seq_entry(task_spec.view(), i);
@@ -677,7 +669,8 @@ async fn run_registered_task<
         result.1@.task_id() == task_id,
         result.1@.controller() == vdc.id(),
 {
-    let TaskRegistration { exec_bundle, invariants: Tracked(invariants) } = registration;
+    let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
+        registration;
     let VerifiedRtExecHandleBundle {
         prior_cells,
         next_cells,
@@ -772,7 +765,7 @@ async fn run_registered_task<
         &*store,
         task_id,
         &write_data,
-        Tracked(invariants),
+        Tracked(authority_handles),
         permits,
     );
 

@@ -47,12 +47,15 @@ fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
 echo "unpermitted write: rejected"
 
-if run_verus --crate-type lib tests/verus/completion.rs --cfg reject_missing_completion >"$output" 2>&1; then
-    echo "error: missing completion unexpectedly verified" >&2
-    exit 1
-fi
-grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "missing completion: rejected"
+for case in reject_missing_completion reject_foreign_terminal reject_wrong_terminal_version; do
+    if run_verus --crate-type lib tests/verus/completion.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected at the completion precondition"
+done
 
 run_verus --crate-type lib tests/verus/predecessor.rs
 for case in reject_stale_predecessor reject_stale_version; do

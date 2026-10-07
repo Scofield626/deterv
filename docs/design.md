@@ -257,29 +257,33 @@ Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
 Both spawn APIs share registration and worker construction in `spawn_task_impl`.
 Its private `detached` flag selects pool submission with or without a result channel.
-`TaskRegistration` carries dependency cells and tracked invariant handles in task order; the invariant map stays in the coordinator.
+`Authorities` holds shared authority handles; spawning borrows it without mutation.
+`TaskRegistration` carries dependency cells and tracked authority handles in task order.
+`TerminalPermits` separately owns the permits collected after execution.
+Harvest checks each permit against the authority ID and final version recorded in `VdcState`.
+`VdcState::finish` uses these permits and successful completion evidence; it does not need the shared handles.
 
 ```rust
 // Coordinator (sequential, defines the reference order)
 fn spawn_task(pool, store, vdc, task_spec, task_id,
-    Tracked(vdc_state), Tracked(conc_state), body)
+    Tracked(vdc_state), Tracked(authorities), body)
 {
     spawn_task_impl(pool, store, vdc, task_spec, task_id,
-        Tracked(vdc_state), Tracked(conc_state), body, false).unwrap()
+        Tracked(vdc_state), Tracked(authorities), body, false).unwrap()
 }
 
 // Worker (concurrent, parallel execution)
 async fn run_registered_task(store, vdc, task_id, obj_versions, registration, body)
 {
     let TaskRegistration {
-        exec_bundle, invariants: Tracked(invariants)
+        exec_bundle, authority_handles: Tracked(authority_handles)
     } = registration;
     let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
     let view = TaskStore::new(&store, &obj_versions);
     let (value, writes) = body(&view);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
     let (advanced, witness) = commit_effects(&store, task_id, &writes,
-        Tracked(invariants), permits);                     // store + ghost commit
+        Tracked(authority_handles), permits);                     // store + ghost commit
     publish_successor_permits(exec_bundle, advanced);      // publish next authority
     value
 }
