@@ -341,33 +341,30 @@ pub fn harvest_terminal_permit(
     }
 }
 
-/// One task's dependency cells and verified invariant handles.
-struct ConcurrentTaskRegistration {
+/// One task's dependency cells and invariant handles, aligned in task order.
+struct TaskRegistration {
     exec_bundle: VerifiedRtExecHandleBundle,
-    task_invariants: Ghost<IMap<ObjId, Arc<ObjInvariant>>>,
-    task_invariant_handles: Tracked<Seq<Arc<ObjInvariant>>>,
+    invariants: Tracked<Seq<Arc<ObjInvariant>>>,
 }
 
-impl ConcurrentTaskRegistration {
+impl TaskRegistration {
     /// Registration binds every cell and capability to this task's objects and authorities.
     spec fn wf(self, obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
         &&& task_spec_well_formed(obj_versions)
-        &&& forall|obj: ObjId|
-            #![auto]
-            obj_versions_access_set(obj_versions).contains(obj)
-                ==> self.task_invariants@.contains_key(obj)
-                && self.task_invariants@[obj].constant().0 == obj
-        &&& self.task_invariant_handles@ == task_invariant_seq(self.task_invariants@, obj_versions)
-        &&& prior_cells_align_with_slots_and_auth(
-            self.exec_bundle.prior_cells@,
-            prior_slot_seq(obj_versions),
-            invariant_auth_ids(self.task_invariants@),
-        )
-        &&& cells_align_with_slots_and_auth(
-            self.exec_bundle.next_cells@,
-            next_slot_seq(obj_versions),
-            invariant_auth_ids(self.task_invariants@),
-        )
+        &&& self.invariants@.len() == obj_versions.len()
+        &&& self.exec_bundle.prior_cells.len() == obj_versions.len()
+        &&& self.exec_bundle.next_cells.len() == obj_versions.len()
+        &&& forall|i: int|
+            #![trigger self.invariants@[i].constant()]
+            #![trigger self.exec_bundle.prior_cells[i].slot()]
+            #![trigger self.exec_bundle.next_cells[i].slot()]
+            0 <= i < obj_versions.len() ==> {
+                &&& self.invariants@[i].constant().0 == obj_versions[i].0
+                &&& self.exec_bundle.prior_cells[i].slot() == prior_slot_seq(obj_versions)[i]
+                &&& self.exec_bundle.prior_cells[i].auth_id() == self.invariants@[i].constant().1
+                &&& self.exec_bundle.next_cells[i].slot() == next_slot_seq(obj_versions)[i]
+                &&& self.exec_bundle.next_cells[i].auth_id() == self.invariants@[i].constant().1
+            }
         &&& self.exec_bundle.prior_take_caps@.len() == self.exec_bundle.prior_cells.len()
         &&& forall|i: int|
             #![auto]
@@ -609,8 +606,7 @@ fn spawn_task_impl<
 {
     let task_id = task.get_id();
     let ghost controller = vdc.id();
-    let ghost invariants = conc_state.invariants@;
-    let ghost auth_ids = invariant_auth_ids(invariants);
+    let ghost auth_ids = invariant_auth_ids(conc_state.invariants@);
     proof {
         use_type_invariant(&task_spec);
     }
@@ -620,24 +616,26 @@ fn spawn_task_impl<
         Ghost(auth_ids),
         Tracked(vdc_state),
     );
-    let tracked task_invariant_handles = materialize_task_invariant_seq(
+    let tracked invariants = materialize_task_invariant_seq(
         task_spec.view(),
         conc_state.invariants.borrow(),
     );
-    let registration = ConcurrentTaskRegistration {
-        exec_bundle,
-        task_invariants: Ghost(invariants),
-        task_invariant_handles: Tracked(task_invariant_handles),
-    };
+    let registration = TaskRegistration { exec_bundle, invariants: Tracked(invariants) };
     proof {
         lemma_next_slot_seq_len(task_spec.view());
-        assert forall|i: int|
-            #![auto]
-            0 <= i < task_spec.view().len() implies auth_ids.contains_key(
-            next_slot_seq(task_spec.view())[i].0,
-        ) by {
+        assert forall|i: int| #![auto] 0 <= i < task_spec.view().len() implies {
+            &&& registration.invariants@[i].constant().0 == task_spec.view()[i].0
+            &&& registration.exec_bundle.prior_cells[i].slot() == prior_slot_seq(
+                task_spec.view(),
+            )[i]
+            &&& registration.exec_bundle.prior_cells[i].auth_id()
+                == registration.invariants@[i].constant().1
+            &&& registration.exec_bundle.next_cells[i].slot() == next_slot_seq(task_spec.view())[i]
+            &&& registration.exec_bundle.next_cells[i].auth_id()
+                == registration.invariants@[i].constant().1
+        } by {
+            lemma_prior_slot_seq_entry_obj(task_spec.view(), i);
             lemma_next_slot_seq_entry(task_spec.view(), i);
-            assert(obj_versions_access_set(task_spec.view()).contains(task_spec.view()[i].0));
         }
     }
     let obj_versions = task_spec.into_vec();
@@ -669,7 +667,7 @@ async fn run_registered_task<
     vdc: Arc<Vdc>,
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
-    registration: ConcurrentTaskRegistration,
+    registration: TaskRegistration,
     body: F,
 ) -> (result: (T, Tracked<TaskCompletion>))
     requires
@@ -679,12 +677,7 @@ async fn run_registered_task<
         result.1@.task_id() == task_id,
         result.1@.controller() == vdc.id(),
 {
-    let ConcurrentTaskRegistration {
-        exec_bundle,
-        task_invariants: Ghost(task_invariants),
-        task_invariant_handles: Tracked(task_invariant_handles),
-    } = registration;
-    let ghost auth_ids = invariant_auth_ids(task_invariants);
+    let TaskRegistration { exec_bundle, invariants: Tracked(invariants) } = registration;
     let VerifiedRtExecHandleBundle {
         prior_cells,
         next_cells,
@@ -714,19 +707,15 @@ async fn run_registered_task<
                 ),
             // Dependency slots stay fixed while their permits are acquired.
             forall|k: int|
-                #![auto]
-                0 <= k < prior_cells.len() ==> prior_cells@[k].slot() == prior_slot_seq(
-                    obj_versions@,
-                )[k] && prior_cells@[k].auth_id() == auth_ids[prior_slot_seq(obj_versions@)[k].0],
+                #![trigger prior_cells@[k].slot()]
+                0 <= k < prior_cells.len() ==> prior_cells@[k].slot() == obj_versions@[k],
             // Collected permits cover the suffix in task order.
             forall|k: int|
                 #![auto]
                 0 <= k < prior_permits.len() ==> prior_permits[k].wf() && prior_permits[k].obj
-                    == prior_slot_seq(obj_versions@)[remaining as int + k].0
-                    && prior_permits[k].version() == prior_slot_seq(obj_versions@)[remaining as int
-                    + k].1 && prior_permits[k].auth_id == auth_ids[prior_slot_seq(
-                    obj_versions@,
-                )[remaining as int + k].0],
+                    == obj_versions@[remaining as int + k].0 && prior_permits[k].version()
+                    == obj_versions@[remaining as int + k].1 && prior_permits[k].auth_id
+                    == prior_cells@[remaining as int + k].auth_id(),
         decreases remaining,
     {
         let tracked token;
@@ -750,7 +739,7 @@ async fn run_registered_task<
                 assert(prior_cells@[k].accepts_input(previous_caps[k], previous_initial));
                 lemma_prior_slot_seq_entry_obj(obj_versions@, k);
                 lemma_prior_slot_seq_entry_obj(obj_versions@, remaining - 1);
-                assert(obj_versions@[k].0 != obj_versions@[remaining - 1].0);
+                assert(prior_cells@[k].slot().0 != prior_cells@[remaining - 1].slot().0);
             }
         }
         let Tracked(permit) = prior_cells[remaining - 1].wait_and_take(Tracked(token)).await ;
@@ -772,32 +761,18 @@ async fn run_registered_task<
         reject_access();
     }
     let permits = PermitList { len: obj_versions.len(), permits: Tracked(prior_permits) };
-    let ghost old_permits = permits.view();
     proof {
         assert forall|i: int|
-            #![trigger old_permits[i].obj]
+            #![trigger permits.view()[i].obj]
             #![trigger obj_versions@[i].0]
-            0 <= i < obj_versions.len() implies {
-            &&& old_permits[i].obj == obj_versions@[i].0
-            &&& old_permits[i].version() == obj_versions@[i].1
-            &&& old_permits[i].auth_id == task_invariants[obj_versions@[i].0].constant().1
-        } by {
-            lemma_prior_slot_seq_entry_obj(obj_versions@, i);
-            assert(obj_versions_access_set(obj_versions@).contains(obj_versions@[i].0));
-        }
+            0 <= i < obj_versions.len() implies permits.view()[i].obj == obj_versions@[i].0 by {}
         assert(permits.objs() =~= write_data_objs(obj_versions@));
-        assert forall|i: int| #![auto] 0 <= i < permits.len implies {
-            &&& old_permits[i].obj == task_invariant_handles[i].constant().0
-            &&& old_permits[i].auth_id == task_invariant_handles[i].constant().1
-        } by {
-            assert(obj_versions_access_set(obj_versions@).contains(obj_versions@[i].0));
-        }
     }
     let (advanced, _store_witness) = commit_effects(
         &*store,
         task_id,
         &write_data,
-        Tracked(task_invariant_handles),
+        Tracked(invariants),
         permits,
     );
 

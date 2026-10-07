@@ -257,6 +257,7 @@ Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
 Both spawn APIs share registration and worker construction in `spawn_task_impl`.
 Its private `detached` flag selects pool submission with or without a result channel.
+`TaskRegistration` carries dependency cells and tracked invariant handles in task order; the invariant map stays in the coordinator.
 
 ```rust
 // Coordinator (sequential, defines the reference order)
@@ -270,8 +271,8 @@ fn spawn_task(pool, store, vdc, task_spec, task_id,
 // Worker (concurrent, parallel execution)
 async fn run_registered_task(store, vdc, task_id, obj_versions, registration, body)
 {
-    let ConcurrentTaskRegistration {
-        exec_bundle, task_invariant_handles: Tracked(invariants), ..
+    let TaskRegistration {
+        exec_bundle, invariants: Tracked(invariants)
     } = registration;
     let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
     let view = TaskStore::new(&store, &obj_versions);
