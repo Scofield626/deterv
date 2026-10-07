@@ -24,6 +24,13 @@ Storage must return current values and apply writes in order.
 It accepts a user-supplied [`CommitStore`](shared/commit_store.rs); `ReadView::get` tracks reads and returns owned values.
 It needs no declared access sets and has no Verus proof.
 See the [tests](tests/optimistic.rs) for usage and the module documentation for caller assumptions.
+`EpochOutput.timings` reports callback execution, barrier wait, validation, retries, and commit durations.
+Execution is summed callback wall time, not CPU time; overlapping durations must not be added.
+
+If validation accepts a speculative transaction, earlier commits changed none of its observed objects, including absent objects.
+Under the callback, storage, and value assumptions, it produces the same result and writes as sequential execution.
+Otherwise, its retry observes the correct committed prefix.
+This is a written correctness argument, not a Verus proof; sequential comparisons test behavior under these assumptions.
 
 ## Architecture
 
@@ -128,3 +135,22 @@ For example:
 ```bash
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
+
+### Optimistic prototype comparison
+
+```bash
+cargo run --release --example optimistic -- readers 4 1000 100000
+cargo run --release --example optimistic -- disjoint 4 1000 100000
+cargo run --release --example optimistic -- contended 4 1000 100000
+```
+
+Arguments select workload, workers, task count, and CPU iterations per task.
+Each run checks accepted results and final values against sequential execution and the existing unverified pessimistic runtime.
+The optimistic runtime owns a fixed worker pool; the pessimistic runtime uses Tokio's blocking pool.
+Both pools use the requested worker count and the same `CommitStore` implementation backed by `DashMap`.
+Optimistic pool construction and shutdown are outside its epoch timer.
+The program reports wall times, retry count, phase timings, and Linux process peak memory.
+The memory measurement includes all three runs and reference data; it does not isolate one runtime's allocations.
+Compare one worker with several workers on an idle machine to check CPU scaling.
+Shared readers should have zero retries; contended writes expose the cost of serial retries.
+Use repeated runs before drawing performance conclusions.
