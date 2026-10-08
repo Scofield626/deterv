@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use deterv::unverified_rt::optimistic::{EpochError, ReadView, Runtime};
+use deterv::unverified_rt::optimistic::{EpochError, OptimisticRuntime, ReadView};
 use deterv::unverified_rt::ObjId;
 
 fn object(id: u64) -> ObjId {
@@ -9,7 +9,7 @@ fn object(id: u64) -> ObjId {
 
 #[tokio::test]
 async fn stale_and_absent_reads_retry_in_order() {
-    let mut runtime = Runtime::new(HashMap::new(), 3.try_into().unwrap());
+    let mut runtime = OptimisticRuntime::new(HashMap::new(), 3.try_into().unwrap());
     let tasks: Vec<_> = (0..3)
         .map(|_| {
             |view: &mut ReadView<'_, u64>| {
@@ -26,7 +26,8 @@ async fn stale_and_absent_reads_retry_in_order() {
 
 #[tokio::test]
 async fn shared_readers_and_blind_writers_do_not_retry() {
-    let mut runtime = Runtime::new(HashMap::from([(object(0), 7)]), 2.try_into().unwrap());
+    let mut runtime =
+        OptimisticRuntime::new(HashMap::from([(object(0), 7)]), 2.try_into().unwrap());
     let tasks: Vec<_> = (0..8)
         .map(|index| {
             move |view: &mut ReadView<'_, u64>| {
@@ -43,7 +44,7 @@ async fn shared_readers_and_blind_writers_do_not_retry() {
 
 #[tokio::test]
 async fn retry_failure_reports_committed_prefix_and_prevents_reuse() {
-    let mut runtime = Runtime::new(HashMap::new(), 2.try_into().unwrap());
+    let mut runtime = OptimisticRuntime::new(HashMap::new(), 2.try_into().unwrap());
     let tasks: Vec<_> = (0..2)
         .map(|index| {
             move |view: &mut ReadView<'_, u64>| {

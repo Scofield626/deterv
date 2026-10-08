@@ -4,6 +4,8 @@
 //! parameters, without external effects or store aliases. Values must remain
 //! stable through shared references. These are caller assumptions, not proofs.
 use std::collections::{HashMap, HashSet};
+use std::error::Error;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -16,7 +18,7 @@ pub use pool::WorkerError;
 use pool::WorkerPool;
 
 /// Read-only task access. Even an absent object becomes a read dependency.
-/// Buffered writes do not change reads within the same attempt.
+/// Buffered writes do not change reads within the same speculative transaction.
 pub struct ReadView<'a, V> {
     store: &'a HashMap<ObjId, V>,
     reads: HashSet<ObjId>,
@@ -29,30 +31,31 @@ impl<'a, V> ReadView<'a, V> {
     }
 }
 
-struct Attempt<V, R> {
+struct SpeculativeTxn<V, R> {
     reads: HashSet<ObjId>,
     result: R,
     writes: Vec<(ObjId, V)>,
 }
 
-fn execute<V, R, F>(store: Arc<HashMap<ObjId, V>>, task: F) -> (F, Attempt<V, R>)
+fn execute<V, R, F>(store: Arc<HashMap<ObjId, V>>, task: F) -> (F, SpeculativeTxn<V, R>)
 where
     F: Fn(&mut ReadView<'_, V>) -> (R, Vec<(ObjId, V)>),
 {
     let mut view = ReadView {
         store: &store,
+        // Each get records a dependency as the task runs, including missing objects.
         reads: HashSet::new(),
     };
     let (result, writes) = task(&mut view);
-    let attempt = Attempt {
+    let txn = SpeculativeTxn {
         reads: view.reads,
         result,
         writes,
     };
-    (task, attempt)
+    (task, txn)
 }
 
-/// Accepted results in input order, with the number of discarded attempts.
+/// Accepted results in input order, with the number of discarded speculative transactions.
 #[derive(Debug)]
 pub struct EpochOutput<R> {
     pub results: Vec<R>,
@@ -71,8 +74,8 @@ pub enum EpochError {
     },
 }
 
-impl std::fmt::Display for EpochError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for EpochError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Unusable => write!(f, "runtime is unusable after an incomplete epoch"),
             Self::Worker {
@@ -86,8 +89,8 @@ impl std::fmt::Display for EpochError {
     }
 }
 
-impl std::error::Error for EpochError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl Error for EpochError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Unusable => None,
             Self::Worker { source, .. } => Some(source),
@@ -98,13 +101,13 @@ impl std::error::Error for EpochError {
 /// Owns the shared store and allows only one epoch at a time.
 /// A fixed worker pool and its task queue persist across epochs.
 /// Dropping the runtime waits for submitted work and joins its workers.
-pub struct Runtime<V> {
+pub struct OptimisticRuntime<V> {
     store: Arc<HashMap<ObjId, V>>,
     workers: WorkerPool,
     usable: bool,
 }
 
-impl<V: Send + Sync + 'static> Runtime<V> {
+impl<V: Send + Sync + 'static> OptimisticRuntime<V> {
     /// Create the store and start exactly `workers` OS threads.
     ///
     /// Panics if an OS thread cannot be started.
@@ -139,7 +142,7 @@ impl<V: Send + Sync + 'static> Runtime<V> {
         }
         // Set this before any user code or await; unwinding must not allow reuse.
         self.usable = false;
-        let mut attempts: Vec<_> = (0..tasks.len()).map(|_| None).collect();
+        let mut txns: Vec<_> = (0..tasks.len()).map(|_| None).collect();
         let mut pending = tasks.into_iter().enumerate();
         let (complete, mut completed) = mpsc::unbounded_channel();
         let mut active = 0;
@@ -160,8 +163,8 @@ impl<V: Send + Sync + 'static> Runtime<V> {
             let (index, result) = completed.recv().await.unwrap();
             active -= 1;
             match result {
-                Ok(attempt) => {
-                    attempts[index] = Some(attempt);
+                Ok(txn) => {
+                    txns[index] = Some(txn);
                 }
                 Err(source) => {
                     if failure.is_none() {
@@ -181,15 +184,15 @@ impl<V: Send + Sync + 'static> Runtime<V> {
         // Every speculative job has completed. Only accepted writes affect validation.
         let mut changed = HashSet::new();
         let mut epoch = EpochOutput {
-            results: Vec::with_capacity(attempts.len()),
+            results: Vec::with_capacity(txns.len()),
             retries: 0,
         };
-        for (index, attempt) in attempts.into_iter().enumerate() {
-            let (task, mut attempt) = attempt.unwrap();
-            let stale = !attempt.reads.is_disjoint(&changed);
+        for (index, txn) in txns.into_iter().enumerate() {
+            let (task, mut txn) = txn.unwrap();
+            let stale = !txn.reads.is_disjoint(&changed);
             if stale {
                 // Drop the stale output before retrying, including its writes.
-                drop(attempt);
+                drop(txn);
                 let store = Arc::clone(&self.store);
                 self.workers
                     .submit(index, &complete, move || execute(store, task));
@@ -199,15 +202,15 @@ impl<V: Send + Sync + 'static> Runtime<V> {
                     committed: index,
                     source,
                 })?;
-                attempt = replacement;
+                txn = replacement;
                 epoch.retries += 1;
             }
             let store = Arc::get_mut(&mut self.store).unwrap();
-            for (object, value) in attempt.writes {
+            for (object, value) in txn.writes {
                 store.insert(object, value);
                 changed.insert(object);
             }
-            epoch.results.push(attempt.result);
+            epoch.results.push(txn.result);
         }
         self.usable = true;
         Ok(epoch)

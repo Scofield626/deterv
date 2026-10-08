@@ -1,4 +1,6 @@
 use std::any::Any;
+use std::error::Error;
+use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use std::num::NonZeroUsize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
@@ -13,16 +15,16 @@ pub struct WorkerError {
     panic: Mutex<Box<dyn Any + Send>>,
 }
 
-impl std::fmt::Debug for WorkerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for WorkerError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_tuple("WorkerError")
             .field(&format_args!("{self}"))
             .finish()
     }
 }
 
-impl std::fmt::Display for WorkerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for WorkerError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let panic = self.panic.lock().unwrap_or_else(|error| error.into_inner());
         let message = if let Some(message) = panic.downcast_ref::<String>() {
             message.as_str()
@@ -35,7 +37,7 @@ impl std::fmt::Display for WorkerError {
     }
 }
 
-impl std::error::Error for WorkerError {}
+impl Error for WorkerError {}
 
 pub(super) struct WorkerPool {
     inner: SharedPool,
