@@ -3,13 +3,20 @@
 //! Verus currently crashes when a verified future must satisfy `Send` (#2323).
 //! Workers therefore receive `Send` factories and create futures on their own
 //! thread. Each local executor suspends dependency waits without parking its worker.
+//!
+//! The unverified pessimistic runtime uses `tokio::spawn`, which requires `Send`
+//! futures. It has no Verus restriction and uses Tokio's scheduler directly.
+//! Performance comparisons therefore include scheduling differences between the
+//! verified and unverified pessimistic runtimes.
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
 
 use vstd::future::*;
 use vstd::prelude::*;
+
+#[verifier::external]
+#[path = "../shared/worker_pool.rs"]
+mod worker_pool;
 
 verus! {
 
@@ -36,9 +43,7 @@ impl<T> LocalFuture<T> {
 
 #[verifier::external_body]
 pub struct TrustedPool {
-    sender: Option<crossbeam_channel::Sender<BoxedTask>>,
-    workers: Vec<JoinHandle<()>>,
-    work_available: Arc<tokio::sync::Notify>,
+    inner: worker_pool::WorkerPool,
 }
 
 /// Dropping this handle detaches its task; it does not cancel it.
@@ -94,50 +99,11 @@ pub fn block_on<F: Future>(future: F) -> (result: F::Output)
 }
 
 } // verus!
-type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
-
 #[verifier::external]
 impl TrustedPool {
     pub fn new(num_threads: usize) -> Self {
-        assert!(
-            num_threads > 0,
-            "TrustedPool requires at least one worker thread"
-        );
-        let (sender, receiver) = crossbeam_channel::unbounded::<BoxedTask>();
-        let work_available = Arc::new(tokio::sync::Notify::new());
-        let mut workers = Vec::with_capacity(num_threads);
-        for _ in 0..num_threads {
-            let rx = receiver.clone();
-            let work_available = work_available.clone();
-            workers.push(thread::spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .build()
-                    .expect("failed to create worker runtime");
-                let local = tokio::task::LocalSet::new();
-                local.spawn_local(async move {
-                    loop {
-                        let notified = work_available.notified();
-                        tokio::pin!(notified);
-                        // Register before checking the shared queue to avoid lost wakeups.
-                        notified.as_mut().enable();
-                        match rx.try_recv() {
-                            Ok(factory) => {
-                                factory();
-                                tokio::task::consume_budget().await;
-                            }
-                            Err(crossbeam_channel::TryRecvError::Empty) => notified.await,
-                            Err(crossbeam_channel::TryRecvError::Disconnected) => break,
-                        }
-                    }
-                });
-                // After queue closure, continue polling until all local tasks finish.
-                runtime.block_on(local);
-            }));
-        }
         Self {
-            sender: Some(sender),
-            workers,
-            work_available,
+            inner: worker_pool::WorkerPool::new(num_threads, None),
         }
     }
 
@@ -147,7 +113,7 @@ impl TrustedPool {
         T: Send + 'static,
     {
         let (tx, rx) = crossbeam_channel::bounded(1);
-        let boxed: BoxedTask = Box::new(move || {
+        self.inner.execute(move || {
             tokio::task::spawn_local(async move {
                 let result = tokio::task::spawn_local(async move { factory().future.await })
                     .await
@@ -155,12 +121,6 @@ impl TrustedPool {
                 let _ = tx.send(result);
             });
         });
-        self.sender
-            .as_ref()
-            .expect("pool not shut down")
-            .send(boxed)
-            .expect("pool not shut down");
-        self.work_available.notify_one();
         PoolHandle { rx }
     }
 
@@ -169,34 +129,15 @@ impl TrustedPool {
         F: FnOnce() -> LocalFuture<T> + Send + 'static,
         T: 'static,
     {
-        let boxed: BoxedTask = Box::new(move || {
+        self.inner.execute(move || {
             tokio::task::spawn_local(async move { factory().future.await });
         });
-        self.sender
-            .as_ref()
-            .expect("pool not shut down")
-            .send(boxed)
-            .expect("pool not shut down");
-        self.work_available.notify_one();
     }
 
     /// Drain the shared queue and local futures before joining the worker threads.
     /// Failed predecessors can leave successors pending indefinitely.
     pub fn shutdown(mut self) {
-        drop(self.sender.take());
-        self.work_available.notify_waiters();
-        for w in self.workers.drain(..) {
-            let _ = w.join();
-        }
-    }
-}
-
-#[verifier::external]
-impl Drop for TrustedPool {
-    fn drop(&mut self) {
-        // Queue closure must wake receivers even when the caller omits shutdown.
-        drop(self.sender.take());
-        self.work_available.notify_waiters();
+        self.inner.shutdown();
     }
 }
 

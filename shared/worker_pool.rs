@@ -1,0 +1,101 @@
+//! Fixed worker threads and one shared queue, with a local executor per worker.
+//!
+//! Jobs run directly on a worker. Async adapters can spawn local futures there;
+//! those futures stay on that worker and drain after the input queue closes.
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+pub(crate) struct WorkerPool {
+    sender: Option<crossbeam_channel::Sender<Job>>,
+    workers: Vec<JoinHandle<()>>,
+    work_available: Arc<tokio::sync::Notify>,
+}
+
+impl WorkerPool {
+    /// Use a bounded queue when the caller limits outstanding jobs.
+    /// Dependency runtimes use an unbounded queue to admit successor tasks.
+    pub(crate) fn new(workers: usize, queue_capacity: Option<usize>) -> Self {
+        assert!(workers > 0, "worker count must be positive");
+        let (sender, receiver) = match queue_capacity {
+            Some(capacity) => crossbeam_channel::bounded::<Job>(capacity),
+            None => crossbeam_channel::unbounded::<Job>(),
+        };
+        let mut pool = Self {
+            sender: Some(sender),
+            workers: Vec::with_capacity(workers),
+            work_available: Arc::new(tokio::sync::Notify::new()),
+        };
+        for index in 0..workers {
+            let receiver = receiver.clone();
+            let work_available = pool.work_available.clone();
+            let worker = thread::Builder::new()
+                .name(format!("deterv-worker-{index}"))
+                .spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .build()
+                        .expect("could not create worker executor");
+                    let local = tokio::task::LocalSet::new();
+                    local.spawn_local(async move {
+                        loop {
+                            let notified = work_available.notified();
+                            tokio::pin!(notified);
+                            // Register before checking the queue to avoid lost wakeups.
+                            notified.as_mut().enable();
+                            match receiver.try_recv() {
+                                Ok(job) => {
+                                    // A cancelled caller may leave a panicking output
+                                    // destructor for this worker to run.
+                                    let _ = catch_unwind(AssertUnwindSafe(job));
+                                    tokio::task::consume_budget().await;
+                                }
+                                Err(crossbeam_channel::TryRecvError::Empty) => notified.await,
+                                Err(crossbeam_channel::TryRecvError::Disconnected) => break,
+                            }
+                        }
+                    });
+                    runtime.block_on(local);
+                })
+                .expect("could not start worker thread");
+            pool.workers.push(worker);
+        }
+        pool
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.workers.len()
+    }
+
+    /// Queue one job without blocking. Bounded callers must leave queue capacity.
+    pub(crate) fn execute(&self, job: impl FnOnce() + Send + 'static) {
+        self.sender
+            .as_ref()
+            .expect("pool is shut down")
+            .try_send(Box::new(job))
+            .expect("pool is shut down or its queue is full");
+        self.work_available.notify_one();
+    }
+
+    /// Close the queue, drain jobs and local futures, then join the workers.
+    /// A future waiting for an event that never arrives can prevent shutdown.
+    pub(crate) fn shutdown(&mut self) {
+        self.close();
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+
+    fn close(&mut self) {
+        drop(self.sender.take());
+        self.work_available.notify_waiters();
+    }
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        // Preserve detached-task behavior. Owners that need to join call shutdown.
+        self.close();
+    }
+}

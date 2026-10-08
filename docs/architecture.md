@@ -22,9 +22,10 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/controller.rs` | Registration history, lifecycle, and trusted concrete map operations |
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
-| `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker-local Tokio scheduling, async signals, and shared store state |
+| `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by both implementations |
+| `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
 
 The [design book](design.md) explains the access-permit mechanism and store API.
 See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
