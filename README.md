@@ -24,6 +24,7 @@ Storage must return current values and apply writes in order.
 Callbacks read through `ReadView` and return a result and an ordered write vector.
 The runtime creates a fixed worker pool and a bounded task queue at construction.
 Workers reuse that queue across epochs, including retries.
+The optimistic and verified pessimistic runtimes share the worker implementation, with separate submission and completion adapters.
 Each epoch waits for all speculative results, validates reads, and commits in batch order.
 A stale read causes one retry against the committed prefix.
 

@@ -4,6 +4,8 @@ pub mod optimistic;
 pub mod task;
 pub mod types;
 pub mod versioned_dependency_controller;
+#[path = "../shared/worker_pool.rs"]
+pub(crate) mod worker_pool;
 
 pub use task::spawn_task;
 pub use types::{ObjId, SeqNum, TaskID, INITIAL_VERSION};

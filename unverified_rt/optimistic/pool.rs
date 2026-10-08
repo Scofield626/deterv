@@ -2,10 +2,10 @@ use std::any::Any;
 use std::num::NonZeroUsize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
-use std::thread::{self, JoinHandle};
 
-use crossbeam_channel::{bounded, Sender};
 use tokio::sync::mpsc::UnboundedSender;
+
+use super::super::worker_pool::WorkerPool as SharedPool;
 
 /// A callback panicked on a runtime-owned worker.
 pub struct WorkerError {
@@ -37,39 +37,19 @@ impl std::fmt::Display for WorkerError {
 
 impl std::error::Error for WorkerError {}
 
-type Job = Box<dyn FnOnce() + Send + 'static>;
-
 pub(super) struct WorkerPool {
-    jobs: Option<Sender<Job>>,
-    threads: Vec<JoinHandle<()>>,
+    inner: SharedPool,
 }
 
 impl WorkerPool {
     pub(super) fn new(workers: NonZeroUsize) -> Self {
-        let (sender, receiver) = bounded::<Job>(workers.get());
-        let mut pool = Self {
-            jobs: Some(sender),
-            threads: Vec::with_capacity(workers.get()),
-        };
-        for index in 0..workers.get() {
-            let receiver = receiver.clone();
-            let thread = thread::Builder::new()
-                .name(format!("deterv-optimistic-{index}"))
-                .spawn(move || {
-                    while let Ok(job) = receiver.recv() {
-                        // Cancelled epochs can drop user outputs on this thread.
-                        // A panicking destructor must not stop the worker loop.
-                        let _ = catch_unwind(AssertUnwindSafe(job));
-                    }
-                })
-                .expect("could not start optimistic worker");
-            pool.threads.push(thread);
+        Self {
+            inner: SharedPool::new(workers.get(), Some(workers.get())),
         }
-        pool
     }
 
     pub(super) fn len(&self) -> usize {
-        self.threads.len()
+        self.inner.len()
     }
 
     pub(super) fn submit<T: Send + 'static>(
@@ -79,24 +59,18 @@ impl WorkerPool {
         task: impl FnOnce() -> T + Send + 'static,
     ) {
         let complete = complete.clone();
-        let job = Box::new(move || {
+        // At most `len()` jobs are outstanding, so the bounded queue has room.
+        self.inner.execute(move || {
             let result = catch_unwind(AssertUnwindSafe(task)).map_err(|panic| WorkerError {
                 panic: Mutex::new(panic),
             });
             let _ = complete.send((index, result));
         });
-        // The coordinator keeps at most `len()` jobs outstanding, so this queue
-        // always has capacity. Submission must not block the async coordinator.
-        assert!(self.jobs.as_ref().unwrap().try_send(job).is_ok());
     }
 }
 
 impl Drop for WorkerPool {
     fn drop(&mut self) {
-        // Disconnect the queue, drain submitted work, then join each worker once.
-        drop(self.jobs.take());
-        for thread in self.threads.drain(..) {
-            let _ = thread.join();
-        }
+        self.inner.shutdown();
     }
 }
