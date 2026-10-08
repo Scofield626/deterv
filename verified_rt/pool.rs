@@ -3,6 +3,11 @@
 //! Verus currently crashes when a verified future must satisfy `Send` (#2323).
 //! Workers therefore receive `Send` factories and create futures on their own
 //! thread. Each local executor suspends dependency waits without parking its worker.
+//!
+//! The unverified pessimistic runtime uses `tokio::spawn`, which requires `Send`
+//! futures. It has no Verus restriction and uses Tokio's scheduler directly.
+//! Performance comparisons therefore include scheduling differences between the
+//! verified and unverified pessimistic runtimes.
 use std::future::Future;
 use std::pin::Pin;
 
