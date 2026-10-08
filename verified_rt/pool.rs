@@ -11,7 +11,7 @@ use vstd::prelude::*;
 
 #[verifier::external]
 #[path = "../shared/worker_pool.rs"]
-mod implementation;
+mod worker_pool;
 
 verus! {
 
@@ -38,7 +38,7 @@ impl<T> LocalFuture<T> {
 
 #[verifier::external_body]
 pub struct TrustedPool {
-    inner: implementation::WorkerPool,
+    inner: worker_pool::WorkerPool,
 }
 
 /// Dropping this handle detaches its task; it does not cancel it.
@@ -98,7 +98,7 @@ pub fn block_on<F: Future>(future: F) -> (result: F::Output)
 impl TrustedPool {
     pub fn new(num_threads: usize) -> Self {
         Self {
-            inner: implementation::WorkerPool::new(num_threads, None),
+            inner: worker_pool::WorkerPool::new(num_threads, None),
         }
     }
 
