@@ -2,8 +2,10 @@
 //!
 //! Callbacks must be deterministic functions of tracked reads and immutable
 //! parameters, without external effects or store aliases. Values must remain
-//! stable through shared references. These are caller assumptions, not proofs.
-use std::collections::{HashMap, HashSet};
+//! stable through shared references. Storage must return current values and apply
+//! writes in order. No external code may change the store during an unfinished
+//! epoch, including after cancellation. These are caller assumptions, not proofs.
+use std::collections::HashSet;
 use std::error::Error;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::num::NonZeroUsize;
@@ -11,7 +13,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use super::ObjId;
+use super::{CommitStore, ObjId};
 
 mod pool;
 pub use pool::WorkerError;
@@ -19,15 +21,15 @@ use pool::WorkerPool;
 
 /// Read-only task access. Even an absent object becomes a read dependency.
 /// Buffered writes do not change reads within the same speculative transaction.
-pub struct ReadView<'a, V> {
-    store: &'a HashMap<ObjId, V>,
+pub struct ReadView<'a, S: CommitStore> {
+    store: &'a S,
     reads: HashSet<ObjId>,
 }
 
-impl<'a, V> ReadView<'a, V> {
-    pub fn get(&mut self, object: ObjId) -> Option<&'a V> {
+impl<S: CommitStore> ReadView<'_, S> {
+    pub fn get(&mut self, object: ObjId) -> Option<S::Value> {
         self.reads.insert(object);
-        self.store.get(&object)
+        self.store.store_read(&object)
     }
 }
 
@@ -37,12 +39,12 @@ struct SpeculativeTxn<V, R> {
     writes: Vec<(ObjId, V)>,
 }
 
-fn execute<V, R, F>(store: Arc<HashMap<ObjId, V>>, task: F) -> (F, SpeculativeTxn<V, R>)
+fn execute<S: CommitStore, R, F>(store: Arc<S>, task: F) -> (F, SpeculativeTxn<S::Value, R>)
 where
-    F: Fn(&mut ReadView<'_, V>) -> (R, Vec<(ObjId, V)>),
+    F: Fn(&mut ReadView<'_, S>) -> (R, Vec<(ObjId, S::Value)>),
 {
     let mut view = ReadView {
-        store: &store,
+        store: store.as_ref(),
         // Each get records a dependency as the task runs, including missing objects.
         reads: HashSet::new(),
     };
@@ -101,17 +103,20 @@ impl Error for EpochError {
 /// Owns the shared store and allows only one epoch at a time.
 /// A fixed worker pool and its task queue persist across epochs.
 /// Dropping the runtime waits for submitted work and joins its workers.
-pub struct OptimisticRuntime<V> {
-    store: Arc<HashMap<ObjId, V>>,
+pub struct OptimisticRuntime<S: CommitStore> {
+    store: Arc<S>,
     workers: WorkerPool,
     usable: bool,
 }
 
-impl<V: Send + Sync + 'static> OptimisticRuntime<V> {
-    /// Create the store and start exactly `workers` OS threads.
+impl<S: CommitStore + 'static> OptimisticRuntime<S>
+where
+    S::Value: 'static,
+{
+    /// Take ownership of the store and start exactly `workers` OS threads.
     ///
     /// Panics if an OS thread cannot be started.
-    pub fn new(store: HashMap<ObjId, V>, workers: NonZeroUsize) -> Self {
+    pub fn new(store: S, workers: NonZeroUsize) -> Self {
         Self {
             store: Arc::new(store),
             workers: WorkerPool::new(workers),
@@ -120,12 +125,14 @@ impl<V: Send + Sync + 'static> OptimisticRuntime<V> {
     }
 
     /// Inspect committed values, including a partial prefix after failure.
-    pub fn store(&self) -> &HashMap<ObjId, V> {
+    /// Do not modify storage while an epoch remains unfinished.
+    pub fn store(&self) -> &S {
         &self.store
     }
 
     /// Execute a fixed batch. Each callback runs once, or twice after a conflict.
     /// Callbacks must also handle epoch-start values, including missing objects.
+    /// Storage receives the zero-based input position as the task ID for each epoch.
     ///
     /// Speculative worker failures drain submitted jobs before returning, without
     /// committing. A retry failure preserves earlier commits. There is no rollback
@@ -134,7 +141,7 @@ impl<V: Send + Sync + 'static> OptimisticRuntime<V> {
     /// for them, so callbacks must finish without requiring the dropping thread.
     pub async fn run_epoch<F, R>(&mut self, tasks: Vec<F>) -> Result<EpochOutput<R>, EpochError>
     where
-        F: Fn(&mut ReadView<'_, V>) -> (R, Vec<(ObjId, V)>) + Send + 'static,
+        F: Fn(&mut ReadView<'_, S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
         R: Send + 'static,
     {
         if !self.usable {
@@ -205,10 +212,9 @@ impl<V: Send + Sync + 'static> OptimisticRuntime<V> {
                 txn = replacement;
                 epoch.retries += 1;
             }
-            let store = Arc::get_mut(&mut self.store).unwrap();
-            for (object, value) in txn.writes {
-                store.insert(object, value);
-                changed.insert(object);
+            self.store.store_apply(index as u64, &txn.writes);
+            for (object, _) in &txn.writes {
+                changed.insert(*object);
             }
             epoch.results.push(txn.result);
         }

@@ -21,6 +21,7 @@ Storage must return current values and apply writes in order.
 ## Optimistic prototype
 
 [`OptimisticRuntime`](unverified_rt/optimistic/mod.rs) tracks reads during execution and commits in batch order, retrying stale reads.
+It accepts a user-supplied [`CommitStore`](shared/commit_store.rs); `ReadView::get` tracks reads and returns owned values.
 It needs no declared access sets and has no Verus proof.
 See the [tests](tests/optimistic.rs) for usage and the module documentation for caller assumptions.
 
@@ -39,7 +40,7 @@ framework/                 Models and shared verification code
   refinement.rs            Prove final versions and completion match the model
 verified_rt/               Async dependency runtime and its proofs
 unverified_rt/             Unverified Tokio runtime
-shared/                    Worker pool and hasher
+shared/                    Store interface, worker pool, and hasher
 tests/                     Runtime tests and proof checks
   support/                 Setup used by tests and benchmarks
 benches/                   Benchmarks for both runtimes
