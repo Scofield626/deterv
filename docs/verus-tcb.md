@@ -83,7 +83,7 @@ These semantic assumptions introduce no new trusted annotations or verified cont
 `reject_access` is a trusted, unconditionally panicking failure shell.
 See [task semantics](task-semantics.md) for assumptions about access to shared store state, including through captured references.
 
-### `verified_rt/pool.rs`
+### `verified_rt/pool.rs` and `shared/worker_pool.rs`
 
 - `LocalFuture<T>` (`external_body`) and `predicate` (`uninterp spec`)
   Trusted predicate: owns one boxed future whose completed output satisfies the predicate.
@@ -97,7 +97,9 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 
 - `TrustedPool` (`external_body`) and its implementation (`external`)
   Trusted predicate: owns worker threads and their shared input queue.
-  Justification: workers share the existing Crossbeam queue and each drives a Tokio `LocalSet`.
+  Justification: the wrapper delegates thread creation, queue wakeups, and shutdown to `shared/worker_pool.rs`, included as an `external` module.
+  Workers share the existing Crossbeam queue and each drives a Tokio `LocalSet`.
+  The optimistic runtime reuses this implementation through its own submission and completion adapter.
   A Tokio notification wakes idle queue receivers; registration precedes the queue check to prevent lost wakeups.
   Closing the queue wakes all receivers, and awaiting each `LocalSet` drains its tasks.
   Factories cross threads with `Send`; futures remain on the thread that constructs them.

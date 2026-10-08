@@ -33,7 +33,7 @@ framework/                 Models and shared verification code
   refinement.rs            Prove final versions and completion match the model
 verified_rt/               Async dependency runtime and its proofs
 unverified_rt/             Unverified Tokio runtime
-shared/                    Hasher used by both runtimes
+shared/                    Worker pool and hasher used by both runtimes
 tests/                     Runtime tests and proof checks
   support/                 Setup used by tests and benchmarks
 benches/                   Benchmarks for both runtimes
