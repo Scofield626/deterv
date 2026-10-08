@@ -22,7 +22,9 @@ Storage must return current values and apply writes in order.
 
 `unverified_rt::optimistic::Runtime` executes batches without declared access sets.
 Callbacks read through `ReadView` and return a result and an ordered write vector.
-The runtime joins all speculative jobs, validates reads, and commits in batch order.
+The runtime creates a fixed worker pool and a bounded task queue at construction.
+Workers reuse that queue across epochs, including retries.
+Each epoch waits for all speculative results, validates reads, and commits in batch order.
 A stale read causes one retry against the committed prefix.
 
 ```rust
@@ -44,7 +46,9 @@ async fn main() {
 Callbacks must be repeatable, have no external effects, and handle missing epoch-start objects.
 Values must remain stable through shared references; do not retain mutable aliases.
 Buffered writes do not affect reads within an attempt.
-Worker count bounds active blocking jobs; batch size controls buffered attempts.
+Worker count fixes the number of OS threads and bounds outstanding jobs; batch size controls buffered attempts.
+Dropping the runtime drains submitted work and joins its workers.
+Callbacks must finish without requiring the thread that drops the runtime.
 Failure or cancellation makes the runtime unusable, with no rollback of earlier commits.
 This prototype has no Verus proof; sequential comparisons test its behavior under these assumptions.
 

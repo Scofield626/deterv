@@ -7,9 +7,13 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use tokio::task::{JoinError, JoinSet};
+use tokio::sync::mpsc;
 
 use super::ObjId;
+
+mod pool;
+pub use pool::WorkerError;
+use pool::WorkerPool;
 
 /// Read-only task access. Even an absent object becomes a read dependency.
 /// Buffered writes do not change reads within the same attempt.
@@ -63,7 +67,7 @@ pub enum EpochError {
     Worker {
         task: usize,
         committed: usize,
-        source: JoinError,
+        source: WorkerError,
     },
 }
 
@@ -92,18 +96,22 @@ impl std::error::Error for EpochError {
 }
 
 /// Owns the shared store and allows only one epoch at a time.
-/// The worker limit bounds jobs, but completed attempts remain buffered.
+/// A fixed worker pool and its task queue persist across epochs.
+/// Dropping the runtime waits for submitted work and joins its workers.
 pub struct Runtime<V> {
     store: Arc<HashMap<ObjId, V>>,
-    workers: NonZeroUsize,
+    workers: WorkerPool,
     usable: bool,
 }
 
 impl<V: Send + Sync + 'static> Runtime<V> {
+    /// Create the store and start exactly `workers` OS threads.
+    ///
+    /// Panics if an OS thread cannot be started.
     pub fn new(store: HashMap<ObjId, V>, workers: NonZeroUsize) -> Self {
         Self {
             store: Arc::new(store),
-            workers,
+            workers: WorkerPool::new(workers),
             usable: true,
         }
     }
@@ -119,7 +127,8 @@ impl<V: Send + Sync + 'static> Runtime<V> {
     /// Speculative worker failures drain submitted jobs before returning, without
     /// committing. A retry failure preserves earlier commits. There is no rollback
     /// for panics during write application. Cancellation leaves the runtime unusable;
-    /// already running blocking jobs can finish in the background.
+    /// submitted jobs can finish in the background. Dropping the runtime waits
+    /// for them, so callbacks must finish without requiring the dropping thread.
     pub async fn run_epoch<F, R>(&mut self, tasks: Vec<F>) -> Result<EpochOutput<R>, EpochError>
     where
         F: Fn(&mut ReadView<'_, V>) -> (R, Vec<(ObjId, V)>) + Send + 'static,
@@ -132,31 +141,32 @@ impl<V: Send + Sync + 'static> Runtime<V> {
         self.usable = false;
         let mut attempts: Vec<_> = (0..tasks.len()).map(|_| None).collect();
         let mut pending = tasks.into_iter().enumerate();
-        let mut jobs = JoinSet::new();
-        let mut positions = HashMap::new();
+        let (complete, mut completed) = mpsc::unbounded_channel();
+        let mut active = 0;
         let mut failure = None;
         loop {
-            while failure.is_none() && jobs.len() < self.workers.get() {
+            while failure.is_none() && active < self.workers.len() {
                 let Some((index, task)) = pending.next() else {
                     break;
                 };
                 let store = Arc::clone(&self.store);
-                let job = jobs.spawn_blocking(move || execute(store, task));
-                positions.insert(job.id(), index);
+                self.workers
+                    .submit(index, &complete, move || execute(store, task));
+                active += 1;
             }
-            let Some(joined) = jobs.join_next_with_id().await else {
+            if active == 0 {
                 break;
-            };
-            match joined {
-                Ok((id, attempt)) => {
-                    let index = positions.remove(&id).unwrap();
+            }
+            let (index, result) = completed.recv().await.unwrap();
+            active -= 1;
+            match result {
+                Ok(attempt) => {
                     attempts[index] = Some(attempt);
                 }
                 Err(source) => {
-                    let task = positions.remove(&source.id()).unwrap();
                     if failure.is_none() {
                         failure = Some(EpochError::Worker {
-                            task,
+                            task: index,
                             committed: 0,
                             source,
                         });
@@ -168,7 +178,7 @@ impl<V: Send + Sync + 'static> Runtime<V> {
             return Err(error);
         }
 
-        // Every worker has joined. Only accepted writes can affect validation.
+        // Every speculative job has completed. Only accepted writes affect validation.
         let mut changed = HashSet::new();
         let mut epoch = EpochOutput {
             results: Vec::with_capacity(attempts.len()),
@@ -176,17 +186,19 @@ impl<V: Send + Sync + 'static> Runtime<V> {
         };
         for (index, attempt) in attempts.into_iter().enumerate() {
             let (task, mut attempt) = attempt.unwrap();
-            if !attempt.reads.is_disjoint(&changed) {
+            let stale = !attempt.reads.is_disjoint(&changed);
+            if stale {
                 // Drop the stale output before retrying, including its writes.
                 drop(attempt);
                 let store = Arc::clone(&self.store);
-                let (_, replacement) = tokio::task::spawn_blocking(move || execute(store, task))
-                    .await
-                    .map_err(|source| EpochError::Worker {
-                        task: index,
-                        committed: index,
-                        source,
-                    })?;
+                self.workers
+                    .submit(index, &complete, move || execute(store, task));
+                let (_, result) = completed.recv().await.unwrap();
+                let (_, replacement) = result.map_err(|source| EpochError::Worker {
+                    task: index,
+                    committed: index,
+                    source,
+                })?;
                 attempt = replacement;
                 epoch.retries += 1;
             }
