@@ -117,7 +117,7 @@ The optimistic runtime's Proptest test compares ordered results, final values, a
 It generates initial values, missing objects, worker counts, and sequences of variable-size batches, with 256 cases by default.
 Set `PROPTEST_CASES=1024` for a larger run or `PROPTEST_RNG_SEED=20261009` to repeat a generated input sequence.
 Commit any failure seeds saved in `proptest-regressions/optimistic.txt` so later runs replay them before generating new cases.
-Focused tests separately check concurrency, cancellation, and worker lifetime.
+Focused tests check speculative isolation and cancellation during retry.
 
 ### Benchmark
 
