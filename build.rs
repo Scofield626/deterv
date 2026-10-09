@@ -8,6 +8,13 @@ fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
     &rest[..rest.find(end).expect("upstream end marker")]
 }
 
+fn licensed(source: &str, body: &str) -> String {
+    format!(
+        "{}\n\n{body}",
+        source.lines().take(2).collect::<Vec<_>>().join("\n")
+    )
+}
+
 fn main() {
     if env::var_os("CARGO_FEATURE_APTOS_BLOCK_STM").is_none() {
         return;
@@ -89,24 +96,30 @@ fn main() {
         ),
     ]
     .concat();
-    fs::write(output.join("types.rs"), types).unwrap();
+    fs::write(output.join("types.rs"), licensed(&source, &types)).unwrap();
     let source = fs::read_to_string(root.join("types/src/block_executor/value.rs")).unwrap();
     fs::write(
         output.join("value.rs"),
-        between(
+        licensed(
             &source,
-            "pub trait SpeculativeValue",
-            "/// Value representation",
+            between(
+                &source,
+                "pub trait SpeculativeValue",
+                "/// Value representation",
+            ),
         ),
     )
     .unwrap();
     let source = fs::read_to_string(root.join("types/src/write_set.rs")).unwrap();
     fs::write(
         output.join("write_kind.rs"),
-        between(
+        licensed(
             &source,
-            "pub enum WriteOpKind",
-            "#[derive(Serialize, Deserialize)]",
+            between(
+                &source,
+                "#[derive(Eq, Clone, Debug, PartialEq)]\npub enum WriteOpKind",
+                "#[derive(Serialize, Deserialize)]",
+            ),
         ),
     )
     .unwrap();
