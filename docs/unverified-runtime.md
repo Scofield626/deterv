@@ -106,3 +106,18 @@ A real Move VM adapter and its additional state operations are not implemented h
 Run `cargo test --test block_stm_conflicts` for generated blocks and controlled concurrency tests.
 They compare receipts, final values, and the exact application trace with an independent sequential map at one, two, and four workers.
 Cases cover absent reads, deletion markers, blind writes, repeated reads, duplicate keys, changing write sets, failure draining, and application panics.
+
+## Aptos v1 synthetic benchmark
+
+```sh
+cargo run --release --example block_stm -- --workload uniform --workers 4 --tasks 1000 --objects 2048 --rounds 5 --seed 1
+```
+
+Choose `disjoint`, `uniform`, `skewed`, `counter`, `dynamic`, or `readers` with `--workload`.
+`--hot-percent` controls skew, and `--iterations` controls deterministic computation per attempt.
+The same typed transactions run sequentially and through the pinned Aptos v1 scheduler and version map.
+Each run checks accepted outputs and final values against a sequential map outside the timed interval.
+CSV rows include block latency, accepted transactions per second, executions, validations, aborts, dependency waits, and final application time.
+The measurement includes `run_block` and final `CommitStore` application; generation, store reset, worker startup, and result checks are excluded.
+One warmup round is discarded, and runner order alternates between samples.
+These synthetic workloads exercise the unverified adapter; they are not Move transactions or a full Aptos node benchmark.
