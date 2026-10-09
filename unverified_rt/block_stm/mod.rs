@@ -9,6 +9,8 @@ use super::{CommitStore, ObjId, TaskID};
 
 #[cfg(feature = "aptos-block-stm")]
 mod aptos;
+#[cfg(all(test, feature = "aptos-block-stm"))]
+mod data;
 
 /// A read could not resolve an earlier speculative writer.
 /// Propagate this with `?`; it is neither an absent value nor an application failure.
