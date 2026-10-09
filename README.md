@@ -113,8 +113,6 @@ Verification should report zero errors.
 The rejection checks confirm that invalid uses fail verification.
 The mutation checks confirm that removing or replacing store application breaks the write contract.
 
-Proptest checks the optimistic runtime against input-order sequential execution.
-
 ### Benchmark
 
 ```bash
