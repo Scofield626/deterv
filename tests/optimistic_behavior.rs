@@ -3,8 +3,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use deterv::unverified_rt::optimistic::{ReadView, Runtime};
-use deterv::unverified_rt::ObjId;
+use deterv::unverified_rt::optimistic::{OptimisticRuntime, ReadView};
+use deterv::unverified_rt::{CommitStore, ObjId};
+
+#[path = "support/optimistic.rs"]
+mod support;
+use support::Store;
 
 fn object(id: u64) -> ObjId {
     ObjId::new(id)
@@ -12,25 +16,25 @@ fn object(id: u64) -> ObjId {
 
 #[tokio::test]
 async fn replacement_reads_and_writes_determine_later_validation() {
-    let mut runtime = Runtime::new(
-        HashMap::from([(object(1), 10), (object(2), 20)]),
+    let mut runtime = OptimisticRuntime::new(
+        Store::from(HashMap::from([(object(1), 10), (object(2), 20)])),
         4.try_into().unwrap(),
     );
     let calls = Arc::new([const { AtomicUsize::new(0) }; 4]);
     let tasks: Vec<_> = (0..4)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<'_, u64>| {
+            move |view: &mut ReadView<'_, Store>| {
                 calls[index].fetch_add(1, Ordering::SeqCst);
                 match index {
                     0 => (0, vec![(object(0), 1)]),
                     1 => {
                         let key = if view.get(object(0)).is_none() { 1 } else { 2 };
-                        let value = *view.get(object(key)).unwrap();
+                        let value = view.get(object(key)).unwrap();
                         (value, vec![(object(key), value + 1)])
                     }
-                    2 => (*view.get(object(2)).unwrap(), vec![]),
-                    _ => (*view.get(object(1)).unwrap(), vec![]),
+                    2 => (view.get(object(2)).unwrap(), vec![]),
+                    _ => (view.get(object(1)).unwrap(), vec![]),
                 }
             }
         })
@@ -42,28 +46,30 @@ async fn replacement_reads_and_writes_determine_later_validation() {
         calls.each_ref().map(|n| n.load(Ordering::SeqCst)),
         [1, 2, 2, 1]
     );
-    assert_eq!(runtime.store()[&object(1)], 10);
-    assert_eq!(runtime.store()[&object(2)], 21);
+    assert_eq!(runtime.store().store_read(&object(1)), Some(10));
+    assert_eq!(runtime.store().store_read(&object(2)), Some(21));
 }
 
 #[tokio::test]
 async fn empty_tasks_epochs_and_repeated_epochs_clear_dependencies() {
-    let mut runtime = Runtime::new(HashMap::new(), 1.try_into().unwrap());
-    let empty = |_: &mut ReadView<'_, u64>| (42, vec![]);
+    let mut runtime = OptimisticRuntime::new(Store::default(), 1.try_into().unwrap());
+    let empty = |_: &mut ReadView<'_, Store>| (42, vec![]);
     let output = runtime.run_epoch(vec![empty; 3]).await.unwrap();
     assert_eq!(output.results, [42; 3]);
     let mut tasks = vec![empty];
     tasks.clear();
     assert!(runtime.run_epoch(tasks).await.unwrap().results.is_empty());
     runtime
-        .run_epoch(vec![|_: &mut ReadView<'_, u64>| ((), vec![(object(0), 7)])])
+        .run_epoch(vec![|_: &mut ReadView<'_, Store>| {
+            ((), vec![(object(0), 7)])
+        }])
         .await
         .unwrap();
     let output = runtime
-        .run_epoch(vec![|view: &mut ReadView<'_, u64>| {
+        .run_epoch(vec![|view: &mut ReadView<'_, Store>| {
             let first = view.get(object(0));
             let second = view.get(object(0));
-            ((*first.unwrap() + *second.unwrap(),), vec![])
+            ((first.unwrap() + second.unwrap(),), vec![])
         }])
         .await
         .unwrap();
@@ -103,7 +109,10 @@ async fn randomized_epochs_match_sequential_results_and_store() {
         for seed in 0_u64..32 {
             let mut random = seed;
             let mut sequential = HashMap::from([(object(0), seed)]);
-            let mut runtime = Runtime::new(sequential.clone(), workers.try_into().unwrap());
+            let mut runtime = OptimisticRuntime::new(
+                Store::from(sequential.clone()),
+                workers.try_into().unwrap(),
+            );
             for _ in 0..3 {
                 let tasks: Vec<_> = (0..48)
                     .map(|_| {
@@ -126,16 +135,14 @@ async fn randomized_epochs_match_sequential_results_and_store() {
                 let callbacks = tasks
                     .into_iter()
                     .map(|task| {
-                        move |view: &mut ReadView<'_, u64>| {
-                            task.execute(|key| view.get(key).copied())
-                        }
+                        move |view: &mut ReadView<'_, Store>| task.execute(|key| view.get(key))
                     })
                     .collect();
                 let output = runtime.run_epoch(callbacks).await.unwrap();
                 assert_eq!(output.results, expected, "seed {seed}, workers {workers}");
                 assert_eq!(
-                    runtime.store(),
-                    &sequential,
+                    *runtime.store().0.lock().unwrap(),
+                    sequential,
                     "seed {seed}, workers {workers}"
                 );
                 assert!(output.retries <= 48);
@@ -158,7 +165,7 @@ async fn blocking_jobs_overlap_stay_bounded_and_commit_in_input_order() {
                 started.clone(),
                 completed.clone(),
             );
-            move |_: &mut ReadView<'_, u64>| {
+            move |_: &mut ReadView<'_, Store>| {
                 let current = active.fetch_add(1, Ordering::SeqCst) + 1;
                 peak.fetch_max(current, Ordering::SeqCst);
                 started.fetch_add(1, Ordering::SeqCst);
@@ -177,10 +184,10 @@ async fn blocking_jobs_overlap_stay_bounded_and_commit_in_input_order() {
             }
         })
         .collect();
-    let mut runtime = Runtime::new(HashMap::new(), 2.try_into().unwrap());
+    let mut runtime = OptimisticRuntime::new(Store::default(), 2.try_into().unwrap());
     let output = runtime.run_epoch(tasks).await.unwrap();
     assert_eq!(output.results, (0..8).collect::<Vec<_>>());
-    assert_eq!(runtime.store()[&object(0)], 7);
+    assert_eq!(runtime.store().store_read(&object(0)), Some(7));
     assert_eq!(output.retries, 0);
     assert_eq!(peak.load(Ordering::SeqCst), 2);
     assert_eq!(completed.lock().unwrap()[0], 1);

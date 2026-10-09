@@ -1,11 +1,15 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
-use deterv::unverified_rt::optimistic::{ReadView, Runtime};
+use deterv::unverified_rt::optimistic::{OptimisticRuntime, ReadView};
 use deterv::unverified_rt::ObjId;
+
+#[path = "support/optimistic.rs"]
+mod support;
+use support::Store;
 
 struct ExitSignal(mpsc::Sender<ThreadId>);
 
@@ -25,7 +29,7 @@ fn workers_persist_across_epochs_and_retries_until_runtime_drop() {
     let (exited_tx, exited_rx) = mpsc::channel();
     // Construction does not require a Tokio executor. Its blocking-pool limit
     // must not restrict the runtime-owned workers.
-    let mut runtime = Runtime::new(HashMap::new(), workers.try_into().unwrap());
+    let mut runtime = OptimisticRuntime::new(Store::default(), workers.try_into().unwrap());
     let executor = tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(1)
         .build()
@@ -37,7 +41,7 @@ fn workers_persist_across_epochs_and_retries_until_runtime_drop() {
             .map(|_| {
                 let gate = gate.clone();
                 let exited_tx = exited_tx.clone();
-                move |_: &mut ReadView<'_, u64>| {
+                move |_: &mut ReadView<'_, Store>| {
                     EXIT.with(|signal| {
                         let mut signal = signal.borrow_mut();
                         if signal.is_none() {
@@ -74,10 +78,10 @@ fn workers_persist_across_epochs_and_retries_until_runtime_drop() {
     let tasks = (0..workers)
         .map(|_| {
             let calls = calls.clone();
-            move |view: &mut ReadView<'_, u64>| {
+            move |view: &mut ReadView<'_, Store>| {
                 calls.lock().unwrap().push(thread::current().id());
                 let key = ObjId::new(0);
-                let old = view.get(key).copied().unwrap_or(0);
+                let old = view.get(key).unwrap_or(0);
                 (old, vec![(key, old + 1)])
             }
         })
@@ -100,9 +104,9 @@ fn workers_persist_across_epochs_and_retries_until_runtime_drop() {
 
 #[tokio::test]
 async fn separate_runtimes_have_separate_workers() {
-    let mut first = Runtime::new(HashMap::new(), 1.try_into().unwrap());
-    let mut second = Runtime::new(HashMap::new(), 1.try_into().unwrap());
-    let task = |_: &mut ReadView<'_, u64>| (thread::current().id(), vec![]);
+    let mut first = OptimisticRuntime::new(Store::default(), 1.try_into().unwrap());
+    let mut second = OptimisticRuntime::new(Store::default(), 1.try_into().unwrap());
+    let task = |_: &mut ReadView<'_, Store>| (thread::current().id(), vec![]);
     let first_id = first.run_epoch(vec![task]).await.unwrap().results[0];
     let second_id = second.run_epoch(vec![task]).await.unwrap().results[0];
     assert_ne!(first_id, second_id);
@@ -118,9 +122,9 @@ async fn separate_runtimes_have_separate_workers() {
 
 #[tokio::test]
 async fn worker_panic_keeps_its_message_and_shareable_error() {
-    let mut runtime = Runtime::new(HashMap::new(), 1.try_into().unwrap());
+    let mut runtime = OptimisticRuntime::new(Store::default(), 1.try_into().unwrap());
     let error = runtime
-        .run_epoch(vec![|_: &mut ReadView<'_, u64>| -> ((), Vec<_>) {
+        .run_epoch(vec![|_: &mut ReadView<'_, Store>| -> ((), Vec<_>) {
             panic!("callback failed");
         }])
         .await
