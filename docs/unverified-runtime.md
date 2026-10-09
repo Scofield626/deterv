@@ -19,7 +19,7 @@ See [the current proof scope](task-semantics.md) for the precise distinction bet
 ## Block-STM transaction interface
 
 `unverified_rt::block_stm` provides typed task execution and a sequential reference runner for the v1 port.
-The concurrent scheduler and benchmark driver are not implemented yet.
+The concurrent runtime uses the pinned Aptos v1 scheduler and version map.
 
 Submit `(TaskID, transaction)` pairs in block order, using the existing `TaskID` type.
 Implement `BlockStmExecutor<S>` with associated transaction, output, and error types, or use `executor_fn` for a repeatable closure.
@@ -37,7 +37,8 @@ After all speculative tasks finish, the epoch runtime processes them in order, r
 The driver selects the highest writer position before the reader, or the initial store value if no earlier version exists.
 An invalidated writer leaves an unresolved estimate while it retries.
 For example, if A publishes balance 20 and then aborts, B cannot use that rejected balance or treat it as absent.
-`get` therefore returns `Result<Option<Value>, ReadError>`: a value, absence, or an unresolved dependency that requires a retry.
+`get` therefore waits for an unresolved dependency and resumes the same execution when its writer finishes.
+It returns `Result<Option<Value>, ReadError>`: a value, absence, or an interrupted read if execution halts.
 The public name identifies this Block-STM read contract.
 The concurrent port keeps these versions separate from `CommitStore` and applies accepted writes only after the whole block succeeds.
 The sequential runner uses only an overlay and never produces a dependency error; it does not implement multi-version storage.
@@ -68,7 +69,7 @@ Only dependency import paths change in those production modules; the scheduler's
 Data-version types and the speculative-value trait are selected verbatim from their upstream files.
 Move-dependent version-map tests are excluded; upstream scheduler and dependency tests remain available to the integration.
 The pinned checkout retains the upstream copyright notices and [license](../third_party/aptos-core/LICENSE).
-This source preparation does not yet connect a concurrent runtime; subsequent PRs add the dependency bindings and DeterV adapter.
+The DeterV adapter connects this source to the typed executor and `CommitStore` interfaces.
 
 The `aptos-block-stm` Cargo feature compiles the pinned scheduler and version-map modules; it is enabled by default.
 The crate uses Rust edition 2024 to match upstream's temporary-drop semantics.
@@ -76,7 +77,7 @@ Builds without this feature retain the sequential interface and do not require t
 This also keeps direct Verus builds from importing the experimental engine.
 The only unsafe code is the unchanged upstream `ExplicitSyncWrapper`, isolated behind the scheduler's commit-coordinator protocol.
 A small error binding replaces Aptos's VM-status dependency with a fatal diagnostic string.
-The version map includes shared v2 helpers, but the adapter will use only v1 entry points and will not enable pre-writes.
+The version map includes shared v2 helpers, but the adapter uses only v1 entry points and does not enable pre-writes.
 
 The typed data adapter uses upstream `VersionedData` for reads, estimates, replacement writes, and removal of obsolete writes.
 It follows the ordinary-resource path in `executor.rs::execute` and the version comparison used for v1 full-value reads.
@@ -92,3 +93,12 @@ It runs the upstream execution, validation, retry, and wakeup tasks, and uses th
 Only the winner of `try_abort` marks estimates and calls `finish_abort`; successful validation arms commit coordination.
 The adapter retains accepted output batches for final `CommitStore` application instead of applying Aptos gas limits, epilogue transactions, or Move materialization.
 It does not provide resource-group, module-cache, aggregator, or delayed-field operations; those require a later Move adapter.
+
+`BlockStmRuntime::new(store, workers, factory)` warms persistent workers and creates one typed executor per worker.
+`run_block(Vec<(TaskID, Transaction)>)` returns `BlockStmOutput` with ordered results, execution statistics, and final application time.
+The runtime uses upstream logical commit coordination, then applies each accepted batch once in input order after all workers succeed.
+Empty blocks succeed without constructing an upstream scheduler; duplicate IDs are rejected before execution.
+A callback error or panic halts the upstream scheduler, wakes blocked readers, and drains workers before returning.
+It leaves the store unchanged and disables runtime reuse; a later `store_apply` panic can leave partial effects.
+This adapter is unverified and currently supports full-value KV workloads, including typed synthetic and fake-VM transactions.
+A real Move VM adapter and its additional state operations are not implemented here.
