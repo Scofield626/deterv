@@ -15,6 +15,14 @@ pub struct WorkerError {
     panic: Mutex<Box<dyn Any + Send>>,
 }
 
+impl WorkerError {
+    pub(crate) fn from_panic(panic: Box<dyn Any + Send>) -> Self {
+        Self {
+            panic: Mutex::new(panic),
+        }
+    }
+}
+
 impl Debug for WorkerError {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_tuple("WorkerError")
@@ -63,9 +71,7 @@ impl WorkerPool {
         let complete = complete.clone();
         // At most `len()` jobs are outstanding, so the bounded queue has room.
         self.inner.execute(move || {
-            let result = catch_unwind(AssertUnwindSafe(task)).map_err(|panic| WorkerError {
-                panic: Mutex::new(panic),
-            });
+            let result = catch_unwind(AssertUnwindSafe(task)).map_err(WorkerError::from_panic);
             let _ = complete.send((index, result));
         });
     }

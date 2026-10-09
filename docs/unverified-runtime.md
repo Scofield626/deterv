@@ -19,7 +19,7 @@ See [the current proof scope](task-semantics.md) for the precise distinction bet
 ## Block-STM transaction interface
 
 `unverified_rt::block_stm` provides typed task execution and a sequential reference runner for the v1 port.
-The concurrent scheduler and benchmark driver are not implemented yet.
+`BlockStmRuntime` runs the v1 protocol on persistent workers; a benchmark driver follows separately.
 
 Submit `(TaskID, transaction)` pairs in block order, using the existing `TaskID` type.
 Implement `BlockStmExecutor<S>` with associated transaction, output, and error types, or use `executor_fn` for a repeatable closure.
@@ -65,4 +65,18 @@ Read dependencies retain every observation, including repeated reads of one obje
 Publication and wait registration share the state lock to prevent missed wakeups.
 This port replaces Aptos's atomic scheduler cursors with ordered sets and performs validation under that lock.
 It retains v1's speculative version selection and ordered acceptance, but does not claim upstream scheduler performance.
-The core is initially compiled through its unit tests; the worker runtime will connect it to the public API in the next PR.
+
+Construct `BlockStmRuntime::new(store, workers, factory)` with a nonzero worker count and an executor factory.
+The factory creates one executor per worker on the caller; executors move to workers and retain their caches across blocks.
+Construction warms every worker before returning.
+`run_block(tasks)` returns ordered results, execution/validation/abort/dependency counters, and final-application time.
+It waits for all worker jobs before applying accepted writes or returning a task or worker error.
+A failed block disables further execution; duplicate input IDs are rejected without disabling the runtime.
+Store-application panics can leave partial writes and also disable reuse.
+
+The runtime reuses the existing shared worker pool and optimistic runtime's worker-error type.
+The caller needs `Send` executors, outputs, and errors, and `Send + Sync` transaction inputs because workers share the block.
+Store values need `Clone` and the existing `Send` bound; `Sync` is not required for values.
+Callbacks must finish, including after a sibling fails; arbitrary synchronous user code cannot be forcibly cancelled.
+Dependency waits release the worker to execute other ready transactions.
+Even if a callback catches an unresolved-read error, its incomplete attempt is suspended instead of published.

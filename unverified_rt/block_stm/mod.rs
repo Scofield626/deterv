@@ -1,5 +1,4 @@
-//! Typed transactions and a sequential reference runner for the Block-STM port.
-//! The concurrent v1 scheduler is not implemented yet.
+//! Unverified Block-STM v1 execution with typed transactions and a sequential oracle.
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -7,8 +6,11 @@ use std::marker::PhantomData;
 
 use super::{CommitStore, ObjId, TaskID};
 
-#[cfg(test)]
+mod runtime;
 mod state;
+
+pub use runtime::{BlockOutput, BlockStmRuntime};
+pub use state::BlockStmStats;
 
 /// A read could not resolve an earlier speculative writer.
 /// Propagate this with `?`; it is neither an absent value nor an application failure.
@@ -123,9 +125,11 @@ where
     }
 }
 
-/// A block was rejected before applying any writes.
+/// A block was rejected or failed before applying any writes.
 #[derive(Debug)]
 pub enum BlockError<E> {
+    Unusable,
+    Worker(super::optimistic::WorkerError),
     DuplicateTaskId(TaskID),
     Execution {
         task_id: TaskID,
@@ -136,6 +140,8 @@ pub enum BlockError<E> {
 impl<E: Display> Display for BlockError<E> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Unusable => f.write_str("runtime is unusable after an incomplete block"),
+            Self::Worker(error) => Display::fmt(error, f),
             Self::DuplicateTaskId(id) => write!(f, "duplicate task ID {id}"),
             Self::Execution { task_id, error } => write!(f, "task {task_id}: {error}"),
         }
@@ -145,7 +151,8 @@ impl<E: Display> Display for BlockError<E> {
 impl<E: Error + 'static> Error for BlockError<E> {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::DuplicateTaskId(_) => None,
+            Self::Unusable | Self::DuplicateTaskId(_) => None,
+            Self::Worker(error) => Some(error),
             Self::Execution { error, .. } => Some(error),
         }
     }
