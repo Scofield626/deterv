@@ -23,10 +23,24 @@ The concurrent scheduler and benchmark driver are not implemented yet.
 
 Submit `(TaskID, transaction)` pairs in block order, using the existing `TaskID` type.
 Implement `BlockStmExecutor<S>` with associated transaction, output, and error types, or use `executor_fn` for a repeatable closure.
-The executor borrows a `ReadView<S>` and returns an `AttemptResult`: a typed output and ordered writes, or an attempt error.
+The executor borrows a `BlockStmReadView<S>` and returns an `AttemptResult`: a typed output and ordered writes, or an attempt error.
 Use `view.get(object)?` for reads and `AttemptError::Failed(error)` for fatal executor errors.
 An application-level rejection can be a normal output with its own writes.
 Tasks keep transaction-local state themselves; returned writes do not change reads within that attempt.
+
+Both read views record dependencies, but their storage sources and read outcomes differ.
+The epoch runtime's `optimistic::ReadView` reads the unchanged `CommitStore` during speculative execution; it does not copy a snapshot.
+Each task buffers writes privately, and `get` returns `Option<Value>`.
+After all speculative tasks finish, the epoch runtime processes them in order, reruns conflicting tasks against updated storage, and applies accepted writes.
+
+`BlockStmReadView` lets the concurrent driver read published speculative versions while other transactions execute.
+The driver selects the highest writer position before the reader, or the initial store value if no earlier version exists.
+An invalidated writer leaves an unresolved estimate while it retries.
+For example, if A publishes balance 20 and then aborts, B cannot use that rejected balance or treat it as absent.
+`get` therefore returns `Result<Option<Value>, ReadError>`: a value, absence, or an unresolved dependency that requires a retry.
+The public name identifies this Block-STM read contract.
+The concurrent port keeps these versions separate from `CommitStore` and applies accepted writes only after the whole block succeeds.
+The sequential runner uses only an overlay and never produces a dependency error; it does not implement multi-version storage.
 
 `execute_sequential(&store, &mut executor, &tasks)` runs the same interface without worker threads.
 Later tasks read earlier writes through an overlay while the supplied `CommitStore` remains unchanged.

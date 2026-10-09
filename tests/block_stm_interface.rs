@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use deterv::unverified_rt::block_stm::{
     execute_sequential, executor_fn, AttemptError, AttemptResult, BlockError, BlockStmExecutor,
-    ReadView,
+    BlockStmReadView,
 };
 use deterv::unverified_rt::{CommitStore, ObjId, TaskID};
 
@@ -45,7 +45,9 @@ impl<V: Clone + Send> CommitStore for Store<V> {
 fn closure_reads_predecessor_writes_and_preserves_batches() {
     let store = Store::new(1_u64);
     let mut executor = executor_fn(
-        |increment: &u64, view: &mut ReadView<'_, Store<u64>>| -> AttemptResult<_, _, String> {
+        |increment: &u64,
+         view: &mut BlockStmReadView<'_, Store<u64>>|
+         -> AttemptResult<_, _, String> {
             assert!(store.batches.lock().unwrap().is_empty());
             assert_eq!(view.get(ObjId { id: 99 })?, None);
             let value = view.get(KEY)?.unwrap() + increment;
@@ -101,7 +103,7 @@ impl BlockStmExecutor<Store<Option<Vec<u8>>>> for FakeVm {
     fn execute(
         &mut self,
         transaction: &FakeTransaction,
-        view: &mut ReadView<'_, Store<Option<Vec<u8>>>>,
+        view: &mut BlockStmReadView<'_, Store<Option<Vec<u8>>>>,
     ) -> AttemptResult<Option<Vec<u8>>, Receipt, String> {
         assert_eq!(&*self.name, "fake");
         self.attempts += 1;
@@ -139,7 +141,7 @@ fn typed_executor_preserves_tombstones_and_application_rejections() {
 fn fatal_executor_error_discards_all_buffered_writes() {
     let store = Store::new(10_u64);
     let mut executor = executor_fn(
-        |fail: &bool, view: &mut ReadView<'_, Store<u64>>| -> AttemptResult<_, (), &str> {
+        |fail: &bool, view: &mut BlockStmReadView<'_, Store<u64>>| -> AttemptResult<_, (), &str> {
             let value = view.get(KEY)?.unwrap();
             if *fail {
                 assert_eq!(value, 11);
@@ -165,7 +167,7 @@ fn fatal_executor_error_discards_all_buffered_writes() {
 fn empty_and_duplicate_id_blocks_do_not_invoke_the_executor() {
     let store = Store::new(10_u64);
     let mut executor = executor_fn(
-        |_: &(), _: &mut ReadView<'_, Store<u64>>| -> AttemptResult<_, (), String> {
+        |_: &(), _: &mut BlockStmReadView<'_, Store<u64>>| -> AttemptResult<_, (), String> {
             panic!("no task should execute")
         },
     );

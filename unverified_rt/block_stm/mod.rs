@@ -56,13 +56,16 @@ impl<E: Error + 'static> Error for AttemptError<E> {
 /// The output and ordered writes from one execution attempt, before acceptance.
 pub type AttemptResult<V, O, E> = Result<(O, Vec<(ObjId, V)>), AttemptError<E>>;
 
-/// Read-only access supplied by the runtime for one attempt.
+/// Tracked reads for one Block-STM attempt.
+/// Unlike `optimistic::ReadView`, reads can report an unresolved earlier writer.
+/// `Ok(None)` means absence; `Err(ReadError)` interrupts the attempt for a retry.
+/// The sequential runner uses an overlay and never returns a dependency error.
 /// Buffered writes stay in the executor until it returns; reads do not see them.
-pub struct ReadView<'a, S: CommitStore> {
+pub struct BlockStmReadView<'a, S: CommitStore> {
     read: &'a mut dyn FnMut(ObjId) -> Result<Option<S::Value>, ReadError>,
 }
 
-impl<S: CommitStore> ReadView<'_, S> {
+impl<S: CommitStore> BlockStmReadView<'_, S> {
     pub fn get(&mut self, object: ObjId) -> Result<Option<S::Value>, ReadError> {
         (self.read)(object)
     }
@@ -82,7 +85,7 @@ pub trait BlockStmExecutor<S: CommitStore> {
     fn execute(
         &mut self,
         transaction: &Self::Transaction,
-        view: &mut ReadView<'_, S>,
+        view: &mut BlockStmReadView<'_, S>,
     ) -> AttemptResult<S::Value, Self::Output, Self::Error>;
 }
 
@@ -102,7 +105,7 @@ pub fn executor_fn<T, F>(execute: F) -> FnExecutor<T, F> {
 impl<S, T, O, E, F> BlockStmExecutor<S> for FnExecutor<T, F>
 where
     S: CommitStore,
-    F: FnMut(&T, &mut ReadView<'_, S>) -> AttemptResult<S::Value, O, E>,
+    F: FnMut(&T, &mut BlockStmReadView<'_, S>) -> AttemptResult<S::Value, O, E>,
 {
     type Transaction = T;
     type Output = O;
@@ -111,7 +114,7 @@ where
     fn execute(
         &mut self,
         transaction: &T,
-        view: &mut ReadView<'_, S>,
+        view: &mut BlockStmReadView<'_, S>,
     ) -> AttemptResult<S::Value, O, E> {
         (self.execute)(transaction, view)
     }
@@ -179,7 +182,7 @@ where
                 .or_else(|| store.store_read(&object)))
         };
         let (output, writes) = executor
-            .execute(transaction, &mut ReadView { read: &mut read })
+            .execute(transaction, &mut BlockStmReadView { read: &mut read })
             .map_err(|error| BlockError::Execution {
                 task_id: *id,
                 error,
