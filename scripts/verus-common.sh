@@ -14,7 +14,7 @@ prepare_verus_deps() {
     # Release rlibs are also fine for verification-only linking via run_verus.
     (
         cd "$ROOT" || exit
-        CARGO_TARGET_DIR="$VERUS_DEPS_TARGET_DIR" cargo +"$VERUS_RUST_TOOLCHAIN" build --locked --lib --release --quiet
+        CARGO_TARGET_DIR="$VERUS_DEPS_TARGET_DIR" cargo +"$VERUS_RUST_TOOLCHAIN" build --locked --no-default-features --lib --release --quiet
     )
 
     local rel="$VERUS_DEPS_TARGET_DIR/release"

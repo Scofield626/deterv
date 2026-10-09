@@ -1,14 +1,25 @@
 [package]
 name = "deterv"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 # Benchmark binaries require Verus and are built by scripts/verus-*.sh.
 autobenches = false
 
 [lib]
 path = "lib.rs"
 
+[features]
+default = ["aptos-block-stm"]
+aptos-block-stm = ["dep:anyhow", "dep:aptos-dashmap", "dep:claims", "dep:concurrent-queue", "dep:crossbeam-utils", "dep:equivalent", "dep:parking_lot"]
+
 [dependencies]
+anyhow = { version = "1", optional = true }
+aptos-dashmap = { package = "dashmap", version = "=7.0.0-rc2", optional = true, features = ["inline-more"] }
+claims = { version = "0.7", optional = true }
+concurrent-queue = { version = "2", optional = true }
+crossbeam-utils = { version = "0.8", optional = true }
+equivalent = { version = "1", optional = true }
+parking_lot = { version = "0.12", optional = true }
 crossbeam-channel = "0.5"
 dashmap = "6"
 tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros"] }

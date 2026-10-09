@@ -7,6 +7,9 @@ use std::marker::PhantomData;
 
 use super::{CommitStore, ObjId, TaskID};
 
+#[cfg(feature = "aptos-block-stm")]
+mod aptos;
+
 /// A read could not resolve an earlier speculative writer.
 /// Propagate this with `?`; it is neither an absent value nor an application failure.
 #[derive(Debug)]
