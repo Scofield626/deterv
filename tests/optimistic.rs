@@ -1,21 +1,24 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use deterv::unverified_rt::optimistic::{EpochError, OptimisticRuntime, ReadView};
 use deterv::unverified_rt::{CommitStore, ObjId};
+use proptest::prelude::*;
+use proptest::test_runner::FileFailurePersistence;
 
 type Writes = Vec<(ObjId, u64)>;
 
 struct Store {
     values: Mutex<HashMap<ObjId, u64>>,
-    commits: Mutex<Vec<(u64, Writes)>>,
+    commits: Arc<Mutex<Vec<(u64, Writes)>>>,
 }
 
 impl Store {
     fn new(values: impl IntoIterator<Item = (ObjId, u64)>) -> Self {
         Self {
             values: Mutex::new(values.into_iter().collect()),
-            commits: Mutex::new(Vec::new()),
+            commits: Arc::default(),
         }
     }
 }
@@ -182,4 +185,180 @@ async fn values_need_neither_clone_nor_sync() {
     assert_eq!(epoch.results, [0, 1]);
     assert_eq!(epoch.retries, 1);
     assert_eq!(runtime.store().store_read(&object(0)).unwrap().0.get(), 2);
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Task {
+    key: u64,
+    mode: u64,
+    value: u64,
+}
+
+impl Task {
+    fn execute(&self, mut get: impl FnMut(ObjId) -> Option<u64>) -> (u64, Vec<(ObjId, u64)>) {
+        if self.mode == 0 {
+            return (self.value, vec![(object(self.key), self.value)]);
+        }
+        let before = get(object(self.key)).unwrap_or(0);
+        if self.mode == 1 {
+            return (before, vec![]);
+        }
+        let target = (self.key + before % 5) % 17;
+        let other = get(object(target)).unwrap_or(0);
+        let value = before.wrapping_add(other).wrapping_add(self.value);
+        let writes = vec![(object(target), 0), (object(target), value)];
+        // Constructing writes must not alter a later read in this attempt.
+        assert_eq!(get(object(self.key)).unwrap_or(0), before);
+        (value, writes)
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(FileFailurePersistence::Direct(
+            "proptest-regressions/optimistic.txt",
+        ))),
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn epochs_match_sequential_execution(
+        initial in prop::collection::vec(prop::option::of(any::<u64>()), 0..=17),
+        initialized in any::<bool>(),
+        workers in 1usize..=7,
+        batches in prop::collection::vec(prop::collection::vec(
+            (0u64..17, 0u64..3, any::<u64>())
+                .prop_map(|(key, mode, value)| Task { key, mode, value }),
+            0..=48,
+        ), 1..=4),
+    ) {
+        let mut sequential: HashMap<_, _> = (0..17).filter_map(|key| {
+            let value = initial.get(key as usize).copied().flatten()
+                .or(initialized.then_some(0));
+            value.map(|value| (object(key), value))
+        }).collect();
+        let mut runtime = OptimisticRuntime::new(
+            Store::new(sequential.clone()), workers.try_into().unwrap(),
+        );
+        let executor = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        for tasks in batches {
+            let count = tasks.len();
+            let mut expected_commits = Vec::new();
+            runtime.store().commits.lock().unwrap().clear();
+            let expected: Vec<_> = tasks.iter().enumerate().map(|(index, task)| {
+                let (result, writes) = task.execute(|key| sequential.get(&key).copied());
+                expected_commits.push((index as u64, writes.clone()));
+                sequential.extend(writes);
+                result
+            }).collect();
+            let callbacks = tasks.into_iter().map(|task| {
+                move |view: &mut ReadView<'_, Store>| task.execute(|key| view.get(key))
+            }).collect();
+            let output = executor.block_on(runtime.run_epoch(callbacks)).unwrap();
+            prop_assert_eq!(output.results, expected);
+            prop_assert_eq!(&*runtime.store().values.lock().unwrap(), &sequential);
+            prop_assert_eq!(&*runtime.store().commits.lock().unwrap(), &expected_commits);
+            prop_assert!(output.retries <= count.saturating_sub(1));
+        }
+    }
+}
+
+#[tokio::test]
+async fn speculation_finishes_before_any_write_is_applied() {
+    let key = object(0);
+    let mut runtime = OptimisticRuntime::new(Store::new([(key, 0)]), 2.try_into().unwrap());
+    let commits = runtime.store().commits.clone();
+    let (writer_tx, writer_rx) = tokio::sync::oneshot::channel();
+    let writer_tx = Mutex::new(Some(writer_tx));
+    let (reader_tx, reader_rx) = tokio::sync::oneshot::channel();
+    let reader_tx = Mutex::new(Some(reader_tx));
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Vec<(ObjId, u64)>) + Send>;
+    let tasks: Vec<Task> = vec![
+        Box::new(move |_| {
+            writer_tx.lock().unwrap().take().unwrap().send(()).unwrap();
+            (0, vec![(key, 1)])
+        }),
+        Box::new(move |view| {
+            let before = view.get(key).unwrap();
+            // Gate only the speculative call. The retry observes the committed value.
+            if let Some(ready) = reader_tx.lock().unwrap().take() {
+                assert_eq!(before, 0);
+                ready.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(view.get(key), Some(0));
+            }
+            (before, vec![])
+        }),
+    ];
+    let run = runtime.run_epoch(tasks);
+    tokio::pin!(run);
+    tokio::select! {
+        result = &mut run => panic!("completed while reader was blocked: {result:?}"),
+        ready = tokio::time::timeout(Duration::from_secs(5), async {
+            writer_rx.await.unwrap();
+            reader_rx.await.unwrap();
+        }) => { ready.unwrap(); },
+    }
+    tokio::select! {
+        result = &mut run => panic!("completed while reader was blocked: {result:?}"),
+        _ = tokio::time::sleep(Duration::from_millis(30)) => {},
+    }
+    assert!(commits.lock().unwrap().is_empty());
+    release_tx.send(()).unwrap();
+    let output = run.await.unwrap();
+    assert_eq!(output.results, [0, 1]);
+    assert_eq!(output.retries, 1);
+    assert_eq!(
+        *commits.lock().unwrap(),
+        vec![(0, vec![(key, 1)]), (1, vec![])]
+    );
+}
+
+#[tokio::test]
+async fn cancellation_during_retry_preserves_only_the_committed_prefix() {
+    let object = ObjId::new(0);
+    let mut runtime = OptimisticRuntime::new(Store::new([(object, 0)]), 2.try_into().unwrap());
+    let (retry_tx, retry_rx) = tokio::sync::oneshot::channel();
+    let retry_tx = Mutex::new(Some(retry_tx));
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Vec<(ObjId, u64)>) + Send>;
+    let tasks: Vec<Task> = vec![
+        Box::new(move |_| (0, vec![(object, 1)])),
+        Box::new(move |view| {
+            let value = view.get(object).unwrap();
+            if value == 1 {
+                retry_tx.lock().unwrap().take().unwrap().send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            (value, vec![(object, value + 1)])
+        }),
+        Box::new(move |_| (3, vec![(object, 99)])),
+    ];
+    {
+        let run = runtime.run_epoch(tasks);
+        tokio::pin!(run);
+        tokio::select! {
+            result = &mut run => panic!("completed before retry release: {result:?}"),
+            ready = tokio::time::timeout(Duration::from_secs(5), retry_rx) => {
+                ready.unwrap().unwrap();
+            },
+        }
+    }
+    assert_eq!(runtime.store().store_read(&object), Some(1));
+    assert_eq!(
+        *runtime.store().commits.lock().unwrap(),
+        vec![(0, vec![(object, 1)])]
+    );
+    assert!(matches!(
+        runtime
+            .run_epoch(vec![|_: &mut ReadView<'_, Store>| ((), vec![])])
+            .await,
+        Err(EpochError::Unusable),
+    ));
+    release_tx.send(()).unwrap();
+    // Retain the commit log, then join workers before checking for late writes.
+    let commits = runtime.store().commits.clone();
+    drop(runtime);
+    assert_eq!(*commits.lock().unwrap(), vec![(0, vec![(object, 1)])]);
 }
