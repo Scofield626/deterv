@@ -52,3 +52,20 @@ The caller must prevent external store mutations, and executors must use the sup
 The sequential runner requires cloneable store values but imposes no thread-safety bounds on transaction inputs or executor-local state.
 Tests exercise both a synthetic closure and a fake VM with typed receipts and deletion markers; no Move dependency is required.
 Run `cargo test --test block_stm_interface` for these interface and reference-runner tests.
+
+## Pinned Aptos source
+
+The replacement v1 port uses Aptos commit `65ee1f0717bfdb941216e519ac1f0242251de2bc` through the `third_party/aptos-core` Git submodule.
+Initialize it before building:
+
+```sh
+git submodule update --init --depth 1
+```
+
+`build.rs` checks every used source file against `unverified_rt/block_stm/aptos/upstream.sha256`.
+It copies the scheduler, version map, dependency records, synchronization wrapper, and mutex into Cargo's build directory.
+Only dependency import paths change in those production modules; the scheduler's transitions, locks, atomic orderings, waves, and wakeups remain upstream code.
+Data-version types and the speculative-value trait are selected verbatim from their upstream files.
+Move-dependent version-map tests are excluded; upstream scheduler and dependency tests remain available to the integration.
+The pinned checkout retains the upstream copyright notices and [license](../third_party/aptos-core/LICENSE).
+This source preparation does not yet connect a concurrent runtime; subsequent PRs add the dependency bindings and DeterV adapter.
