@@ -12,6 +12,9 @@
 //! - refinement         — final version equality from counts and completion
 pub mod commit;
 #[verifier::external]
+#[path = "../shared/commit_store.rs"]
+mod commit_store;
+#[verifier::external]
 #[path = "../shared/fxhash.rs"]
 pub mod fxhash;
 pub mod gsm;

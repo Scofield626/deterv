@@ -7,19 +7,7 @@ use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
 
-/// User-implemented storage backend.
-///
-/// The framework verifies dependency ordering and ghost-state evolution, while
-/// trusting the store implementation to apply and serve concrete values.
-pub trait CommitStore: Send + Sync {
-    type Value: Send;
-
-    /// Apply a task's writes to the runtime store.
-    fn store_apply(&self, task_id: u64, writes: &[(ObjId, Self::Value)]);
-
-    /// Read an object's current runtime value.
-    fn store_read(&self, obj: &ObjId) -> Option<Self::Value>;
-}
+pub use super::commit_store::CommitStore;
 
 verus! {
 
