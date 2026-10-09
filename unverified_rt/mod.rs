@@ -1,3 +1,4 @@
+pub mod block_stm;
 #[path = "../shared/commit_store.rs"]
 mod commit_store;
 #[path = "../shared/fxhash.rs"]
