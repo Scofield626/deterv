@@ -19,7 +19,7 @@ See [the current proof scope](task-semantics.md) for the precise distinction bet
 ## Block-STM transaction interface
 
 `unverified_rt::block_stm` provides typed task execution and a sequential reference runner for the v1 port.
-`BlockStmRuntime` runs the v1 protocol on persistent workers; a benchmark driver follows separately.
+`BlockStmRuntime` runs the v1 protocol on persistent workers; the `block_stm` example compares it with sequential execution.
 
 Submit `(TaskID, transaction)` pairs in block order, using the existing `TaskID` type.
 Implement `BlockStmExecutor<S>` with associated transaction, output, and error types, or use `executor_fn` for a repeatable closure.
@@ -85,3 +85,29 @@ Run `cargo test --test block_stm_conflicts` for generated workloads and controll
 The tests compare accepted outputs, final values, and exact ordered application batches with an independent map.
 Fixed seeds cover missing values, deletion markers, duplicate writes, repeated reads, and data-dependent read/write sets.
 Core state tests separately force cascading invalidation, stale incarnations, and both sides of the dependency-wakeup race.
+
+## Block-STM synthetic benchmark
+
+Run a reproducible comparison with ordinary Cargo:
+
+```sh
+cargo run --release --example block_stm -- --workload uniform --workers 4 --tasks 1000 --objects 256 --seed 1 --rounds 5 --iterations 1000
+```
+
+Use `--help` for all options.
+Workloads include disjoint transfers, uniform transfers, skewed transfers, a shared counter, data-dependent updates, and read-only transactions.
+Disjoint transfers require at least two objects per task.
+`--hot-percent` controls the share of skewed transfers that read and debit object zero; destinations remain distributed.
+The transaction payload is a typed enum, and `SyntheticExecutor` implements the same trait intended for a future Move adapter.
+This example does not execute Move bytecode.
+
+Each CSV row reports one measured block, including latency, accepted transactions per second, execution/validation attempts, aborts, and dependency waits.
+`application_ns` reports the v1 final-application phase; sequential rows leave this field empty because the reference runner does not expose phase timing.
+Both full-block timers include application to `CommitStore`.
+Generation, input preparation, store reset, worker startup, and correctness checks are outside the timers.
+The driver excludes a warmup round, alternates runner order, and checks every output and final value against a direct map reference.
+Both runners use identical transactions, initial values, and CPU-work iterations.
+These measurements characterize this unverified port, including its shared state lock, rather than Aptos performance.
+
+The protocol reference is Aptos [Block-STM v1 at `65ee1f0`](https://github.com/aptos-labs/aptos-core/blob/65ee1f0717bfdb941216e519ac1f0242251de2bc/aptos-move/block-executor/src/scheduler.rs).
+The implementation adapts its version selection, estimates, revalidation, and ordered acceptance to DeterV interfaces.
