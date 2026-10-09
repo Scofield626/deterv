@@ -21,8 +21,8 @@ See [the current proof scope](task-semantics.md) for the precise distinction bet
 `unverified_rt::block_stm` provides typed task execution and a sequential reference runner for the v1 port.
 The concurrent scheduler and benchmark driver are not implemented yet.
 
-Submit `Task { id, transaction }` values in block order.
-Implement `TransactionExecutor<S>` with associated transaction, output, and error types, or use `executor_fn` for a repeatable closure.
+Submit `(TaskID, transaction)` pairs in block order, using the existing `TaskID` type.
+Implement `BlockStmExecutor<S>` with associated transaction, output, and error types, or use `executor_fn` for a repeatable closure.
 The executor borrows a `ReadView<S>` and returns an `AttemptResult`: a typed output and ordered writes, or an attempt error.
 Use `view.get(object)?` for reads and `AttemptError::Failed(error)` for fatal executor errors.
 An application-level rejection can be a normal output with its own writes.

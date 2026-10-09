@@ -7,14 +7,6 @@ use std::marker::PhantomData;
 
 use super::{CommitStore, ObjId, TaskID};
 
-/// Immutable transaction input with an application task ID.
-/// Slice position determines execution order; IDs must be unique within a block.
-#[derive(Debug)]
-pub struct Task<T> {
-    pub id: TaskID,
-    pub transaction: T,
-}
-
 /// A read could not resolve an earlier speculative writer.
 /// Propagate this with `?`; it is neither an absent value nor an application failure.
 #[derive(Debug)]
@@ -82,7 +74,7 @@ impl<S: CommitStore> ReadView<'_, S> {
 /// effects or direct store access. A retry starts fresh transaction-local state.
 /// Caches and other executor state must not change transaction results.
 /// An application-level rejection may be an ordinary `Output`; `Failed` stops the block.
-pub trait TransactionExecutor<S: CommitStore> {
+pub trait BlockStmExecutor<S: CommitStore> {
     type Transaction;
     type Output;
     type Error;
@@ -107,7 +99,7 @@ pub fn executor_fn<T, F>(execute: F) -> FnExecutor<T, F> {
     }
 }
 
-impl<S, T, O, E, F> TransactionExecutor<S> for FnExecutor<T, F>
+impl<S, T, O, E, F> BlockStmExecutor<S> for FnExecutor<T, F>
 where
     S: CommitStore,
     F: FnMut(&T, &mut ReadView<'_, S>) -> AttemptResult<S::Value, O, E>,
@@ -153,7 +145,7 @@ impl<E: Error + 'static> Error for BlockError<E> {
     }
 }
 
-/// Execute in slice order, then apply every accepted write batch in that order.
+/// Execute `(TaskID, transaction)` pairs in slice order, then apply accepted writes.
 ///
 /// The store must return stable values and have no external writers during this call.
 /// Each transaction observes all earlier writes through a private overlay. Duplicate
@@ -163,23 +155,23 @@ impl<E: Error + 'static> Error for BlockError<E> {
 pub fn execute_sequential<S, E>(
     store: &S,
     executor: &mut E,
-    tasks: &[Task<E::Transaction>],
+    tasks: &[(TaskID, E::Transaction)],
 ) -> Result<Vec<E::Output>, BlockError<E::Error>>
 where
     S: CommitStore,
     S::Value: Clone,
-    E: TransactionExecutor<S>,
+    E: BlockStmExecutor<S>,
 {
     let mut ids = HashSet::new();
-    for task in tasks {
-        if !ids.insert(task.id) {
-            return Err(BlockError::DuplicateTaskId(task.id));
+    for (id, _) in tasks {
+        if !ids.insert(*id) {
+            return Err(BlockError::DuplicateTaskId(*id));
         }
     }
     let mut overlay = HashMap::new();
     let mut outputs = Vec::with_capacity(tasks.len());
     let mut batches = Vec::with_capacity(tasks.len());
-    for task in tasks {
+    for (id, transaction) in tasks {
         let mut read = |object| {
             Ok(overlay
                 .get(&object)
@@ -187,9 +179,9 @@ where
                 .or_else(|| store.store_read(&object)))
         };
         let (output, writes) = executor
-            .execute(&task.transaction, &mut ReadView { read: &mut read })
+            .execute(transaction, &mut ReadView { read: &mut read })
             .map_err(|error| BlockError::Execution {
-                task_id: task.id,
+                task_id: *id,
                 error,
             })?;
         for (object, value) in &writes {
@@ -198,8 +190,8 @@ where
         outputs.push(output);
         batches.push(writes);
     }
-    for (task, writes) in tasks.iter().zip(batches) {
-        store.store_apply(task.id, &writes);
+    for ((id, _), writes) in tasks.iter().zip(batches) {
+        store.store_apply(*id, &writes);
     }
     Ok(outputs)
 }

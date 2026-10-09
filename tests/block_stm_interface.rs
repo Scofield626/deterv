@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::sync::Mutex;
 
 use deterv::unverified_rt::block_stm::{
-    execute_sequential, executor_fn, AttemptError, AttemptResult, BlockError, ReadView, Task,
-    TransactionExecutor,
+    execute_sequential, executor_fn, AttemptError, AttemptResult, BlockError, BlockStmExecutor,
+    ReadView,
 };
 use deterv::unverified_rt::{CommitStore, ObjId, TaskID};
 
@@ -57,20 +57,7 @@ fn closure_reads_predecessor_writes_and_preserves_batches() {
             Ok((value, writes))
         },
     );
-    let tasks = [
-        Task {
-            id: 20,
-            transaction: 5,
-        },
-        Task {
-            id: 1,
-            transaction: 2,
-        },
-        Task {
-            id: 7,
-            transaction: 0,
-        },
-    ];
+    let tasks = [(20, 5), (1, 2), (7, 0)];
     assert_eq!(
         execute_sequential(&store, &mut executor, &tasks).unwrap(),
         [6, 8, 8]
@@ -106,7 +93,7 @@ struct FakeVm {
     attempts: usize,
 }
 
-impl TransactionExecutor<Store<Option<Vec<u8>>>> for FakeVm {
+impl BlockStmExecutor<Store<Option<Vec<u8>>>> for FakeVm {
     type Transaction = FakeTransaction;
     type Output = Receipt;
     type Error = String;
@@ -134,18 +121,9 @@ fn typed_executor_preserves_tombstones_and_application_rejections() {
         attempts: 0,
     };
     let tasks = [
-        Task {
-            id: 8,
-            transaction: FakeTransaction::Delete,
-        },
-        Task {
-            id: 3,
-            transaction: FakeTransaction::Read,
-        },
-        Task {
-            id: 5,
-            transaction: FakeTransaction::Reject,
-        },
+        (8, FakeTransaction::Delete),
+        (3, FakeTransaction::Read),
+        (5, FakeTransaction::Reject),
     ];
     let outputs = execute_sequential(&store, &mut vm, &tasks).unwrap();
     assert_eq!(
@@ -171,16 +149,7 @@ fn fatal_executor_error_discards_all_buffered_writes() {
             }
         },
     );
-    let tasks = [
-        Task {
-            id: 9,
-            transaction: false,
-        },
-        Task {
-            id: 4,
-            transaction: true,
-        },
-    ];
+    let tasks = [(9, false), (4, true)];
     assert!(matches!(
         execute_sequential(&store, &mut executor, &tasks),
         Err(BlockError::Execution {
@@ -203,16 +172,7 @@ fn empty_and_duplicate_id_blocks_do_not_invoke_the_executor() {
     assert!(execute_sequential(&store, &mut executor, &[])
         .unwrap()
         .is_empty());
-    let tasks = [
-        Task {
-            id: 2,
-            transaction: (),
-        },
-        Task {
-            id: 2,
-            transaction: (),
-        },
-    ];
+    let tasks = [(2, ()), (2, ())];
     assert!(matches!(
         execute_sequential(&store, &mut executor, &tasks),
         Err(BlockError::DuplicateTaskId(2))
