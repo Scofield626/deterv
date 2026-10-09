@@ -10,17 +10,14 @@ use std::error::Error;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
 use super::{CommitStore, ObjId};
 
 mod pool;
-mod timing;
 pub use pool::WorkerError;
 use pool::WorkerPool;
-pub use timing::EpochTimings;
 
 /// Read-only task access. Even an absent object becomes a read dependency.
 /// Buffered writes do not change reads within the same speculative transaction.
@@ -39,7 +36,6 @@ impl<S: CommitStore> ReadView<'_, S> {
 struct SpeculativeTxn<V, R> {
     reads: HashSet<ObjId>,
     result: R,
-    execution: Duration,
     writes: Vec<(ObjId, V)>,
 }
 
@@ -52,13 +48,10 @@ where
         // Each get records a dependency as the task runs, including missing objects.
         reads: HashSet::new(),
     };
-    let start = Instant::now();
     let (result, writes) = task(&mut view);
-    let execution = start.elapsed();
     let txn = SpeculativeTxn {
         reads: view.reads,
         result,
-        execution,
         writes,
     };
     (task, txn)
@@ -69,7 +62,6 @@ where
 pub struct EpochOutput<R> {
     pub results: Vec<R>,
     pub retries: usize,
-    pub timings: EpochTimings,
 }
 
 #[derive(Debug)]
@@ -162,7 +154,6 @@ where
         let (complete, mut completed) = mpsc::unbounded_channel();
         let mut active = 0;
         let mut failure = None;
-        let mut timings = EpochTimings::default();
         loop {
             while failure.is_none() && active < self.workers.len() {
                 let Some((index, task)) = pending.next() else {
@@ -176,13 +167,10 @@ where
             if active == 0 {
                 break;
             }
-            let start = Instant::now();
             let (index, result) = completed.recv().await.unwrap();
-            timings.barrier_wait += start.elapsed();
             active -= 1;
             match result {
                 Ok(txn) => {
-                    timings.execution += txn.1.execution;
                     txns[index] = Some(txn);
                 }
                 Err(source) => {
@@ -205,18 +193,14 @@ where
         let mut epoch = EpochOutput {
             results: Vec::with_capacity(txns.len()),
             retries: 0,
-            timings,
         };
         for (index, txn) in txns.into_iter().enumerate() {
             let (task, mut txn) = txn.unwrap();
-            let start = Instant::now();
             let stale = !txn.reads.is_disjoint(&changed);
-            epoch.timings.validation += start.elapsed();
             if stale {
                 // Drop the stale output before retrying, including its writes.
                 drop(txn);
                 let store = Arc::clone(&self.store);
-                let start = Instant::now();
                 self.workers
                     .submit(index, &complete, move || execute(store, task));
                 let (_, result) = completed.recv().await.unwrap();
@@ -225,18 +209,14 @@ where
                     committed: index,
                     source,
                 })?;
-                epoch.timings.retry += start.elapsed();
-                epoch.timings.execution += replacement.execution;
                 txn = replacement;
                 epoch.retries += 1;
             }
-            let start = Instant::now();
             self.store.store_apply(index as u64, &txn.writes);
             for (object, _) in &txn.writes {
                 changed.insert(*object);
             }
             epoch.results.push(txn.result);
-            epoch.timings.commit += start.elapsed();
         }
         self.usable = true;
         Ok(epoch)
