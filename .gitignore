@@ -21,6 +21,7 @@ target
 #.idea/
 
 *.txt
+!/proptest-regressions/*.txt
 *.log
 *.swp
 

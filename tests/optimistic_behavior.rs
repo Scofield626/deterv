@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use deterv::unverified_rt::optimistic::{OptimisticRuntime, ReadView};
 use deterv::unverified_rt::{CommitStore, ObjId};
+use proptest::prelude::*;
+use proptest::test_runner::FileFailurePersistence;
 
 #[path = "support/optimistic.rs"]
 mod support;
@@ -77,7 +79,7 @@ async fn empty_tasks_epochs_and_repeated_epochs_clear_dependencies() {
     assert_eq!(output.retries, 0);
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Task {
     key: u64,
     mode: u64,
@@ -103,62 +105,52 @@ impl Task {
     }
 }
 
-#[tokio::test]
-async fn randomized_epochs_match_sequential_results_and_store() {
-    for workers in [1, 2, 7] {
-        for initialized in [false, true] {
-            for seed in 0_u64..32 {
-                let mut random = seed;
-                let mut sequential: HashMap<_, _> = if initialized {
-                    (0..17).map(|id| (object(id), seed)).collect()
-                } else {
-                    HashMap::from([(object(0), seed)])
-                };
-                let mut runtime = OptimisticRuntime::new(
-                    Store::from(sequential.clone()),
-                    workers.try_into().unwrap(),
-                );
-                for _ in 0..3 {
-                    let tasks: Vec<_> = (0..48)
-                        .map(|_| {
-                            random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
-                            Task {
-                                key: random % 17,
-                                mode: (random >> 32) % 4,
-                                value: random >> 40,
-                            }
-                        })
-                        .collect();
-                    let mut expected_commits = Vec::new();
-                    runtime.store().1.lock().unwrap().clear();
-                    let expected: Vec<_> = tasks
-                        .iter()
-                        .enumerate()
-                        .map(|(index, task)| {
-                            let (result, writes) =
-                                task.execute(|key| sequential.get(&key).copied());
-                            expected_commits.push((index as u64, writes.clone()));
-                            sequential.extend(writes);
-                            result
-                        })
-                        .collect();
-                    let callbacks = tasks
-                        .into_iter()
-                        .map(|task| {
-                            move |view: &mut ReadView<'_, Store>| task.execute(|key| view.get(key))
-                        })
-                        .collect();
-                    let output = runtime.run_epoch(callbacks).await.unwrap();
-                    assert_eq!(output.results, expected, "seed {seed}, workers {workers}");
-                    assert_eq!(
-                        *runtime.store().0.lock().unwrap(),
-                        sequential,
-                        "seed {seed}, workers {workers}"
-                    );
-                    assert_eq!(*runtime.store().1.lock().unwrap(), expected_commits);
-                    assert!(output.retries <= 48);
-                }
-            }
+proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(FileFailurePersistence::Direct(
+            "proptest-regressions/optimistic.txt",
+        ))),
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn epochs_match_sequential_execution(
+        initial in prop::collection::vec(prop::option::of(any::<u64>()), 0..=17),
+        initialized in any::<bool>(),
+        workers in 1usize..=7,
+        batches in prop::collection::vec(prop::collection::vec(
+            (0u64..17, 0u64..3, any::<u64>())
+                .prop_map(|(key, mode, value)| Task { key, mode, value }),
+            0..=48,
+        ), 1..=4),
+    ) {
+        let mut sequential: HashMap<_, _> = (0..17).filter_map(|key| {
+            let value = initial.get(key as usize).copied().flatten()
+                .or(initialized.then_some(0));
+            value.map(|value| (object(key), value))
+        }).collect();
+        let mut runtime = OptimisticRuntime::new(
+            Store::from(sequential.clone()), workers.try_into().unwrap(),
+        );
+        let executor = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        for tasks in batches {
+            let count = tasks.len();
+            let mut expected_commits = Vec::new();
+            runtime.store().1.lock().unwrap().clear();
+            let expected: Vec<_> = tasks.iter().enumerate().map(|(index, task)| {
+                let (result, writes) = task.execute(|key| sequential.get(&key).copied());
+                expected_commits.push((index as u64, writes.clone()));
+                sequential.extend(writes);
+                result
+            }).collect();
+            let callbacks = tasks.into_iter().map(|task| {
+                move |view: &mut ReadView<'_, Store>| task.execute(|key| view.get(key))
+            }).collect();
+            let output = executor.block_on(runtime.run_epoch(callbacks)).unwrap();
+            prop_assert_eq!(output.results, expected);
+            prop_assert_eq!(&*runtime.store().0.lock().unwrap(), &sequential);
+            prop_assert_eq!(&*runtime.store().1.lock().unwrap(), &expected_commits);
+            prop_assert!(output.retries <= count.saturating_sub(1));
         }
     }
 }
