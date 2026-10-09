@@ -52,3 +52,11 @@ The caller must prevent external store mutations, and executors must use the sup
 The sequential runner requires cloneable store values but imposes no thread-safety bounds on transaction inputs or executor-local state.
 Tests exercise both a synthetic closure and a fake VM with typed receipts and deletion markers; no Move dependency is required.
 Run `cargo test --test block_stm_interface` for these interface and reference-runner tests.
+
+The v1 protocol core uses an ordered execution set and validation set, with per-transaction validation waves.
+A failed validation marks old writes as estimates, advances the incarnation, and requires later transactions to validate again.
+Read dependencies retain every observation, including repeated reads of one object.
+Publication and wait registration share the state lock to prevent missed wakeups.
+This port replaces Aptos's atomic scheduler cursors with ordered sets and performs validation under that lock.
+It retains v1's speculative version selection and ordered acceptance, but does not claim upstream scheduler performance.
+The core is initially compiled through its unit tests; the worker runtime will connect it to the public API in the next PR.
