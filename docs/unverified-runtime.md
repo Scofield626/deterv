@@ -80,3 +80,8 @@ Store values need `Clone` and the existing `Send` bound; `Sync` is not required 
 Callbacks must finish, including after a sibling fails; arbitrary synchronous user code cannot be forcibly cancelled.
 Dependency waits release the worker to execute other ready transactions.
 Even if a callback catches an unresolved-read error, its incomplete attempt is suspended instead of published.
+
+Run `cargo test --test block_stm_conflicts` for generated workloads and controlled failure interleavings.
+The tests compare accepted outputs, final values, and exact ordered application batches with an independent map.
+Fixed seeds cover missing values, deletion markers, duplicate writes, repeated reads, and data-dependent read/write sets.
+Core state tests separately force cascading invalidation, stale incarnations, and both sides of the dependency-wakeup race.
