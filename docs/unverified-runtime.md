@@ -54,6 +54,12 @@ Tests exercise both a synthetic closure and a fake VM with typed receipts and de
 Run `cargo test --test block_stm_interface` for these interface and reference-runner tests.
 
 The v1 protocol core uses an ordered execution set and validation set, with per-transaction validation waves.
+`BlockStmState` owns speculative versions and scheduling records; it does not implement `CommitStore`.
+Its `TransactionState` records the current attempt, while the executor owns the typed transaction input.
+A read version identifies an earlier block position and incarnation; it is distinct from application `TaskID` and per-object `SeqNum`.
+A validation wave records a revalidation requirement after an earlier abort or newly introduced write.
+Acceptance requires validation at or after the required wave and acceptance of all preceding transactions.
+Accepted results still need physical application to `CommitStore` by the coordinator.
 A failed validation marks old writes as estimates, advances the incarnation, and requires later transactions to validate again.
 Read dependencies retain every observation, including repeated reads of one object.
 Publication and wait registration share the state lock to prevent missed wakeups.
