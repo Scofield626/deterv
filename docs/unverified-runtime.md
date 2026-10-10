@@ -100,8 +100,8 @@ The runtime uses upstream logical commit coordination, then applies each accepte
 Empty blocks succeed without constructing an upstream scheduler; duplicate IDs are rejected before execution.
 A callback error or panic halts the upstream scheduler, wakes blocked readers, and drains workers before returning.
 It leaves the store unchanged and disables runtime reuse; a later `store_apply` panic can leave partial effects.
-This adapter is unverified and currently supports full-value KV workloads, including typed synthetic and fake-VM transactions.
-A real Move VM adapter and its additional state operations are not implemented here.
+This adapter is unverified and supports full-value KV workloads, including typed synthetic and fake-VM transactions.
+The separate Move example below maps ordinary Move resources to this interface.
 
 Run `cargo test --test block_stm_conflicts` for generated blocks and controlled concurrency tests.
 They compare receipts, final values, and the exact application trace with an independent sequential map at one, two, and four workers.
@@ -121,3 +121,26 @@ CSV rows include block latency, accepted transactions per second, executions, va
 The measurement includes `run_block` and final `CommitStore` application; generation, store reset, worker startup, and result checks are excluded.
 One warmup round is discarded, and runner order alternates between samples.
 These synthetic workloads exercise the unverified adapter; they are not Move transactions or a full Aptos node benchmark.
+
+## Move transactions and benchmark
+
+`examples/move` compiles `bench.move` and calls the pinned Move VM through `BlockStmExecutor`.
+Its separate Cargo workspace keeps Move dependencies out of the root build.
+
+```sh
+git submodule update --init third_party/aptos-core
+cargo run --release --locked --manifest-path examples/move/Cargo.toml -- --workers 4 --tasks 1000 --objects 100
+cargo test --locked --manifest-path examples/move/Cargo.toml
+cargo clippy --locked --manifest-path examples/move/Cargo.toml --all-targets -- -D warnings
+```
+
+The example creates `objects` counters in Move, then generates `tasks` increments distributed across their addresses.
+Use `--objects 1` for a shared counter or `--objects 1000 --tasks 1000` for independent increments.
+It checks statuses, effects, and final resources against sequential Move execution and prints one CSV timing row.
+The timed block includes resource creation, code loading, and store application; compilation, generation, worker startup, and checks are excluded.
+This is a single-block smoke measurement without warmup or repeated sampling.
+
+The adapter tracks resource reads through DeterV, starts each attempt with fresh resource state, and returns VM writes for ordered application.
+Rejected Move calls discard their writes; the focused test covers creation, deletion, abort rollback, and reuse across blocks.
+Execution is unmetered, modules are immutable, and arguments (including signers) come from the trusted caller.
+Signed Aptos transactions and native framework operations are outside this example's scope.
