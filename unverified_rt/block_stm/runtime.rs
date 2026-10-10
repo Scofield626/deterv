@@ -113,6 +113,7 @@ where
             .saturating_add(tasks.len())
             .saturating_add(30);
         for mut executor in self.executors.drain(..) {
+            // Pool jobs require owned 'static handles; Arc clones share data without copying its contents.
             let scheduler = scheduler.clone();
             let data = data.clone();
             let counters = counters.clone();
@@ -135,12 +136,8 @@ where
                 if result.is_err() {
                     scheduler.halt();
                 }
-                // Release block references before reporting completion to the caller.
-                drop(data);
-                drop(scheduler);
-                drop(counters);
-                drop(tasks);
-                drop(store);
+                // Release handles before sending: the caller can immediately try_unwrap(data) after receiving completion.
+                drop((data, scheduler, counters, tasks, store));
                 let _ = finished.send((executor, result));
             });
         }
