@@ -122,3 +122,36 @@ fn reads_resume_after_an_upstream_wakeup_without_restarting_the_body() {
         assert_eq!(reader.join().unwrap(), Some(Some(7)));
     });
 }
+
+#[test]
+fn halt_releases_a_reader_waiting_on_an_estimate() {
+    let scheduler = Scheduler::new(2);
+    let data = BlockStmData::new(2);
+    let key = ObjId::new(0);
+    for _ in 0..2 {
+        assert!(matches!(
+            scheduler.next_task(),
+            SchedulerTask::ExecutionTask(..)
+        ));
+    }
+    data.publish(0, 0, BlockStmReads::new(), vec![(key, Some(8))], ())
+        .unwrap();
+    scheduler.finish_execution(0, 0, true).unwrap();
+    assert!(scheduler.try_abort(0, 0));
+    data.mark_estimates(0);
+    scheduler.finish_abort(0, 0).unwrap();
+    std::thread::scope(|scope| {
+        let reader =
+            scope.spawn(|| data.read(&Store, &scheduler, 1, &mut BlockStmReads::new(), key));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while data.dependency_waits.load(Ordering::Relaxed) == 0 {
+            if std::time::Instant::now() > deadline {
+                scheduler.halt();
+                panic!("reader did not suspend");
+            }
+            std::thread::yield_now();
+        }
+        scheduler.halt();
+        assert!(reader.join().unwrap().is_err());
+    });
+}

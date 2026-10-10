@@ -102,3 +102,7 @@ A callback error or panic halts the upstream scheduler, wakes blocked readers, a
 It leaves the store unchanged and disables runtime reuse; a later `store_apply` panic can leave partial effects.
 This adapter is unverified and currently supports full-value KV workloads, including typed synthetic and fake-VM transactions.
 A real Move VM adapter and its additional state operations are not implemented here.
+
+Run `cargo test --test block_stm_conflicts` for generated blocks and controlled concurrency tests.
+They compare receipts, final values, and the exact application trace with an independent sequential map at one, two, and four workers.
+Cases cover absent reads, deletion markers, blind writes, repeated reads, duplicate keys, changing write sets, failure draining, and application panics.
