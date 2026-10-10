@@ -100,8 +100,8 @@ The runtime uses upstream logical commit coordination, then applies each accepte
 Empty blocks succeed without constructing an upstream scheduler; duplicate IDs are rejected before execution.
 A callback error or panic halts the upstream scheduler, wakes blocked readers, and drains workers before returning.
 It leaves the store unchanged and disables runtime reuse; a later `store_apply` panic can leave partial effects.
-This adapter is unverified and currently supports full-value KV workloads, including typed synthetic and fake-VM transactions.
-A real Move VM adapter and its additional state operations are not implemented here.
+This adapter is unverified and supports full-value KV workloads, including typed synthetic and fake-VM transactions.
+The separate Move example below maps ordinary Move resources to this interface.
 
 Run `cargo test --test block_stm_conflicts` for generated blocks and controlled concurrency tests.
 They compare receipts, final values, and the exact application trace with an independent sequential map at one, two, and four workers.
@@ -121,3 +121,39 @@ CSV rows include block latency, accepted transactions per second, executions, va
 The measurement includes `run_block` and final `CommitStore` application; generation, store reset, worker startup, and result checks are excluded.
 One warmup round is discarded, and runner order alternates between samples.
 These synthetic workloads exercise the unverified adapter; they are not Move transactions or a full Aptos node benchmark.
+
+## Move transactions and benchmark
+
+`examples/move` is a separate Cargo workspace using the compiler and Move VM from the pinned Aptos checkout.
+It compiles `bench.move`, generates typed entry-function calls with BCS arguments, and executes real Move bytecode through `BlockStmExecutor`.
+Move dependencies do not enter the root crate's normal build.
+
+```sh
+git submodule update --init third_party/aptos-core
+cargo run --release --locked --manifest-path examples/move/Cargo.toml -- --workload uniform --workers 4 --tasks 1000 --objects 1000 --iterations 100 --rounds 3 --seed 1
+cargo test --locked --manifest-path examples/move/Cargo.toml
+cargo clippy --locked --manifest-path examples/move/Cargo.toml --all-targets -- -D warnings
+```
+
+Choose `disjoint`, `uniform`, `skewed`, or `counter` with `--workload`.
+Each transaction increments a Move resource by `iterations + 1`; the loop runs inside the VM.
+Disjoint transactions require at least one object per transaction; skewed transactions choose one hot object about 90% of the time.
+The seed reproduces transaction generation.
+CSV rows report elapsed time, final store-application time, and Block-STM execution, validation, abort, and dependency-wait counts.
+Sequential rows leave `store_apply_ns` empty because that runner does not measure the phase separately.
+Compilation, generation, reset, worker startup, input cloning, and result checks are outside the timed interval.
+One warmup round is discarded, worker-local code caches persist, and runner order alternates between samples.
+Each round checks statuses and resource effects against sequential Move execution, then checks both final states against an independent counter calculation.
+
+The resource resolver sends every shared resource read through `BlockStmReadView`.
+A collision-free registry assigns object IDs to full `(address, StructTag)` keys, including previously absent resources.
+Each attempt starts with a fresh Move resource cache; only immutable module code is cached across attempts.
+Successful execution returns resource creations, updates, and deletions for ordered store application.
+A Move rejection returns its status with no writes, while retaining its tracked reads for validation.
+VM invariant failures stop the block; interrupted dependency reads remain DeterV errors.
+Tests cover generated workloads, creation, deletion, abort rollback, malformed arguments, and reuse across blocks at one, two, and four workers.
+
+This is an unverified, unmetered Move invocation adapter for trusted benchmark inputs, including caller-supplied signer arguments.
+It does not authenticate signed Aptos transactions or run Aptos validation, fees, or epilogues.
+Modules remain immutable, and no native functions are registered.
+Framework natives, events, tables, resource groups, aggregators, delayed fields, and module publication require further integration.
