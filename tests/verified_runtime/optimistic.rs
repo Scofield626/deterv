@@ -1,0 +1,48 @@
+use crate::framework::types::ObjId;
+use crate::verified_optimistic_rt::{run_epoch, ReadView};
+use crate::verified_rt::{InMemoryStore, TrustedPool};
+use std::sync::{Arc, Mutex};
+
+pub fn run() {
+    let pool = TrustedPool::new(3);
+    let calls = Arc::new(Mutex::new([0; 6]));
+    let tasks: Vec<_> = (0..6)
+        .map(|index| {
+            let calls = calls.clone();
+            move |view: &mut ReadView<InMemoryStore<u64>>| {
+                calls.lock().unwrap()[index] += 1;
+                let x = ObjId { id: 0 };
+                let y = ObjId { id: 1 };
+                let z = ObjId { id: 2 };
+                match index {
+                    0 => (0, vec![(x, 0), (x, 1)]),
+                    1 => {
+                        let value = view.get(x).unwrap_or(0);
+                        // Retry changes both its read set and write target.
+                        let target = if value == 0 { z } else { y };
+                        (value, vec![(target, view.get(target).unwrap_or(0) + 10)])
+                    }
+                    2 => (view.get(y).unwrap_or(0), vec![]),
+                    3 => (view.get(x).unwrap_or(0), vec![]),
+                    4 => (4, vec![(x, 9)]),
+                    _ => (5, vec![]),
+                }
+            }
+        })
+        .collect();
+    let (store, results) = run_epoch(InMemoryStore::new(), &pool, tasks).unwrap();
+    assert_eq!(results, [0, 1, 10, 1, 4, 5]);
+    assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
+    assert_eq!(store.read(&ObjId { id: 0 }), Some(9));
+    assert_eq!(store.read(&ObjId { id: 1 }), Some(10));
+    assert_eq!(store.read(&ObjId { id: 2 }), None);
+    let tasks = (0..4)
+        .map(|_| |view: &mut ReadView<InMemoryStore<u64>>| (view.get(ObjId { id: 0 }), vec![]))
+        .collect();
+    let (_, results) = run_epoch(InMemoryStore::new(), &pool, tasks).unwrap();
+    assert_eq!(results, [None; 4]);
+    type Task = fn(&mut ReadView<InMemoryStore<u64>>) -> ((), Vec<(ObjId, u64)>);
+    let (_, empty) = run_epoch(InMemoryStore::new(), &pool, Vec::<Task>::new()).unwrap();
+    assert!(empty.is_empty());
+    pool.shutdown();
+}

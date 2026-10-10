@@ -765,7 +765,7 @@ async fn run_registered_task<
         &*store,
         task_id,
         &write_data,
-        Tracked(authority_handles),
+        Tracked(&authority_handles),
         permits,
     );
 

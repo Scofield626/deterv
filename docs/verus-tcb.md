@@ -2,7 +2,7 @@
 
 This file is the repo-specific trust inventory for the current Verus proof
 surface. It lists every `external_body`, `assume_specification`, and
-`uninterp spec` in `framework/` and `verified_rt/`, along with the exact
+`uninterp spec` in the framework and verified runtimes, along with the exact
 predicate each trusted item contributes, why it is still trusted, and which
 verified call paths depend on it.
 
@@ -18,7 +18,7 @@ Scope notes:
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 The induction from these assumptions to final-value equality is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
-These semantic assumptions introduce no new trusted annotations or verified contracts for task bodies.
+For the pessimistic runtime, these assumptions introduce no new trusted annotations or verified task-body contracts.
 
 ## Summary of TSM-refactor trust changes
 
@@ -293,3 +293,12 @@ The former VDC state contract admitted a contradiction, so verification against 
 Use the repaired contracts and regression probes; the later fuel hint alone does not show that every earlier obligation depended on the contradiction.
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
+
+### `verified_optimistic_rt/mod.rs`
+
+`run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`, `StoreHandle`, and `commit_effects`.
+Verus checks read recording, the speculation barrier, task identity, validation or retry, and permit advancement against the sequential accepted-access log.
+`invoke` is the only new `external_body`: it calls an ordinary repeatable callback without verifying its preconditions or semantics.
+Callbacks must accept epoch-start and retry inputs, read only through `ReadView::get`, and have no external effects or mutable store aliases.
+Worker failures drain initial speculation before returning; retry errors leave the accepted prefix, and storage panics have no rollback guarantee.
+Final-value equality and eventual completion remain outside the checked theorem.

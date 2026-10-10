@@ -20,14 +20,14 @@ pub fn commit_effects<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
-    Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
+    Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
 ) -> (result: (PermitList, Tracked<StoreWitness<S::Value>>))
     requires
         permits.wf(),
         write_data_objs(writes@).subset_of(permits.objs()),
         permits.no_overflow(),
-        permits_match_invariants(invariants, permits),
+        permits_match_invariants(*invariants, permits),
     ensures
         result.0.advanced_from(permits),
         // The witness describes values for keys written exactly once.
@@ -96,13 +96,13 @@ pub fn commit_one(
 
 /// Advance every permit independently, one invariant per object.
 pub fn commit_effects_ghost(
-    Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
+    Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
 ) -> (result: PermitList)
     requires
         permits.wf(),
         permits.no_overflow(),
-        permits_match_invariants(invariants, permits),
+        permits_match_invariants(*invariants, permits),
     ensures
         result.advanced_from(permits),
 {
@@ -117,7 +117,7 @@ pub fn commit_effects_ghost(
             len == prior.len,
             prior.wf(),
             prior.no_overflow(),
-            permits_match_invariants(invariants, prior),
+            permits_match_invariants(*invariants, prior),
             tokens.len() == len,
             // The processed prefix has advanced; the remaining suffix is unchanged.
             forall|k: int|

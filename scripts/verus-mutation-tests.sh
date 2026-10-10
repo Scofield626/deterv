@@ -37,3 +37,27 @@ PY
     fi
     echo "$mutation: rejected at the written-value postcondition"
 done
+
+cp -R "$ROOT/framework" "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$mutation_dir/"
+printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$mutation_dir/probe.rs"
+run_verus --crate-type lib "$mutation_dir/probe.rs"
+for mutation in missing_read stale_accept missing_changed; do
+    python3 - "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs" "$mutation" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+before, after = {
+    "missing_read": ("self.reads.push(object.id);", ""),
+    "stale_accept": ("if stale(&attempt.reads, &changed)", "if false"),
+    "missing_changed": ("changed.insert(write.0.id);", ""),
+}[sys.argv[3]]
+assert source.count(before) == 1
+Path(sys.argv[2]).write_text(source.replace(before, after))
+PY
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'postcondition not satisfied|assertion failed|invariant not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    echo "$mutation: rejected"
+done
