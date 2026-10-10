@@ -95,7 +95,7 @@ The adapter retains accepted output batches for final `CommitStore` application 
 It does not provide resource-group, module-cache, aggregator, or delayed-field operations; those require a later Move adapter.
 
 `BlockStmRuntime::new(store, workers, factory)` warms persistent workers and creates one typed executor per worker.
-`run_block(Vec<(TaskID, Transaction)>)` returns `BlockStmOutput` with ordered results, execution statistics, and final application time.
+`run_block(Vec<(TaskID, Transaction)>)` returns `BlockStmOutput` with ordered results, execution statistics, and `store_apply_time` for the final store-write phase.
 The runtime uses upstream logical commit coordination, then applies each accepted batch once in input order after all workers succeed.
 Empty blocks succeed without constructing an upstream scheduler; duplicate IDs are rejected before execution.
 A callback error or panic halts the upstream scheduler, wakes blocked readers, and drains workers before returning.
