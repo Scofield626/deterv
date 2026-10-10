@@ -80,18 +80,7 @@ where
         &mut self,
         tasks: Vec<(TaskID, E::Transaction)>,
     ) -> Result<BlockStmOutput<E::Output>, BlockError<E::Error>> {
-        if !self.usable {
-            return Err(BlockError::Unusable);
-        }
-        let mut ids = HashSet::new();
-        for (id, _) in &tasks {
-            if !ids.insert(*id) {
-                return Err(BlockError::DuplicateTaskId(*id));
-            }
-        }
-        if tasks.len() >= u32::MAX as usize {
-            return Err(BlockError::TooManyTransactions);
-        }
+        self.check_block_inputs(&tasks)?;
         if tasks.is_empty() {
             return Ok(BlockStmOutput {
                 results: Vec::new(),
@@ -99,13 +88,49 @@ where
                 store_apply_time: Duration::ZERO,
             });
         }
+
+        // Restore reuse only after both worker execution and store application succeed.
         self.usable = false;
+        let data = Arc::new(BlockStmData::new(tasks.len()));
+        let tasks = Arc::new(tasks);
+        let stats = self.execute_workers(&tasks, &data)?;
+        let data = Arc::try_unwrap(data)
+            .ok()
+            .expect("workers must release block data");
+        let output = self.apply_outputs(&tasks, data, stats);
+        self.usable = true;
+        Ok(output)
+    }
+
+    fn check_block_inputs(
+        &self,
+        tasks: &[(TaskID, E::Transaction)],
+    ) -> Result<(), BlockError<E::Error>> {
+        if !self.usable {
+            return Err(BlockError::Unusable);
+        }
+        let mut ids = HashSet::new();
+        for (id, _) in tasks {
+            if !ids.insert(*id) {
+                return Err(BlockError::DuplicateTaskId(*id));
+            }
+        }
+        if tasks.len() >= u32::MAX as usize {
+            return Err(BlockError::TooManyTransactions);
+        }
+        Ok(())
+    }
+
+    // Dispatch one job per executor, then recover every executor before returning any failure.
+    fn execute_workers(
+        &mut self,
+        tasks: &Arc<Vec<(TaskID, E::Transaction)>>,
+        data: &Arc<BlockStmData<S::Value, E::Output>>,
+    ) -> Result<BlockStmStats, BlockError<E::Error>> {
         // Aptos's executor.rs::execute_transactions_parallel also creates a scheduler for each non-empty block.
         // Transaction states and validation waves belong to this block; our workers and executors persist across blocks.
         let scheduler = Arc::new(Scheduler::new(tasks.len() as u32));
-        let data = Arc::new(BlockStmData::new(tasks.len()));
         let counters = Arc::new(BlockStmCounters::default());
-        let tasks = Arc::new(tasks);
         let (finished, completed) = mpsc::channel();
         let count = self.executors.len();
         let incarnation_limit = count
@@ -142,6 +167,8 @@ where
             });
         }
         drop(finished);
+
+        // Keep receiving after an error so no worker can still access this block when we return.
         let mut failure = None;
         for _ in 0..count {
             let (executor, result) = completed.recv().expect("worker did not report completion");
@@ -153,11 +180,16 @@ where
         if let Some(error) = failure {
             return Err(error);
         }
-        let stats = counters.snapshot(data.dependency_waits.load(Ordering::Relaxed));
-        let outputs = Arc::try_unwrap(data)
-            .ok()
-            .expect("workers must release block data")
-            .into_outputs();
+        Ok(counters.snapshot(data.dependency_waits.load(Ordering::Relaxed)))
+    }
+
+    fn apply_outputs(
+        &self,
+        tasks: &[(TaskID, E::Transaction)],
+        data: BlockStmData<S::Value, E::Output>,
+        stats: BlockStmStats,
+    ) -> BlockStmOutput<E::Output> {
+        let outputs = data.into_outputs();
         let start = Instant::now();
         let mut results = Vec::with_capacity(outputs.len());
         for ((id, _), (output, writes)) in tasks.iter().zip(outputs) {
@@ -165,12 +197,11 @@ where
             results.push(output);
         }
         let store_apply_time = start.elapsed();
-        self.usable = true;
-        Ok(BlockStmOutput {
+        BlockStmOutput {
             results,
             stats,
             store_apply_time,
-        })
+        }
     }
 }
 
