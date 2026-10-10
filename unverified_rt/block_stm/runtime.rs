@@ -15,7 +15,8 @@ use super::{BlockError, BlockStmExecutor, BlockStmStats, CommitStore, TaskID};
 pub struct BlockStmOutput<O> {
     pub results: Vec<O>,
     pub stats: BlockStmStats,
-    pub application_time: Duration,
+    /// Elapsed time for the final store-write phase, excluding speculative execution and validation.
+    pub store_apply_time: Duration,
 }
 
 /// Owns storage and persistent workers/executors; permits one block at a time.
@@ -95,10 +96,12 @@ where
             return Ok(BlockStmOutput {
                 results: Vec::new(),
                 stats: BlockStmStats::default(),
-                application_time: Duration::ZERO,
+                store_apply_time: Duration::ZERO,
             });
         }
         self.usable = false;
+        // Aptos's executor.rs::execute_transactions_parallel also creates a scheduler for each non-empty block.
+        // Transaction states and validation waves belong to this block; our workers and executors persist across blocks.
         let scheduler = Arc::new(Scheduler::new(tasks.len() as u32));
         let data = Arc::new(BlockStmData::new(tasks.len()));
         let counters = Arc::new(BlockStmCounters::default());
@@ -164,12 +167,12 @@ where
             self.store.store_apply(*id, &writes);
             results.push(output);
         }
-        let application_time = start.elapsed();
+        let store_apply_time = start.elapsed();
         self.usable = true;
         Ok(BlockStmOutput {
             results,
             stats,
-            application_time,
+            store_apply_time,
         })
     }
 }
