@@ -33,7 +33,12 @@ impl BlockStmCounters {
     }
 }
 
-// The caller must halt the scheduler on errors or panics to release workers waiting on dependencies.
+/// Drive one worker through a batch using Aptos's v1 scheduling protocol.
+/// Each worker owns its executor and shares the batch's scheduler and speculative data.
+/// Workers execute attempts, validate reads, retry invalid attempts, and wake readers waiting on earlier writers.
+/// Commit coordination accepts results in batch order; it does not apply writes to the shared store.
+/// The caller applies accepted outputs after all workers finish successfully.
+/// On errors or panics, the caller must halt the scheduler to release workers waiting on dependencies.
 pub(super) fn run_worker<S, E>(
     executor: &mut E,
     store: &S,
