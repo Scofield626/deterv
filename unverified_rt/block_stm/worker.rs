@@ -33,6 +33,7 @@ impl BlockStmCounters {
     }
 }
 
+// The caller must halt the scheduler on errors or panics to release workers waiting on dependencies.
 pub(super) fn run_worker<S, E>(
     executor: &mut E,
     store: &S,
@@ -47,14 +48,17 @@ where
     S::Value: Clone + PartialEq + Sync,
     E: BlockStmExecutor<S>,
 {
+    // Keep follow-up tasks returned by the scheduler; Retry requests work, not transaction re-execution.
     let mut task = SchedulerTask::Retry;
     loop {
+        // Bound retries as upstream does, but panic instead of requesting sequential fallback.
         if let SchedulerTask::ValidationTask(_, incarnation, _) = &task {
             assert!(
                 (*incarnation as usize) <= incarnation_limit,
                 "Aptos incarnation limit exceeded"
             );
         }
+        // Accept the ready prefix in transaction order before dispatching more work.
         // This lock is required by upstream ExplicitSyncWrapper: only its owner may try_commit.
         while scheduler.should_coordinate_commits() {
             while let Some((index, _)) = scheduler.try_commit() {
@@ -70,10 +74,12 @@ where
             }
             scheduler.queueing_commits_mark_done();
         }
-        // DeterV applies accepted batches after all workers finish, instead of here.
+        // Upstream materializes outputs and revalidates here; DeterV only drains commit notifications.
+        // Accepted batches stay in data for store application after all workers finish.
         while scheduler.pop_from_commit_queue().is_ok() {}
         task = match task {
             SchedulerTask::ValidationTask(index, incarnation, wave) => {
+                // Match update_on_validation: only the abort winner marks estimates and schedules re-execution.
                 counters.validations.fetch_add(1, Ordering::Relaxed);
                 let valid = data.validate(index);
                 if !valid && scheduler.try_abort(index, incarnation) {
@@ -83,6 +89,7 @@ where
                         .finish_abort(index, incarnation)
                         .expect("Aptos abort invariant")
                 } else {
+                    // Preserve upstream wave bookkeeping even when another worker won the abort.
                     scheduler.finish_validation(index, wave);
                     if valid {
                         scheduler.queueing_commits_arm();
@@ -91,6 +98,7 @@ where
                 }
             }
             SchedulerTask::ExecutionTask(index, incarnation, ExecutionTaskType::Execution) => {
+                // Run one attempt with fresh captured reads; dependency waits resume this same callback.
                 counters.executions.fetch_add(1, Ordering::Relaxed);
                 let mut reads = BlockStmReads::new();
                 let mut read = |key| data.read(store, scheduler, index, &mut reads, key);
@@ -104,6 +112,7 @@ where
                     task_id: *id,
                     error,
                 })?;
+                // Publish speculative writes and recorded input/output before releasing dependencies via finish_execution.
                 let revalidate_suffix = data
                     .publish(index, incarnation, reads, writes, output)
                     .expect("Aptos publication invariant");
@@ -112,6 +121,7 @@ where
                     .expect("Aptos execution invariant")
             }
             SchedulerTask::ExecutionTask(_, _, ExecutionTaskType::Wakeup(condition)) => {
+                // Wake the worker blocked inside a read; do not start another transaction attempt.
                 {
                     let (lock, condition) = &*condition;
                     let mut status = lock.lock();
@@ -122,6 +132,7 @@ where
             }
             SchedulerTask::Retry => scheduler.next_task(),
             SchedulerTask::Done => {
+                // Completion or halt ends this worker; the caller handles failures and store application.
                 while scheduler.pop_from_commit_queue().is_ok() {}
                 return Ok(());
             }
