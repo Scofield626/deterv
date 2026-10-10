@@ -69,3 +69,11 @@ Data-version types and the speculative-value trait are selected verbatim from th
 Move-dependent version-map tests are excluded; upstream scheduler and dependency tests remain available to the integration.
 The pinned checkout retains the upstream copyright notices and [license](../third_party/aptos-core/LICENSE).
 This source preparation does not yet connect a concurrent runtime; subsequent PRs add the dependency bindings and DeterV adapter.
+
+The `aptos-block-stm` Cargo feature compiles the pinned scheduler and version-map modules; it is enabled by default.
+The crate uses Rust edition 2024 to match upstream's temporary-drop semantics.
+Builds without this feature retain the sequential interface and do not require the Aptos checkout.
+This also keeps direct Verus builds from importing the experimental engine.
+The only unsafe code is the unchanged upstream `ExplicitSyncWrapper`, isolated behind the scheduler's commit-coordinator protocol.
+A small error binding replaces Aptos's VM-status dependency with a fatal diagnostic string.
+The version map includes shared v2 helpers, but the adapter will use only v1 entry points and will not enable pre-writes.

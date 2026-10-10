@@ -9,6 +9,9 @@ fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
 }
 
 fn main() {
+    if env::var_os("CARGO_FEATURE_APTOS_BLOCK_STM").is_none() {
+        return;
+    }
     let root = PathBuf::from("third_party/aptos-core");
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let manifest = "unverified_rt/block_stm/aptos/upstream.sha256";
