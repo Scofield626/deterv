@@ -1,5 +1,4 @@
-//! Typed transactions and a sequential reference runner for the Block-STM port.
-//! The concurrent v1 scheduler is not implemented yet.
+//! Typed transactions, a sequential reference, and the pinned Aptos Block-STM v1 runtime.
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -9,12 +8,18 @@ use super::{CommitStore, ObjId, TaskID};
 
 #[cfg(feature = "aptos-block-stm")]
 mod aptos;
-#[cfg(all(test, feature = "aptos-block-stm"))]
+#[cfg(feature = "aptos-block-stm")]
 mod data;
-#[cfg(all(test, feature = "aptos-block-stm"))]
+#[cfg(feature = "aptos-block-stm")]
+mod runtime;
+#[cfg(feature = "aptos-block-stm")]
 mod worker;
+#[cfg(feature = "aptos-block-stm")]
+pub use runtime::{BlockStmOutput, BlockStmRuntime};
+#[cfg(feature = "aptos-block-stm")]
+pub use worker::BlockStmStats;
 
-/// A read could not resolve an earlier speculative writer.
+/// Execution halted while a read waited for an earlier speculative writer.
 /// Propagate this with `?`; it is neither an absent value nor an application failure.
 #[derive(Debug)]
 pub struct ReadError {
@@ -23,7 +28,7 @@ pub struct ReadError {
 
 impl Display for ReadError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str("read depends on an unresolved transaction")
+        f.write_str("execution halted during a dependency read")
     }
 }
 
@@ -64,8 +69,10 @@ impl<E: Error + 'static> Error for AttemptError<E> {
 pub type AttemptResult<V, O, E> = Result<(O, Vec<(ObjId, V)>), AttemptError<E>>;
 
 /// Tracked reads for one Block-STM attempt.
-/// Unlike `optimistic::ReadView`, reads can report an unresolved earlier writer.
-/// `Ok(None)` means absence; `Err(ReadError)` interrupts the attempt for a retry.
+/// Unlike `optimistic::ReadView`, this view reads live speculative versions.
+/// The concurrent runtime waits inside `get` for unresolved earlier writers.
+/// `Ok(None)` means absence; `Err(ReadError)` means execution halted during a wait.
+/// Repeated reads of the same object reuse the captured value within an attempt.
 /// The sequential runner uses an overlay and never returns a dependency error.
 /// Buffered writes stay in the executor until it returns; reads do not see them.
 pub struct BlockStmReadView<'a, S: CommitStore> {
@@ -131,6 +138,9 @@ where
 #[derive(Debug)]
 pub enum BlockError<E> {
     DuplicateTaskId(TaskID),
+    TooManyTransactions,
+    Unusable,
+    Worker(super::optimistic::WorkerError),
     Execution {
         task_id: TaskID,
         error: AttemptError<E>,
@@ -141,6 +151,11 @@ impl<E: Display> Display for BlockError<E> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::DuplicateTaskId(id) => write!(f, "duplicate task ID {id}"),
+            Self::TooManyTransactions => {
+                f.write_str("Aptos requires fewer than u32::MAX transactions")
+            }
+            Self::Unusable => f.write_str("runtime cannot be reused after a failed block"),
+            Self::Worker(error) => Display::fmt(error, f),
             Self::Execution { task_id, error } => write!(f, "task {task_id}: {error}"),
         }
     }
@@ -149,7 +164,8 @@ impl<E: Display> Display for BlockError<E> {
 impl<E: Error + 'static> Error for BlockError<E> {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::DuplicateTaskId(_) => None,
+            Self::DuplicateTaskId(_) | Self::TooManyTransactions | Self::Unusable => None,
+            Self::Worker(error) => Some(error),
             Self::Execution { error, .. } => Some(error),
         }
     }
