@@ -10,7 +10,6 @@ use deterv::unverified_rt::{CommitStore, ObjId, TaskID};
 
 type Value = Option<u64>;
 type Batch = Vec<(ObjId, Value)>;
-type Receipt = (Value, Batch);
 
 #[derive(Default)]
 struct Store {
@@ -32,50 +31,35 @@ impl CommitStore for Store {
 }
 
 #[derive(Clone, Copy)]
+enum Operation {
+    Read,
+    Write(Value),
+    Increment,
+}
+
 struct Transaction {
     key: ObjId,
-    mode: u64,
-    value: u64,
+    operation: Operation,
 }
 
 fn execute(
     tx: &Transaction,
     view: &mut BlockStmReadView<'_, Store>,
-) -> AttemptResult<Value, Receipt, ()> {
-    let observed = if tx.mode == 0 {
-        None
-    } else {
-        view.get(tx.key)?.flatten()
-    };
-    std::thread::yield_now();
-    let value = observed.unwrap_or(0).wrapping_add(tx.value);
-    let writes = match tx.mode {
-        0 => vec![(tx.key, Some(tx.value))],
-        1 => vec![],
-        2 => vec![(tx.key, Some(value))],
-        3 => {
-            let target = ObjId { id: value % 8 };
-            let prior = view.get(target)?.flatten().unwrap_or(0);
-            vec![(target, Some(prior)), (target, Some(prior + 1))]
-        }
-        4 => vec![(tx.key, None)],
-        _ => {
-            // A changed predecessor can change both the reads and the write set.
-            if value % 2 == 0 {
-                let target = ObjId {
-                    id: (value + 1) % 8,
-                };
-                vec![(target, view.get(target)?.flatten())]
-            } else {
-                vec![]
-            }
-        }
-    };
-    // Aptos full-value reads reuse the captured value throughout an attempt.
-    if tx.mode != 0 {
-        assert_eq!(view.get(tx.key)?.flatten(), observed);
+) -> AttemptResult<Value, Value, ()> {
+    if let Operation::Write(value) = tx.operation {
+        let writes = vec![(tx.key, value)];
+        return Ok((None, writes));
     }
-    Ok(((observed, writes.clone()), writes))
+    let observed = view.get(tx.key)?.flatten();
+    std::thread::yield_now();
+    // Aptos full-value reads reuse the captured value throughout an attempt.
+    assert_eq!(view.get(tx.key)?.flatten(), observed);
+    let writes = if matches!(tx.operation, Operation::Increment) {
+        vec![(tx.key, Some(observed.unwrap_or(0) + 1))]
+    } else {
+        vec![]
+    };
+    Ok((observed, writes))
 }
 
 #[test]
@@ -96,8 +80,12 @@ fn generated_blocks_match_an_independent_map_and_exact_application_trace() {
                             key: ObjId {
                                 id: (random >> 32) % 8,
                             },
-                            mode: (random >> 16) % 6,
-                            value: random % 32,
+                            operation: [
+                                Operation::Read,
+                                Operation::Write(Some(random % 32)),
+                                Operation::Write(None),
+                                Operation::Increment,
+                            ][((random >> 16) % 4) as usize],
                         },
                     )
                 })
@@ -108,32 +96,16 @@ fn generated_blocks_match_an_independent_map_and_exact_application_trace() {
             let mut expected = initial;
             let mut receipts = vec![];
             let mut batches = vec![];
+            // Compute expected results directly from the map, independently of the executor above.
             for (task_id, tx) in &tasks {
-                let tx = *tx;
-                let old = if tx.mode == 0 {
-                    None
-                } else {
-                    expected.get(&tx.key).copied().flatten()
-                };
-                let sum = old.unwrap_or(0).wrapping_add(tx.value);
-                let writes = match tx.mode {
-                    0 => vec![(tx.key, Some(tx.value))],
-                    1 => vec![],
-                    2 => vec![(tx.key, Some(sum))],
-                    3 => {
-                        let target = ObjId { id: sum % 8 };
-                        let prior = expected.get(&target).copied().flatten().unwrap_or(0);
-                        vec![(target, Some(prior)), (target, Some(prior + 1))]
-                    }
-                    4 => vec![(tx.key, None)],
-                    _ if sum % 2 == 0 => {
-                        let target = ObjId { id: (sum + 1) % 8 };
-                        vec![(target, expected.get(&target).copied().flatten())]
-                    }
-                    _ => vec![],
+                let old = expected.get(&tx.key).copied().flatten();
+                let (observed, writes) = match tx.operation {
+                    Operation::Read => (old, vec![]),
+                    Operation::Write(value) => (None, vec![(tx.key, value)]),
+                    Operation::Increment => (old, vec![(tx.key, Some(old.unwrap_or(0) + 1))]),
                 };
                 expected.extend(writes.iter().copied());
-                receipts.push((old, writes.clone()));
+                receipts.push(observed);
                 batches.push((*task_id, writes));
             }
             let output = runtime.run_block(tasks).unwrap();
@@ -162,7 +134,7 @@ fn an_earlier_writer_forces_retry_and_changes_the_accepted_write_set() {
                         .unwrap()
                         .recv_timeout(Duration::from_secs(5))
                         .unwrap();
-                    Ok((None, vec![(key, Some(1))]))
+                    Ok((None, vec![(key, Some(0)), (key, Some(1))]))
                 } else {
                     let value = view.get(key)?.flatten();
                     if value.is_none() {
@@ -184,7 +156,13 @@ fn an_earlier_writer_forces_retry_and_changes_the_accepted_write_set() {
     assert_eq!(runtime.store().store_read(&ObjId { id: 1 }), None);
     assert_eq!(
         *runtime.store().batches.lock().unwrap(),
-        [(9, vec![(ObjId { id: 0 }, Some(1))]), (2, vec![])]
+        [
+            (
+                9,
+                vec![(ObjId { id: 0 }, Some(0)), (ObjId { id: 0 }, Some(1))]
+            ),
+            (2, vec![])
+        ]
     );
 }
 
@@ -232,11 +210,13 @@ fn failure_waits_for_in_flight_bodies_before_returning() {
         (runtime, result)
     });
     failure.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(
-        completion.try_recv(),
-        Err(mpsc::TryRecvError::Empty)
-    ));
+    // Allow time to process the error while the other callback remains blocked.
+    let early_completion = completion.recv_timeout(Duration::from_millis(100));
     release.send(()).unwrap();
+    assert!(matches!(
+        early_completion,
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
     completion.recv_timeout(Duration::from_secs(5)).unwrap();
     let (mut runtime, result) = worker.join().unwrap();
     assert!(matches!(

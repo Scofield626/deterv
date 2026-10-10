@@ -51,6 +51,8 @@ impl<V> BlockStmReads<V> {
 }
 
 type RecordedOutput<V, O> = Option<(O, Vec<(ObjId, V)>)>;
+// One instance per batch/epoch, shared by its workers and reused across transaction retries.
+// Inputs and outputs have one slot per transaction; into_outputs consumes this instance after execution.
 pub(super) struct BlockStmData<V, O> {
     versions: VersionedData<ObjId, StoredValue<V>>,
     // Keep the same per-transaction padded read-set slots as TxnLastInputOutput.
@@ -105,6 +107,9 @@ impl<V: Clone + PartialEq + Send + Sync, O> BlockStmData<V, O> {
                     );
                 }
                 Err(MVDataError::Dependency(writer)) => {
+                    // An earlier writer aborted, leaving this key's previous write marked as an estimate.
+                    // Wait and retry this read to avoid immediately aborting the reader too.
+                    // Earlier reads can still fail validation and require the reader to re-execute.
                     // view.rs::wait_for_dependency: resume this execution, not a fresh body.
                     match scheduler
                         .wait_for_dependency(index, writer)

@@ -243,7 +243,7 @@ fn measure(config: Config) {
         BlockStmRuntime::new(Store::default(), config.workers, || SyntheticExecutor {
             iterations: config.iterations,
         });
-    println!("mode,workload,workers,tasks,objects,hot_percent,seed,iterations,round,elapsed_ns,accepted_per_second,executions,validations,aborts,dependency_waits,application_ns");
+    println!("mode,workload,workers,tasks,objects,hot_percent,seed,iterations,round,elapsed_ns,accepted_per_second,executions,validations,aborts,dependency_waits,store_apply_ns");
     // Exclude round zero; alternate which runner executes first in each round.
     for round in 0..=config.rounds {
         for offset in 0..2 {
@@ -256,9 +256,9 @@ fn measure(config: Config) {
             };
             store.reset(&initial);
             let start = Instant::now();
-            let (results, stats, application) = if parallel {
+            let (results, stats, store_apply_time) = if parallel {
                 let output = runtime.run_block(tasks).unwrap();
-                (output.results, output.stats, Some(output.application_time))
+                (output.results, output.stats, Some(output.store_apply_time))
             } else {
                 let results =
                     execute_sequential(&sequential_store, &mut sequential_executor, &tasks)
@@ -298,7 +298,7 @@ fn measure(config: Config) {
                     stats.validations,
                     stats.aborts,
                     stats.dependency_waits,
-                    application
+                    store_apply_time
                         .map(|time| time.as_nanos().to_string())
                         .unwrap_or_default()
                 );

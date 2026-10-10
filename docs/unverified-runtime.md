@@ -95,7 +95,7 @@ The adapter retains accepted output batches for final `CommitStore` application 
 It does not provide resource-group, module-cache, aggregator, or delayed-field operations; those require a later Move adapter.
 
 `BlockStmRuntime::new(store, workers, factory)` warms persistent workers and creates one typed executor per worker.
-`run_block(Vec<(TaskID, Transaction)>)` returns `BlockStmOutput` with ordered results, execution statistics, and final application time.
+`run_block(Vec<(TaskID, Transaction)>)` returns `BlockStmOutput` with ordered results, execution statistics, and `store_apply_time` for the final store-write phase.
 The runtime uses upstream logical commit coordination, then applies each accepted batch once in input order after all workers succeed.
 Empty blocks succeed without constructing an upstream scheduler; duplicate IDs are rejected before execution.
 A callback error or panic halts the upstream scheduler, wakes blocked readers, and drains workers before returning.
@@ -117,7 +117,7 @@ Choose `disjoint`, `uniform`, `skewed`, `counter`, `dynamic`, or `readers` with 
 `--hot-percent` controls skew, and `--iterations` controls deterministic computation per attempt.
 The same typed transactions run sequentially and through the pinned Aptos v1 scheduler and version map.
 Each run checks accepted outputs and final values against a sequential map outside the timed interval.
-CSV rows include block latency, accepted transactions per second, executions, validations, aborts, dependency waits, and final application time.
+CSV rows include block latency, accepted transactions per second, executions, validations, aborts, dependency waits, and `store_apply_ns` for the final store-write phase.
 The measurement includes `run_block` and final `CommitStore` application; generation, store reset, worker startup, and result checks are excluded.
 One warmup round is discarded, and runner order alternates between samples.
 These synthetic workloads exercise the unverified adapter; they are not Move transactions or a full Aptos node benchmark.
