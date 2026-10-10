@@ -77,3 +77,12 @@ This also keeps direct Verus builds from importing the experimental engine.
 The only unsafe code is the unchanged upstream `ExplicitSyncWrapper`, isolated behind the scheduler's commit-coordinator protocol.
 A small error binding replaces Aptos's VM-status dependency with a fatal diagnostic string.
 The version map includes shared v2 helpers, but the adapter will use only v1 entry points and will not enable pre-writes.
+
+The typed data adapter uses upstream `VersionedData` for reads, estimates, replacement writes, and removal of obsolete writes.
+It follows the ordinary-resource path in `executor.rs::execute` and the version comparison used for v1 full-value reads.
+Read sets and outputs use per-transaction padded mutex slots, as in `TxnLastInputOutput`.
+The adapter caches repeated reads within an attempt and waits on the upstream dependency condition variable inside the same execution.
+It coalesces duplicate keys for the version map, while retaining the original ordered batch for `CommitStore`.
+Values need `Clone + PartialEq + Send + Sync`, matching immutable shared values and upstream equality checks.
+The typed KV interface has no serialized-size or Move-metadata operations; byte-size accounting reports zero, and metadata entry points are not used.
+Project-owned internal tests live under `tests/support/`; they do not make scheduler internals part of the public API.
