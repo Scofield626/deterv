@@ -86,3 +86,9 @@ It coalesces duplicate keys for the version map, while retaining the original or
 Values need `Clone + PartialEq + Send + Sync`, matching immutable shared values and upstream equality checks.
 The typed KV interface has no serialized-size or Move-metadata operations; byte-size accounting reports zero, and metadata entry points are not used.
 Project-owned internal tests live under `tests/support/`; they do not make scheduler internals part of the public API.
+
+The worker dispatch follows v1 `executor.rs::worker_loop` and `update_on_validation`.
+It runs the upstream execution, validation, retry, and wakeup tasks, and uses the upstream armed commit-coordinator lock.
+Only the winner of `try_abort` marks estimates and calls `finish_abort`; successful validation arms commit coordination.
+The adapter retains accepted output batches for final `CommitStore` application instead of applying Aptos gas limits, epilogue transactions, or Move materialization.
+It does not provide resource-group, module-cache, aggregator, or delayed-field operations; those require a later Move adapter.

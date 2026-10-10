@@ -1,3 +1,5 @@
+// Copyright (c) Aptos Foundation
+// Licensed pursuant to the Innovation-Enabling Source Code License, available in third_party/aptos-core/LICENSE.
 //! DeterV value/read/output bindings for Aptos's unchanged VersionedData.
 //! Publication follows executor.rs::execute; validation uses full-value read versions.
 use super::aptos::{
