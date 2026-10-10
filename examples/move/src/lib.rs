@@ -1,12 +1,14 @@
 //! Move entry functions executed through DeterV's tracked resource view.
 //! This example supplies trusted arguments, immutable modules, and no native functions or gas fees.
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use deterv::unverified_rt::block_stm::{
     AttemptError, AttemptResult, BlockStmExecutor, BlockStmReadView, ReadError,
 };
+use deterv::unverified_rt::{CommitStore, ObjId};
 use move_binary_format::errors::{Location, PartialVMError, PartialVMResult, VMResult};
 use move_core_types::{
     account_address::AccountAddress,
@@ -25,11 +27,62 @@ use move_vm_runtime::{
     native_extensions::NativeContextExtensions,
     AsUnsyncModuleStorage, InstantiatedFunctionLoader, LegacyLoaderConfig, UnsyncModuleStorage,
 };
+use move_vm_test_utils::InMemoryStorage;
 use move_vm_types::{gas::UnmeteredGasMeter, resolver::ResourceResolver};
 
-mod storage;
-use storage::ResourceIds;
-pub use storage::{Modules, MoveStore, ResourceKey, Resources};
+pub type ResourceKey = (AccountAddress, StructTag);
+pub type Resources = BTreeMap<ResourceKey, Bytes>;
+
+/// Full resource keys receive unique IDs; hashes never become object identities.
+#[derive(Default)]
+struct ResourceIds(Mutex<BTreeMap<ResourceKey, ObjId>>);
+
+impl ResourceIds {
+    fn intern(&self, key: ResourceKey) -> ObjId {
+        let mut ids = self.0.lock().unwrap();
+        let next = ObjId {
+            id: ids.len().try_into().expect("too many Move resources"),
+        };
+        *ids.entry(key).or_insert(next)
+    }
+}
+
+/// In-memory resources. Clones share state; do not write through aliases during a block.
+#[derive(Clone, Default)]
+pub struct MoveStore {
+    ids: Arc<ResourceIds>,
+    values: Arc<Mutex<BTreeMap<ObjId, Bytes>>>,
+}
+
+impl MoveStore {
+    pub fn snapshot(&self) -> Resources {
+        let ids = self.ids.0.lock().unwrap();
+        let values = self.values.lock().unwrap();
+        ids.iter()
+            .filter_map(|(key, id)| values.get(id).map(|value| (key.clone(), value.clone())))
+            .collect()
+    }
+}
+
+impl CommitStore for MoveStore {
+    // Inner None is a deletion, distinct from an object with no speculative version.
+    type Value = Option<Bytes>;
+
+    fn store_read(&self, object: &ObjId) -> Option<Self::Value> {
+        self.values.lock().unwrap().get(object).cloned().map(Some)
+    }
+
+    fn store_apply(&self, _: u64, writes: &[(ObjId, Self::Value)]) {
+        let mut values = self.values.lock().unwrap();
+        for (object, value) in writes {
+            if let Some(value) = value {
+                values.insert(*object, value.clone());
+            } else {
+                values.remove(object);
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct MoveTransaction {
@@ -49,12 +102,12 @@ pub struct MoveOutput {
 pub struct MoveExecutor {
     ids: Arc<ResourceIds>,
     // Cache only immutable code. Resource caches are created for each attempt.
-    modules: UnsyncModuleStorage<'static, Modules>,
+    modules: UnsyncModuleStorage<'static, InMemoryStorage>,
 }
 
 impl MoveExecutor {
     /// Use this executor with the same store (or a shared clone) in both runners.
-    pub fn new(store: &MoveStore, modules: Modules) -> Self {
+    pub fn new(store: &MoveStore, modules: InMemoryStorage) -> Self {
         Self {
             ids: store.ids.clone(),
             modules: modules.into_unsync_module_storage(),

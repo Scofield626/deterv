@@ -561,6 +561,7 @@ dependencies = [
  "move-compiler-v2",
  "move-core-types",
  "move-vm-runtime",
+ "move-vm-test-utils",
  "move-vm-types",
 ]
 
@@ -1119,6 +1120,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "move-bytecode-utils"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "move-binary-format",
+ "move-core-types",
+ "petgraph",
+]
+
+[[package]]
 name = "move-bytecode-verifier"
 version = "0.1.0"
 dependencies = [
@@ -1347,6 +1358,21 @@ dependencies = [
  "serde",
  "triomphe",
  "typed-arena",
+]
+
+[[package]]
+name = "move-vm-test-utils"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "move-binary-format",
+ "move-bytecode-utils",
+ "move-core-types",
+ "move-vm-runtime",
+ "move-vm-types",
+ "once_cell",
+ "serde",
 ]
 
 [[package]]

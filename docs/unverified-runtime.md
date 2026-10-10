@@ -124,36 +124,23 @@ These synthetic workloads exercise the unverified adapter; they are not Move tra
 
 ## Move transactions and benchmark
 
-`examples/move` is a separate Cargo workspace using the compiler and Move VM from the pinned Aptos checkout.
-It compiles `bench.move`, generates typed entry-function calls with BCS arguments, and executes real Move bytecode through `BlockStmExecutor`.
-Move dependencies do not enter the root crate's normal build.
+`examples/move` compiles `bench.move` and calls the pinned Move VM through `BlockStmExecutor`.
+Its separate Cargo workspace keeps Move dependencies out of the root build.
 
 ```sh
 git submodule update --init third_party/aptos-core
-cargo run --release --locked --manifest-path examples/move/Cargo.toml -- --workload uniform --workers 4 --tasks 1000 --objects 1000 --iterations 100 --rounds 3 --seed 1
+cargo run --release --locked --manifest-path examples/move/Cargo.toml -- --workers 4 --tasks 1000 --objects 100
 cargo test --locked --manifest-path examples/move/Cargo.toml
 cargo clippy --locked --manifest-path examples/move/Cargo.toml --all-targets -- -D warnings
 ```
 
-Choose `disjoint`, `uniform`, `skewed`, or `counter` with `--workload`.
-Each transaction increments a Move resource by `iterations + 1`; the loop runs inside the VM.
-Disjoint transactions require at least one object per transaction; skewed transactions choose one hot object about 90% of the time.
-The seed reproduces transaction generation.
-CSV rows report elapsed time, final store-application time, and Block-STM execution, validation, abort, and dependency-wait counts.
-Sequential rows leave `store_apply_ns` empty because that runner does not measure the phase separately.
-Compilation, generation, reset, worker startup, input cloning, and result checks are outside the timed interval.
-One warmup round is discarded, worker-local code caches persist, and runner order alternates between samples.
-Each round checks statuses and resource effects against sequential Move execution, then checks both final states against an independent counter calculation.
+The example creates `objects` counters in Move, then generates `tasks` increments distributed across their addresses.
+Use `--objects 1` for a shared counter or `--objects 1000 --tasks 1000` for independent increments.
+It checks statuses, effects, and final resources against sequential Move execution and prints one CSV timing row.
+The timed block includes resource creation, code loading, and store application; compilation, generation, worker startup, and checks are excluded.
+This is a single-block smoke measurement without warmup or repeated sampling.
 
-The resource resolver sends every shared resource read through `BlockStmReadView`.
-A collision-free registry assigns object IDs to full `(address, StructTag)` keys, including previously absent resources.
-Each attempt starts with a fresh Move resource cache; only immutable module code is cached across attempts.
-Successful execution returns resource creations, updates, and deletions for ordered store application.
-A Move rejection returns its status with no writes, while retaining its tracked reads for validation.
-VM invariant failures stop the block; interrupted dependency reads remain DeterV errors.
-Tests cover generated workloads, creation, deletion, abort rollback, malformed arguments, and reuse across blocks at one, two, and four workers.
-
-This is an unverified, unmetered Move invocation adapter for trusted benchmark inputs, including caller-supplied signer arguments.
-It does not authenticate signed Aptos transactions or run Aptos validation, fees, or epilogues.
-Modules remain immutable, and no native functions are registered.
-Framework natives, events, tables, resource groups, aggregators, delayed fields, and module publication require further integration.
+The adapter tracks resource reads through DeterV, starts each attempt with fresh resource state, and returns VM writes for ordered application.
+Rejected Move calls discard their writes; the focused test covers creation, deletion, abort rollback, and reuse across blocks.
+Execution is unmetered, modules are immutable, and arguments (including signers) come from the trusted caller.
+Signed Aptos transactions and native framework operations are outside this example's scope.

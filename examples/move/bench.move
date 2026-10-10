@@ -5,13 +5,8 @@ module 0x42::bench {
         move_to(&account, Counter { value });
     }
 
-    public entry fun increment(account: address, iterations: u64) acquires Counter {
+    public entry fun increment(account: address) acquires Counter {
         let counter = borrow_global_mut<Counter>(account);
-        let i = 0;
-        while (i < iterations) {
-            counter.value = counter.value + 1;
-            i = i + 1;
-        };
         counter.value = counter.value + 1;
     }
 

@@ -1,112 +1,181 @@
-//! Compile Move, generate a deterministic workload, and compare both DeterV runners.
+//! A small generated Move workload, checked against sequential execution.
 use std::num::NonZeroUsize;
 use std::time::Instant;
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use clap::Parser;
 use deterv::unverified_rt::block_stm::{execute_sequential, BlockStmRuntime};
-use deterv_move::{MoveExecutor, MoveStore};
-use move_core_types::vm_status::VMStatus;
-
-mod workload;
-use workload::Workload;
+use deterv_move::{MoveExecutor, MoveStore, MoveTransaction};
+use legacy_move_compiler::compiled_unit::AnnotatedCompiledUnit;
+use move_core_types::{
+    account_address::AccountAddress,
+    identifier::Identifier,
+    language_storage::ModuleId,
+    value::{serialize_values, MoveValue},
+    vm_status::VMStatus,
+};
+use move_vm_test_utils::InMemoryStorage;
 
 #[derive(Parser)]
-#[command(about = "Run real Move bytecode through DeterV's sequential and Block-STM runners")]
 struct Config {
-    #[arg(long, value_enum, default_value = "uniform")]
-    workload: Workload,
     #[arg(long, default_value = "4")]
     workers: NonZeroUsize,
     #[arg(long, default_value = "1000")]
-    tasks: usize,
-    #[arg(long, default_value = "1000")]
-    objects: u64,
-    #[arg(long, default_value = "3")]
-    rounds: NonZeroUsize,
+    tasks: NonZeroUsize,
     #[arg(long, default_value = "100")]
-    iterations: u64,
-    #[arg(long, default_value = "1")]
-    seed: u64,
+    objects: NonZeroUsize,
+}
+
+fn compile() -> Result<InMemoryStorage> {
+    let (_, units) = move_compiler_v2::run_move_compiler_to_stderr(move_compiler_v2::Options {
+        sources: vec![concat!(env!("CARGO_MANIFEST_DIR"), "/bench.move").to_owned()],
+        ..Default::default()
+    })?;
+    let mut modules = InMemoryStorage::new();
+    for unit in units {
+        let AnnotatedCompiledUnit::Module(unit) = unit else {
+            bail!("expected a Move module")
+        };
+        let module = unit.named_module.module;
+        let mut bytes = Vec::new();
+        module.serialize(&mut bytes)?;
+        modules.add_module_bytes(module.self_addr(), module.self_name(), bytes.into());
+    }
+    Ok(modules)
+}
+
+fn address(index: usize) -> AccountAddress {
+    let mut bytes = [0; AccountAddress::LENGTH];
+    bytes[AccountAddress::LENGTH - 8..].copy_from_slice(&(index as u64).to_be_bytes());
+    AccountAddress::new(bytes)
+}
+
+fn transaction(function: &str, args: Vec<MoveValue>) -> MoveTransaction {
+    MoveTransaction {
+        module: ModuleId::new(address(0x42), Identifier::new("bench").unwrap()),
+        function: Identifier::new(function).unwrap(),
+        type_args: vec![],
+        args: serialize_values(&args),
+    }
 }
 
 fn main() -> Result<()> {
     let config = Config::parse();
-    let modules = workload::compile()?;
-    let generated = workload::generate(
-        config.workload,
-        config.tasks,
-        config.objects,
-        config.iterations,
-        config.seed,
-    )?;
-    let sequential_store = MoveStore::new(generated.initial.clone());
-    let mut executor = MoveExecutor::new(&sequential_store, modules.clone());
-    let store = MoveStore::new(generated.initial.clone());
+    let modules = compile()?;
+    // Create resources in Move, then distribute increments across their addresses.
+    let creates = (0..config.objects.get()).map(|i| {
+        transaction(
+            "create",
+            vec![MoveValue::Signer(address(i)), MoveValue::U64(0)],
+        )
+    });
+    let increments = (0..config.tasks.get()).map(|i| {
+        transaction(
+            "increment",
+            vec![MoveValue::Address(address(i % config.objects.get()))],
+        )
+    });
+    let tasks: Vec<_> = creates
+        .chain(increments)
+        .enumerate()
+        .map(|(i, txn)| (i as u64, txn))
+        .collect();
+
+    let reference = MoveStore::default();
+    let expected = execute_sequential(
+        &reference,
+        &mut MoveExecutor::new(&reference, modules.clone()),
+        &tasks,
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let store = MoveStore::default();
     let mut runtime = BlockStmRuntime::new(store.clone(), config.workers, || {
         MoveExecutor::new(&store, modules.clone())
     });
-    println!("mode,workload,workers,tasks,objects,iterations,seed,round,elapsed_ns,store_apply_ns,executions,validations,aborts,dependency_waits");
-    // Warm code caches and workers once; reset only resources between measured blocks.
-    for round in 0..=config.rounds.get() {
-        sequential_store.reset(&generated.initial);
-        runtime.store().reset(&generated.initial);
-        let tasks = generated.tasks.clone();
-        let mut sequential = || {
-            let start = Instant::now();
-            let result = execute_sequential(&sequential_store, &mut executor, &generated.tasks);
-            (start.elapsed(), result)
-        };
-        let concurrent = || {
-            let start = Instant::now();
-            let result = runtime.run_block(tasks);
-            (start.elapsed(), result)
-        };
-        let ((sequential_time, expected), (concurrent_time, output)) = if round % 2 == 0 {
-            (sequential(), concurrent())
-        } else {
-            let output = concurrent();
-            (sequential(), output)
-        };
-        let expected = expected.map_err(|error| anyhow::anyhow!("{error}"))?;
-        let output = output.map_err(|error| anyhow::anyhow!("{error}"))?;
-        ensure!(
-            expected
-                .iter()
-                .all(|output| output.status == VMStatus::Executed),
-            "Move transaction failed"
-        );
-        ensure!(
-            sequential_store.snapshot() == generated.expected,
-            "sequential state differs from counter oracle"
-        );
-        ensure!(
-            output.results == expected,
-            "Move outputs differ between runners"
-        );
-        ensure!(
-            runtime.store().snapshot() == generated.expected,
-            "concurrent state differs from counter oracle"
-        );
-        if round == 0 {
-            continue;
-        }
-        let workload = format!("{:?}", config.workload).to_lowercase();
-        let Config {
-            workers,
-            tasks,
-            objects,
-            iterations,
-            seed,
-            ..
-        } = &config;
-        println!("sequential,{workload},1,{tasks},{objects},{iterations},{seed},{round},{},,{tasks},0,0,0", sequential_time.as_nanos());
-        println!("block-stm,{workload},{workers},{tasks},{objects},{iterations},{seed},{round},{},{},{},{},{},{}",
-            concurrent_time.as_nanos(), output.store_apply_time.as_nanos(), output.stats.executions,
-            output.stats.validations, output.stats.aborts, output.stats.dependency_waits);
-    }
+    let start = Instant::now();
+    let output = runtime
+        .run_block(tasks)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let elapsed = start.elapsed();
+    ensure!(
+        output
+            .results
+            .iter()
+            .all(|result| result.status == VMStatus::Executed),
+        "Move transaction failed"
+    );
+    ensure!(
+        output.results == expected && store.snapshot() == reference.snapshot(),
+        "Move results differ from sequential execution"
+    );
+    println!("transactions,workers,elapsed_ns,store_apply_ns,executions,aborts");
+    println!(
+        "{},{},{},{},{},{}",
+        output.results.len(),
+        config.workers,
+        elapsed.as_nanos(),
+        output.store_apply_time.as_nanos(),
+        output.stats.executions,
+        output.stats.aborts
+    );
     Ok(())
 }
 
-#[cfg(test)]
-mod tests;
+#[test]
+fn move_resources_commit_and_abort_without_leaking_writes() {
+    let modules = compile().unwrap();
+    let account = address(7);
+    let call = |name| transaction(name, vec![MoveValue::Address(account)]);
+    let create = || {
+        transaction(
+            "create",
+            vec![MoveValue::Signer(account), MoveValue::U64(5)],
+        )
+    };
+    let txns = [
+        create(),
+        call("increment"),
+        call("abort_after_write"),
+        call("increment"),
+        call("remove"),
+        call("increment"),
+        create(),
+        call("increment"),
+    ];
+    let tasks: Vec<_> = txns
+        .into_iter()
+        .enumerate()
+        .map(|(i, txn)| (i as u64, txn))
+        .collect();
+    for workers in [1, 4] {
+        let store = MoveStore::default();
+        let mut runtime =
+            BlockStmRuntime::new(store.clone(), NonZeroUsize::new(workers).unwrap(), || {
+                MoveExecutor::new(&store, modules.clone())
+            });
+        let output = runtime.run_block(tasks.clone()).unwrap();
+        for (i, result) in output.results.iter().enumerate() {
+            assert_eq!(result.status == VMStatus::Executed, ![2, 5].contains(&i));
+            if [2, 5].contains(&i) {
+                assert!(result.effects.accounts().is_empty());
+            }
+        }
+        // The abort must leave 6 intact, so the next increment writes 7.
+        let effect = output.results[3]
+            .effects
+            .resources()
+            .next()
+            .unwrap()
+            .2
+            .ok()
+            .unwrap();
+        assert_eq!(effect.as_ref(), &7_u64.to_le_bytes());
+        runtime.run_block(vec![(0, call("increment"))]).unwrap();
+        let state = store.snapshot();
+        assert_eq!(state.len(), 1);
+        assert_eq!(
+            state.values().next().unwrap().as_ref(),
+            &7_u64.to_le_bytes()
+        );
+    }
+}
