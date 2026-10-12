@@ -149,3 +149,33 @@ PY_CALLER
         fi
     done
 done
+
+# Workers cannot fabricate or reuse completion after the value type is hidden.
+cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
+for mutation in fabricated_completion reused_completion; do
+    python3 - "$ROOT/verified_rt/task.rs" "$mutation_dir/verified_rt/task.rs" "$mutation" <<'PY_COMPLETION'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+if sys.argv[3] == "fabricated_completion":
+    start = source.index("let completion = publish_successor_cells(")
+    end = source.index(");", start) + 2
+    replacement = "let completion = Tracked(TaskCompletion { store_id: store.id(), task_id, controller: vdc.id() });"
+    source = source[:start] + replacement + source[end:]
+else:
+    call = "    (value, completion)\n"
+    assert source.count(call) == 1
+    source = source.replace(call, "    let tracked _used = completion.get();\n" + call)
+Path(sys.argv[2]).write_text(source)
+PY_COMPLETION
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    if [[ "$mutation" == fabricated_completion ]]; then
+        grep -Eq 'constructor for an opaque datatype|are private' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    else
+        grep -q 'use of moved value' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    fi
+    echo "$mutation: rejected"
+done

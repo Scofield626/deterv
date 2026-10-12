@@ -442,7 +442,6 @@ pub fn run_epoch<
             Ghost(attempt.writes@),
         );
         proof {
-            assert(witness.input_permits().objs() == objects(access@));
             authorities.restore_after_commit(invariants, advanced.permits.get(), (i + 1) as nat);
             assert(authorities.versions() =~= advance_head(prior_versions, objects(access@)));
 

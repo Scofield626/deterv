@@ -25,7 +25,7 @@ pub(crate) fn run_throughput_round(
         workers,
         &init_objs,
     );
-    let mut handles: Vec<TaskHandle<(), u64>> = Vec::with_capacity(requests.len());
+    let mut handles: Vec<TaskHandle<()>> = Vec::with_capacity(requests.len());
 
     let start = Instant::now();
 

@@ -135,9 +135,9 @@ impl VdcState {
     }
 
     /// Consume evidence produced after the worker applies effects and publishes.
-    pub(crate) proof fn record_completion<V>(
+    pub(crate) proof fn record_completion(
         tracked &mut self,
-        tracked done: crate::verified_rt::task::TaskCompletion<V>,
+        tracked done: crate::verified_rt::task::TaskCompletion,
     )
         requires
             old(self).history_wf(),

@@ -80,7 +80,7 @@ This argument neither assumes a live store equal to a sequential prefix nor esta
 Equal final access counts alone are insufficient.
 `StoreWitness` records the store and run identities, task ID, exact ordered writes, and the permits borrowed during application.
 `CommittedEffects` binds that witness to the advanced permits; release requires a match with the caller's intended store, run, task, and writes.
-The pessimistic worker checks this match before publishing successors and retains the witness in `TaskCompletion<Value>`.
+The pessimistic worker checks this match before publishing successors, then consumes the witness to create an opaque `TaskCompletion`.
 The optimistic coordinator checks it before restoring permits and retains one witness per accepted log entry.
 Empty-access tasks also require application evidence.
 The controller identifies a pessimistic run; the newly wrapped store handle identifies a single optimistic epoch.

@@ -18,49 +18,144 @@ use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
 use crate::framework::store::{
     reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
-    StoreWitness, TaskStore,
+    TaskStore,
 };
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::prelude::*;
 use vstd::seq::{group_seq_lemmas, Seq};
 
-verus! {
+// Private fields prevent workers from fabricating completion without an application witness.
+mod completion {
+    use super::*;
 
-/// Evidence returned only after a worker has applied effects and published successors.
-#[verifier::reject_recursive_types(V)]
-pub tracked struct TaskCompletion<V> {
-    witness: StoreWitness<V>,
+    verus! {
+
+/// Application evidence returned after the worker publishes successor permits.
+pub tracked struct TaskCompletion {
+    ghost store_id: int,
+    ghost task_id: TaskId,
+    ghost controller: int,
 }
 
-impl<V> TaskCompletion<V> {
+impl TaskCompletion {
     pub closed spec fn store_id(self) -> int {
-        self.witness.store_id()
-    }
-
-    pub closed spec fn writes(self) -> Seq<(ObjId, V)> {
-        self.witness.writes()
+        self.store_id
     }
 
     pub closed spec fn task_id(self) -> TaskId {
-        self.witness.task_id()
+        self.task_id
     }
 
     pub closed spec fn controller(self) -> int {
-        self.witness.run_id()
+        self.controller
     }
 }
 
+pub(super) fn publish_successor_cells<V>(
+    cells: &Vec<Arc<AuthorityCell>>,
+    Tracked(publish_caps_in): Tracked<Seq<AuthorityProtocol::publish_cap>>,
+    Tracked(phases_in): Tracked<Seq<AuthorityProtocol::phase>>,
+    committed: CommittedEffects<V>,
+    Ghost(store_id): Ghost<int>,
+    Ghost(controller): Ghost<int>,
+    Ghost(task_id): Ghost<TaskId>,
+    Ghost(writes): Ghost<Seq<(ObjId, V)>>,
+) -> (done: Tracked<TaskCompletion>)
+    requires
+        committed.matches(store_id, controller, task_id, writes),
+        cells.len() == publish_caps_in.len(),
+        cells.len() == phases_in.len(),
+        cells.len() == committed.permits().view().len(),
+        forall|i: int|
+            #![trigger publish_caps_in[i].instance_id()]
+            0 <= i < cells.len() ==> publish_caps_in[i].instance_id() == cells@[i].inst_id(),
+        forall|i: int|
+            #![trigger phases_in[i].instance_id()]
+            #![trigger phases_in[i].value()]
+            0 <= i < cells.len() ==> phases_in[i].instance_id() == cells@[i].inst_id()
+                && phases_in[i].value() is Pending,
+        forall|i: int|
+            #![auto]
+            0 <= i < cells.len() ==> committed.permits().view()[i].wf()
+                && committed.permits().view()[i].obj == cells@[i].slot().0
+                && committed.permits().view()[i].version() == cells@[i].slot().1
+                && committed.permits().view()[i].auth_id == cells@[i].auth_id(),
+    ensures
+        done@.task_id() == task_id,
+        done@.controller() == controller,
+        done@.store_id() == store_id,
+{
+    let (advanced, Tracked(witness)) = committed.release(
+        Ghost(store_id),
+        Ghost(controller),
+        Ghost(task_id),
+        Ghost(writes),
+    );
+    let tracked mut publish_caps = publish_caps_in;
+    let tracked mut phases = phases_in;
+    let PermitList { len: _, permits: Tracked(mut permit_seq) } = advanced;
+    let cell_len = cells.len();
+    broadcast use group_seq_lemmas;
+    // Publish in reverse order so removing tokens preserves the remaining indices.
+
+    let mut remaining = cell_len;
+    while remaining > 0
+        invariant
+            remaining <= cell_len,
+            cell_len == cells.len(),
+            publish_caps.len() == remaining,
+            phases.len() == remaining,
+            permit_seq.len() == remaining,
+            forall|j: int|
+                #![auto]
+                0 <= j < publish_caps.len() ==> publish_caps[j].instance_id()
+                    == cells@[j].inst_id(),
+            forall|j: int|
+                #![trigger phases[j].instance_id()]
+                0 <= j < phases.len() ==> phases[j].instance_id() == cells@[j].inst_id(),
+            forall|j: int|
+                #![trigger phases[j].value()]
+                0 <= j < phases.len() ==> phases[j].value() is Pending,
+            forall|j: int|
+                #![auto]
+                0 <= j < permit_seq.len() ==> permit_seq[j].wf() && permit_seq[j].obj
+                    == cells@[j].slot().0 && permit_seq[j].version() == cells@[j].slot().1
+                    && permit_seq[j].auth_id == cells@[j].auth_id(),
+        decreases remaining,
+    {
+        let tracked cap = publish_caps.tracked_pop();
+        let tracked phase = phases.tracked_pop();
+        let tracked permit = permit_seq.tracked_pop();
+        cells[remaining - 1].publish_permit(Tracked(cap), Tracked(phase), Tracked(permit));
+        remaining -= 1;
+    }
+    Tracked(
+        TaskCompletion {
+            store_id: witness.store_id(),
+            task_id: witness.task_id(),
+            controller: witness.run_id(),
+        },
+    )
+}
+
+} // verus!
+}
+
+use completion::publish_successor_cells;
+pub use completion::TaskCompletion;
+
+verus! {
+
 #[verifier::reject_recursive_types(T)]
-#[verifier::reject_recursive_types(V)]
-pub struct TaskHandle<T, V> {
-    handle: PoolHandle<(T, Tracked<TaskCompletion<V>>)>,
+pub struct TaskHandle<T> {
+    handle: PoolHandle<(T, Tracked<TaskCompletion>)>,
     store_id: Ghost<int>,
     task_id: Ghost<TaskId>,
     controller: Ghost<int>,
 }
 
-impl<T, V> TaskHandle<T, V> {
+impl<T> TaskHandle<T> {
     pub closed spec fn store_id(&self) -> int {
         self.store_id@
     }
@@ -74,12 +169,12 @@ impl<T, V> TaskHandle<T, V> {
     }
 
     pub closed spec fn wf(&self) -> bool {
-        forall|out: (T, Tracked<TaskCompletion<V>>)| #[trigger]
+        forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.controller()
                 == self.controller() && out.1@.store_id() == self.store_id()
     }
 
-    pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion<V>>), String>)
+    pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
         requires
             self.wf(),
         ensures
@@ -154,7 +249,7 @@ pub fn spawn_task<
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
     body: F,
-) -> (result: TaskHandle<T, S::Value>)
+) -> (result: TaskHandle<T>)
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
         vdc.state_matches(*old(vdc_state)),
@@ -485,88 +580,6 @@ proof fn collect_authority_handles(
     }
 }
 
-fn publish_successor_cells<V>(
-    cells: &Vec<Arc<AuthorityCell>>,
-    Tracked(publish_caps_in): Tracked<Seq<AuthorityProtocol::publish_cap>>,
-    Tracked(phases_in): Tracked<Seq<AuthorityProtocol::phase>>,
-    committed: CommittedEffects<V>,
-    Ghost(store_id): Ghost<int>,
-    Ghost(task_id): Ghost<TaskId>,
-    Ghost(controller): Ghost<int>,
-    Ghost(writes): Ghost<Seq<(ObjId, V)>>,
-) -> (done: Tracked<TaskCompletion<V>>)
-    requires
-        committed.matches(store_id, controller, task_id, writes),
-        cells.len() == publish_caps_in.len(),
-        cells.len() == phases_in.len(),
-        cells.len() == committed.permits().view().len(),
-        forall|i: int|
-            #![trigger publish_caps_in[i].instance_id()]
-            0 <= i < cells.len() ==> publish_caps_in[i].instance_id() == cells@[i].inst_id(),
-        forall|i: int|
-            #![trigger phases_in[i].instance_id()]
-            #![trigger phases_in[i].value()]
-            0 <= i < cells.len() ==> phases_in[i].instance_id() == cells@[i].inst_id()
-                && phases_in[i].value() is Pending,
-        forall|i: int|
-            #![auto]
-            0 <= i < cells.len() ==> committed.permits().view()[i].wf()
-                && committed.permits().view()[i].obj == cells@[i].slot().0
-                && committed.permits().view()[i].version() == cells@[i].slot().1
-                && committed.permits().view()[i].auth_id == cells@[i].auth_id(),
-    ensures
-        done@.task_id() == task_id,
-        done@.controller() == controller,
-        done@.store_id() == store_id,
-        done@.writes() == writes,
-{
-    let (advanced, Tracked(witness)) = committed.release(
-        Ghost(store_id),
-        Ghost(controller),
-        Ghost(task_id),
-        Ghost(writes),
-    );
-    let tracked mut publish_caps = publish_caps_in;
-    let tracked mut phases = phases_in;
-    let PermitList { len: _, permits: Tracked(mut permit_seq) } = advanced;
-    let cell_len = cells.len();
-    broadcast use group_seq_lemmas;
-    // Publish in reverse order so removing tokens preserves the remaining indices.
-
-    let mut remaining = cell_len;
-    while remaining > 0
-        invariant
-            remaining <= cell_len,
-            cell_len == cells.len(),
-            publish_caps.len() == remaining,
-            phases.len() == remaining,
-            permit_seq.len() == remaining,
-            forall|j: int|
-                #![auto]
-                0 <= j < publish_caps.len() ==> publish_caps[j].instance_id()
-                    == cells@[j].inst_id(),
-            forall|j: int|
-                #![trigger phases[j].instance_id()]
-                0 <= j < phases.len() ==> phases[j].instance_id() == cells@[j].inst_id(),
-            forall|j: int|
-                #![trigger phases[j].value()]
-                0 <= j < phases.len() ==> phases[j].value() is Pending,
-            forall|j: int|
-                #![auto]
-                0 <= j < permit_seq.len() ==> permit_seq[j].wf() && permit_seq[j].obj
-                    == cells@[j].slot().0 && permit_seq[j].version() == cells@[j].slot().1
-                    && permit_seq[j].auth_id == cells@[j].auth_id(),
-        decreases remaining,
-    {
-        let tracked cap = publish_caps.tracked_pop();
-        let tracked phase = phases.tracked_pop();
-        let tracked permit = permit_seq.tracked_pop();
-        cells[remaining - 1].publish_permit(Tracked(cap), Tracked(phase), Tracked(permit));
-        remaining -= 1;
-    }
-    Tracked(TaskCompletion { witness })
-}
-
 /// Share registration and worker construction; only result delivery differs.
 fn spawn_task_impl<
     S: CommitStore + 'static,
@@ -582,7 +595,7 @@ fn spawn_task_impl<
     Tracked(authorities): Tracked<&Authorities>,
     body: F,
     detached: bool,
-) -> (result: Option<TaskHandle<T, S::Value>>)
+) -> (result: Option<TaskHandle<T>>)
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
         vdc.state_matches(*old(vdc_state)),
@@ -665,9 +678,9 @@ fn spawn_task_impl<
         }
     }
     let obj_versions = task_spec.into_vec();
-    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion<S::Value>>)>)
+    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
         ensures
-            forall|out: (T, Tracked<TaskCompletion<S::Value>>)| #[trigger]
+            forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
                 future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.controller()
                     == controller && out.1@.store_id() == store_id,
         {
@@ -702,7 +715,7 @@ async fn run_registered_task<
     obj_versions: Vec<(ObjId, SeqNum)>,
     registration: TaskRegistration,
     body: F,
-) -> (result: (T, Tracked<TaskCompletion<S::Value>>))
+) -> (result: (T, Tracked<TaskCompletion>))
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
         registration.wf(obj_versions@),
@@ -830,8 +843,8 @@ async fn run_registered_task<
         Tracked(phases),
         committed,
         Ghost(store.id()),
-        Ghost(task_id),
         Ghost(vdc.id()),
+        Ghost(task_id),
         Ghost(write_data@),
     );
     (value, completion)

@@ -50,8 +50,6 @@ impl<V> CommittedEffects<V> {
         ensures
             out.0 == self.permits(),
             out.1@ == self.application(),
-            out.1@.matches(store_id, run_id, task_id, writes),
-            out.0.advanced_from(out.1@.input_permits()),
     {
         (self.permits, self.witness)
     }
