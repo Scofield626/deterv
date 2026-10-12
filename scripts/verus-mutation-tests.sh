@@ -47,7 +47,7 @@ from pathlib import Path
 import sys
 source = Path(sys.argv[1]).read_text()
 before, after = {
-    "missing_read": ("self.reads.push(object.id);", ""),
+    "missing_read": ("self.reads.insert(object.id);", ""),
     "stale_accept": ("if stale(&attempt.reads, &changed)", "if false"),
     "missing_changed": ("changed.insert(write.0.id);", ""),
 }[sys.argv[3]]

@@ -23,7 +23,12 @@ pub fn run() {
                         (value, vec![(target, view.get(target).unwrap_or(0) + 10)])
                     }
                     2 => (view.get(y).unwrap_or(0), vec![]),
-                    3 => (view.get(x).unwrap_or(0), vec![]),
+                    3 => {
+                        // Repeated reads share one metadata entry, including absent reads.
+                        let value = view.get(x);
+                        assert_eq!(view.get(x), value);
+                        (value.unwrap_or(0), vec![])
+                    }
                     4 => (4, vec![(x, 9)]),
                     _ => (5, vec![]),
                 }

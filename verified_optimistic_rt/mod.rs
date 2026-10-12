@@ -24,25 +24,25 @@ spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
 #[verifier::reject_recursive_types(S)]
 pub struct ReadView<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
-    reads: Vec<u64>,
+    reads: HashSet<u64>,
 }
 
 impl<S: CommitStore> ReadView<'_, S> {
-    pub closed spec fn reads(&self) -> Seq<u64> {
+    pub closed spec fn reads(&self) -> Set<u64> {
         self.reads@
     }
 
     pub fn get(&mut self, object: ObjId) -> (value: Option<S::Value>)
         ensures
-            self.reads() == old(self).reads().push(object.id),
+            self.reads() == old(self).reads().insert(object.id),
     {
-        self.reads.push(object.id);
+        self.reads.insert(object.id);
         self.store.read(&object)
     }
 }
 
 struct Attempt<V, R> {
-    reads: Vec<u64>,
+    reads: HashSet<u64>,
     writes: Vec<(ObjId, V)>,
     result: R,
     // Number of accepted log entries before this attempt ran.
@@ -67,26 +67,23 @@ async fn execute<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S
         out.0 == task,
         out.1.log_prefix_len@ == log_prefix_len@,
 {
-    let mut view = ReadView { store: &store, reads: Vec::new() };
+    let mut view = ReadView { store: &store, reads: HashSet::new() };
     let (result, writes) = invoke(&task, &mut view);
     (task, Attempt { reads: view.reads, writes, result, log_prefix_len })
 }
 
-fn stale(reads: &Vec<u64>, changed: &HashSet<u64>) -> (out: bool)
+fn stale(reads: &HashSet<u64>, changed: &HashSet<u64>) -> (out: bool)
     ensures
-        out == exists|j: int| 0 <= j < reads.len() && changed@.contains(#[trigger] reads@[j]),
+        out == !reads@.disjoint(changed@),
 {
-    let mut i = 0;
-    while i < reads.len()
+    for key in iter: reads.iter()
         invariant
-            i <= reads.len(),
-            forall|j: int| 0 <= j < i ==> !changed@.contains(#[trigger] reads@[j]),
-        decreases reads.len() - i,
+            iter.seq().unref().to_set() == reads@,
+            forall|j: int| 0 <= j < iter.index() ==> !changed@.contains(*#[trigger] iter.seq()[j]),
     {
-        if changed.contains(&reads[i]) {
+        if changed.contains(key) {
             return true;
         }
-        i += 1;
     }
     false
 }
@@ -398,23 +395,15 @@ pub fn run_epoch<
                 Err(error) => return Err(error),
             };
         }
-        assert(attempt.log_prefix_len@ == i || (forall|j: int|
-            0 <= j < attempt.reads.len() ==> !changed@.contains(#[trigger] attempt.reads@[j])));
+        assert(attempt.log_prefix_len@ == i || attempt.reads@.disjoint(changed@));
 
-        // Collect this attempt's accesses and record its writes for later conflict checks.
-        let mut access = HashSet::new();
-        for key in iter: attempt.reads.iter()
-            invariant
-                forall|j: int|
-                    0 <= j < iter.index() ==> access@.contains(#[trigger] attempt.reads@[j]),
-        {
-            access.insert(*key);
-        }
+        // Reuse the recorded read set; add write IDs only after validation.
+        let ghost read_objects = attempt.reads@;
+        let mut access = attempt.reads;
         for write in iter: attempt.writes.iter()
             invariant
                 written.subset_of(objects(changed@)),
-                forall|j: int|
-                    0 <= j < attempt.reads.len() ==> access@.contains(#[trigger] attempt.reads@[j]),
+                read_objects.subset_of(access@),
                 forall|j: int|
                     0 <= j < iter.index() ==> access@.contains(#[trigger] attempt.writes@[j].0.id)
                         && changed@.contains(attempt.writes@[j].0.id),
