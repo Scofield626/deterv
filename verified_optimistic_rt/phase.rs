@@ -1,5 +1,14 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Read tickets prevent the coordinator from advancing while an attempt is running.
+//!
+//! An attempt reads shared store state directly, without a separate snapshot.
+//! A prefix label alone does not prove that the prefix stayed current throughout those reads.
+//! A commit between reads could otherwise mix values from two committed prefixes.
+//!
+//! One protocol instance covers an epoch, including initial speculation and retries.
+//! Each attempt holds a read ticket until the coordinator joins it and retires the ticket.
+//! `commit_transaction` requires zero active tickets before applying writes and advancing the prefix.
+//! The tickets are proof-only; worker joins provide the runtime ordering.
 use crate::framework::commit::{commit_effects, permits_match_invariants};
 use crate::framework::permissions::{ObjInvariant, PermitList};
 use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
