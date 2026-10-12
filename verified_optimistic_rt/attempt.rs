@@ -1,5 +1,8 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! Attempts retain the prefix of their read ticket; callback semantics remain trusted.
+//! One execution attempt for one transaction, within an epoch of multiple transactions.
+//! Initial speculation creates one attempt per transaction; each retry creates a fresh attempt.
+//! The coordinator validates the attempt's reads before accepting its writes and result.
+//! Read tickets keep the committed prefix fixed during execution; callback semantics remain trusted.
 use super::phase::EpochPhase;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::ObjId;
@@ -12,6 +15,8 @@ verus! {
 
 broadcast use group_hash_axioms;
 
+/// Read access for one callback invocation, with a fresh set of accessed object IDs.
+/// The set includes absent objects and records repeated reads only once.
 #[verifier::reject_recursive_types(S)]
 pub struct ReadView<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
@@ -32,11 +37,14 @@ impl<S: CommitStore> ReadView<'_, S> {
     }
 }
 
+/// Proof-only record of how many transactions were committed when this attempt ran.
 // Private construction prevents the coordinator from assigning a different execution prefix.
 pub(super) tracked struct ReadPrefix {
     ghost log_prefix_len: nat,
 }
 
+/// Output of one callback invocation; writes are buffered until the coordinator accepts it.
+/// A retry replaces this entire value, including its reads, writes, and result.
 pub(super) struct Attempt<V, R> {
     pub(super) reads: HashSet<u64>,
     pub(super) writes: Vec<(ObjId, V)>,
@@ -60,6 +68,8 @@ fn invoke<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value
     task(view)
 }
 
+/// Run one initial or retry attempt with its own read metadata.
+/// Return the task for possible retry and the ticket for retirement after the coordinator joins.
 pub(super) async fn execute<
     S: CommitStore,
     R,
