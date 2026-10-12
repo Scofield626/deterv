@@ -13,12 +13,12 @@ use super::vdc::{
     registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, VTaskId, Vdc,
     VdcState, VerifiedRtExecHandleBundle,
 };
-use crate::framework::commit::commit_effects;
+use crate::framework::commit::{commit_effects, CommittedEffects};
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
 use crate::framework::store::{
     reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
-    TaskStore,
+    StoreWitness, TaskStore,
 };
 use crate::framework::types::*;
 use vstd::imap::IMap;
@@ -28,29 +28,43 @@ use vstd::seq::{group_seq_lemmas, Seq};
 verus! {
 
 /// Evidence returned only after a worker has applied effects and published successors.
-pub tracked struct TaskCompletion {
-    ghost task_id: TaskId,
-    ghost controller: int,
+#[verifier::reject_recursive_types(V)]
+pub tracked struct TaskCompletion<V> {
+    witness: StoreWitness<V>,
 }
 
-impl TaskCompletion {
+impl<V> TaskCompletion<V> {
+    pub closed spec fn store_id(self) -> int {
+        self.witness.store_id()
+    }
+
+    pub closed spec fn writes(self) -> Seq<(ObjId, V)> {
+        self.witness.writes()
+    }
+
     pub closed spec fn task_id(self) -> TaskId {
-        self.task_id
+        self.witness.task_id()
     }
 
     pub closed spec fn controller(self) -> int {
-        self.controller
+        self.witness.run_id()
     }
 }
 
 #[verifier::reject_recursive_types(T)]
-pub struct TaskHandle<T> {
-    handle: PoolHandle<(T, Tracked<TaskCompletion>)>,
+#[verifier::reject_recursive_types(V)]
+pub struct TaskHandle<T, V> {
+    handle: PoolHandle<(T, Tracked<TaskCompletion<V>>)>,
+    store_id: Ghost<int>,
     task_id: Ghost<TaskId>,
     controller: Ghost<int>,
 }
 
-impl<T> TaskHandle<T> {
+impl<T, V> TaskHandle<T, V> {
+    pub closed spec fn store_id(&self) -> int {
+        self.store_id@
+    }
+
     pub closed spec fn task_id(&self) -> TaskId {
         self.task_id@
     }
@@ -60,18 +74,18 @@ impl<T> TaskHandle<T> {
     }
 
     pub closed spec fn wf(&self) -> bool {
-        forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+        forall|out: (T, Tracked<TaskCompletion<V>>)| #[trigger]
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.controller()
-                == self.controller()
+                == self.controller() && out.1@.store_id() == self.store_id()
     }
 
-    pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
+    pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion<V>>), String>)
         requires
             self.wf(),
         ensures
             match result {
                 Ok(out) => out.1@.task_id() == self.task_id() && out.1@.controller()
-                    == self.controller(),
+                    == self.controller() && out.1@.store_id() == self.store_id(),
                 Err(_) => true,
             },
     {
@@ -140,7 +154,7 @@ pub fn spawn_task<
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
     body: F,
-) -> (result: TaskHandle<T>)
+) -> (result: TaskHandle<T, S::Value>)
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
         vdc.state_matches(*old(vdc_state)),
@@ -163,6 +177,7 @@ pub fn spawn_task<
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
         result.wf(),
+        result.store_id() == store.id(),
         result.task_id() == task.id(),
         result.controller() == vdc.id(),
         vdc.state_matches(*vdc_state),
@@ -470,16 +485,21 @@ proof fn collect_authority_handles(
     }
 }
 
-fn publish_successor_cells(
+fn publish_successor_cells<V>(
     cells: &Vec<Arc<AuthorityCell>>,
     Tracked(publish_caps_in): Tracked<Seq<AuthorityProtocol::publish_cap>>,
     Tracked(phases_in): Tracked<Seq<AuthorityProtocol::phase>>,
-    advanced: PermitList,
-)
+    committed: CommittedEffects<V>,
+    Ghost(store_id): Ghost<int>,
+    Ghost(task_id): Ghost<TaskId>,
+    Ghost(controller): Ghost<int>,
+    Ghost(writes): Ghost<Seq<(ObjId, V)>>,
+) -> (done: Tracked<TaskCompletion<V>>)
     requires
+        committed.matches(store_id, controller, task_id, writes),
         cells.len() == publish_caps_in.len(),
         cells.len() == phases_in.len(),
-        cells.len() == advanced.view().len(),
+        cells.len() == committed.permits().view().len(),
         forall|i: int|
             #![trigger publish_caps_in[i].instance_id()]
             0 <= i < cells.len() ==> publish_caps_in[i].instance_id() == cells@[i].inst_id(),
@@ -490,10 +510,22 @@ fn publish_successor_cells(
                 && phases_in[i].value() is Pending,
         forall|i: int|
             #![auto]
-            0 <= i < cells.len() ==> advanced.view()[i].wf() && advanced.view()[i].obj
-                == cells@[i].slot().0 && advanced.view()[i].version() == cells@[i].slot().1
-                && advanced.view()[i].auth_id == cells@[i].auth_id(),
+            0 <= i < cells.len() ==> committed.permits().view()[i].wf()
+                && committed.permits().view()[i].obj == cells@[i].slot().0
+                && committed.permits().view()[i].version() == cells@[i].slot().1
+                && committed.permits().view()[i].auth_id == cells@[i].auth_id(),
+    ensures
+        done@.task_id() == task_id,
+        done@.controller() == controller,
+        done@.store_id() == store_id,
+        done@.writes() == writes,
 {
+    let (advanced, Tracked(witness)) = committed.release(
+        Ghost(store_id),
+        Ghost(controller),
+        Ghost(task_id),
+        Ghost(writes),
+    );
     let tracked mut publish_caps = publish_caps_in;
     let tracked mut phases = phases_in;
     let PermitList { len: _, permits: Tracked(mut permit_seq) } = advanced;
@@ -532,6 +564,7 @@ fn publish_successor_cells(
         cells[remaining - 1].publish_permit(Tracked(cap), Tracked(phase), Tracked(permit));
         remaining -= 1;
     }
+    Tracked(TaskCompletion { witness })
 }
 
 /// Share registration and worker construction; only result delivery differs.
@@ -549,7 +582,7 @@ fn spawn_task_impl<
     Tracked(authorities): Tracked<&Authorities>,
     body: F,
     detached: bool,
-) -> (result: Option<TaskHandle<T>>)
+) -> (result: Option<TaskHandle<T, S::Value>>)
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
         vdc.state_matches(*old(vdc_state)),
@@ -589,11 +622,12 @@ fn spawn_task_impl<
         ),
         match result {
             Some(handle) => !detached && handle.wf() && handle.task_id() == task.id()
-                && handle.controller() == vdc.id(),
+                && handle.controller() == vdc.id() && handle.store_id() == store.id(),
             None => detached,
         },
 {
     let task_id = task.get_id();
+    let ghost store_id = store.id();
     let ghost controller = vdc.id();
     let ghost auth_ids = authority_ids(authorities.handles);
     proof {
@@ -631,11 +665,11 @@ fn spawn_task_impl<
         }
     }
     let obj_versions = task_spec.into_vec();
-    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
+    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion<S::Value>>)>)
         ensures
-            forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+            forall|out: (T, Tracked<TaskCompletion<S::Value>>)| #[trigger]
                 future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.controller()
-                    == controller,
+                    == controller && out.1@.store_id() == store_id,
         {
             LocalFuture::new(
                 run_registered_task(store, vdc, task_id, obj_versions, registration, body),
@@ -646,7 +680,14 @@ fn spawn_task_impl<
         None
     } else {
         let handle = pool.submit(worker);
-        Some(TaskHandle { handle, task_id: Ghost(task_id), controller: Ghost(controller) })
+        Some(
+            TaskHandle {
+                handle,
+                store_id: Ghost(store_id),
+                task_id: Ghost(task_id),
+                controller: Ghost(controller),
+            },
+        )
     }
 }
 
@@ -661,13 +702,14 @@ async fn run_registered_task<
     obj_versions: Vec<(ObjId, SeqNum)>,
     registration: TaskRegistration,
     body: F,
-) -> (result: (T, Tracked<TaskCompletion>))
+) -> (result: (T, Tracked<TaskCompletion<S::Value>>))
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
         registration.wf(obj_versions@),
     ensures
         result.1@.task_id() == task_id,
         result.1@.controller() == vdc.id(),
+        result.1@.store_id() == store.id(),
 {
     let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
         registration;
@@ -761,14 +803,16 @@ async fn run_registered_task<
             0 <= i < obj_versions.len() implies permits.view()[i].obj == obj_versions@[i].0 by {}
         assert(permits.objs() =~= write_data_objs(obj_versions@));
     }
-    let (advanced, _store_witness) = commit_effects(
+    let committed = commit_effects(
         &*store,
+        Ghost(vdc.id()),
         task_id,
         &write_data,
         Tracked(&authority_handles),
         permits,
     );
 
+    let ghost advanced = committed.permits();
     proof {
         lemma_next_slot_seq_len(obj_versions@);
         assert forall|i: int| #![auto] 0 <= i < next_cells.len() implies {
@@ -780,8 +824,17 @@ async fn run_registered_task<
             lemma_next_slot_seq_entry(obj_versions@, i);
         }
     }
-    publish_successor_cells(&next_cells, Tracked(publish_caps), Tracked(phases), advanced);
-    (value, Tracked(TaskCompletion { task_id, controller: vdc.id() }))
+    let completion = publish_successor_cells(
+        &next_cells,
+        Tracked(publish_caps),
+        Tracked(phases),
+        committed,
+        Ghost(store.id()),
+        Ghost(task_id),
+        Ghost(vdc.id()),
+        Ghost(write_data@),
+    );
+    (value, completion)
 }
 
 } // verus!

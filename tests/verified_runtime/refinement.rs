@@ -66,7 +66,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         assert(authorities.handles[y].constant().1 == authority_y);
     }
     let ghost auth_ids = state.auth_ids();
-    let mut handles: Vec<TaskHandle<()>> = Vec::new();
+    let mut handles: Vec<TaskHandle<(), u64>> = Vec::new();
     let mut i = 0u64;
     while i < count
         invariant

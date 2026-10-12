@@ -50,6 +50,10 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Justification: constructor for an opaque runtime wrapper.
   Downstream callers: runtime setup before `spawn_task`.
 
+- `StoreHandle<S, ReadWrite>::id` (`uninterp spec`)
+  Identifies the immutable handle, without exposing a mutable view of store contents.
+  Application witnesses and successful task handles preserve this identity.
+
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
   Trusted predicate: applies concrete writes to the runtime store **and mints a
   `Tracked<StoreWitness<S::Value>>` (via `Tracked::assume_new` inside this
@@ -63,14 +67,18 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   unconditional claim would be self-contradictory (hence unsound) for
   duplicate keys, and `writes` comes from an arbitrary user task body, so
   uniqueness cannot be required. Duplicated keys yield no claim.
+  The witness also records the handle and run identities, task ID, exact ordered write vector, and a historical snapshot of the borrowed input permits.
+  This snapshot does not duplicate permit ownership.
+  Application requires ownership of the declared permits and write authorization; the underlying `CommitStore` interface is unchanged.
   Justification: `CommitStore::store_apply` is an external runtime effect.
   Downstream callers: `framework/commit.rs::commit_effects`.
 
-- `StoreWitness<V>` (`external_body` tracked struct) + `store_map`
+- `StoreWitness<V>` (`external_body` tracked struct) and its metadata accessors
   (`uninterp spec`)
   Trusted predicate: a ghost token attesting to store contents after a write;
   only minted by `apply`.
-  Downstream callers: `commit_effects`'s value-coupling ensures.
+  Downstream callers: `CommittedEffects::release`, pessimistic successor publication, and optimistic acceptance.
+  These verified consumers require application evidence; a version-only contract is insufficient.
 
 - `StoreHandle<S, ReadWrite>::read` (`external_body`)
   Trusted predicate: returns the runtime store's current concrete value for one
@@ -298,6 +306,7 @@ Value claims remain conditional on the assumptions and induction in [task semant
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`, `StoreHandle`, and `commit_effects`.
 Verus checks read recording, the speculation barrier, task identity, validation or retry, and permit advancement against the sequential accepted-access log.
+Acceptance retains application evidence for each log entry, including tasks with empty writes or access sets.
 `invoke` is the only new `external_body`: it calls an ordinary repeatable callback without verifying its preconditions or semantics.
 Callbacks must accept epoch-start and retry inputs, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning; retry errors leave the accepted prefix, and storage panics have no rollback guarantee.

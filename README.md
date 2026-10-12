@@ -111,7 +111,7 @@ cargo test             # Test the unverified Tokio runtime
 
 Verification should report zero errors.
 The rejection checks confirm that invalid uses fail verification.
-The mutation checks confirm that removing or replacing store application breaks the write contract.
+The mutation checks reject omitted, substituted, or late store application and callers that rely only on version advancement.
 
 ### Benchmark
 

@@ -5,7 +5,7 @@ use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit, Pe
 use crate::framework::permissions::{permit_objs, permit_versions};
 use crate::framework::spec::sequential::{sequential_execution, Transaction};
 use crate::framework::spec::versions::{advance_head, head_version};
-use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle};
+use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 use std::collections::HashSet;
@@ -362,6 +362,7 @@ pub fn run_epoch<
     let mut results = Vec::new();
     let ghost mut written: ISet<ObjId> = ISet::empty();
     let ghost mut log: Seq<Transaction> = Seq::empty();
+    let tracked mut applications = Seq::<StoreWitness<S::Value>>::tracked_empty();
     let tracked mut authorities = AuthoritiesAndPermits { entries: IMap::tracked_empty() };
     let mut i = 0;
     while i < n
@@ -378,6 +379,15 @@ pub fn run_epoch<
                 0 <= j < attempts.len() ==> #[trigger] attempts@[j].0 == input[n - 1 - j],
             written.subset_of(objects(changed@)),
             log.len() == i,
+            applications.len() == i,
+            forall|j: int|
+                0 <= j < applications.len() ==> {
+                    &&& #[trigger] applications[j].store_id() == store.id()
+                    &&& applications[j].run_id() == store.id()
+                    &&& applications[j].task_id() == j
+                    &&& applications[j].task_id() == log[j].task_id
+                    &&& applications[j].input_permits().objs() == log[j].access_set
+                },
             authorities.versions() == sequential_execution(log).object_versions,
         decreases n - i,
     {
@@ -417,14 +427,22 @@ pub fn run_epoch<
         let len = access.len();
         let tracked (invariants, permits) = authorities.take_for_transaction(access@, i as nat);
         let txn_permits = PermitList { len, permits: Tracked(permits) };
-        let (advanced, _witness) = commit_effects(
+        let committed = commit_effects(
             &store,
+            Ghost(store.id()),
             i as u64,
             &attempt.writes,
             Tracked(&invariants),
             txn_permits,
         );
+        let (advanced, Tracked(witness)) = committed.release(
+            Ghost(store.id()),
+            Ghost(store.id()),
+            Ghost(i as u64),
+            Ghost(attempt.writes@),
+        );
         proof {
+            assert(witness.input_permits().objs() == objects(access@));
             authorities.restore_after_commit(invariants, advanced.permits.get(), (i + 1) as nat);
             assert(authorities.versions() =~= advance_head(prior_versions, objects(access@)));
 
@@ -433,6 +451,7 @@ pub fn run_epoch<
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
             assert(log.drop_last() == prefix);
             assert(authorities.versions() == sequential_execution(log).object_versions);
+            applications.tracked_push(witness);
             written = written.union(write_data_objs(attempt.writes@));
         }
         results.push(attempt.result);
