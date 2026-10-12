@@ -46,6 +46,8 @@ story that captures the real property.
   pruning; large monolithic proof modules make SMT queries worse.
 - When a proof mirrors exec flow, keep the same order and shape. The proof
   should explain the code, not compete with it.
+- Break long functions into clear phases with short comments.
+  Extract helper functions when they make the operation easier to follow.
 
 ## Proof Style
 

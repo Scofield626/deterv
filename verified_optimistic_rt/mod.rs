@@ -45,7 +45,8 @@ struct Attempt<V, R> {
     reads: Vec<u64>,
     writes: Vec<(ObjId, V)>,
     result: R,
-    prefix: Ghost<nat>,
+    // Number of accepted log entries before this attempt ran.
+    log_prefix_len: Ghost<nat>,
 }
 
 // Callback determinism and absence of bypass access remain application assumptions.
@@ -60,15 +61,15 @@ fn invoke<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value
 async fn execute<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)>(
     store: Arc<StoreHandle<S, ReadWrite>>,
     task: F,
-    prefix: Ghost<nat>,
+    log_prefix_len: Ghost<nat>,
 ) -> (out: (F, Attempt<S::Value, R>))
     ensures
         out.0 == task,
-        out.1.prefix@ == prefix@,
+        out.1.log_prefix_len@ == log_prefix_len@,
 {
     let mut view = ReadView { store: &store, reads: Vec::new() };
     let (result, writes) = invoke(&task, &mut view);
-    (task, Attempt { reads: view.reads, writes, result, prefix })
+    (task, Attempt { reads: view.reads, writes, result, log_prefix_len })
 }
 
 fn stale(reads: &Vec<u64>, changed: &HashSet<u64>) -> (out: bool)
@@ -243,6 +244,8 @@ pub fn run_epoch<
     let store = Arc::new(StoreHandle::new(store));
     let n = tasks.len();
     let ghost input = tasks@;
+
+    // Speculate against the epoch-start store before accepting any task.
     let mut jobs: Vec<PoolHandle<(F, Attempt<S::Value, R>)>> = Vec::new();
     for task in submit: tasks.into_iter()
         invariant
@@ -250,20 +253,21 @@ pub fn run_epoch<
             submit.seq() == input,
             n == input.len(),
             forall|j: int, out: (F, Attempt<S::Value, R>)|
-                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.1.prefix@ == 0
-                    && out.0 == input[j],
+                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.1.log_prefix_len@
+                    == 0 && out.0 == input[j],
     {
         let shared = store.clone();
         let job = pool.submit(
             move || -> (future: LocalFuture<(F, Attempt<S::Value, R>)>)
                 ensures
                     forall|out: (F, Attempt<S::Value, R>)| #[trigger]
-                        future.predicate(out) ==> out.1.prefix@ == 0 && out.0 == task,
+                        future.predicate(out) ==> out.1.log_prefix_len@ == 0 && out.0 == task,
                 { LocalFuture::new(execute(shared, task, Ghost(0nat))) },
         );
         jobs.push(job);
     }
-    // Join every job before any task can publish effects.
+
+    // Join every job before any task can publish effects, including after a worker failure.
     let mut attempts: Vec<(F, Attempt<S::Value, R>)> = Vec::new();
     let mut failure = None;
     while jobs.len() > 0
@@ -272,9 +276,10 @@ pub fn run_epoch<
             jobs.len() + attempts.len() <= n,
             failure is None ==> jobs.len() + attempts.len() == n,
             forall|j: int, out: (F, Attempt<S::Value, R>)|
-                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.1.prefix@ == 0
-                    && out.0 == input[j],
-            forall|j: int| 0 <= j < attempts.len() ==> #[trigger] attempts@[j].1.prefix@ == 0,
+                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.1.log_prefix_len@
+                    == 0 && out.0 == input[j],
+            forall|j: int|
+                0 <= j < attempts.len() ==> #[trigger] attempts@[j].1.log_prefix_len@ == 0,
             failure is None ==> forall|j: int|
                 0 <= j < attempts.len() ==> #[trigger] attempts@[j].0 == input[n - 1 - j],
         decreases jobs.len(),
@@ -288,6 +293,8 @@ pub fn run_epoch<
     if let Some(error) = failure {
         return Err(error);
     }
+    // Accept tasks in input order, tracking earlier writes and the sequential log.
+
     let mut changed: HashSet<u64> = HashSet::new();
     let mut results = Vec::new();
     let ghost mut written: ISet<ObjId> = ISet::empty();
@@ -301,7 +308,8 @@ pub fn run_epoch<
             n < MAX_VERSION - INITIAL_VERSION,
             results.len() == i,
             attempts.len() == n - i,
-            forall|j: int| 0 <= j < attempts.len() ==> #[trigger] attempts@[j].1.prefix@ == 0,
+            forall|j: int|
+                0 <= j < attempts.len() ==> #[trigger] attempts@[j].1.log_prefix_len@ == 0,
             permits.wf(i as nat),
             forall|j: int|
                 0 <= j < attempts.len() ==> #[trigger] attempts@[j].0 == input[n - 1 - j],
@@ -312,15 +320,18 @@ pub fn run_epoch<
     {
         let (task, mut attempt) = attempts.pop().unwrap();
         assert(task == input[i as int]);
+
+        // Replace a stale attempt by rerunning it after all previously accepted tasks.
         if stale(&attempt.reads, &changed) {
             let shared = store.clone();
-            let prefix = Ghost(i as nat);
+            let log_prefix_len = Ghost(i as nat);
             let job = pool.submit(
                 move || -> (future: LocalFuture<(F, Attempt<S::Value, R>)>)
                     ensures
                         forall|out: (F, Attempt<S::Value, R>)| #[trigger]
-                            future.predicate(out) ==> out.1.prefix@ == prefix@ && out.0 == task,
-                    { LocalFuture::new(execute(shared, task, prefix)) },
+                            future.predicate(out) ==> out.1.log_prefix_len@ == log_prefix_len@
+                                && out.0 == task,
+                    { LocalFuture::new(execute(shared, task, log_prefix_len)) },
             );
             attempt =
             match job.join() {
@@ -331,8 +342,10 @@ pub fn run_epoch<
                 Err(error) => return Err(error),
             };
         }
-        assert(attempt.prefix@ == i || (forall|j: int|
+        assert(attempt.log_prefix_len@ == i || (forall|j: int|
             0 <= j < attempt.reads.len() ==> !changed@.contains(#[trigger] attempt.reads@[j])));
+
+        // Collect this attempt's accesses and record its writes for later conflict checks.
         let mut access = HashSet::new();
         for key in iter: attempt.reads.iter()
             invariant
@@ -353,6 +366,8 @@ pub fn run_epoch<
             access.insert(write.0.id);
             changed.insert(write.0.id);
         }
+
+        // Commit with permits for every accessed object, then retain the advanced permits.
         let ghost prior_head = permits.head();
         let len = access.len();
         let tracked (invs, ps) = permits.take(access@, i as nat);
@@ -367,6 +382,8 @@ pub fn run_epoch<
         proof {
             permits.put(invs, advanced.permits.get(), (i + 1) as nat);
             assert(permits.head() =~= advance_head(prior_head, objects(access@)));
+
+            // Extend the reference log and show that its versions match the retained permits.
             let ghost prefix = log;
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
             assert(log.drop_last() == prefix);
