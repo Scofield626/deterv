@@ -65,6 +65,7 @@ impl<F, V, R> Execution<F, V, R> {
                 == self.writes
     }
 
+    // Open contracts expose these identity facts without exposing private fields.
     pub(super) closed spec fn task(self) -> F {
         self.task
     }
@@ -80,18 +81,6 @@ impl<F, V, R> Execution<F, V, R> {
     pub(super) closed spec fn log_prefix_len(self) -> nat {
         self.log_prefix_len
     }
-
-    pub(super) closed spec fn reads(self) -> Set<u64> {
-        self.reads
-    }
-
-    pub(super) closed spec fn writes(self) -> Seq<(ObjId, V)> {
-        self.writes
-    }
-
-    pub(super) closed spec fn result(self) -> R {
-        self.result
-    }
 }
 
 /// Output of one callback invocation; writes are buffered until the coordinator accepts it.
@@ -104,10 +93,10 @@ pub(super) struct Attempt<F, V, R> {
 }
 
 impl<F, V, R> Attempt<F, V, R> {
-    pub(super) open spec fn wf(self) -> bool {
-        &&& self.reads@ == self.execution@.reads()
-        &&& self.writes@ == self.execution@.writes()
-        &&& self.result == self.execution@.result()
+    pub(super) closed spec fn wf(self) -> bool {
+        &&& self.reads@ == self.execution@.reads
+        &&& self.writes@ == self.execution@.writes
+        &&& self.result == self.execution@.result
     }
 
     #[verifier::prophetic]
@@ -144,12 +133,7 @@ pub(super) async fn execute<
         forall|view: &mut ReadView<S>| task.requires((view,)),
     ensures
         out.0 == task,
-        out.1.wf(),
-        out.1.execution@.invoked(*store),
-        out.1.execution@.task() == task,
-        out.1.execution@.epoch() == ticket@.instance_id(),
-        out.1.execution@.task_id() == ticket@.element().0,
-        out.1.execution@.log_prefix_len() == ticket@.element().1,
+        out.1.from(task, ticket@.instance_id(), ticket@.element().0, ticket@.element().1, *store),
         out.2@ == ticket@,
 {
     let mut view = ReadView { store: &store, reads: HashSet::new() };
