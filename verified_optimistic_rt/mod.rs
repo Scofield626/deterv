@@ -2,7 +2,10 @@
 //! Epoch speculation with ordered acceptance through the shared commit boundary.
 use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit, PermitList};
 use crate::framework::permissions::{permit_objs, permit_versions};
-use crate::framework::spec::sequential::{sequential_execution, Transaction};
+use crate::framework::spec::sequential::{
+    lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
+    Transaction,
+};
 use crate::framework::spec::versions::{advance_head, head_version};
 use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
@@ -10,7 +13,7 @@ use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 mod attempt;
 mod phase;
 pub use attempt::ReadView;
-use attempt::{execute, Attempt};
+use attempt::{execute, Attempt, Execution};
 use phase::{commit_transaction, EpochPhase};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -398,21 +401,91 @@ fn retry_transaction<
     }
 }
 
+/// Successful epoch output, with private evidence for accepted executions and final versions.
+#[verifier::reject_recursive_types(S)]
+pub struct EpochOutput<S: CommitStore, R, F> {
+    pub store: Arc<StoreHandle<S, ReadWrite>>,
+    pub results: Vec<R>,
+    executions: Tracked<Seq<Execution<F, S::Value, R>>>,
+    log: Ghost<Seq<Transaction>>,
+    state: Ghost<ExecutionState>,
+}
+
+/// Accepted attempts either ran at their input position or read no earlier written object.
+#[verifier::prophetic]
+spec fn accepted_executions<
+    S: CommitStore,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+    R,
+>(
+    executions: Seq<Execution<F, S::Value, R>>,
+    tasks: Seq<F>,
+    results: Seq<R>,
+    log: Seq<Transaction>,
+    store: StoreHandle<S, ReadWrite>,
+) -> bool {
+    &&& executions.len() == results.len() == log.len()
+    &&& executions.len() <= tasks.len()
+    &&& forall|j: int|
+        0 <= j < executions.len() ==> {
+            let e = #[trigger] executions[j];
+            &&& e.invoked(store)
+            &&& e.task() == tasks[j]
+            &&& e.task_id() == j
+            &&& e.result() == results[j]
+            &&& log[j].task_id == j
+            &&& log[j].access_set == objects(e.reads()).union(write_data_objs(e.writes()))
+            &&& e.log_prefix_len() == j || (e.log_prefix_len() == 0 && forall|k: int|
+                0 <= k < j ==> objects(e.reads()).disjoint(
+                    write_data_objs(#[trigger] executions[k].writes()),
+                ))
+        }
+}
+
+impl<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)> EpochOutput<
+    S,
+    R,
+    F,
+> {
+    pub closed spec fn result_values(&self) -> Seq<R> {
+        self.results@
+    }
+
+    pub closed spec fn log(&self) -> Seq<Transaction> {
+        self.log@
+    }
+
+    pub closed spec fn final_state(&self) -> ExecutionState {
+        self.state@
+    }
+
+    /// Every input task has one accepted, validated execution and its corresponding result.
+    #[verifier::prophetic]
+    pub closed spec fn completed(&self, tasks: Seq<F>) -> bool {
+        &&& self.results.len() == tasks.len()
+        &&& accepted_executions(self.executions@, tasks, self.results@, self.log@, *self.store)
+    }
+}
+
 /// Speculate one epoch, then accept complete attempts in input order.
 /// Task determinism, no bypass access, and faithful storage remain application assumptions.
 pub fn run_epoch<
     S: CommitStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(store: S, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
-    (Arc<StoreHandle<S, ReadWrite>>, Vec<R>),
-    String,
->) where S::Value: 'static
+>(store: S, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<EpochOutput<S, R, F>, String>) where
+    S::Value: 'static,
+
     requires
         tasks.len() < MAX_VERSION - INITIAL_VERSION,
         forall|j: int, view: &mut ReadView<S>| 0 <= j < tasks.len() ==> tasks@[j].requires((view,)),
     ensures
-        out is Ok ==> out->Ok_0.1.len() == tasks.len(),
+        out is Ok ==> out->Ok_0.completed(tasks@),
+        out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
+        out is Ok ==> out->Ok_0.log().len() == tasks.len(),
+        out is Ok ==> forall|j: int|
+            0 <= j < tasks.len() ==> #[trigger] out->Ok_0.log()[j].task_id == j,
+        out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
 {
     let store = Arc::new(StoreHandle::new(store));
     let n = tasks.len();
@@ -434,6 +507,7 @@ pub fn run_epoch<
     let mut results = Vec::new();
     let ghost mut written: ISet<ObjId> = ISet::empty();
     let ghost mut log: Seq<Transaction> = Seq::empty();
+    let tracked mut accepted: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
     let tracked mut authorities = AuthoritiesAndPermits { entries: IMap::tracked_empty() };
     let mut i = 0;
     while i < n
@@ -458,6 +532,11 @@ pub fn run_epoch<
                 },
             authorities.wf(i as nat),
             written.subset_of(objects(changed@)),
+            forall|j: int|
+                0 <= j < accepted.len() ==> write_data_objs(
+                    #[trigger] accepted[j].writes(),
+                ).subset_of(written),
+            accepted_executions(accepted, input, results@, log, *store),
             log.len() == i,
             authorities.versions() == sequential_execution(log).object_versions,
         decreases n - i,
@@ -483,23 +562,60 @@ pub fn run_epoch<
         }
         assert(attempt.wf());
         assert(attempt.execution@.log_prefix_len() == i || attempt.reads@.disjoint(changed@));
+        assert(attempt.execution@.log_prefix_len() == i || objects(
+            attempt.execution@.reads(),
+        ).disjoint(written));
+        let ghost accepted_execution = attempt.execution@;
+        assert(accepted_execution.task() == input[i as int]);
+        assert(accepted_execution.task_id() == i);
+        assert(accepted_execution.log_prefix_len() == i || (accepted_execution.log_prefix_len() == 0
+            && forall|k: int|
+            0 <= k < accepted.len() ==> objects(accepted_execution.reads()).disjoint(
+                write_data_objs(#[trigger] accepted[k].writes()),
+            )));
 
-        // Reuse the recorded read set; add write IDs only after validation.
         let ghost read_objects = attempt.reads@;
         let mut access = attempt.reads;
         for write in iter: attempt.writes.iter()
             invariant
                 written.subset_of(objects(changed@)),
-                read_objects.subset_of(access@),
+                objects(access@) == objects(read_objects).union(
+                    write_data_objs(attempt.writes@.take(iter.index())),
+                ),
                 forall|j: int|
-                    0 <= j < iter.index() ==> access@.contains(#[trigger] attempt.writes@[j].0.id)
-                        && changed@.contains(attempt.writes@[j].0.id),
+                    0 <= j < iter.index() ==> changed@.contains(#[trigger] attempt.writes@[j].0.id),
         {
+            let ghost previous_access = access@;
             access.insert(write.0.id);
             changed.insert(write.0.id);
+            proof {
+                let before = attempt.writes@.take(iter.index());
+                let after = attempt.writes@.take(iter.index() + 1);
+                assert(after == before.push(*write));
+                assert forall|object: ObjId| #[trigger]
+                    write_data_objs(after).contains(object) == write_data_objs(before).insert(
+                        write.0,
+                    ).contains(object) by {
+                    if write_data_objs(after).contains(object) {
+                        let j = choose|j: int|
+                            0 <= j < after.len() && #[trigger] after[j].0 == object;
+                        if j < before.len() {
+                            assert(before[j].0 == object);
+                        }
+                    } else if write_data_objs(before).contains(object) {
+                        let j = choose|j: int|
+                            0 <= j < before.len() && #[trigger] before[j].0 == object;
+                        assert(after[j].0 == object);
+                    } else if object == write.0 {
+                        assert(after[before.len() as int].0 == object);
+                    }
+                }
+                assert(write_data_objs(after) =~= write_data_objs(before).insert(write.0));
+                assert(objects(access@) =~= objects(previous_access).insert(write.0));
+                assert(objects(access@) =~= objects(read_objects).union(write_data_objs(after)));
+            }
         }
 
-        // Commit this transaction's writes with one permit per accessed object.
         let ghost prior_versions = authorities.versions();
         let len = access.len();
         let tracked (invariants, permits) = authorities.take_for_transaction(access@, i as nat);
@@ -523,11 +639,30 @@ pub fn run_epoch<
             assert(log.drop_last() == previous_log);
             assert(authorities.versions() == sequential_execution(log).object_versions);
             written = written.union(write_data_objs(attempt.writes@));
+            accepted.tracked_push(attempt.execution.get());
         }
         results.push(attempt.result);
         i += 1;
     }
-    Ok((store, results))
+    proof {
+        lemma_sequential_execution_executed_tasks(log);
+        assert forall|j: int| 0 <= j < input.len() implies #[trigger] log[j].task_id == j by {
+            assert(accepted[j].task_id() == j);
+        }
+    }
+    let ghost state = ExecutionState {
+        object_versions: authorities.versions(),
+        executed_tasks: log_task_ids(log),
+    };
+    Ok(
+        EpochOutput {
+            store,
+            results,
+            executions: Tracked(accepted),
+            log: Ghost(log),
+            state: Ghost(state),
+        },
+    )
 }
 
 } // verus!

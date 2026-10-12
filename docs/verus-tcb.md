@@ -297,10 +297,19 @@ Value claims remain conditional on the assumptions and induction in [task semant
 ### `verified_optimistic_rt/mod.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`, `StoreHandle`, and `commit_effects`.
-Verus checks read recording, the speculation barrier, task identity, validation or retry, and permit advancement against the sequential accepted-access log.
-Callback invocation now verifies its preconditions and preserves its complete output in private execution evidence.
-Tracked read tickets prevent prefix advancement until all attempts return.
-This runtime introduces no new trusted annotations.
+It introduces no new trusted annotations.
+Callback invocation is verified and requires each callback's precondition for every borrowed `ReadView`.
+The private execution evidence connects the callback's postcondition to its complete recorded read set, ordered writes, result, task identity, and read-ticket prefix.
+The coordinator cannot change that evidence when it validates or replaces an attempt.
+
+`EpochPhase` gives each worker a tracked read ticket for the current committed prefix.
+Successful joins return those tickets; the coordinator must retire every ticket before it advances the prefix.
+The success contract exposes accepted task completion and final-version equality with the accepted-access log.
+It also requires each accepted attempt to have run at its input position, or at epoch start with no reads of earlier written objects.
+Empty-access tasks have execution evidence even though they advance no object permits.
+
 Callbacks must accept epoch-start and retry inputs, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning; retry errors leave the accepted prefix, and storage panics have no rollback guarantee.
 Final-value equality and eventual completion remain outside the checked theorem.
+The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.
+As in the pessimistic runtime, the storage witness is local; the final-version theorem does not establish whole-store value equality.
