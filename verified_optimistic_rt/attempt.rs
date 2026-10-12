@@ -143,7 +143,8 @@ pub(super) async fn execute<
     Tracked<EpochPhase::tickets>,
 ))
     requires
-        forall|view: &mut ReadView<S>| task.requires((view,)),
+        forall|view: &mut ReadView<S>|
+            view.reads().is_empty() ==> #[trigger] task.requires((view,)),
     ensures
         out.0 == task,
         out.1.from(task, ticket@.instance_id(), ticket@.element().0, ticket@.element().1, *store),

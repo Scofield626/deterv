@@ -24,6 +24,8 @@ pub fn completion_contract(
         count < MAX_VERSION - INITIAL_VERSION,
 {
     let task = move |view: &mut ReadView<InMemoryStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
+        requires
+            view.reads().is_empty(),
         {
             let result = if reads_object {
                 view.get(ObjId { id: 0 })

@@ -298,7 +298,7 @@ Value claims remain conditional on the assumptions and induction in [task semant
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`, `StoreHandle`, and `commit_effects`.
 It introduces no new trusted annotations.
-Callback invocation is verified and requires each callback's precondition for every borrowed `ReadView`.
+Callback invocation is verified and requires each callback's precondition for each `ReadView` with an empty read set.
 The private execution evidence connects the callback's postcondition to its complete recorded read set, ordered writes, result, task identity, and read-ticket prefix.
 The coordinator cannot change that evidence when it validates or replaces an attempt.
 

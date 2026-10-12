@@ -211,6 +211,7 @@ spec fn completed_job<S: CommitStore, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId,
 }
 
 /// Drain all initial jobs before accepting any transaction, including after worker errors.
+/// Return attempts in reverse order so the coordinator can pop them in input order.
 fn speculate_epoch<
     S: CommitStore + 'static,
     R: Send + 'static,
@@ -228,7 +229,10 @@ fn speculate_epoch<
         log_prefix_len.value() == 0,
         old(readers).instance_id() == phase.id(),
         old(readers).value() == 0,
-        forall|j: int, view: &mut ReadView<S>| 0 <= j < tasks.len() ==> tasks@[j].requires((view,)),
+        forall|j: int, view: &mut ReadView<S>|
+            0 <= j < tasks.len() && view.reads().is_empty() ==> #[trigger] tasks@[j].requires(
+                (view,),
+            ),
     ensures
         readers.instance_id() == phase.id(),
         out is Ok ==> readers.value() == 0,
@@ -255,7 +259,9 @@ fn speculate_epoch<
             readers.instance_id() == phase.id(),
             readers.value() == jobs.len(),
             forall|j: int, view: &mut ReadView<S>|
-                0 <= j < input.len() ==> input[j].requires((view,)),
+                0 <= j < input.len() && view.reads().is_empty() ==> #[trigger] input[j].requires(
+                    (view,),
+                ),
             forall|j: int, out: (F, Attempt<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> completed_job(
                     out,
@@ -355,7 +361,8 @@ fn retry_transaction<
         log_prefix_len.instance_id() == phase.id(),
         old(readers).instance_id() == phase.id(),
         old(readers).value() == 0,
-        forall|view: &mut ReadView<S>| task.requires((view,)),
+        forall|view: &mut ReadView<S>|
+            view.reads().is_empty() ==> #[trigger] task.requires((view,)),
     ensures
         readers.instance_id() == phase.id(),
         out is Ok ==> readers.value() == 0,
@@ -468,6 +475,7 @@ impl<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)> 
 }
 
 /// Speculate one epoch, then accept complete attempts in input order.
+/// Each callback starts with an empty read set, including on retry.
 /// Task determinism, no bypass access, and faithful storage remain application assumptions.
 pub fn run_epoch<
     S: CommitStore + 'static,
@@ -478,7 +486,10 @@ pub fn run_epoch<
 
     requires
         tasks.len() < MAX_VERSION - INITIAL_VERSION,
-        forall|j: int, view: &mut ReadView<S>| 0 <= j < tasks.len() ==> tasks@[j].requires((view,)),
+        forall|j: int, view: &mut ReadView<S>|
+            0 <= j < tasks.len() && view.reads().is_empty() ==> #[trigger] tasks@[j].requires(
+                (view,),
+            ),
     ensures
         out is Ok ==> out->Ok_0.completed(tasks@),
         out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
@@ -518,7 +529,9 @@ pub fn run_epoch<
             results.len() == i,
             attempts.len() == n - i,
             forall|j: int, view: &mut ReadView<S>|
-                0 <= j < input.len() ==> input[j].requires((view,)),
+                0 <= j < input.len() && view.reads().is_empty() ==> #[trigger] input[j].requires(
+                    (view,),
+                ),
             log_prefix_len.instance_id() == phase.id(),
             log_prefix_len.value() == i,
             readers.instance_id() == phase.id(),
