@@ -2,7 +2,7 @@
 //! One execution attempt for one transaction, within an epoch of multiple transactions.
 //! Initial speculation creates one attempt per transaction; each retry creates a fresh attempt.
 //! The coordinator validates the attempt's reads before accepting its writes and result.
-//! Read tickets keep the committed prefix fixed during execution; callback semantics remain trusted.
+//! Read tickets keep `log_prefix_len` fixed during execution; callback semantics remain trusted.
 use super::phase::EpochPhase;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::ObjId;
@@ -38,7 +38,7 @@ impl<S: CommitStore> ReadView<'_, S> {
 }
 
 /// Proof-only record of how many transactions were committed when this attempt ran.
-// Private construction prevents the coordinator from assigning a different execution prefix.
+// Private construction prevents the coordinator from assigning a different `log_prefix_len`.
 pub(super) tracked struct ReadPrefix {
     ghost log_prefix_len: nat,
 }
@@ -49,7 +49,7 @@ pub(super) struct Attempt<V, R> {
     pub(super) reads: HashSet<u64>,
     pub(super) writes: Vec<(ObjId, V)>,
     pub(super) result: R,
-    // The read ticket fixes this prefix for the duration of execution.
+    // The read ticket fixes `log_prefix_len` for the duration of execution.
     pub(super) read_prefix: Tracked<ReadPrefix>,
 }
 

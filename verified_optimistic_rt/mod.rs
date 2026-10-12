@@ -191,18 +191,18 @@ impl AuthoritiesAndPermits {
     }
 }
 
-/// A successful worker returns the same task and its ticket-bound execution prefix.
+/// A successful worker returns the same task and the `log_prefix_len` recorded by its ticket.
 spec fn completed_job<F, V, R>(
     out: (F, Attempt<V, R>, Tracked<EpochPhase::tickets>),
     task: F,
     epoch: InstanceId,
     task_id: nat,
-    prefix: nat,
+    log_prefix_len: nat,
 ) -> bool {
     &&& out.0 == task
-    &&& out.1.log_prefix_len() == prefix
+    &&& out.1.log_prefix_len() == log_prefix_len
     &&& out.2@.instance_id() == epoch
-    &&& out.2@.element() == (task_id, prefix)
+    &&& out.2@.element() == (task_id, log_prefix_len)
 }
 
 /// Run initial attempts and drain every worker before returning, even after a failure.
@@ -216,12 +216,12 @@ fn speculate_epoch<
     pool: &TrustedPool,
     tasks: Vec<F>,
     Tracked(phase): Tracked<&EpochPhase::Instance>,
-    Tracked(prefix): Tracked<&EpochPhase::prefix>,
+    Tracked(log_prefix_len): Tracked<&EpochPhase::log_prefix_len>,
     Tracked(readers): Tracked<&mut EpochPhase::readers>,
 ) -> (out: Result<Vec<(F, Attempt<S::Value, R>)>, String>) where S::Value: 'static
     requires
-        prefix.instance_id() == phase.id(),
-        prefix.value() == 0,
+        log_prefix_len.instance_id() == phase.id(),
+        log_prefix_len.value() == 0,
         old(readers).instance_id() == phase.id(),
         old(readers).value() == 0,
     ensures
@@ -246,8 +246,8 @@ fn speculate_epoch<
             jobs.len() == submit.index(),
             submit.seq() == input,
             n == input.len(),
-            prefix.instance_id() == phase.id(),
-            prefix.value() == 0,
+            log_prefix_len.instance_id() == phase.id(),
+            log_prefix_len.value() == 0,
             readers.instance_id() == phase.id(),
             readers.value() == jobs.len(),
             forall|j: int, out: (F, Attempt<S::Value, R>, Tracked<EpochPhase::tickets>)|
@@ -260,7 +260,7 @@ fn speculate_epoch<
                 ),
     {
         let ghost task_id = jobs.len() as nat;
-        let tracked ticket = phase.start(task_id, prefix, readers);
+        let tracked ticket = phase.start(task_id, log_prefix_len, readers);
         let shared = store.clone();
         let ghost epoch = phase.id();
         let job = pool.submit(
@@ -282,8 +282,8 @@ fn speculate_epoch<
         invariant
             n == input.len(),
             jobs.len() + attempts.len() <= n,
-            prefix.instance_id() == phase.id(),
-            prefix.value() == 0,
+            log_prefix_len.instance_id() == phase.id(),
+            log_prefix_len.value() == 0,
             readers.instance_id() == phase.id(),
             failure is None ==> readers.value() == jobs.len(),
             failure is None ==> jobs.len() + attempts.len() == n,
@@ -309,7 +309,7 @@ fn speculate_epoch<
             Ok((task, attempt, ticket)) => {
                 let Tracked(ticket) = ticket;
                 proof {
-                    phase.finish(jobs.len() as nat, 0, prefix, readers, ticket);
+                    phase.finish(jobs.len() as nat, 0, log_prefix_len, readers, ticket);
                 }
                 attempts.push((task, attempt));
             },
@@ -322,7 +322,7 @@ fn speculate_epoch<
     Ok(attempts)
 }
 
-/// The ticket derives the retry's prefix from the coordinator's current phase.
+/// The retry's ticket records the coordinator's current `log_prefix_len`.
 fn retry_transaction<
     S: CommitStore + 'static,
     R: Send + 'static,
@@ -332,21 +332,21 @@ fn retry_transaction<
     pool: &TrustedPool,
     task: F,
     Tracked(phase): Tracked<&EpochPhase::Instance>,
-    Tracked(prefix): Tracked<&EpochPhase::prefix>,
+    Tracked(log_prefix_len): Tracked<&EpochPhase::log_prefix_len>,
     Tracked(readers): Tracked<&mut EpochPhase::readers>,
 ) -> (out: Result<(F, Attempt<S::Value, R>), String>) where S::Value: 'static
     requires
-        prefix.instance_id() == phase.id(),
+        log_prefix_len.instance_id() == phase.id(),
         old(readers).instance_id() == phase.id(),
         old(readers).value() == 0,
     ensures
         readers.instance_id() == phase.id(),
         out is Ok ==> readers.value() == 0,
         out is Ok ==> out->Ok_0.0 == task,
-        out is Ok ==> out->Ok_0.1.log_prefix_len() == prefix.value(),
+        out is Ok ==> out->Ok_0.1.log_prefix_len() == log_prefix_len.value(),
 {
-    let ghost position = prefix.value();
-    let tracked ticket = phase.start(position, prefix, readers);
+    let ghost position = log_prefix_len.value();
+    let tracked ticket = phase.start(position, log_prefix_len, readers);
     let shared = store.clone();
     let ghost epoch = phase.id();
     let job = pool.submit(
@@ -360,7 +360,7 @@ fn retry_transaction<
         Ok((task, attempt, ticket)) => {
             let Tracked(ticket) = ticket;
             proof {
-                phase.finish(position, position, prefix, readers, ticket);
+                phase.finish(position, position, log_prefix_len, readers, ticket);
             }
             Ok((task, attempt))
         },
@@ -386,13 +386,13 @@ pub fn run_epoch<
     let store = Arc::new(StoreHandle::new(store));
     let n = tasks.len();
     let ghost input = tasks@;
-    let tracked (phase, mut prefix, mut readers, tickets) = EpochPhase::Instance::new();
+    let tracked (phase, mut log_prefix_len, mut readers, tickets) = EpochPhase::Instance::new();
     let mut attempts = match speculate_epoch(
         &store,
         pool,
         tasks,
         Tracked(&phase),
-        Tracked(&prefix),
+        Tracked(&log_prefix_len),
         Tracked(&mut readers),
     ) {
         Ok(attempts) => attempts,
@@ -413,8 +413,8 @@ pub fn run_epoch<
             n < MAX_VERSION - INITIAL_VERSION,
             results.len() == i,
             attempts.len() == n - i,
-            prefix.instance_id() == phase.id(),
-            prefix.value() == i,
+            log_prefix_len.instance_id() == phase.id(),
+            log_prefix_len.value() == i,
             readers.instance_id() == phase.id(),
             readers.value() == 0,
             forall|j: int|
@@ -432,7 +432,7 @@ pub fn run_epoch<
     {
         let (task, mut attempt) = attempts.pop().unwrap();
         assert(task == input[i as int]);
-        // Retry at the current prefix with a new read ticket.
+        // Retry at the current `log_prefix_len` with a new read ticket.
         if stale(&attempt.reads, &changed) {
             attempt =
             match retry_transaction(
@@ -440,7 +440,7 @@ pub fn run_epoch<
                 pool,
                 task,
                 Tracked(&phase),
-                Tracked(&prefix),
+                Tracked(&log_prefix_len),
                 Tracked(&mut readers),
             ) {
                 Ok((retried, replacement)) => {
@@ -480,7 +480,7 @@ pub fn run_epoch<
             Tracked(&invariants),
             txn_permits,
             Tracked(&phase),
-            Tracked(&mut prefix),
+            Tracked(&mut log_prefix_len),
             Tracked(&readers),
         );
         proof {

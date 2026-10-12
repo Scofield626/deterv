@@ -1,13 +1,14 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! Read tickets prevent the coordinator from advancing while an attempt is running.
+//! Read tickets prevent the coordinator from committing while an attempt is running.
+//! Each commit increases `log_prefix_len`, the number of committed transactions in the current epoch.
 //!
 //! An attempt reads shared store state directly, without a separate snapshot.
-//! A prefix label alone does not prove that the prefix stayed current throughout those reads.
-//! A commit between reads could otherwise mix values from two committed prefixes.
+//! Recording `log_prefix_len` alone does not prove that the accepted log stayed unchanged throughout those reads.
+//! A commit between reads could otherwise mix values from two different log prefixes.
 //!
 //! One protocol instance covers an epoch, including initial speculation and retries.
 //! Each attempt holds a read ticket until the coordinator joins it and retires the ticket.
-//! `commit_transaction` requires zero active tickets before applying writes and advancing the prefix.
+//! `commit_transaction` requires zero active tickets before applying writes and increasing `log_prefix_len`.
 //! The tickets are proof-only; worker joins provide the runtime ordering.
 use crate::framework::commit::{commit_effects, permits_match_invariants};
 use crate::framework::permissions::{ObjInvariant, PermitList};
@@ -20,18 +21,19 @@ use vstd::prelude::*;
 
 tokenized_state_machine! { EpochPhase {
     fields {
+        /// Number of transactions committed in this epoch.
         #[sharding(variable)]
-        pub prefix: nat,
+        pub log_prefix_len: nat,
         #[sharding(variable)]
         pub readers: nat,
-        /// Each ticket stores the input position and committed prefix length.
+        /// Each ticket stores the transaction input position and `log_prefix_len` when execution starts.
         #[sharding(multiset)]
         pub tickets: Multiset<(nat, nat)>,
     }
 
     init! {
         new() {
-            init prefix = 0;
+            init log_prefix_len = 0;
             init readers = 0;
             init tickets = Multiset::empty();
         }
@@ -40,15 +42,15 @@ tokenized_state_machine! { EpochPhase {
     transition! {
         start(task: nat) {
             update readers = pre.readers + 1;
-            add tickets += {(task, pre.prefix)};
+            add tickets += {(task, pre.log_prefix_len)};
         }
     }
 
     transition! {
-        finish(task: nat, prefix: nat) {
-            remove tickets -= {(task, prefix)};
+        finish(task: nat, log_prefix_len: nat) {
+            remove tickets -= {(task, log_prefix_len)};
             assert(pre.readers > 0);
-            assert(prefix == pre.prefix);
+            assert(log_prefix_len == pre.log_prefix_len);
             update readers = (pre.readers - 1) as nat;
         }
     }
@@ -56,7 +58,7 @@ tokenized_state_machine! { EpochPhase {
     transition! {
         advance() {
             require pre.readers == 0;
-            update prefix = pre.prefix + 1;
+            update log_prefix_len = pre.log_prefix_len + 1;
         }
     }
 
@@ -67,7 +69,7 @@ tokenized_state_machine! { EpochPhase {
 
     #[invariant]
     pub fn current(&self) -> bool {
-        forall|ticket: (nat, nat)| #[trigger] self.tickets.count(ticket) > 0 ==> ticket.1 == self.prefix
+        forall|ticket: (nat, nat)| #[trigger] self.tickets.count(ticket) > 0 ==> ticket.1 == self.log_prefix_len
     }
 
     #[inductive(new)]
@@ -77,7 +79,7 @@ tokenized_state_machine! { EpochPhase {
     fn start_inductive(pre: Self, post: Self, task: nat) {}
 
     #[inductive(finish)]
-    fn finish_inductive(pre: Self, post: Self, task: nat, prefix: nat) {}
+    fn finish_inductive(pre: Self, post: Self, task: nat, log_prefix_len: nat) {}
 
     #[inductive(advance)]
     fn advance_inductive(pre: Self, post: Self) {}
@@ -85,7 +87,7 @@ tokenized_state_machine! { EpochPhase {
 
 verus! {
 
-/// Apply one transaction only after every read ticket has returned, then advance the prefix.
+/// Commit one transaction after all read tickets return, then increase `log_prefix_len` within the same epoch.
 pub(super) fn commit_transaction<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: u64,
@@ -93,12 +95,12 @@ pub(super) fn commit_transaction<S: CommitStore>(
     Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
     Tracked(phase): Tracked<&EpochPhase::Instance>,
-    Tracked(prefix): Tracked<&mut EpochPhase::prefix>,
+    Tracked(log_prefix_len): Tracked<&mut EpochPhase::log_prefix_len>,
     Tracked(readers): Tracked<&EpochPhase::readers>,
 ) -> (out: (PermitList, Tracked<StoreWitness<S::Value>>))
     requires
-        old(prefix).instance_id() == phase.id(),
-        old(prefix).value() == task_id,
+        old(log_prefix_len).instance_id() == phase.id(),
+        old(log_prefix_len).value() == task_id,
         readers.instance_id() == phase.id(),
         readers.value() == 0,
         permits.wf(),
@@ -106,8 +108,8 @@ pub(super) fn commit_transaction<S: CommitStore>(
         write_data_objs(writes@).subset_of(permits.objs()),
         permits_match_invariants(*invariants, permits),
     ensures
-        prefix.instance_id() == phase.id(),
-        prefix.value() == old(prefix).value() + 1,
+        log_prefix_len.instance_id() == phase.id(),
+        log_prefix_len.value() == old(log_prefix_len).value() + 1,
         out.0.advanced_from(permits),
         forall|i: int|
             #![trigger writes@[i]]
@@ -118,7 +120,7 @@ pub(super) fn commit_transaction<S: CommitStore>(
 {
     let out = commit_effects(store, task_id, writes, Tracked(invariants), permits);
     proof {
-        phase.advance(prefix, readers);
+        phase.advance(log_prefix_len, readers);
     }
     out
 }

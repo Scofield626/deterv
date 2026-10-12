@@ -1,4 +1,4 @@
-//! A live read ticket prevents physical commit, and tickets retain their originating prefix.
+//! A live read ticket prevents commit and retains the `log_prefix_len` recorded when execution starts.
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 #[path = "../../verified_optimistic_rt/phase.rs"]
@@ -12,13 +12,13 @@ use vstd::prelude::*;
 verus! {
 
 fn read_barrier<S: CommitStore>(store: &StoreHandle<S, ReadWrite>) {
-    let tracked (instance, mut prefix, mut readers, tickets) = EpochPhase::Instance::new();
-    let tracked ticket = instance.start(0, &prefix, &mut readers);
+    let tracked (instance, mut log_prefix_len, mut readers, tickets) = EpochPhase::Instance::new();
+    let tracked ticket = instance.start(0, &log_prefix_len, &mut readers);
     #[cfg(reject_relabel_read)]
     assert(ticket.element().1 == 1);
     proof {
         #[cfg(not(reject_commit_during_read))]
-        instance.finish(0, 0, &prefix, &mut readers, ticket);
+        instance.finish(0, 0, &log_prefix_len, &mut readers, ticket);
     }
     let tracked invariants: Seq<Arc<ObjInvariant>> = Seq::tracked_empty();
     let permits = PermitList { len: 0, permits: Tracked(Seq::tracked_empty()) };
@@ -29,10 +29,10 @@ fn read_barrier<S: CommitStore>(store: &StoreHandle<S, ReadWrite>) {
         Tracked(&invariants),
         permits,
         Tracked(&instance),
-        Tracked(&mut prefix),
+        Tracked(&mut log_prefix_len),
         Tracked(&readers),
     );
-    assert(prefix.value() == 1);
+    assert(log_prefix_len.value() == 1);
 }
 
 } // verus!
