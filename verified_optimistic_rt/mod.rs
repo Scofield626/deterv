@@ -92,11 +92,11 @@ fn stale(reads: &Vec<u64>, changed: &HashSet<u64>) -> (out: bool)
 }
 
 // Per-object invariant handles and exclusive permits retained between accepted transactions.
-tracked struct EpochAuthorities {
+tracked struct AuthoritiesAndPermits {
     entries: IMap<ObjId, (Arc<ObjInvariant>, Permit)>,
 }
 
-impl EpochAuthorities {
+impl AuthoritiesAndPermits {
     spec fn versions(self) -> IMap<ObjId, SeqNum> {
         IMap::new(|o: ObjId| self.entries.contains_key(o), |o: ObjId| self.entries[o].1.version())
     }
@@ -365,7 +365,7 @@ pub fn run_epoch<
     let mut results = Vec::new();
     let ghost mut written: ISet<ObjId> = ISet::empty();
     let ghost mut log: Seq<Transaction> = Seq::empty();
-    let tracked mut authorities = EpochAuthorities { entries: IMap::tracked_empty() };
+    let tracked mut authorities = AuthoritiesAndPermits { entries: IMap::tracked_empty() };
     let mut i = 0;
     while i < n
         invariant
