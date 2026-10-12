@@ -95,6 +95,15 @@ for case in reject_async_token_identity reject_async_token_reuse reject_async_pr
     echo "$case: rejected"
 done
 
+run_verus --crate-type lib tests/verus/optimistic_contract.rs
+if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
+    --cfg reject_optimistic_precondition >"$output" 2>&1; then
+    echo "error: optimistic callback precondition unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+echo "optimistic callback precondition: rejected"
+
 run_verus --crate-type lib tests/verus/optimistic_phase.rs
 for case in reject_commit_during_read reject_relabel_read; do
     if run_verus --crate-type lib tests/verus/optimistic_phase.rs --cfg "$case" >"$output" 2>&1; then
