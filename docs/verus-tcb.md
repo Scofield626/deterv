@@ -298,10 +298,9 @@ Value claims remain conditional on the assumptions and induction in [task semant
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`, `StoreHandle`, and `commit_effects`.
 Verus checks read recording, the speculation barrier, task identity, validation or retry, and permit advancement against the sequential accepted-access log.
-`EpochPhase` gives each worker a read ticket at the current committed prefix and retires it after a successful join.
-The coordinator commits only with no active tickets; each attempt gets its prefix from its ticket.
-`invoke` in `attempt.rs` remains the only new `external_body`: it calls a repeatable callback without verifying its preconditions or semantics.
-The phase proof does not bind the recorded reads, writes, and result to the callback invocation.
+Callback invocation now verifies its preconditions and preserves its complete output in private execution evidence.
+Tracked read tickets prevent prefix advancement until all attempts return.
+This runtime introduces no new trusted annotations.
 Callbacks must accept epoch-start and retry inputs, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning; retry errors leave the accepted prefix, and storage panics have no rollback guarantee.
 Final-value equality and eventual completion remain outside the checked theorem.

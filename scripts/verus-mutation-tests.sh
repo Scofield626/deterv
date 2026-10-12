@@ -41,26 +41,36 @@ done
 cp -R "$ROOT/framework" "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$mutation_dir/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
-for mutation in missing_read stale_accept missing_changed wrong_execution_prefix; do
-    source_file=mod.rs
-    if [[ "$mutation" == missing_read || "$mutation" == wrong_execution_prefix ]]; then
-        source_file=attempt.rs
-    fi
+for mutation in missing_read stale_accept missing_changed discarded_reads cleared_reads \
+    stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
     cp "$ROOT/verified_optimistic_rt/attempt.rs" "$mutation_dir/verified_optimistic_rt/attempt.rs"
-    python3 - "$ROOT/verified_optimistic_rt/$source_file" "$mutation_dir/verified_optimistic_rt/$source_file" "$mutation" <<'PY'
+    python3 - "$mutation_dir/verified_optimistic_rt" "$mutation" <<'PY_MUTATION'
 from pathlib import Path
 import sys
-source = Path(sys.argv[1]).read_text()
-before, after = {
-    "missing_read": ("self.reads.insert(object.id);", ""),
-    "wrong_execution_prefix": ("log_prefix_len: ticket@.element().1", "log_prefix_len: ticket@.element().1 + 1"),
-    "stale_accept": ("if stale(&attempt.reads, &changed)", "if false"),
-    "missing_changed": ("changed.insert(write.0.id);", ""),
-}[sys.argv[3]]
-assert source.count(before) == 1
-Path(sys.argv[2]).write_text(source.replace(before, after))
-PY
+root = Path(sys.argv[1])
+mutation = sys.argv[2]
+retry = """Ok((retried, replacement)) => {
+                    assert(retried == input[i as int]);
+                    replacement"""
+mutations = {
+    "missing_read": ("attempt.rs", "self.reads.insert(object.id);", ""),
+    "stale_accept": ("mod.rs", "if stale(&attempt.reads, &changed)", "if false"),
+    "missing_changed": ("mod.rs", "changed.insert(write.0.id);", ""),
+    "discarded_reads": ("attempt.rs", "Attempt { reads: view.reads,", "Attempt { reads: HashSet::new(),"),
+    "cleared_reads": ("attempt.rs", "let ghost returned = output;", "view.reads = HashSet::new();\n    let ghost returned = output;"),
+    "wrong_execution_prefix": ("attempt.rs", "log_prefix_len: ticket@.element().1,", "log_prefix_len: ticket@.element().1 + 1,"),
+}
+for field in ("reads", "writes", "result"):
+    mutations[f"stale_retry_{field}"] = ("mod.rs", retry,
+        retry.replace("retried, replacement", "retried, mut replacement")
+        .replace("                    replacement", f"                    replacement.{field} = attempt.{field};\n                    replacement"))
+filename, before, after = mutations[mutation]
+path = root / filename
+source = path.read_text()
+assert source.count(before) == 1, mutation
+path.write_text(source.replace(before, after))
+PY_MUTATION
     if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
         echo "error: $mutation unexpectedly verified" >&2
         exit 1
