@@ -1,15 +1,15 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! Read tickets prevent the coordinator from committing during speculative execution.
-//! Each commit increases `log_prefix_len`, the number of committed transactions in the current epoch.
+//! Separate speculation from commit so each execution reads one stable committed state.
 //!
-//! Speculative execution reads shared store state directly, without a separate snapshot.
-//! Recording `log_prefix_len` alone does not prove that the committed log stayed unchanged throughout those reads.
-//! A commit between reads could otherwise mix values from two different log prefixes.
+//! Speculation reads shared store state directly, without a separate snapshot.
+//! A commit between reads could mix values from different committed states.
+//! The coordinator joins all initial speculation before the first commit and finishes each retry before committing its writes.
 //!
-//! One protocol instance covers an epoch, including initial speculation and retries.
-//! Each speculative execution holds a read ticket until the coordinator joins it and retires the ticket.
-//! `commit_transaction` requires zero active tickets before applying writes and increasing `log_prefix_len`.
-//! The tickets are proof-only; worker joins provide the runtime ordering.
+//! Verus checks this ordering through `EpochPhase`, which covers one epoch and its retries.
+//! `log_prefix_len` counts the transactions committed in that epoch.
+//! Each worker holds a proof-only read ticket that records the committed prefix when execution starts.
+//! The coordinator retires the ticket after joining the worker.
+//! `commit_transaction` requires zero active tickets before applying writes and advancing the prefix.
 use crate::framework::commit::{commit_effects, permits_match_invariants, CommittedEffects};
 use crate::framework::permissions::{ObjInvariant, PermitList};
 use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle};
