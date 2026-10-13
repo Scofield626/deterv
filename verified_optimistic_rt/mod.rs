@@ -414,7 +414,7 @@ pub struct EpochOutput<S: CommitStore, R, F> {
     pub store: Arc<StoreHandle<S, ReadWrite>>,
     pub results: Vec<R>,
     executions: Tracked<Seq<Execution<F, S::Value, R>>>,
-    applications: Tracked<Seq<StoreWitness<S::Value>>>,
+    write_witnesses: Tracked<Seq<StoreWitness<S::Value>>>,
     log: Ghost<Seq<Transaction>>,
     state: Ghost<ExecutionState>,
 }
@@ -427,13 +427,13 @@ spec fn accepted_executions<
     R,
 >(
     executions: Seq<Execution<F, S::Value, R>>,
-    applications: Seq<StoreWitness<S::Value>>,
+    write_witnesses: Seq<StoreWitness<S::Value>>,
     tasks: Seq<F>,
     results: Seq<R>,
     log: Seq<Transaction>,
     store: StoreHandle<S, ReadWrite>,
 ) -> bool {
-    &&& executions.len() == applications.len() == results.len() == log.len()
+    &&& executions.len() == write_witnesses.len() == results.len() == log.len()
     &&& executions.len() <= tasks.len()
     &&& forall|j: int|
         0 <= j < executions.len() ==> {
@@ -441,8 +441,8 @@ spec fn accepted_executions<
             &&& e.invoked(store)
             &&& e.task() == tasks[j]
             &&& e.task_id() == j
-            &&& applications[j].matches(store.id(), j as u64, e.writes())
-            &&& applications[j].input_permits().objs() == log[j].access_set
+            &&& write_witnesses[j].matches(store.id(), j as u64, e.writes())
+            &&& write_witnesses[j].input_permits().objs() == log[j].access_set
             &&& e.result() == results[j]
             &&& log[j].task_id == j
             &&& log[j].access_set == objects(e.reads()).union(write_data_objs(e.writes()))
@@ -476,7 +476,7 @@ impl<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)> 
         &&& self.results.len() == tasks.len()
         &&& accepted_executions(
             self.executions@,
-            self.applications@,
+            self.write_witnesses@,
             tasks,
             self.results@,
             self.log@,
@@ -529,7 +529,7 @@ pub fn run_epoch<
     let mut results = Vec::new();
     let ghost mut written: ISet<ObjId> = ISet::empty();
     let ghost mut log: Seq<Transaction> = Seq::empty();
-    let tracked mut applications = Seq::<StoreWitness<S::Value>>::tracked_empty();
+    let tracked mut write_witnesses = Seq::<StoreWitness<S::Value>>::tracked_empty();
     let tracked mut accepted: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
     let tracked mut authorities = AuthoritiesAndPermits { entries: IMap::tracked_empty() };
     let mut i = 0;
@@ -561,7 +561,7 @@ pub fn run_epoch<
                 0 <= j < accepted.len() ==> write_data_objs(
                     #[trigger] accepted[j].writes(),
                 ).subset_of(written),
-            accepted_executions(accepted, applications, input, results@, log, *store),
+            accepted_executions(accepted, write_witnesses, input, results@, log, *store),
             log.len() == i,
             authorities.versions() == sequential_execution(log).object_versions,
         decreases n - i,
@@ -642,7 +642,7 @@ pub fn run_epoch<
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
             assert(log.drop_last() == previous_log);
             assert(authorities.versions() == sequential_execution(log).object_versions);
-            applications.tracked_push(witness);
+            write_witnesses.tracked_push(witness);
             written = written.union(write_data_objs(attempt.writes@));
             accepted.tracked_push(attempt.execution.get());
         }
@@ -664,7 +664,7 @@ pub fn run_epoch<
             store,
             results,
             executions: Tracked(accepted),
-            applications: Tracked(applications),
+            write_witnesses: Tracked(write_witnesses),
             log: Ghost(log),
             state: Ghost(state),
         },

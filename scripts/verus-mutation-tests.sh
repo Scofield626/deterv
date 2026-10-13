@@ -75,7 +75,7 @@ mutations = {
     "cleared_reads": ("attempt.rs", "let ghost returned = output;", "view.reads = HashSet::new();\n    let ghost returned = output;"),
     "wrong_execution_prefix": ("attempt.rs", "log_prefix_len: ticket@.element().1,", "log_prefix_len: ticket@.element().1 + 1,"),
     "missing_completion": ("mod.rs", "accepted.tracked_push(attempt.execution.get());", ""),
-    "missing_application": ("mod.rs", "applications.tracked_push(witness);", ""),
+    "missing_application": ("mod.rs", "write_witnesses.tracked_push(witness);", ""),
 }
 for field in ("reads", "writes", "result"):
     mutations[f"stale_retry_{field}"] = ("mod.rs", retry,
@@ -196,7 +196,7 @@ source = Path(sys.argv[1]).read_text()
 if sys.argv[3] == "fabricated_completion":
     start = source.index("let completion = publish_successor_cells(")
     end = source.index(");", start) + 2
-    replacement = "let completion = Tracked(TaskCompletion { store_id: store.id(), task_id, controller: vdc.id() });"
+    replacement = "let completion = Tracked(TaskCompletion { task_id, controller: vdc.id() });"
     source = source[:start] + replacement + source[end:]
 else:
     call = "    (value, completion)\n"

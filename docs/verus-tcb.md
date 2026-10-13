@@ -52,7 +52,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
 
 - `StoreHandle<S, ReadWrite>::id` (`uninterp spec`)
   Identifies the immutable handle, without exposing a mutable view of store contents.
-  Application witnesses and successful task handles preserve this identity.
+  Application witnesses preserve this identity until release checks the intended store.
 
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
   Trusted predicate: applies concrete writes to the runtime store **and mints a
@@ -257,7 +257,8 @@ Task determinism remains a workload assumption, not a postcondition of invocatio
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
 The completion module keeps its fields private; `publish_successor_cells` is its only constructor.
-That verified function consumes the checked application evidence and retains its store and task identities without exposing the value type.
+That verified function checks the intended store and writes, then consumes the application evidence.
+Completion retains the task identity without exposing the storage value type.
 It records the worker's controller identity separately for completion accounting.
 
 (`collect_authority_handles` is now verified — it is a recursive proof

@@ -33,16 +33,11 @@ mod completion {
 
 /// Application evidence returned after the worker publishes successor permits.
 pub tracked struct TaskCompletion {
-    ghost store_id: int,
     ghost task_id: TaskId,
     ghost controller: int,
 }
 
 impl TaskCompletion {
-    pub closed spec fn store_id(self) -> int {
-        self.store_id
-    }
-
     pub closed spec fn task_id(self) -> TaskId {
         self.task_id
     }
@@ -84,7 +79,6 @@ pub(super) fn publish_successor_cells<V>(
     ensures
         done@.task_id() == task_id,
         done@.controller() == controller,
-        done@.store_id() == store_id,
 {
     let (advanced, Tracked(witness)) = committed.release(
         Ghost(store_id),
@@ -129,7 +123,7 @@ pub(super) fn publish_successor_cells<V>(
         cells[remaining - 1].publish_permit(Tracked(cap), Tracked(phase), Tracked(permit));
         remaining -= 1;
     }
-    Tracked(TaskCompletion { store_id: witness.store_id(), task_id: witness.task_id(), controller })
+    Tracked(TaskCompletion { task_id: witness.task_id(), controller })
 }
 
 } // verus!
@@ -143,16 +137,11 @@ verus! {
 #[verifier::reject_recursive_types(T)]
 pub struct TaskHandle<T> {
     handle: PoolHandle<(T, Tracked<TaskCompletion>)>,
-    store_id: Ghost<int>,
     task_id: Ghost<TaskId>,
     controller: Ghost<int>,
 }
 
 impl<T> TaskHandle<T> {
-    pub closed spec fn store_id(&self) -> int {
-        self.store_id@
-    }
-
     pub closed spec fn task_id(&self) -> TaskId {
         self.task_id@
     }
@@ -164,7 +153,7 @@ impl<T> TaskHandle<T> {
     pub closed spec fn wf(&self) -> bool {
         forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.controller()
-                == self.controller() && out.1@.store_id() == self.store_id()
+                == self.controller()
     }
 
     pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
@@ -173,7 +162,7 @@ impl<T> TaskHandle<T> {
         ensures
             match result {
                 Ok(out) => out.1@.task_id() == self.task_id() && out.1@.controller()
-                    == self.controller() && out.1@.store_id() == self.store_id(),
+                    == self.controller(),
                 Err(_) => true,
             },
     {
@@ -265,7 +254,6 @@ pub fn spawn_task<
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
         result.wf(),
-        result.store_id() == store.id(),
         result.task_id() == task.id(),
         result.controller() == vdc.id(),
         vdc.state_matches(*vdc_state),
@@ -628,12 +616,11 @@ fn spawn_task_impl<
         ),
         match result {
             Some(handle) => !detached && handle.wf() && handle.task_id() == task.id()
-                && handle.controller() == vdc.id() && handle.store_id() == store.id(),
+                && handle.controller() == vdc.id(),
             None => detached,
         },
 {
     let task_id = task.get_id();
-    let ghost store_id = store.id();
     let ghost controller = vdc.id();
     let ghost auth_ids = authority_ids(authorities.handles);
     proof {
@@ -675,7 +662,7 @@ fn spawn_task_impl<
         ensures
             forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
                 future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.controller()
-                    == controller && out.1@.store_id() == store_id,
+                    == controller,
         {
             LocalFuture::new(
                 run_registered_task(store, vdc, task_id, obj_versions, registration, body),
@@ -686,14 +673,7 @@ fn spawn_task_impl<
         None
     } else {
         let handle = pool.submit(worker);
-        Some(
-            TaskHandle {
-                handle,
-                store_id: Ghost(store_id),
-                task_id: Ghost(task_id),
-                controller: Ghost(controller),
-            },
-        )
+        Some(TaskHandle { handle, task_id: Ghost(task_id), controller: Ghost(controller) })
     }
 }
 
@@ -715,7 +695,6 @@ async fn run_registered_task<
     ensures
         result.1@.task_id() == task_id,
         result.1@.controller() == vdc.id(),
-        result.1@.store_id() == store.id(),
 {
     let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
         registration;
