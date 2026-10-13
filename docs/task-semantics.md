@@ -1,7 +1,7 @@
 # Access and task contract
 
-Each task declares one **access set**. Dependency tracking treats every object
-in that set identically, regardless of whether the task reads or writes it.
+In the pessimistic runtime, each task declares one **access set**.
+Dependency tracking treats every object in that set identically, regardless of whether the task reads or writes it.
 As in the unverified runtime, a task accesses an object at version `v` and
 releases its successor at version `v + 1`. There is no separate epoch counter
 or read/write dependency mode.

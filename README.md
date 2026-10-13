@@ -3,12 +3,13 @@
 Formal verification of deterministic concurrent execution using
 [Verus](https://github.com/verus-lang/verus), paired with:
 
-- a verified implementation in `verified_rt/`
+- a verified dependency runtime in `verified_rt/`
+- a verified optimistic runtime in `verified_optimistic_rt/`
 - an unverified Tokio implementation in `unverified_rt/`
 
 ## Overview
 
-Each task declares the objects it will access.
+In the dependency runtime, each task declares the objects it will access.
 The worker waits for access to all of them, runs the task body, applies its writes, and passes access to successor tasks.
 Every declared access advances an object's version, including read-only accesses.
 
@@ -18,7 +19,13 @@ Stored-value equality remains a written argument under the [task and storage ass
 Task bodies must be deterministic and use the supplied interface for all shared-store access.
 Storage must return current values and apply writes in order.
 
-## Optimistic prototype
+## Optimistic runtimes
+
+[`run_epoch`](verified_optimistic_rt/mod.rs) runs initial attempts concurrently, then validates and commits them in input order.
+It records reads dynamically and retries stale attempts against the committed prefix.
+A successful `EpochOutput` proves callback completion, matching write application, and final-version equality with its accepted-access log, including tasks with no accesses.
+Physical storage remains trusted; final-value equality and eventual completion remain outside the verified guarantees.
+See the [optimistic task contract](docs/task-semantics.md#optimistic-epochs) and [verified tests](tests/verified_runtime/optimistic.rs).
 
 [`OptimisticRuntime`](unverified_rt/optimistic/mod.rs) tracks reads during execution and commits in batch order, retrying stale reads.
 It accepts a user-supplied [`CommitStore`](shared/commit_store.rs); `ReadView::get` tracks reads and returns owned values.
@@ -39,6 +46,7 @@ framework/                 Models and shared verification code
   commit.rs                Apply writes and advance versions
   refinement.rs            Prove final versions and completion match the model
 verified_rt/               Async dependency runtime and its proofs
+verified_optimistic_rt/     Optimistic epochs and their proofs
 unverified_rt/             Unverified Tokio runtime
 shared/                    Store interface, worker pool, and hasher
 tests/                     Runtime tests and proof checks
@@ -56,6 +64,9 @@ A permit gives one task exclusive access to one object at a specific version.
 The worker holds every declared permit through task execution, write application, and version advancement.
 Each object advances separately; there is no atomic whole-task commit.
 The verified handoff protocol passes each permit to its next owner.
+
+Both verified runtimes require matching storage application evidence before releasing advanced permits.
+`CommittedEffects` binds that evidence to the intended store, task, ordered writes, and input permits.
 
 `VdcState` records registrations and successful task completions in proof-only state, which is removed from the compiled program.
 After registration closes, successful joins and collection of the final permits provide the evidence required by `finish`.
@@ -104,7 +115,7 @@ rustup toolchain install 1.98.1
 ### Verify and test
 
 ```bash
-scripts/verus-check.sh  # Verify the framework and async dependency runtime
+scripts/verus-check.sh  # Verify the framework and both verified runtimes
 scripts/verus-test.sh   # Run verified runtime tests, rejection checks, and mutation checks
 cargo test             # Test the unverified Tokio runtime
 ```
