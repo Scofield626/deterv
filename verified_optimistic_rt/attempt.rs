@@ -81,6 +81,19 @@ impl<F, V, R> Execution<F, V, R> {
     pub(super) closed spec fn log_prefix_len(self) -> nat {
         self.log_prefix_len
     }
+
+    // The coordinator uses these values to prove its public completion contract.
+    pub(super) closed spec fn reads(self) -> Set<u64> {
+        self.reads
+    }
+
+    pub(super) closed spec fn writes(self) -> Seq<(ObjId, V)> {
+        self.writes
+    }
+
+    pub(super) closed spec fn result(self) -> R {
+        self.result
+    }
 }
 
 /// Output of one callback invocation; writes are buffered until the coordinator accepts it.
@@ -93,10 +106,10 @@ pub(super) struct Attempt<F, V, R> {
 }
 
 impl<F, V, R> Attempt<F, V, R> {
-    pub(super) closed spec fn wf(self) -> bool {
-        &&& self.reads@ == self.execution@.reads
-        &&& self.writes@ == self.execution@.writes
-        &&& self.result == self.execution@.result
+    pub(super) open spec fn wf(self) -> bool {
+        &&& self.reads@ == self.execution@.reads()
+        &&& self.writes@ == self.execution@.writes()
+        &&& self.result == self.execution@.result()
     }
 
     #[verifier::prophetic]

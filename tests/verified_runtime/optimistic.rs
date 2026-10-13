@@ -35,7 +35,8 @@ pub fn run() {
             }
         })
         .collect();
-    let (store, results) = run_epoch(InMemoryStore::new(), &pool, tasks).unwrap();
+    let output = run_epoch(InMemoryStore::new(), &pool, tasks).unwrap();
+    let (store, results) = (output.store, output.results);
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
     assert_eq!(store.read(&ObjId { id: 0 }), Some(9));
@@ -44,10 +45,14 @@ pub fn run() {
     let tasks = (0..4)
         .map(|_| |view: &mut ReadView<InMemoryStore<u64>>| (view.get(ObjId { id: 0 }), vec![]))
         .collect();
-    let (_, results) = run_epoch(InMemoryStore::new(), &pool, tasks).unwrap();
+    let results = run_epoch(InMemoryStore::new(), &pool, tasks)
+        .unwrap()
+        .results;
     assert_eq!(results, [None; 4]);
     type Task = fn(&mut ReadView<InMemoryStore<u64>>) -> ((), Vec<(ObjId, u64)>);
-    let (_, empty) = run_epoch(InMemoryStore::new(), &pool, Vec::<Task>::new()).unwrap();
+    let empty = run_epoch(InMemoryStore::new(), &pool, Vec::<Task>::new())
+        .unwrap()
+        .results;
     assert!(empty.is_empty());
     pool.shutdown();
 }

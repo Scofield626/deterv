@@ -42,7 +42,7 @@ cp -R "$ROOT/framework" "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$mut
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
 for mutation in missing_read stale_accept missing_changed discarded_reads cleared_reads \
-    stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix; do
+    stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix missing_completion; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
     cp "$ROOT/verified_optimistic_rt/attempt.rs" "$mutation_dir/verified_optimistic_rt/attempt.rs"
     python3 - "$mutation_dir/verified_optimistic_rt" "$mutation" <<'PY_MUTATION'
@@ -60,6 +60,7 @@ mutations = {
     "discarded_reads": ("attempt.rs", "Attempt { reads: view.reads,", "Attempt { reads: HashSet::new(),"),
     "cleared_reads": ("attempt.rs", "let ghost returned = output;", "view.reads = HashSet::new();\n    let ghost returned = output;"),
     "wrong_execution_prefix": ("attempt.rs", "log_prefix_len: ticket@.element().1,", "log_prefix_len: ticket@.element().1 + 1,"),
+    "missing_completion": ("mod.rs", "accepted.tracked_push(attempt.execution.get());", ""),
 }
 for field in ("reads", "writes", "result"):
     mutations[f"stale_retry_{field}"] = ("mod.rs", retry,
