@@ -81,7 +81,8 @@ Equal final access counts alone are insufficient.
 `StoreWitness` records the store identity, task ID, exact ordered writes, and the permits borrowed during application.
 `CommittedEffects` binds that witness to the advanced permits; release requires a match with the caller's intended store, task, and writes.
 The pessimistic worker checks this match before publishing successors, then consumes the witness to create an opaque `TaskCompletion`.
-The optimistic coordinator checks it before restoring permits and retains one witness per accepted log entry.
+The optimistic coordinator checks it before restoring permits.
+Its completion evidence retains one application witness per accepted task, matching that task's ordered writes and access set.
 Empty-access tasks also require application evidence.
 The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
 The optimistic coordinator uses the input index as the task ID and keeps application evidence local to one epoch.
@@ -89,5 +90,30 @@ The shared commit boundary needs no separate run identity.
 Mutation checks reject omitted, substituted, or late application and reject callers that rely only on the version contract.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
+
+## Optimistic epochs
+
+The optimistic runtime records dynamic reads through `ReadView::get` instead of requiring a declared access set.
+Its callbacks are repeatable and must accept both epoch-start inputs and inputs from their committed prefix.
+Verus checks callback preconditions, preserves the complete callback output in execution evidence, and checks validation before acceptance.
+A tracked read ticket identifies the prefix at which each attempt runs.
+The coordinator cannot advance that prefix while an attempt holds a ticket.
+A successful `EpochOutput` exposes task completion and final-version equality with its accepted-access log.
+These guarantees include empty-access tasks.
+
+The value argument additionally assumes deterministic callback control flow, faithful storage, stable values, and the same no-bypass restriction as above.
+Equal immutable inputs and equal responses to corresponding reads must produce the same next read, result, and ordered writes.
+This includes branch-dependent reads, absent objects, and duplicate write keys.
+The callback's Verus postcondition is not a proof of this determinism assumption.
+
+Induct on accepted tasks in input order.
+All initial attempts finish before the first commit, so their reads observe epoch-start values under the storage and no-bypass assumptions.
+For an accepted initial attempt, no earlier accepted task wrote any object that it read.
+Faithful storage therefore preserves each recorded value through the preceding commits.
+Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
+A stale attempt is replaced completely by a retry against the committed prefix.
+No commit overlaps the retry, so the same callback argument applies directly to that prefix.
+Faithful application of the accepted writes extends the sequential prefix, including ordered duplicate writes.
+This establishes final-value equality for successful epochs as a written argument, outside Verus.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

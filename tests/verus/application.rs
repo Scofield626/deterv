@@ -45,6 +45,7 @@ pub fn release_empty_application(
 )
     requires
         committed.matches(store_id, task_id, Seq::empty()),
+        committed.permits().view().len() == 0,
 {
     let ghost writes = Seq::<(ObjId, u64)>::empty();
     #[cfg(reject_wrong_empty_task)]
