@@ -66,8 +66,8 @@ impl AuthoritiesAndPermits {
             }
     }
 
-    /// Retain this transaction's invariant handles and advanced permits for subsequent transactions.
-    proof fn restore_after_commit(
+    /// Put invariant handles and their matching advanced permits back into the map.
+    proof fn put_back(
         tracked &mut self,
         tracked invariants: Seq<Arc<ObjInvariant>>,
         tracked permits: Seq<Permit>,
@@ -98,7 +98,7 @@ impl AuthoritiesAndPermits {
                 p.obj,
                 p.version(),
             ));
-            self.restore_after_commit(invariants, permits, committed_count);
+            self.put_back(invariants, permits, committed_count);
             let ghost rest = self.versions();
             self.entries.tracked_insert(p.obj, (inv, p));
             assert(self.versions() =~= rest.insert(p.obj, p.version()));
@@ -106,12 +106,12 @@ impl AuthoritiesAndPermits {
         assert(self.versions() =~= before.union_prefer_right(permit_versions(original)));
     }
 
-    /// Transfer one permit per accessed object to a transaction, initializing unseen objects.
-    proof fn take_for_transaction(
-        tracked &mut self,
-        objects: Set<u64>,
-        committed_count: nat,
-    ) -> (tracked out: (Seq<Arc<ObjInvariant>>, Seq<Permit>))
+    /// Take invariant handles and their matching permits from the map for the accessed objects.
+    /// Create an authority and initial permit for each unseen object.
+    proof fn take(tracked &mut self, objects: Set<u64>, committed_count: nat) -> (tracked out: (
+        Seq<Arc<ObjInvariant>>,
+        Seq<Permit>,
+    ))
         requires
             old(self).wf(committed_count),
             objects.len() <= usize::MAX,
@@ -152,7 +152,7 @@ impl AuthoritiesAndPermits {
                 (Arc::new(inv), permit)
             };
             // Collect the remaining objects, then append this object's permit and matching handle.
-            let tracked (mut invariants, mut permits) = self.take_for_transaction(
+            let tracked (mut invariants, mut permits) = self.take(
                 objects.remove(key),
                 committed_count,
             );
@@ -623,7 +623,7 @@ pub fn run_epoch<
         ));
         let ghost prior_versions = authorities.versions();
         let len = access.len();
-        let tracked (invariants, permits) = authorities.take_for_transaction(access@, i as nat);
+        let tracked (invariants, permits) = authorities.take(access@, i as nat);
         let txn_permits = PermitList { len, permits: Tracked(permits) };
         assert(readers.value() == 0);
         let committed = commit_transaction(
@@ -642,7 +642,7 @@ pub fn run_epoch<
             Ghost(speculation.writes@),
         );
         proof {
-            authorities.restore_after_commit(invariants, advanced.permits.get(), (i + 1) as nat);
+            authorities.put_back(invariants, advanced.permits.get(), (i + 1) as nat);
             assert(authorities.versions() =~= advance_head(prior_versions, objects(access@)));
             let ghost previous_log = log;
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
