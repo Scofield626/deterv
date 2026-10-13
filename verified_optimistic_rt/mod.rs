@@ -579,8 +579,6 @@ pub fn run_epoch<
             attempt.execution@.reads(),
         ).disjoint(written));
         let ghost accepted_execution = attempt.execution@;
-        assert(accepted_execution.task() == input[i as int]);
-        assert(accepted_execution.task_id() == i);
         assert(accepted_execution.log_prefix_len() == i || (accepted_execution.log_prefix_len() == 0
             && forall|k: int|
             0 <= k < accepted.len() ==> objects(accepted_execution.reads()).disjoint(
@@ -592,43 +590,19 @@ pub fn run_epoch<
         for write in iter: attempt.writes.iter()
             invariant
                 written.subset_of(objects(changed@)),
-                objects(access@) == objects(read_objects).union(
-                    write_data_objs(attempt.writes@.take(iter.index())),
+                read_objects.subset_of(access@),
+                objects(access@).subset_of(
+                    objects(read_objects).union(write_data_objs(attempt.writes@)),
                 ),
                 forall|j: int|
-                    0 <= j < iter.index() ==> changed@.contains(#[trigger] attempt.writes@[j].0.id),
+                    0 <= j < iter.index() ==> access@.contains(#[trigger] attempt.writes@[j].0.id)
+                        && changed@.contains(attempt.writes@[j].0.id),
         {
-            let ghost previous_access = access@;
             access.insert(write.0.id);
             changed.insert(write.0.id);
-            proof {
-                let before = attempt.writes@.take(iter.index());
-                let after = attempt.writes@.take(iter.index() + 1);
-                assert(after == before.push(*write));
-                assert forall|object: ObjId| #[trigger]
-                    write_data_objs(after).contains(object) == write_data_objs(before).insert(
-                        write.0,
-                    ).contains(object) by {
-                    if write_data_objs(after).contains(object) {
-                        let j = choose|j: int|
-                            0 <= j < after.len() && #[trigger] after[j].0 == object;
-                        if j < before.len() {
-                            assert(before[j].0 == object);
-                        }
-                    } else if write_data_objs(before).contains(object) {
-                        let j = choose|j: int|
-                            0 <= j < before.len() && #[trigger] before[j].0 == object;
-                        assert(after[j].0 == object);
-                    } else if object == write.0 {
-                        assert(after[before.len() as int].0 == object);
-                    }
-                }
-                assert(write_data_objs(after) =~= write_data_objs(before).insert(write.0));
-                assert(objects(access@) =~= objects(previous_access).insert(write.0));
-                assert(objects(access@) =~= objects(read_objects).union(write_data_objs(after)));
-            }
         }
 
+        assert(objects(access@) =~= objects(read_objects).union(write_data_objs(attempt.writes@)));
         let ghost prior_versions = authorities.versions();
         let len = access.len();
         let tracked (invariants, permits) = authorities.take_for_transaction(access@, i as nat);
