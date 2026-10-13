@@ -55,3 +55,38 @@ Unknown cases, missing edits, unexpected diagnostics, and timeouts fail the gate
 Each `process.json` records the argument array and working directory for manual replay while artifacts remain at that location.
 Source archives exclude submodule contents; suites needing them must supply a separate reviewed adapter.
 Automatic discovery, working-tree snapshots, and concrete-test integration are future extensions.
+
+## Example and runtime regressions
+
+The standalone example checks implementation changes, a weaker helper contract, a permitted equivalent implementation, and an assertion that should fail.
+Its client assertion is protected from mutation.
+Run it against a commit containing the example files:
+
+```sh
+python3 -m tools.proofcheck tools/proofcheck/examples/cases.toml \
+  --verus /path/to/verus --output /tmp/proofcheck-example
+```
+
+The runtime cases target the newer runtime on `verus`, which is separate from `main`.
+They check six failures from the PR67–70 work, including weakening the commit helper's application guarantee while preserving its executable body.
+
+```sh
+git fetch origin verus
+python3 -m tools.proofcheck tools/proofcheck/cases/runtime.toml \
+  --revision origin/verus --verus /path/to/verus --output /tmp/proofcheck-runtime
+```
+
+The historical suite reproduces two PR66 gaps: discarded reads and stale writes retained after retry.
+Both mutations are expected to survive only on that recorded revision.
+The current suite applies the corresponding mutations to the renamed runtime structures and requires rejection.
+Both suites first verify their unchanged source; the older success contract is intentionally weaker.
+
+```sh
+python3 -m tools.proofcheck tools/proofcheck/cases/pr66-before.toml \
+  --revision 3cc53601ebddfff4aa1481413227eee402137c7e \
+  --verus /path/to/verus --output /tmp/proofcheck-pr66
+```
+
+Use a full clone containing that historical commit, or fetch PR66's history before running it.
+The cases are reviewed regression recipes; automatic mutation discovery and full historical coverage of PR67–70 remain separate milestones.
+Failure to prove `false` in the example is a sanity check, not a consistency proof.

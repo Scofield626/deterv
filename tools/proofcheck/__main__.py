@@ -5,6 +5,7 @@ import difflib
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -94,8 +95,12 @@ def load_suite(path):
             isinstance(v, str) and v for v in values
         ):
             raise ValueError(f"{key} must be an array of nonempty strings")
-    ids = set()
+    if suite.keys() - (required | {"support"}):
+        raise ValueError("unknown suite field")
+    ids = {"baseline", "support", "cache"}
     for case in suite["case"]:
+        if case.keys() - {"id", "campaign", "property", "expect", "diagnostic", "edit"}:
+            raise ValueError("unknown case field")
         name = case["id"]
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) or name in ids:
             raise ValueError(f"invalid or duplicate case id: {name}")
@@ -231,7 +236,7 @@ def main():
         "--timeout", type=float, default=120, help="seconds per verifier command"
     )
     args = parser.parse_args()
-    if args.timeout <= 0:
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("timeout must be positive")
     try:
         return run(args)

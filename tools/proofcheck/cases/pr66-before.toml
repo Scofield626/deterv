@@ -1,0 +1,29 @@
+# Historical source: 3cc53601ebddfff4aa1481413227eee402137c7e (PR66).
+# These reviewed survivors reproduce gaps; they are not acceptable current outcomes.
+command = ["bash", "{support}/verus.sh", "{verus}", "{cache}", "verify.rs"]
+version = "0.2026.10.04.426d8b0"
+functions = ["verified_optimistic_rt::run_epoch"]
+protected = ["framework/spec/sequential.rs", "framework/spec/versions.rs"]
+support = ["verus.sh"]
+
+[[case]]
+id = "discarded_reads"
+campaign = "implementation"
+property = "execution_integrity"
+expect = "survived"
+edit = [{ file = "verified_optimistic_rt/mod.rs", before = "Attempt { reads: view.reads,", after = "Attempt { reads: HashSet::new()," }]
+
+[[case]]
+id = "stale_retry_writes"
+campaign = "implementation"
+property = "execution_integrity"
+expect = "survived"
+[[case.edit]]
+file = "verified_optimistic_rt/mod.rs"
+before = """Ok((retried, replacement)) => {
+                    assert(retried == input[i as int]);
+                    replacement"""
+after = """Ok((retried, mut replacement)) => {
+                    assert(retried == input[i as int]);
+                    replacement.writes = attempt.writes;
+                    replacement"""

@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.proofcheck.__main__ import edit_source, run, source_path
+from tools.proofcheck.__main__ import edit_source, load_suite, run, source_path
 
 
 class RunnerTests(unittest.TestCase):
@@ -150,6 +150,41 @@ edit = [{ file = "implementation.rs", before = "correct", after = "equivalent" }
                 [{"file": "property.rs", "before": "required", "after": "optional"}],
                 ["property.rs"],
             )
+
+    def test_reserved_names_and_unknown_fields_are_rejected(self):
+        original = self.suite.read_text()
+        for replacement in (
+            original.replace('id = "changed"', 'id = "baseline"'),
+            original.replace('id = "changed"', 'id = "equivalent"'),
+            original.replace(
+                'property = "result"', 'property = "result"\nignored_option = true'
+            ),
+        ):
+            self.suite.write_text(replacement)
+            with self.assertRaises(ValueError):
+                load_suite(self.suite)
+
+    def test_path_alias_cannot_bypass_property_protection(self):
+        with self.assertRaisesRegex(ValueError, "protected"):
+            edit_source(
+                self.repo,
+                [{"file": "./property.rs", "before": "required", "after": "optional"}],
+                ["property.rs"],
+            )
+
+    def test_ambiguous_or_noop_edits_are_invalid(self):
+        (self.repo / "implementation.rs").write_text("same same")
+        for before, after in (
+            ("same", "different"),
+            ("same same", "same same"),
+            ("", "new"),
+        ):
+            with self.assertRaises(ValueError):
+                edit_source(
+                    self.repo,
+                    [{"file": "implementation.rs", "before": before, "after": after}],
+                    [],
+                )
 
 
 if __name__ == "__main__":
