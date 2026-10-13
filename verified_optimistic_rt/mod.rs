@@ -7,7 +7,7 @@ use crate::framework::spec::sequential::{
     Transaction,
 };
 use crate::framework::spec::versions::{advance_head, head_version};
-use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle};
+use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 mod attempt;
@@ -408,12 +408,13 @@ fn retry_transaction<
     }
 }
 
-/// Successful epoch output, with private evidence for accepted executions and final versions.
+/// Successful epoch output, with private evidence for accepted executions, applied writes, and final versions.
 #[verifier::reject_recursive_types(S)]
 pub struct EpochOutput<S: CommitStore, R, F> {
     pub store: Arc<StoreHandle<S, ReadWrite>>,
     pub results: Vec<R>,
     executions: Tracked<Seq<Execution<F, S::Value, R>>>,
+    write_witnesses: Tracked<Seq<StoreWitness<S::Value>>>,
     log: Ghost<Seq<Transaction>>,
     state: Ghost<ExecutionState>,
 }
@@ -426,12 +427,13 @@ spec fn accepted_executions<
     R,
 >(
     executions: Seq<Execution<F, S::Value, R>>,
+    write_witnesses: Seq<StoreWitness<S::Value>>,
     tasks: Seq<F>,
     results: Seq<R>,
     log: Seq<Transaction>,
     store: StoreHandle<S, ReadWrite>,
 ) -> bool {
-    &&& executions.len() == results.len() == log.len()
+    &&& executions.len() == write_witnesses.len() == results.len() == log.len()
     &&& executions.len() <= tasks.len()
     &&& forall|j: int|
         0 <= j < executions.len() ==> {
@@ -439,6 +441,8 @@ spec fn accepted_executions<
             &&& e.invoked(store)
             &&& e.task() == tasks[j]
             &&& e.task_id() == j
+            &&& write_witnesses[j].matches(store.id(), j as u64, e.writes())
+            &&& write_witnesses[j].input_permits().objs() == log[j].access_set
             &&& e.result() == results[j]
             &&& log[j].task_id == j
             &&& log[j].access_set == objects(e.reads()).union(write_data_objs(e.writes()))
@@ -466,11 +470,18 @@ impl<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)> 
         self.state@
     }
 
-    /// Every input task has one accepted, validated execution and its corresponding result.
+    /// Every input task has one accepted execution, its corresponding result, and evidence that its writes were applied.
     #[verifier::prophetic]
     pub closed spec fn completed(&self, tasks: Seq<F>) -> bool {
         &&& self.results.len() == tasks.len()
-        &&& accepted_executions(self.executions@, tasks, self.results@, self.log@, *self.store)
+        &&& accepted_executions(
+            self.executions@,
+            self.write_witnesses@,
+            tasks,
+            self.results@,
+            self.log@,
+            *self.store,
+        )
     }
 }
 
@@ -518,6 +529,7 @@ pub fn run_epoch<
     let mut results = Vec::new();
     let ghost mut written: ISet<ObjId> = ISet::empty();
     let ghost mut log: Seq<Transaction> = Seq::empty();
+    let tracked mut write_witnesses = Seq::<StoreWitness<S::Value>>::tracked_empty();
     let tracked mut accepted: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
     let tracked mut authorities = AuthoritiesAndPermits { entries: IMap::tracked_empty() };
     let mut i = 0;
@@ -549,7 +561,7 @@ pub fn run_epoch<
                 0 <= j < accepted.len() ==> write_data_objs(
                     #[trigger] accepted[j].writes(),
                 ).subset_of(written),
-            accepted_executions(accepted, input, results@, log, *store),
+            accepted_executions(accepted, write_witnesses, input, results@, log, *store),
             log.len() == i,
             authorities.versions() == sequential_execution(log).object_versions,
         decreases n - i,
@@ -608,7 +620,7 @@ pub fn run_epoch<
         let tracked (invariants, permits) = authorities.take_for_transaction(access@, i as nat);
         let txn_permits = PermitList { len, permits: Tracked(permits) };
         assert(readers.value() == 0);
-        let (advanced, _witness) = commit_transaction(
+        let committed = commit_transaction(
             &store,
             i as u64,
             &attempt.writes,
@@ -618,6 +630,11 @@ pub fn run_epoch<
             Tracked(&mut log_prefix_len),
             Tracked(&readers),
         );
+        let (advanced, Tracked(witness)) = committed.release(
+            Ghost(store.id()),
+            Ghost(i as u64),
+            Ghost(attempt.writes@),
+        );
         proof {
             authorities.restore_after_commit(invariants, advanced.permits.get(), (i + 1) as nat);
             assert(authorities.versions() =~= advance_head(prior_versions, objects(access@)));
@@ -625,6 +642,7 @@ pub fn run_epoch<
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
             assert(log.drop_last() == previous_log);
             assert(authorities.versions() == sequential_execution(log).object_versions);
+            write_witnesses.tracked_push(witness);
             written = written.union(write_data_objs(attempt.writes@));
             accepted.tracked_push(attempt.execution.get());
         }
@@ -646,6 +664,7 @@ pub fn run_epoch<
             store,
             results,
             executions: Tracked(accepted),
+            write_witnesses: Tracked(write_witnesses),
             log: Ghost(log),
             state: Ghost(state),
         },

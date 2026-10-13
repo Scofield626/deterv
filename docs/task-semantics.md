@@ -78,7 +78,15 @@ Physical writes are not an atomic batch.
 Compliant tasks cannot observe partial application because the worker holds all permits until after application.
 This argument neither assumes a live store equal to a sequential prefix nor establishes general linearizability.
 Equal final access counts alone are insufficient.
-`StoreWitness` supplies local evidence for the intended writes; mutation checks reject an omitted apply call or an empty batch substituted for those writes.
+`StoreWitness` records the store identity, task ID, exact ordered writes, and the permits borrowed during application.
+`CommittedEffects` binds that witness to the advanced permits; release requires a match with the caller's intended store, task, and writes.
+The pessimistic worker checks this match before publishing successors, then consumes the witness to create an opaque `TaskCompletion`.
+The optimistic coordinator checks it before restoring permits.
+Its completion evidence retains one application witness per accepted task, matching that task's ordered writes and access set.
+Empty-access tasks also require application evidence.
+The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
+The optimistic coordinator uses the input index as the task ID and keeps application evidence local to one epoch.
+Mutation checks reject omitted, substituted, or late application and reject callers that rely only on the version contract.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
 

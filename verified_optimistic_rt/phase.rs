@@ -10,9 +10,9 @@
 //! Each attempt holds a read ticket until the coordinator joins it and retires the ticket.
 //! `commit_transaction` requires zero active tickets before applying writes and increasing `log_prefix_len`.
 //! The tickets are proof-only; worker joins provide the runtime ordering.
-use crate::framework::commit::{commit_effects, permits_match_invariants};
+use crate::framework::commit::{commit_effects, permits_match_invariants, CommittedEffects};
 use crate::framework::permissions::{ObjInvariant, PermitList};
-use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
+use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::ObjId;
 use std::sync::Arc;
 use verus_state_machines_macros::tokenized_state_machine;
@@ -97,7 +97,7 @@ pub(super) fn commit_transaction<S: CommitStore>(
     Tracked(phase): Tracked<&EpochPhase::Instance>,
     Tracked(log_prefix_len): Tracked<&mut EpochPhase::log_prefix_len>,
     Tracked(readers): Tracked<&EpochPhase::readers>,
-) -> (out: (PermitList, Tracked<StoreWitness<S::Value>>))
+) -> (out: CommittedEffects<S::Value>)
     requires
         old(log_prefix_len).instance_id() == phase.id(),
         old(log_prefix_len).value() == task_id,
@@ -110,13 +110,14 @@ pub(super) fn commit_transaction<S: CommitStore>(
     ensures
         log_prefix_len.instance_id() == phase.id(),
         log_prefix_len.value() == old(log_prefix_len).value() + 1,
-        out.0.advanced_from(permits),
+        out.permits().advanced_from(permits),
+        out.matches(store.id(), task_id, writes@),
         forall|i: int|
             #![trigger writes@[i]]
             0 <= i < writes.len() && (forall|j: int|
                 0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
-                ==> out.1@.store_map().contains_key(writes@[i].0)
-                && out.1@.store_map()[writes@[i].0] == writes@[i].1,
+                ==> out.application().store_map().contains_key(writes@[i].0)
+                && out.application().store_map()[writes@[i].0] == writes@[i].1,
 {
     let out = commit_effects(store, task_id, writes, Tracked(invariants), permits);
     proof {

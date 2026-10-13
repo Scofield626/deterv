@@ -50,6 +50,10 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Justification: constructor for an opaque runtime wrapper.
   Downstream callers: runtime setup before `spawn_task`.
 
+- `StoreHandle<S, ReadWrite>::id` (`uninterp spec`)
+  Identifies the immutable handle, without exposing a mutable view of store contents.
+  Application witnesses preserve this identity until release checks the intended store.
+
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
   Trusted predicate: applies concrete writes to the runtime store **and mints a
   `Tracked<StoreWitness<S::Value>>` (via `Tracked::assume_new` inside this
@@ -62,15 +66,20 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   The value claim is stated only for keys occurring **once** in `writes`: an
   unconditional claim would be self-contradictory (hence unsound) for
   duplicate keys, and `writes` comes from an arbitrary user task body, so
-  uniqueness cannot be required. Duplicated keys yield no claim.
+  uniqueness cannot be required.
+  Duplicated keys have no stored-value guarantee.
+  The witness also records the handle identity, task ID, exact ordered write vector, and a historical snapshot of the borrowed input permits.
+  This snapshot does not duplicate permit ownership.
+  Application requires ownership of the declared permits and write authorization; the underlying `CommitStore` interface is unchanged.
   Justification: `CommitStore::store_apply` is an external runtime effect.
   Downstream callers: `framework/commit.rs::commit_effects`.
 
-- `StoreWitness<V>` (`external_body` tracked struct) + `store_map`
+- `StoreWitness<V>` (`external_body` tracked struct) and its metadata accessors
   (`uninterp spec`)
   Trusted predicate: a ghost token attesting to store contents after a write;
   only minted by `apply`.
-  Downstream callers: `commit_effects`'s value-coupling ensures.
+  Downstream callers: `CommittedEffects::release`, pessimistic successor publication, and optimistic acceptance.
+  These verified consumers require application evidence; a version-only contract is insufficient.
 
 - `StoreHandle<S, ReadWrite>::read` (`external_body`)
   Trusted predicate: returns the runtime store's current concrete value for one
@@ -247,7 +256,8 @@ The worker verifies invocation of the task body against its closure precondition
 Task determinism remains a workload assumption, not a postcondition of invocation.
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
-Its fields are private, but code within the same module can construct tokens, so each construction site must preserve this ordering.
+The private completion module makes `publish_successor_cells` the sole constructor.
+It consumes matching application evidence and returns completion containing only task and controller identities.
 
 (`collect_authority_handles` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional
@@ -307,6 +317,7 @@ Successful joins return those tickets; the coordinator must retire every ticket 
 The success contract exposes accepted task completion and final-version equality with the accepted-access log.
 It also requires each accepted attempt to have run at its input position, or at epoch start with no reads of earlier written objects.
 Empty-access tasks have execution evidence even though they advance no object permits.
+Completion also retains application evidence for each accepted task's exact ordered writes and access set.
 
 Callbacks must accept epoch-start and retry inputs, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning; retry errors leave the accepted prefix, and storage panics have no rollback guarantee.
