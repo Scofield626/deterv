@@ -1,13 +1,13 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! Read tickets prevent the coordinator from committing while an attempt is running.
+//! Read tickets prevent the coordinator from committing during speculative execution.
 //! Each commit increases `log_prefix_len`, the number of committed transactions in the current epoch.
 //!
-//! An attempt reads shared store state directly, without a separate snapshot.
-//! Recording `log_prefix_len` alone does not prove that the accepted log stayed unchanged throughout those reads.
+//! Speculative execution reads shared store state directly, without a separate snapshot.
+//! Recording `log_prefix_len` alone does not prove that the committed log stayed unchanged throughout those reads.
 //! A commit between reads could otherwise mix values from two different log prefixes.
 //!
 //! One protocol instance covers an epoch, including initial speculation and retries.
-//! Each attempt holds a read ticket until the coordinator joins it and retires the ticket.
+//! Each speculative execution holds a read ticket until the coordinator joins it and retires the ticket.
 //! `commit_transaction` requires zero active tickets before applying writes and increasing `log_prefix_len`.
 //! The tickets are proof-only; worker joins provide the runtime ordering.
 use crate::framework::commit::{commit_effects, permits_match_invariants, CommittedEffects};

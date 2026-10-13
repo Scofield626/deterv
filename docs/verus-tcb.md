@@ -78,7 +78,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   (`uninterp spec`)
   Trusted predicate: a ghost token attesting to store contents after a write;
   only minted by `apply`.
-  Downstream callers: `CommittedEffects::release`, pessimistic successor publication, and optimistic acceptance.
+  Downstream callers: `CommittedEffects::release`, pessimistic successor publication, and optimistic commit.
   These verified consumers require application evidence; a version-only contract is insufficient.
 
 - `StoreHandle<S, ReadWrite>::read` (`external_body`)
@@ -310,17 +310,17 @@ Value claims remain conditional on the assumptions and induction in [task semant
 It introduces no new trusted annotations.
 Callback invocation is verified and requires each callback's precondition for each `ReadView` with an empty read set.
 The private execution evidence connects the callback's postcondition to its complete recorded read set, ordered writes, result, task identity, and read-ticket prefix.
-The coordinator cannot change that evidence when it validates or replaces an attempt.
+The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
 `EpochPhase` gives each worker a tracked read ticket for the current committed prefix.
 Successful joins return those tickets; the coordinator must retire every ticket before it advances the prefix.
-The success contract exposes accepted task completion and final-version equality with the accepted-access log.
-It also requires each accepted attempt to have run at its input position, or at epoch start with no reads of earlier written objects.
+The success contract exposes committed task completion and final-version equality with the committed transaction log.
+Each committed transaction must have run at its input position, or at epoch start without reading objects written by earlier transactions.
 Empty-access tasks have execution evidence even though they advance no object permits.
-Completion also retains application evidence for each accepted task's exact ordered writes and access set.
+Completion also retains application evidence for each committed task's exact ordered writes and access set.
 
-Callbacks must accept epoch-start and retry inputs, read only through `ReadView::get`, and have no external effects or mutable store aliases.
-Worker failures drain initial speculation before returning; retry errors leave the accepted prefix, and storage panics have no rollback guarantee.
+Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
+Worker failures drain initial speculation before returning; retry errors leave the committed prefix, and storage panics have no rollback guarantee.
 Final-value equality and eventual completion remain outside the checked theorem.
 The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.
 As in the pessimistic runtime, the storage witness is local; the final-version theorem does not establish whole-store value equality.

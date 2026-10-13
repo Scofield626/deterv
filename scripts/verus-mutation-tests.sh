@@ -55,10 +55,10 @@ done
 cp -R "$ROOT/framework" "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$mutation_dir/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
-for mutation in missing_read stale_accept missing_changed discarded_reads cleared_reads \
+for mutation in missing_read skipped_validation missing_changed discarded_reads cleared_reads \
     stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix missing_completion missing_application; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
-    cp "$ROOT/verified_optimistic_rt/attempt.rs" "$mutation_dir/verified_optimistic_rt/attempt.rs"
+    cp "$ROOT/verified_optimistic_rt/speculation.rs" "$mutation_dir/verified_optimistic_rt/speculation.rs"
     python3 - "$mutation_dir/verified_optimistic_rt" "$mutation" <<'PY_MUTATION'
 from pathlib import Path
 import sys
@@ -68,19 +68,19 @@ retry = """Ok((retried, replacement)) => {
                     assert(retried == input[i as int]);
                     replacement"""
 mutations = {
-    "missing_read": ("attempt.rs", "self.reads.insert(object.id);", ""),
-    "stale_accept": ("mod.rs", "if stale(&attempt.reads, &changed)", "if false"),
+    "missing_read": ("speculation.rs", "self.reads.insert(object.id);", ""),
+    "skipped_validation": ("mod.rs", "if !validate_reads(&speculation.reads, &changed)", "if false"),
     "missing_changed": ("mod.rs", "changed.insert(write.0.id);", ""),
-    "discarded_reads": ("attempt.rs", "Attempt { reads: view.reads,", "Attempt { reads: HashSet::new(),"),
-    "cleared_reads": ("attempt.rs", "let ghost returned = output;", "view.reads = HashSet::new();\n    let ghost returned = output;"),
-    "wrong_execution_prefix": ("attempt.rs", "log_prefix_len: ticket@.element().1,", "log_prefix_len: ticket@.element().1 + 1,"),
-    "missing_completion": ("mod.rs", "accepted.tracked_push(attempt.execution.get());", ""),
+    "discarded_reads": ("speculation.rs", "Speculation { reads: view.reads,", "Speculation { reads: HashSet::new(),"),
+    "cleared_reads": ("speculation.rs", "let ghost returned = output;", "view.reads = HashSet::new();\n    let ghost returned = output;"),
+    "wrong_execution_prefix": ("speculation.rs", "log_prefix_len: ticket@.element().1,", "log_prefix_len: ticket@.element().1 + 1,"),
+    "missing_completion": ("mod.rs", "executions.tracked_push(speculation.execution.get());", ""),
     "missing_application": ("mod.rs", "write_witnesses.tracked_push(witness);", ""),
 }
 for field in ("reads", "writes", "result"):
     mutations[f"stale_retry_{field}"] = ("mod.rs", retry,
         retry.replace("retried, replacement", "retried, mut replacement")
-        .replace("                    replacement", f"                    replacement.{field} = attempt.{field};\n                    replacement"))
+        .replace("                    replacement", f"                    replacement.{field} = speculation.{field};\n                    replacement"))
 filename, before, after = mutations[mutation]
 path = root / filename
 source = path.read_text()
@@ -95,7 +95,7 @@ PY_MUTATION
     echo "$mutation: rejected"
 done
 
-cp "$ROOT/verified_optimistic_rt/attempt.rs" "$mutation_dir/verified_optimistic_rt/attempt.rs"
+cp "$ROOT/verified_optimistic_rt/speculation.rs" "$mutation_dir/verified_optimistic_rt/speculation.rs"
 
 # Keep the replacement helper verified, but expose only the ghost advancement contract.
 # Callers must reject that contract even when the helper's implementation applies writes.
@@ -161,7 +161,7 @@ if commit_fn == "commit_transaction" and sys.argv[2] == "wrong_task":
 if sys.argv[2] == "version_only":
     replacement = call.replace(commit_fn + "(", "crate::framework::commit::version_only_commit(")
 elif sys.argv[2] == "wrong_batch":
-    writes = "&write_data," if "&write_data," in call else "&attempt.writes,"
+    writes = "&write_data," if "&write_data," in call else "&speculation.writes,"
     replacement = call.replace(writes, "&Vec::new(),")
 else:
     task = "        task_id," if "        task_id," in call else "            i as u64,"

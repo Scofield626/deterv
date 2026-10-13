@@ -1,5 +1,5 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! Epoch speculation with ordered acceptance through the shared commit boundary.
+//! Speculate concurrently, then validate and commit transactions in input order.
 use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit, PermitList};
 use crate::framework::permissions::{permit_objs, permit_versions};
 use crate::framework::spec::sequential::{
@@ -10,11 +10,11 @@ use crate::framework::spec::versions::{advance_head, head_version};
 use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
-mod attempt;
 mod phase;
-pub use attempt::ReadView;
-use attempt::{execute, Attempt, Execution};
+mod speculation;
 use phase::{commit_transaction, EpochPhase};
+pub use speculation::ReadView;
+use speculation::{speculate, Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
 use vstd::prelude::*;
@@ -29,9 +29,9 @@ spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
     ISet::new(|o: ObjId| keys.contains(o.id))
 }
 
-fn stale(reads: &HashSet<u64>, changed: &HashSet<u64>) -> (out: bool)
+fn validate_reads(reads: &HashSet<u64>, changed: &HashSet<u64>) -> (out: bool)
     ensures
-        out == !reads@.disjoint(changed@),
+        out == reads@.disjoint(changed@),
 {
     for key in iter: reads.iter()
         invariant
@@ -39,13 +39,13 @@ fn stale(reads: &HashSet<u64>, changed: &HashSet<u64>) -> (out: bool)
             forall|j: int| 0 <= j < iter.index() ==> !changed@.contains(*#[trigger] iter.seq()[j]),
     {
         if changed.contains(key) {
-            return true;
+            return false;
         }
     }
-    false
+    true
 }
 
-// Per-object invariant handles and exclusive permits retained between accepted transactions.
+// Per-object invariant handles and exclusive permits retained between committed transactions.
 tracked struct AuthoritiesAndPermits {
     entries: IMap<ObjId, (Arc<ObjInvariant>, Permit)>,
 }
@@ -55,14 +55,14 @@ impl AuthoritiesAndPermits {
         IMap::new(|o: ObjId| self.entries.contains_key(o), |o: ObjId| self.entries[o].1.version())
     }
 
-    // Each accepted transaction advances an object at most once, including read-only accesses.
-    spec fn wf(self, accepted_count: nat) -> bool {
+    // Each committed transaction advances an object at most once, including read-only accesses.
+    spec fn wf(self, committed_count: nat) -> bool {
         forall|o: ObjId| #[trigger]
             self.entries.contains_key(o) ==> {
                 let (inv, p) = self.entries[o];
                 &&& p.wf() && p.obj == o
                 &&& inv.constant() == (o, p.auth_id)
-                &&& p.version().value <= INITIAL_VERSION + accepted_count
+                &&& p.version().value <= INITIAL_VERSION + committed_count
             }
     }
 
@@ -71,16 +71,16 @@ impl AuthoritiesAndPermits {
         tracked &mut self,
         tracked invariants: Seq<Arc<ObjInvariant>>,
         tracked permits: Seq<Permit>,
-        accepted_count: nat,
+        committed_count: nat,
     )
         requires
-            old(self).wf(accepted_count),
+            old(self).wf(committed_count),
             crate::framework::commit::permit_seq_matches_invariants(invariants, permits),
             forall|j: int|
                 0 <= j < permits.len() ==> #[trigger] permits[j].wf() && permits[j].version().value
-                    <= INITIAL_VERSION + accepted_count,
+                    <= INITIAL_VERSION + committed_count,
         ensures
-            self.wf(accepted_count),
+            self.wf(committed_count),
             self.versions() == old(self).versions().union_prefer_right(permit_versions(permits)),
         decreases permits.len(),
     {
@@ -92,13 +92,13 @@ impl AuthoritiesAndPermits {
             let tracked p = permits.tracked_pop();
             let tracked inv = invariants.tracked_pop();
             assert(p.wf() && p.obj == inv.constant().0 && p.auth_id == inv.constant().1);
-            assert(p.version().value <= INITIAL_VERSION + accepted_count);
+            assert(p.version().value <= INITIAL_VERSION + committed_count);
             assert(original.take(original.len() - 1) == permits);
             assert(permit_versions(original) == permit_versions(permits).insert(
                 p.obj,
                 p.version(),
             ));
-            self.restore_after_commit(invariants, permits, accepted_count);
+            self.restore_after_commit(invariants, permits, committed_count);
             let ghost rest = self.versions();
             self.entries.tracked_insert(p.obj, (inv, p));
             assert(self.versions() =~= rest.insert(p.obj, p.version()));
@@ -110,14 +110,14 @@ impl AuthoritiesAndPermits {
     proof fn take_for_transaction(
         tracked &mut self,
         objects: Set<u64>,
-        accepted_count: nat,
+        committed_count: nat,
     ) -> (tracked out: (Seq<Arc<ObjInvariant>>, Seq<Permit>))
         requires
-            old(self).wf(accepted_count),
+            old(self).wf(committed_count),
             objects.len() <= usize::MAX,
-            INITIAL_VERSION + accepted_count < MAX_VERSION,
+            INITIAL_VERSION + committed_count < MAX_VERSION,
         ensures
-            self.wf(accepted_count),
+            self.wf(committed_count),
             self.entries == old(self).entries.restrict(
                 ISet::new(|o: ObjId| !objects.contains(o.id)),
             ),
@@ -129,7 +129,7 @@ impl AuthoritiesAndPermits {
             (PermitList { len: out.1.len() as usize, permits: Tracked(out.1) }).wf(),
             forall|j: int|
                 0 <= j < out.1.len() ==> #[trigger] out.1[j].version().value <= INITIAL_VERSION
-                    + accepted_count,
+                    + committed_count,
             crate::framework::commit::permit_seq_matches_invariants(out.0, out.1),
             permit_objs(out.1) == ISet::new(|o: ObjId| objects.contains(o.id)),
         decreases objects.len(),
@@ -154,7 +154,7 @@ impl AuthoritiesAndPermits {
             // Collect the remaining objects, then append this object's permit and matching handle.
             let tracked (mut invariants, mut permits) = self.take_for_transaction(
                 objects.remove(key),
-                accepted_count,
+                committed_count,
             );
             let ghost before = permits;
             permits.tracked_push(permit);
@@ -197,7 +197,7 @@ impl AuthoritiesAndPermits {
 /// Successful jobs return the read ticket only after constructing execution evidence.
 #[verifier::prophetic]
 spec fn completed_job<S: CommitStore, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>), R>(
-    out: (F, Attempt<F, S::Value, R>, Tracked<EpochPhase::tickets>),
+    out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>),
     task: F,
     epoch: InstanceId,
     task_id: nat,
@@ -210,8 +210,8 @@ spec fn completed_job<S: CommitStore, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId,
     &&& out.2@.element() == (task_id, log_prefix_len)
 }
 
-/// Drain all initial jobs before accepting any transaction, including after worker errors.
-/// Return attempts in reverse order so the coordinator can pop them in input order.
+/// Join all initial speculation before committing any transaction, including after worker errors.
+/// Return speculative outputs in reverse order so the coordinator can pop them in input order.
 fn speculate_epoch<
     S: CommitStore + 'static,
     R: Send + 'static,
@@ -223,7 +223,7 @@ fn speculate_epoch<
     Tracked(phase): Tracked<&EpochPhase::Instance>,
     Tracked(log_prefix_len): Tracked<&EpochPhase::log_prefix_len>,
     Tracked(readers): Tracked<&mut EpochPhase::readers>,
-) -> (out: Result<Vec<(F, Attempt<F, S::Value, R>)>, String>) where S::Value: 'static
+) -> (out: Result<Vec<(F, Speculation<F, S::Value, R>)>, String>) where S::Value: 'static
     requires
         log_prefix_len.instance_id() == phase.id(),
         log_prefix_len.value() == 0,
@@ -247,7 +247,7 @@ fn speculate_epoch<
 {
     let n = tasks.len();
     let ghost input = tasks@;
-    let mut jobs: Vec<PoolHandle<(F, Attempt<F, S::Value, R>, Tracked<EpochPhase::tickets>)>> =
+    let mut jobs: Vec<PoolHandle<(F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)>> =
         Vec::new();
     for task in submit: tasks.into_iter()
         invariant
@@ -262,7 +262,7 @@ fn speculate_epoch<
                 0 <= j < input.len() && view.reads().is_empty() ==> #[trigger] input[j].requires(
                     (view,),
                 ),
-            forall|j: int, out: (F, Attempt<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
+            forall|j: int, out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> completed_job(
                     out,
                     input[j],
@@ -279,10 +279,10 @@ fn speculate_epoch<
         let ghost snapshot_store = store;
         let job = pool.submit(
             move || -> (future: LocalFuture<
-                (F, Attempt<F, S::Value, R>, Tracked<EpochPhase::tickets>),
+                (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>),
             >)
                 ensures
-                    forall|out: (F, Attempt<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
+                    forall|out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
                      #[trigger]
                         future.predicate(out) ==> completed_job(
                             out,
@@ -292,23 +292,23 @@ fn speculate_epoch<
                             0,
                             **snapshot_store,
                         ),
-                { LocalFuture::new(execute(shared, task, Tracked(ticket))) },
+                { LocalFuture::new(speculate(shared, task, Tracked(ticket))) },
         );
         jobs.push(job);
     }
 
-    let mut attempts: Vec<(F, Attempt<F, S::Value, R>)> = Vec::new();
+    let mut speculations: Vec<(F, Speculation<F, S::Value, R>)> = Vec::new();
     let mut failure = None;
     while jobs.len() > 0
         invariant
             n == input.len(),
-            jobs.len() + attempts.len() <= n,
+            jobs.len() + speculations.len() <= n,
             log_prefix_len.instance_id() == phase.id(),
             log_prefix_len.value() == 0,
             readers.instance_id() == phase.id(),
             failure is None ==> readers.value() == jobs.len(),
-            failure is None ==> jobs.len() + attempts.len() == n,
-            forall|j: int, out: (F, Attempt<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
+            failure is None ==> jobs.len() + speculations.len() == n,
+            forall|j: int, out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> completed_job(
                     out,
                     input[j],
@@ -318,22 +318,22 @@ fn speculate_epoch<
                     **store,
                 ),
             failure is None ==> forall|j: int|
-                #![trigger attempts@[j]]
-                0 <= j < attempts.len() ==> {
+                #![trigger speculations@[j]]
+                0 <= j < speculations.len() ==> {
                     let index = n - 1 - j;
-                    &&& attempts@[j].0 == input[index]
-                    &&& attempts@[j].1.from(input[index], phase.id(), index as nat, 0, **store)
+                    &&& speculations@[j].0 == input[index]
+                    &&& speculations@[j].1.from(input[index], phase.id(), index as nat, 0, **store)
                 },
         decreases jobs.len(),
     {
         let job = jobs.pop().unwrap();
         match job.join() {
-            Ok((task, attempt, ticket)) => {
+            Ok((task, speculation, ticket)) => {
                 let Tracked(ticket) = ticket;
                 proof {
                     phase.finish(jobs.len() as nat, 0, log_prefix_len, readers, ticket);
                 }
-                attempts.push((task, attempt));
+                speculations.push((task, speculation));
             },
             Err(error) => failure = Some(error),
         }
@@ -341,7 +341,7 @@ fn speculate_epoch<
     if let Some(error) = failure {
         return Err(error);
     }
-    Ok(attempts)
+    Ok(speculations)
 }
 
 /// The retry's ticket records the coordinator's current `log_prefix_len`.
@@ -356,7 +356,7 @@ fn retry_transaction<
     Tracked(phase): Tracked<&EpochPhase::Instance>,
     Tracked(log_prefix_len): Tracked<&EpochPhase::log_prefix_len>,
     Tracked(readers): Tracked<&mut EpochPhase::readers>,
-) -> (out: Result<(F, Attempt<F, S::Value, R>), String>) where S::Value: 'static
+) -> (out: Result<(F, Speculation<F, S::Value, R>), String>) where S::Value: 'static
     requires
         log_prefix_len.instance_id() == phase.id(),
         old(readers).instance_id() == phase.id(),
@@ -382,10 +382,11 @@ fn retry_transaction<
     let ghost snapshot_store = store;
     let job = pool.submit(
         move || -> (future: LocalFuture<
-            (F, Attempt<F, S::Value, R>, Tracked<EpochPhase::tickets>),
+            (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>),
         >)
             ensures
-                forall|out: (F, Attempt<F, S::Value, R>, Tracked<EpochPhase::tickets>)| #[trigger]
+                forall|out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
+                 #[trigger]
                     future.predicate(out) ==> completed_job(
                         out,
                         task,
@@ -394,21 +395,21 @@ fn retry_transaction<
                         position,
                         **snapshot_store,
                     ),
-            { LocalFuture::new(execute(shared, task, Tracked(ticket))) },
+            { LocalFuture::new(speculate(shared, task, Tracked(ticket))) },
     );
     match job.join() {
-        Ok((task, attempt, ticket)) => {
+        Ok((task, speculation, ticket)) => {
             let Tracked(ticket) = ticket;
             proof {
                 phase.finish(position, position, log_prefix_len, readers, ticket);
             }
-            Ok((task, attempt))
+            Ok((task, speculation))
         },
         Err(error) => Err(error),
     }
 }
 
-/// Successful epoch output, with private evidence for accepted executions, applied writes, and final versions.
+/// Successful epoch output, with private evidence for committed executions, applied writes, and final versions.
 #[verifier::reject_recursive_types(S)]
 pub struct EpochOutput<S: CommitStore, R, F> {
     pub store: Arc<StoreHandle<S, ReadWrite>>,
@@ -419,9 +420,9 @@ pub struct EpochOutput<S: CommitStore, R, F> {
     state: Ghost<ExecutionState>,
 }
 
-/// Accepted attempts either ran at their input position or read no earlier written object.
+/// Committed executions either ran at their input position or read no earlier written object.
 #[verifier::prophetic]
-spec fn accepted_executions<
+spec fn committed_executions<
     S: CommitStore,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
     R,
@@ -470,11 +471,11 @@ impl<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)> 
         self.state@
     }
 
-    /// Every input task has one accepted execution, its corresponding result, and evidence that its writes were applied.
+    /// Every input task has one committed execution, its corresponding result, and evidence that its writes were applied.
     #[verifier::prophetic]
     pub closed spec fn completed(&self, tasks: Seq<F>) -> bool {
         &&& self.results.len() == tasks.len()
-        &&& accepted_executions(
+        &&& committed_executions(
             self.executions@,
             self.write_witnesses@,
             tasks,
@@ -485,7 +486,7 @@ impl<S: CommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)> 
     }
 }
 
-/// Speculate one epoch, then accept complete attempts in input order.
+/// Speculate one epoch, then validate and commit transactions in input order.
 /// Each callback starts with an empty read set, including on retry.
 /// Task determinism, no bypass access, and faithful storage remain application assumptions.
 pub fn run_epoch<
@@ -513,7 +514,7 @@ pub fn run_epoch<
     let n = tasks.len();
     let ghost input = tasks@;
     let tracked (phase, mut log_prefix_len, mut readers, tickets) = EpochPhase::Instance::new();
-    let mut attempts = match speculate_epoch(
+    let mut speculations = match speculate_epoch(
         &store,
         pool,
         tasks,
@@ -521,7 +522,7 @@ pub fn run_epoch<
         Tracked(&log_prefix_len),
         Tracked(&mut readers),
     ) {
-        Ok(attempts) => attempts,
+        Ok(speculations) => speculations,
         Err(error) => return Err(error),
     };
 
@@ -530,7 +531,7 @@ pub fn run_epoch<
     let ghost mut written: ISet<ObjId> = ISet::empty();
     let ghost mut log: Seq<Transaction> = Seq::empty();
     let tracked mut write_witnesses = Seq::<StoreWitness<S::Value>>::tracked_empty();
-    let tracked mut accepted: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
+    let tracked mut executions: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
     let tracked mut authorities = AuthoritiesAndPermits { entries: IMap::tracked_empty() };
     let mut i = 0;
     while i < n
@@ -539,7 +540,7 @@ pub fn run_epoch<
             n == input.len(),
             n < MAX_VERSION - INITIAL_VERSION,
             results.len() == i,
-            attempts.len() == n - i,
+            speculations.len() == n - i,
             forall|j: int, view: &mut ReadView<S>|
                 0 <= j < input.len() && view.reads().is_empty() ==> #[trigger] input[j].requires(
                     (view,),
@@ -549,27 +550,27 @@ pub fn run_epoch<
             readers.instance_id() == phase.id(),
             readers.value() == 0,
             forall|j: int|
-                #![trigger attempts@[j]]
-                0 <= j < attempts.len() ==> {
+                #![trigger speculations@[j]]
+                0 <= j < speculations.len() ==> {
                     let index = n - 1 - j;
-                    &&& attempts@[j].0 == input[index]
-                    &&& attempts@[j].1.from(input[index], phase.id(), index as nat, 0, *store)
+                    &&& speculations@[j].0 == input[index]
+                    &&& speculations@[j].1.from(input[index], phase.id(), index as nat, 0, *store)
                 },
             authorities.wf(i as nat),
             written.subset_of(objects(changed@)),
             forall|j: int|
-                0 <= j < accepted.len() ==> write_data_objs(
-                    #[trigger] accepted[j].writes(),
+                0 <= j < executions.len() ==> write_data_objs(
+                    #[trigger] executions[j].writes(),
                 ).subset_of(written),
-            accepted_executions(accepted, write_witnesses, input, results@, log, *store),
+            committed_executions(executions, write_witnesses, input, results@, log, *store),
             log.len() == i,
             authorities.versions() == sequential_execution(log).object_versions,
         decreases n - i,
     {
-        let (task, mut attempt) = attempts.pop().unwrap();
+        let (task, mut speculation) = speculations.pop().unwrap();
         assert(task == input[i as int]);
-        if stale(&attempt.reads, &changed) {
-            attempt =
+        if !validate_reads(&speculation.reads, &changed) {
+            speculation =
             match retry_transaction(
                 &store,
                 pool,
@@ -585,36 +586,41 @@ pub fn run_epoch<
                 Err(error) => return Err(error),
             };
         }
-        assert(attempt.wf());
-        assert(attempt.execution@.log_prefix_len() == i || attempt.reads@.disjoint(changed@));
-        assert(attempt.execution@.log_prefix_len() == i || objects(
-            attempt.execution@.reads(),
+        assert(speculation.wf());
+        assert(speculation.execution@.log_prefix_len() == i || speculation.reads@.disjoint(
+            changed@,
+        ));
+        assert(speculation.execution@.log_prefix_len() == i || objects(
+            speculation.execution@.reads(),
         ).disjoint(written));
-        let ghost accepted_execution = attempt.execution@;
-        assert(accepted_execution.log_prefix_len() == i || (accepted_execution.log_prefix_len() == 0
-            && forall|k: int|
-            0 <= k < accepted.len() ==> objects(accepted_execution.reads()).disjoint(
-                write_data_objs(#[trigger] accepted[k].writes()),
+        let ghost validated_execution = speculation.execution@;
+        assert(validated_execution.log_prefix_len() == i || (validated_execution.log_prefix_len()
+            == 0 && forall|k: int|
+            0 <= k < executions.len() ==> objects(validated_execution.reads()).disjoint(
+                write_data_objs(#[trigger] executions[k].writes()),
             )));
 
-        let ghost read_objects = attempt.reads@;
-        let mut access = attempt.reads;
-        for write in iter: attempt.writes.iter()
+        let ghost read_objects = speculation.reads@;
+        let mut access = speculation.reads;
+        for write in iter: speculation.writes.iter()
             invariant
                 written.subset_of(objects(changed@)),
                 read_objects.subset_of(access@),
                 objects(access@).subset_of(
-                    objects(read_objects).union(write_data_objs(attempt.writes@)),
+                    objects(read_objects).union(write_data_objs(speculation.writes@)),
                 ),
                 forall|j: int|
-                    0 <= j < iter.index() ==> access@.contains(#[trigger] attempt.writes@[j].0.id)
-                        && changed@.contains(attempt.writes@[j].0.id),
+                    0 <= j < iter.index() ==> access@.contains(
+                        #[trigger] speculation.writes@[j].0.id,
+                    ) && changed@.contains(speculation.writes@[j].0.id),
         {
             access.insert(write.0.id);
             changed.insert(write.0.id);
         }
 
-        assert(objects(access@) =~= objects(read_objects).union(write_data_objs(attempt.writes@)));
+        assert(objects(access@) =~= objects(read_objects).union(
+            write_data_objs(speculation.writes@),
+        ));
         let ghost prior_versions = authorities.versions();
         let len = access.len();
         let tracked (invariants, permits) = authorities.take_for_transaction(access@, i as nat);
@@ -623,7 +629,7 @@ pub fn run_epoch<
         let committed = commit_transaction(
             &store,
             i as u64,
-            &attempt.writes,
+            &speculation.writes,
             Tracked(&invariants),
             txn_permits,
             Tracked(&phase),
@@ -633,7 +639,7 @@ pub fn run_epoch<
         let (advanced, Tracked(witness)) = committed.release(
             Ghost(store.id()),
             Ghost(i as u64),
-            Ghost(attempt.writes@),
+            Ghost(speculation.writes@),
         );
         proof {
             authorities.restore_after_commit(invariants, advanced.permits.get(), (i + 1) as nat);
@@ -643,16 +649,16 @@ pub fn run_epoch<
             assert(log.drop_last() == previous_log);
             assert(authorities.versions() == sequential_execution(log).object_versions);
             write_witnesses.tracked_push(witness);
-            written = written.union(write_data_objs(attempt.writes@));
-            accepted.tracked_push(attempt.execution.get());
+            written = written.union(write_data_objs(speculation.writes@));
+            executions.tracked_push(speculation.execution.get());
         }
-        results.push(attempt.result);
+        results.push(speculation.result);
         i += 1;
     }
     proof {
         lemma_sequential_execution_executed_tasks(log);
         assert forall|j: int| 0 <= j < input.len() implies #[trigger] log[j].task_id == j by {
-            assert(accepted[j].task_id() == j);
+            assert(executions[j].task_id() == j);
         }
     }
     let ghost state = ExecutionState {
@@ -663,7 +669,7 @@ pub fn run_epoch<
         EpochOutput {
             store,
             results,
-            executions: Tracked(accepted),
+            executions: Tracked(executions),
             write_witnesses: Tracked(write_witnesses),
             log: Ghost(log),
             state: Ghost(state),

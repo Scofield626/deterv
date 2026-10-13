@@ -21,9 +21,12 @@ Storage must return current values and apply writes in order.
 
 ## Optimistic runtimes
 
-[`run_epoch`](verified_optimistic_rt/mod.rs) runs initial attempts concurrently, then validates and commits them in input order.
-It records reads dynamically and retries stale attempts against the committed prefix.
-A successful `EpochOutput` proves callback completion, matching write application, and final-version equality with its accepted-access log, including tasks with no accesses.
+[`run_epoch`](verified_optimistic_rt/mod.rs) speculates concurrently, then validates and commits transactions in input order.
+Speculation records reads and buffers writes.
+Validation checks that no earlier committed transaction wrote an object read during speculation.
+If validation fails, the runtime retries the transaction against the current store state.
+Commit applies the writes before the runtime proceeds to the next transaction.
+A successful `EpochOutput` proves callback completion, matching write application, and final-version equality with its committed transaction log, including tasks with no accesses.
 Physical storage remains trusted; final-value equality and eventual completion remain outside the verified guarantees.
 See the [optimistic task contract](docs/task-semantics.md#optimistic-epochs) and [verified tests](tests/verified_runtime/optimistic.rs).
 

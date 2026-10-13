@@ -1,7 +1,7 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! One execution attempt for one transaction, within an epoch of multiple transactions.
-//! Initial speculation creates one attempt per transaction; each retry creates a fresh attempt.
-//! The coordinator validates the attempt's reads before accepting its writes and result.
+//! Speculative execution for one transaction.
+//! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
+//! The coordinator validates the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output to its recorded reads and read ticket.
 use super::phase::EpochPhase;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
@@ -38,8 +38,8 @@ impl<'a, S: CommitStore> ReadView<'a, S> {
     }
 }
 
-/// Only `execute` constructs this evidence, after the verified callback invocation.
-/// Private fields prevent the coordinator from relabeling or mixing attempt outputs.
+/// Only `speculate` constructs this evidence, after the verified callback invocation.
+/// Private fields prevent the coordinator from relabeling or mixing speculative outputs.
 pub(super) tracked struct Execution<F, V, R> {
     ghost task: F,
     ghost epoch: InstanceId,
@@ -96,16 +96,16 @@ impl<F, V, R> Execution<F, V, R> {
     }
 }
 
-/// Output of one callback invocation; writes are buffered until the coordinator accepts it.
+/// Output of one callback invocation; writes remain buffered until commit.
 /// A retry replaces this entire value, including its reads, writes, and result.
-pub(super) struct Attempt<F, V, R> {
+pub(super) struct Speculation<F, V, R> {
     pub(super) reads: HashSet<u64>,
     pub(super) writes: Vec<(ObjId, V)>,
     pub(super) result: R,
     pub(super) execution: Tracked<Execution<F, V, R>>,
 }
 
-impl<F, V, R> Attempt<F, V, R> {
+impl<F, V, R> Speculation<F, V, R> {
     pub(super) open spec fn wf(self) -> bool {
         &&& self.reads@ == self.execution@.reads()
         &&& self.writes@ == self.execution@.writes()
@@ -130,16 +130,16 @@ impl<F, V, R> Attempt<F, V, R> {
     }
 }
 
-/// Run one initial or retry attempt with its own read metadata.
+/// Speculate with a fresh read set, including on retry.
 /// Return the task for possible retry and the ticket for retirement after the coordinator joins.
 #[verifier::deprecated_postcondition_mut_ref_style(false)]
-pub(super) async fn execute<
+pub(super) async fn speculate<
     S: CommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(store: Arc<StoreHandle<S, ReadWrite>>, task: F, ticket: Tracked<EpochPhase::tickets>) -> (out: (
     F,
-    Attempt<F, S::Value, R>,
+    Speculation<F, S::Value, R>,
     Tracked<EpochPhase::tickets>,
 ))
     requires
@@ -173,7 +173,7 @@ pub(super) async fn execute<
         assert(execution.task.ensures((call,), returned));
         assert(execution.invoked::<S>(*store));
     }
-    (task, Attempt { reads: view.reads, writes, result, execution: Tracked(execution) }, ticket)
+    (task, Speculation { reads: view.reads, writes, result, execution: Tracked(execution) }, ticket)
 }
 
 } // verus!

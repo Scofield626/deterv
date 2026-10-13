@@ -23,9 +23,9 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
-| `verified_optimistic_rt/mod.rs` | Validate attempts, commit in input order, and retain execution and write witnesses |
-| `verified_optimistic_rt/attempt.rs` | Track reads and preserve verified callback outputs |
-| `verified_optimistic_rt/phase.rs` | Require worker joins before commits and record the prefix observed by each attempt |
+| `verified_optimistic_rt/mod.rs` | Validate reads, commit in input order, and retain execution and write witnesses |
+| `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
+| `verified_optimistic_rt/phase.rs` | Require worker joins before commits and record the committed prefix observed during speculation |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
@@ -49,7 +49,7 @@ The trust inventory identifies the assumptions used by verified callers.
 |---|---|---|
 | `tests/*.rs` | Tokio implementation tests | `cargo test` |
 | `tests/verified_runtime/suite.rs`, `smoke.rs` | Verified runtime entry point and dependency-runtime tests | `scripts/verus-test.sh` |
-| `tests/verified_runtime/optimistic.rs` | Ordered acceptance, retries, application, and epoch completion | Included in the smoke suite |
+| `tests/verified_runtime/optimistic.rs` | Validation, retries, ordered commits, and epoch completion | Included in the smoke suite |
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
 | `scripts/verus-mutation-tests.sh` | Reject invalid application evidence, read tracking, retries, and completion | Included in `scripts/verus-test.sh` |
