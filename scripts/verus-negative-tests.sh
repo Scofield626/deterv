@@ -94,3 +94,33 @@ for case in reject_async_token_identity reject_async_token_reuse reject_async_pr
     }
     echo "$case: rejected"
 done
+
+run_verus --crate-type lib tests/verus/application.rs
+for case in reject_foreign_store reject_wrong_empty_task reject_reordered_writes reject_reused_application; do
+    if run_verus --crate-type lib tests/verus/application.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'precondition not satisfied|use of moved value' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected at application release"
+done
+
+run_verus --crate-type lib tests/verus/optimistic_contract.rs
+if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
+    --cfg reject_optimistic_precondition >"$output" 2>&1; then
+    echo "error: optimistic callback precondition unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+echo "optimistic callback precondition: rejected"
+
+run_verus --crate-type lib tests/verus/optimistic_phase.rs
+for case in reject_commit_during_read reject_relabel_read; do
+    if run_verus --crate-type lib tests/verus/optimistic_phase.rs --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'assertion failed|precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected"
+done

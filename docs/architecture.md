@@ -1,8 +1,8 @@
 # Repository organization
 
-DeterV has two implementations and two build entry points.
+DeterV has separate Cargo and Verus build entry points.
 `lib.rs` exposes the unverified Tokio runtime to Cargo.
-`verify.rs` verifies the shared framework and async dependency runtime with Verus.
+`verify.rs` verifies the shared framework, async dependency runtime, and optimistic runtime with Verus.
 Test and benchmark binaries include those same source modules; they do not contain another implementation of the runtime.
 
 ## Code ownership
@@ -14,7 +14,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
-| `framework/commit.rs` | Apply returned store updates and advance permits |
+| `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
 | `framework/store.rs` | Store interface, checked task facade, and local application witness |
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
@@ -23,8 +23,11 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
+| `verified_optimistic_rt/mod.rs` | Validate reads, commit in input order, and retain execution and write witnesses |
+| `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
+| `verified_optimistic_rt/phase.rs` | Require worker joins before commits and record the committed prefix observed during speculation |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
-| `shared/fxhash.rs` | One ordinary Rust hasher source shared by both implementations |
+| `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
 
 The [design book](design.md) explains the access-permit mechanism and store API.
@@ -45,10 +48,11 @@ The trust inventory identifies the assumptions used by verified callers.
 | Location | Purpose | Command |
 |---|---|---|
 | `tests/*.rs` | Tokio implementation tests | `cargo test` |
-| `tests/verified_runtime/suite.rs`, `smoke.rs` | Tests of the actual async dependency implementation | `scripts/verus-test.sh` |
+| `tests/verified_runtime/suite.rs`, `smoke.rs` | Verified runtime entry point and dependency-runtime tests | `scripts/verus-test.sh` |
+| `tests/verified_runtime/optimistic.rs` | Validation, retries, ordered commits, and epoch completion | Included in the smoke suite |
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
-| `scripts/verus-mutation-tests.sh` | Reject omission or substitution of store application | Included in `scripts/verus-test.sh` |
+| `scripts/verus-mutation-tests.sh` | Reject invalid application evidence, read tracking, retries, and completion | Included in `scripts/verus-test.sh` |
 | `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
 | `benches/compare.rs` | Offered-load comparison of both actual runtimes | `scripts/verus-compare.sh` |
 | `benches/support/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
@@ -81,7 +85,7 @@ The organization audit removed the following duplication:
 - The documentation-only Rust correspondence module.
   Its current scope is described in [unverified runtime notes](unverified-runtime.md).
 
-The two runtime directories remain separate because their scheduling and build models differ.
+The runtime directories remain separate because their scheduling and build models differ.
 `task.rs` retains the worker and completion constructor together so its private completion-token boundary remains auditable; splitting it merely by line count would spread that boundary across modules.
 The authority protocol and concrete cell remain separate because their proof and substrate roles differ.
 

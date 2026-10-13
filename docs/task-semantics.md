@@ -1,7 +1,7 @@
 # Access and task contract
 
-Each task declares one **access set**. Dependency tracking treats every object
-in that set identically, regardless of whether the task reads or writes it.
+In the pessimistic runtime, each task declares one **access set**.
+Dependency tracking treats every object in that set identically, regardless of whether the task reads or writes it.
 As in the unverified runtime, a task accesses an object at version `v` and
 releases its successor at version `v + 1`. There is no separate epoch counter
 or read/write dependency mode.
@@ -78,8 +78,41 @@ Physical writes are not an atomic batch.
 Compliant tasks cannot observe partial application because the worker holds all permits until after application.
 This argument neither assumes a live store equal to a sequential prefix nor establishes general linearizability.
 Equal final access counts alone are insufficient.
-`StoreWitness` supplies local evidence for the intended writes; mutation checks reject an omitted apply call or an empty batch substituted for those writes.
+`StoreWitness` records the store identity, task ID, exact ordered writes, and the permits borrowed during application.
+`CommittedEffects` binds that witness to the advanced permits; release requires a match with the caller's intended store, task, and writes.
+The pessimistic worker checks this match before publishing successors, then consumes the witness to create an opaque `TaskCompletion`.
+The optimistic coordinator checks it before restoring permits.
+Its completion evidence retains one application witness per committed task, matching that task's ordered writes and access set.
+Empty-access tasks also require application evidence.
+The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
+The optimistic coordinator uses the input index as the task ID and keeps application evidence local to one epoch.
+Mutation checks reject omitted, substituted, or late application and reject callers that rely only on the version contract.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
+
+## Optimistic epochs
+
+The optimistic runtime records dynamic reads through `ReadView::get` instead of requiring a declared access set.
+Its callbacks must support repeated execution, both at epoch start and after earlier transactions commit.
+Verus checks callback preconditions, preserves the complete callback output in execution evidence, and checks validation before commit.
+A tracked read ticket identifies the committed prefix observed during each speculative execution.
+The coordinator cannot advance that prefix while speculative execution holds a ticket.
+A successful `EpochOutput` exposes task completion and final-version equality with its committed transaction log.
+These guarantees include empty-access tasks.
+
+The value argument additionally assumes deterministic callback control flow, faithful storage, stable values, and the same no-bypass restriction as above.
+Equal immutable inputs and equal responses to corresponding reads must produce the same next read, result, and ordered writes.
+This includes branch-dependent reads, absent objects, and duplicate write keys.
+The callback's Verus postcondition is not a proof of this determinism assumption.
+
+Induct on committed transactions in input order.
+All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the storage and no-bypass assumptions.
+When initial speculation passes validation, no earlier committed transaction wrote an object that it read.
+Faithful storage therefore preserves each recorded value through the preceding commits.
+Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
+When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
+No commit overlaps the retry, so the same callback argument applies directly to that prefix.
+Faithful application of the validated writes extends the sequential prefix, including ordered duplicate writes.
+This establishes final-value equality for successful epochs as a written argument, outside Verus.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

@@ -10,6 +10,44 @@ use vstd::seq::{group_seq_lemmas, Seq};
 
 verus! {
 
+/// Advanced permits whose application evidence must be checked before release.
+#[verifier::reject_recursive_types(V)]
+pub struct CommittedEffects<V> {
+    permits: PermitList,
+    witness: Tracked<StoreWitness<V>>,
+}
+
+impl<V> CommittedEffects<V> {
+    pub closed spec fn permits(self) -> PermitList {
+        self.permits
+    }
+
+    pub closed spec fn application(self) -> StoreWitness<V> {
+        self.witness@
+    }
+
+    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
+        &&& self.application().matches(store_id, task_id, writes)
+        &&& self.permits().advanced_from(self.application().input_permits())
+    }
+
+    /// Consume this commit only for the intended store, task, and ordered writes.
+    pub fn release(
+        self,
+        Ghost(store_id): Ghost<int>,
+        Ghost(task_id): Ghost<u64>,
+        Ghost(writes): Ghost<Seq<(ObjId, V)>>,
+    ) -> (out: (PermitList, Tracked<StoreWitness<V>>))
+        requires
+            self.matches(store_id, task_id, writes),
+        ensures
+            out.0 == self.permits(),
+            out.1@ == self.application(),
+    {
+        (self.permits, self.witness)
+    }
+}
+
 /// Apply the task's writes, then advance every held permit by one version.
 ///
 /// The caller must hold a permit for every written object.
@@ -20,27 +58,28 @@ pub fn commit_effects<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
-    Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
+    Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
-) -> (result: (PermitList, Tracked<StoreWitness<S::Value>>))
+) -> (result: CommittedEffects<S::Value>)
     requires
         permits.wf(),
         write_data_objs(writes@).subset_of(permits.objs()),
         permits.no_overflow(),
-        permits_match_invariants(invariants, permits),
+        permits_match_invariants(*invariants, permits),
     ensures
-        result.0.advanced_from(permits),
+        result.permits().advanced_from(permits),
+        result.matches(store.id(), task_id, writes@),
         // The witness describes values for keys written exactly once.
         forall|i: int|
             #![trigger writes@[i]]
             0 <= i < writes.len() && (forall|j: int|
                 0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
-                ==> result.1@.store_map().contains_key(writes@[i].0)
-                && result.1@.store_map()[writes@[i].0] == writes@[i].1,
+                ==> result.application().store_map().contains_key(writes@[i].0)
+                && result.application().store_map()[writes@[i].0] == writes@[i].1,
 {
-    let witness = store.apply(task_id, writes);
+    let witness = store.apply(task_id, writes, Tracked(&permits));
     let advanced = commit_effects_ghost(Tracked(invariants), permits);
-    (advanced, witness)
+    CommittedEffects { permits: advanced, witness }
 }
 
 /// One invariant per permit, aligned positionally.
@@ -96,13 +135,13 @@ pub fn commit_one(
 
 /// Advance every permit independently, one invariant per object.
 pub fn commit_effects_ghost(
-    Tracked(invariants): Tracked<Seq<Arc<ObjInvariant>>>,
+    Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
 ) -> (result: PermitList)
     requires
         permits.wf(),
         permits.no_overflow(),
-        permits_match_invariants(invariants, permits),
+        permits_match_invariants(*invariants, permits),
     ensures
         result.advanced_from(permits),
 {
@@ -117,7 +156,7 @@ pub fn commit_effects_ghost(
             len == prior.len,
             prior.wf(),
             prior.no_overflow(),
-            permits_match_invariants(invariants, prior),
+            permits_match_invariants(*invariants, prior),
             tokens.len() == len,
             // The processed prefix has advanced; the remaining suffix is unchanged.
             forall|k: int|

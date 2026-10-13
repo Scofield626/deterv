@@ -136,6 +136,7 @@ impl PermitList {
         &&& self.wf()
         &&& self.len == prior.len
         &&& self.objs() == prior.objs()
+        &&& self.versions().dom() == self.objs()
         &&& forall|i: int|
             #![auto]
             0 <= i < self.view().len() ==> {
@@ -185,6 +186,7 @@ pub(crate) proof fn lemma_advanced_versions_correspondence(before: Seq<Permit>, 
                 == before[k].version().next_spec(),
     ensures
         permit_objs(after) == permit_objs(before),
+        permit_versions(after).dom() == permit_objs(after),
         forall|obj: ObjId|
             #![auto]
             permit_objs(before).contains(obj) ==> permit_versions(after).contains_key(obj)
@@ -200,6 +202,16 @@ pub(crate) proof fn lemma_advanced_versions_correspondence(before: Seq<Permit>, 
         let last = before[before.len() - 1];
 
         lemma_advanced_versions_correspondence(before_prefix, after_prefix);
+        assert forall|o: ObjId| #[trigger] permit_objs(after).contains(o) implies permit_versions(
+            after,
+        ).contains_key(o) by {
+            let j = choose|j: int| 0 <= j < after.len() && #[trigger] after[j].obj == o;
+            if j < after_prefix.len() {
+                assert(after_prefix[j].obj == o);
+                assert(permit_objs(after_prefix).contains(o));
+            }
+        }
+        assert(permit_versions(after).dom() =~= permit_objs(after));
 
         assert forall|obj: ObjId|
             #![auto]

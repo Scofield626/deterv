@@ -20,3 +20,5 @@ pub mod framework;
 
 // Verified runtime (Verus-world, async dependency waits)
 pub mod verified_rt;
+
+pub mod verified_optimistic_rt;

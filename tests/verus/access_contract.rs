@@ -20,7 +20,7 @@ pub fn write_without_permit(store: &StoreHandle<InMemoryStore<u64>, ReadWrite>) 
     let mut writes = Vec::new();
     #[cfg(reject_unpermitted_write)]
     writes.push((ObjId { id: 99 }, 42));
-    let _ = commit_effects(store, 0, &writes, Tracked(invariants), permits);
+    let _ = commit_effects(store, 0, &writes, Tracked(&invariants), permits);
 }
 
 } // verus!

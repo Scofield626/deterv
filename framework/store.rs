@@ -1,6 +1,7 @@
 //! Trusted runtime store abstraction for exec-level `commit_effects`.
 use std::vec::Vec;
 
+use super::permissions::PermitList;
 use super::types::{ObjId, SeqNum};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -28,6 +29,22 @@ pub tracked struct StoreWitness<V> {
 }
 
 impl<V> StoreWitness<V> {
+    pub uninterp spec fn store_id(self) -> int;
+
+    pub uninterp spec fn task_id(self) -> u64;
+
+    /// Exact ordered writes, including duplicate keys and empty batches.
+    pub uninterp spec fn writes(self) -> Seq<(ObjId, V)>;
+
+    /// A historical snapshot, not ownership of these permits.
+    pub uninterp spec fn input_permits(self) -> PermitList;
+
+    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
+        &&& self.store_id() == store_id
+        &&& self.task_id() == task_id
+        &&& self.writes() == writes
+    }
+
     /// The store contents this witness attests to.
     pub uninterp spec fn store_map(self) -> IMap<ObjId, V>;
 }
@@ -57,6 +74,9 @@ pub struct StoreHandle<S: CommitStore, Mode> {
 }
 
 impl<S: CommitStore> StoreHandle<S, ReadWrite> {
+    /// Stable handle identity; this does not describe mutable store contents.
+    pub uninterp spec fn id(&self) -> int;
+
     #[verifier::external_body]
     pub fn new(store: S) -> (h: Self) {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
@@ -74,12 +94,20 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// for duplicate keys — `[(x, 1), (x, 2)]` would yield
     /// `store_map[x] == 1 && store_map[x] == 2` — and `writes` comes from an
     /// arbitrary user task body, so uniqueness cannot be a `requires` here.
-    /// Duplicated keys simply produce no witness claim.
+    /// Duplicated keys have no stored-value guarantee.
     #[verifier::external_body]
-    pub(crate) fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>) -> (witness: Tracked<
-        StoreWitness<S::Value>,
-    >)
+    pub(crate) fn apply(
+        &self,
+        task_id: u64,
+        writes: &Vec<(ObjId, S::Value)>,
+        permits: Tracked<&PermitList>,
+    ) -> (witness: Tracked<StoreWitness<S::Value>>)
+        requires
+            permits@.wf(),
+            write_data_objs(writes@).subset_of(permits@.objs()),
         ensures
+            witness@.matches(self.id(), task_id, writes@),
+            witness@.input_permits() == *permits@,
             forall|i: int|
                 #![trigger writes@[i]]
                 0 <= i < writes.len() && (forall|j: int|
