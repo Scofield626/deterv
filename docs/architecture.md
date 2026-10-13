@@ -49,17 +49,21 @@ The trust inventory identifies the assumptions used by verified callers.
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
 | `scripts/verus-mutation-tests.sh` | Reject omission or substitution of store application | Included in `scripts/verus-test.sh` |
-| `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
+| `benches/throughput.rs` | Pessimistic scheduling and pessimistic/optimistic counter workloads | `scripts/verus-bench.sh` |
 | `benches/compare.rs` | Offered-load comparison of both actual runtimes | `scripts/verus-compare.sh` |
 | `benches/support/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
+| `benches/support/counters.rs` | Matching counter callbacks and final-value checks for both verified runtimes | Throughput counter modes |
 | `tests/support/runtime.rs` | Shared synchronous setup and submission helpers | Included by tests and benchmarks |
 
 Harness setup and benchmark scheduling are outside checked caller reasoning.
 The refinement example verifies its actual calls.
 Keeping harnesses outside `verified_rt/` makes this distinction visible and avoids including timing and workload code in core verification.
 
-Benchmark task bodies perform calibrated work and return no store updates; the comparison does not measure access-check scanning overhead.
-Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and harvest premises of `VdcState::finish`.
+The default throughput mode and the comparison task bodies perform calibrated work and return no store updates.
+The comparison does not measure access-check scanning overhead.
+Throughput counter modes read and increment each accessed object through the selected runtime's task interface.
+They check final values against sequential counts after each timed round.
+The pessimistic spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and harvest premises of `VdcState::finish`.
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.
 The `suite.rs` test entry is deliberately not named `main.rs`: Cargo auto-discovers a test directory containing `main.rs`, while this suite requires the Verus toolchain.

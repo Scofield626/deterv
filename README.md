@@ -126,3 +126,19 @@ For example:
 ```bash
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
+
+The throughput command also runs the verified optimistic `run_epoch` implementation.
+Select either counter mode to increment every accessed object and check final values against sequential counts:
+
+```bash
+scripts/verus-bench.sh --mode optimistic-counters --requests 30 --obj-store-size 8
+scripts/verus-bench.sh --mode pessimistic-counters --requests 30 --obj-store-size 8
+```
+
+Both counter modes use the same workload generator, seed, callback work, and value checks.
+Set `--obj-store-size 1 --objs-per-req 1` to make every task increment one counter and exercise optimistic retries.
+Timing includes task preparation, submission, execution, retries, and commits.
+Pool creation, initial store setup, shutdown, and value checks are outside timing.
+The default `--mode scheduling` retains the original pessimistic workload with no store updates.
+The comparison command also retains its existing workload.
+Benchmark setup, callbacks, and value checks run outside Verus verification; the runtime implementations are verified during the build.

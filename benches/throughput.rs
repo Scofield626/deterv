@@ -6,9 +6,13 @@ use std::vec::Vec;
 pub mod framework;
 #[path = "../tests/support/runtime.rs"]
 mod runtime;
+#[path = "../verified_optimistic_rt/mod.rs"]
+pub mod verified_optimistic_rt;
 #[path = "../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+#[path = "support/counters.rs"]
+mod counters;
 #[path = "support/runner.rs"]
 mod runner;
 #[path = "support/workload.rs"]
@@ -24,7 +28,16 @@ const DEFAULT_WORKER_THREADS: usize = 4;
 const DEFAULT_BENCH_RUNS: usize = 3;
 const DEFAULT_SPIN_ITERS: u64 = 0;
 const DEFAULT_SEED: u64 = 7;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mode {
+    Scheduling,
+    PessimisticCounters,
+    OptimisticCounters,
+}
+
 struct ThroughputConfig {
+    mode: Mode,
     obj_store_size: u64,
     request_num: usize,
     obj_per_req: usize,
@@ -37,6 +50,7 @@ struct ThroughputConfig {
 impl ThroughputConfig {
     fn parse() -> Self {
         let mut config = Self {
+            mode: Mode::Scheduling,
             obj_store_size: DEFAULT_OBJ_STORE_SIZE,
             request_num: DEFAULT_REQUEST_NUM,
             obj_per_req: DEFAULT_OBJ_PER_REQ,
@@ -52,6 +66,14 @@ impl ThroughputConfig {
                 "--help" | "-h" => {
                     print_help();
                     process::exit(0);
+                }
+                "--mode" => {
+                    config.mode = match args.next().unwrap_or_else(|| die_missing(&flag)).as_str() {
+                        "scheduling" => Mode::Scheduling,
+                        "pessimistic-counters" => Mode::PessimisticCounters,
+                        "optimistic-counters" => Mode::OptimisticCounters,
+                        _ => die("--mode must be scheduling, pessimistic-counters, or optimistic-counters"),
+                    };
                 }
                 "--obj-store-size" => {
                     config.obj_store_size = parse_u64_flag(&flag, args.next());
@@ -102,6 +124,9 @@ fn print_help() {
     println!("Direct throughput benchmark for the real verified runtime");
     println!();
     println!("Flags:");
+    println!(
+        "  --mode <name>         scheduling (default), pessimistic-counters, optimistic-counters"
+    );
     println!("  --workers <n>         Worker threads (default: {DEFAULT_WORKER_THREADS})");
     println!("  --requests <n>        Requests per round (default: {DEFAULT_REQUEST_NUM})");
     println!("  --objs-per-req <n>    Objects per request (default: {DEFAULT_OBJ_PER_REQ})");
@@ -155,7 +180,10 @@ fn main() {
         config.spin_iters,
         config.seed
     );
-    if config.request_num > DEFAULT_REQUEST_NUM || config.obj_per_req > DEFAULT_OBJ_PER_REQ {
+    println!("Mode: {:?}", config.mode);
+    if config.mode != Mode::OptimisticCounters
+        && (config.request_num > DEFAULT_REQUEST_NUM || config.obj_per_req > DEFAULT_OBJ_PER_REQ)
+    {
         eprintln!(
             "warning: larger or wider workloads currently risk stalling the direct verified runtime; scale up gradually"
         );
@@ -175,12 +203,25 @@ fn main() {
 
     let mut throughputs = Vec::with_capacity(config.rounds);
     for round in 0..config.rounds {
-        let throughput = run_throughput_round(
-            config.worker_threads,
-            config.spin_iters,
-            &workload.touched_objs,
-            &workload.requests,
-        );
+        let throughput = match config.mode {
+            Mode::Scheduling => run_throughput_round(
+                config.worker_threads,
+                config.spin_iters,
+                &workload.touched_objs,
+                &workload.requests,
+            ),
+            Mode::PessimisticCounters => counters::run_pessimistic_round(
+                config.worker_threads,
+                config.spin_iters,
+                &workload.touched_objs,
+                &workload.requests,
+            ),
+            Mode::OptimisticCounters => counters::run_optimistic_round(
+                config.worker_threads,
+                config.spin_iters,
+                &workload.requests,
+            ),
+        };
         println!("  round {}: {:>10.0} req/s", round + 1, throughput);
         throughputs.push(throughput);
     }
