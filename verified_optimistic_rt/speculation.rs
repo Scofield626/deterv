@@ -51,8 +51,12 @@ pub(super) tracked struct Execution<F, V, R> {
 }
 
 impl<F, V, R> Execution<F, V, R> {
-    // `mut_ref_future` is the view after the callback's mutable borrow ends.
-    // Keep that borrow paired with the callback's result and ordered writes.
+    // Bind the returned result and writes to the reads made by the same callback invocation.
+    // `view` describes the callback input, whose read set starts empty.
+    // `mut_ref_future(view)` describes the value when that mutable borrow ends, including the callback's recorded reads.
+    // `#[verifier::prophetic]` marks this predicate's dependence on that final borrow value.
+    // Spec predicates that call it also need the attribute, up to `EpochOutput::completed`.
+    // `speculate` proves these facts from the verified callback invocation after its borrow ends.
     #[verifier::deprecated_postcondition_mut_ref_style(false)]
     #[verifier::prophetic]
     pub(super) closed spec fn invoked<S: CommitStore<Value = V>>(
@@ -152,6 +156,7 @@ pub(super) async fn speculate<
 {
     let mut view = ReadView { store: &store, reads: HashSet::new() };
     let output = task(&mut view);
+    // The callback's borrow has ended, so its final read set equals the current `view.reads`.
     assert(exists|call: &mut ReadView<S>| #[trigger]
         task.ensures((call,), output) && call.reads@.is_empty() && mut_ref_future(call).reads@
             == view.reads@ && *call.store == *store);

@@ -195,6 +195,7 @@ impl AuthoritiesAndPermits {
 }
 
 /// Successful jobs return the read ticket only after constructing execution evidence.
+/// Inherits `prophetic` from `Speculation::from`, which checks the callback borrow's final read set.
 #[verifier::prophetic]
 spec fn completed_job<S: CommitStore, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>), R>(
     out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>),
