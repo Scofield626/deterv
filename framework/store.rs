@@ -94,7 +94,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// for duplicate keys — `[(x, 1), (x, 2)]` would yield
     /// `store_map[x] == 1 && store_map[x] == 2` — and `writes` comes from an
     /// arbitrary user task body, so uniqueness cannot be a `requires` here.
-    /// Duplicated keys simply produce no witness claim.
+    /// Duplicated keys have no stored-value guarantee.
     #[verifier::external_body]
     pub(crate) fn apply(
         &self,

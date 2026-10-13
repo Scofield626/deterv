@@ -66,7 +66,8 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   The value claim is stated only for keys occurring **once** in `writes`: an
   unconditional claim would be self-contradictory (hence unsound) for
   duplicate keys, and `writes` comes from an arbitrary user task body, so
-  uniqueness cannot be required. Duplicated keys yield no claim.
+  uniqueness cannot be required.
+  Duplicated keys have no stored-value guarantee.
   The witness also records the handle identity, task ID, exact ordered write vector, and a historical snapshot of the borrowed input permits.
   This snapshot does not duplicate permit ownership.
   Application requires ownership of the declared permits and write authorization; the underlying `CommitStore` interface is unchanged.

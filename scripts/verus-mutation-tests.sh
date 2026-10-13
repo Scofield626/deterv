@@ -134,6 +134,7 @@ for caller in verified_rt/task.rs verified_optimistic_rt/mod.rs; do
     for mutation in ghost_only version_only wrong_batch wrong_task; do
         cp "$ROOT/verified_rt/task.rs" "$mutation_dir/verified_rt/task.rs"
         cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
+        cp "$ROOT/verified_optimistic_rt/phase.rs" "$mutation_dir/verified_optimistic_rt/phase.rs"
         python3 - "$mutation_dir/$caller" "$mutation" <<'PY_CALLER'
 from pathlib import Path
 import sys
@@ -143,13 +144,25 @@ commit_fn = "commit_effects" if "&write_data," in source else "commit_transactio
 start = source.index("let committed = " + commit_fn + "(")
 end = source.index("\n", source.index(");", start))
 call = source[start:end]
+if commit_fn == "commit_transaction" and sys.argv[2] == "version_only":
+    # Preserve the epoch transition and weaken only its application guarantees.
+    phase = path.with_name("phase.rs")
+    contract = phase.read_text()
+    application = contract.index("        out.matches(store.id(), task_id, writes@),")
+    body = contract.index("\n{", application)
+    phase.write_text(contract[:application] + contract[body:])
+    sys.exit(0)
+if commit_fn == "commit_transaction" and sys.argv[2] == "wrong_task":
+    # Test application release without failing the existing phase precondition.
+    task = "Ghost(i as u64)"
+    assert source.count(task) == 1
+    path.write_text(source.replace(task, "Ghost(u64::MAX)"))
+    sys.exit(0)
 if sys.argv[2] == "ghost_only":
     args = "Tracked(&authority_handles), permits" if "&write_data," in call else "Tracked(&invariants), txn_permits"
     replacement = "let committed = crate::framework::commit::commit_effects_ghost(" + args + ");"
 elif sys.argv[2] == "version_only":
     replacement = call.replace(commit_fn + "(", "crate::framework::commit::version_only_commit(")
-    for arg in ("Tracked(&phase)", "Tracked(&mut log_prefix_len)", "Tracked(&readers)"):
-        replacement = replacement.replace("            " + arg + ",\n", "")
 elif sys.argv[2] == "wrong_batch":
     writes = "&write_data," if "&write_data," in call else "&attempt.writes,"
     replacement = call.replace(writes, "&Vec::new(),")
