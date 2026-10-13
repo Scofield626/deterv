@@ -4,12 +4,16 @@
 //! Speculation reads shared store state directly, without a separate snapshot.
 //! A commit between reads could mix values from different committed states.
 //! The coordinator joins all initial speculation before the first commit and finishes each retry before committing its writes.
+//! After validation or retry, it commits that speculation before processing the next transaction.
+//! No intervening commit can invalidate its reads, so a successful retry needs no further validation.
+//! This relies on separate execution and commit phases; overlapping phases need a different stability argument.
 //!
 //! Verus checks this ordering through `EpochPhase`, which covers one epoch and its retries.
 //! `log_prefix_len` counts the transactions committed in that epoch.
 //! Each worker holds a proof-only read ticket that records the committed prefix when execution starts.
-//! The coordinator retires the ticket after joining the worker.
+//! The coordinator retires the ticket after joining its job.
 //! `commit_transaction` requires zero active tickets before applying writes and advancing the prefix.
+//! Read tickets exclude commits during speculation; object permits authorize version advancement.
 use crate::framework::commit::{commit_effects, permits_match_invariants, CommittedEffects};
 use crate::framework::permissions::{ObjInvariant, PermitList};
 use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle};
@@ -88,6 +92,7 @@ tokenized_state_machine! { EpochPhase {
 verus! {
 
 /// Commit one transaction after all read tickets return, then increase `log_prefix_len` within the same epoch.
+/// `task_id == log_prefix_len` selects the next input transaction; object permits carry no transaction ID.
 pub(super) fn commit_transaction<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: u64,

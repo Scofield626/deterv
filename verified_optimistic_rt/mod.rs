@@ -45,7 +45,9 @@ fn validate_reads(reads: &HashSet<u64>, changed: &HashSet<u64>) -> (out: bool)
     true
 }
 
-// Per-object invariant handles and exclusive permits retained between committed transactions.
+/// The coordinator retains each object's authority and current permit between commits.
+/// Workers hold read tickets; they never receive these permits.
+/// Discarded speculations create or advance no object permits.
 tracked struct AuthoritiesAndPermits {
     entries: IMap<ObjId, (Arc<ObjInvariant>, Permit)>,
 }
@@ -66,7 +68,7 @@ impl AuthoritiesAndPermits {
             }
     }
 
-    /// Put invariant handles and their matching advanced permits back into the map.
+    /// Retain the same object authorities and their advanced permits for later transactions.
     proof fn put_back(
         tracked &mut self,
         tracked invariants: Seq<Arc<ObjInvariant>>,
@@ -106,8 +108,10 @@ impl AuthoritiesAndPermits {
         assert(self.versions() =~= before.union_prefer_right(permit_versions(original)));
     }
 
-    /// Take invariant handles and their matching permits from the map for the accessed objects.
-    /// Create an authority and initial permit for each unseen object.
+    /// Collect permits for a validated speculation's read keys and write set keys.
+    /// Reuse existing authorities; initialize unseen objects at `INITIAL_VERSION` within this epoch.
+    /// Permits identify objects, authorities, and versions, not transactions.
+    /// `committed_count` bounds version progress; the coordinator supplies transaction ordering.
     proof fn take(tracked &mut self, objects: Set<u64>, committed_count: nat) -> (tracked out: (
         Seq<Arc<ObjInvariant>>,
         Seq<Permit>,
@@ -624,6 +628,7 @@ pub fn run_epoch<
         ));
         let ghost prior_versions = authorities.versions();
         let len = access.len();
+        // Take permits for transaction i only after validation or retry determines its accesses.
         let tracked (invariants, permits) = authorities.take(access@, i as nat);
         let txn_permits = PermitList { len, permits: Tracked(permits) };
         assert(readers.value() == 0);

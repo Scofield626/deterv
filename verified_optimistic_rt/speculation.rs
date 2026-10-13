@@ -38,8 +38,9 @@ impl<'a, S: CommitStore> ReadView<'a, S> {
     }
 }
 
-/// Only `speculate` constructs this evidence, after the verified callback invocation.
-/// Private fields prevent the coordinator from relabeling or mixing speculative outputs.
+/// A retry can change reads, writes, and result without changing the transaction identity.
+/// Only `speculate` constructs this evidence, binding all three to one verified callback invocation.
+/// Private fields prevent the coordinator from relabeling or mixing initial and retry outputs.
 pub(super) tracked struct Execution<F, V, R> {
     ghost task: F,
     ghost epoch: InstanceId,
