@@ -256,10 +256,8 @@ The worker verifies invocation of the task body against its closure precondition
 Task determinism remains a workload assumption, not a postcondition of invocation.
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
-The completion module keeps its fields private; `publish_successor_cells` is its only constructor.
-That verified function checks the intended store and writes, then consumes the application evidence.
-Completion retains the task identity without exposing the storage value type.
-It records the worker's controller identity separately for completion accounting.
+The private completion module makes `publish_successor_cells` the sole constructor.
+It consumes matching application evidence and returns completion containing only task and controller identities.
 
 (`collect_authority_handles` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional

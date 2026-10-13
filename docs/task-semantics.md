@@ -86,7 +86,6 @@ Its completion evidence retains one application witness per accepted task, match
 Empty-access tasks also require application evidence.
 The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
 The optimistic coordinator uses the input index as the task ID and keeps application evidence local to one epoch.
-The shared commit boundary needs no separate run identity.
 Mutation checks reject omitted, substituted, or late application and reject callers that rely only on the version contract.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.

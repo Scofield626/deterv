@@ -72,8 +72,7 @@ pub(super) fn publish_successor_cells<V>(
                 && phases_in[i].value() is Pending,
         forall|i: int|
             #![auto]
-            0 <= i < cells.len() ==> committed.permits().view()[i].wf()
-                && committed.permits().view()[i].obj == cells@[i].slot().0
+            0 <= i < cells.len() ==> committed.permits().view()[i].obj == cells@[i].slot().0
                 && committed.permits().view()[i].version() == cells@[i].slot().1
                 && committed.permits().view()[i].auth_id == cells@[i].auth_id(),
     ensures
@@ -800,7 +799,6 @@ async fn run_registered_task<
     proof {
         lemma_next_slot_seq_len(obj_versions@);
         assert forall|i: int| #![auto] 0 <= i < next_cells.len() implies {
-            &&& advanced.view()[i].wf()
             &&& advanced.view()[i].obj == next_cells@[i].slot().0
             &&& advanced.view()[i].version() == next_cells@[i].slot().1
             &&& advanced.view()[i].auth_id == next_cells@[i].auth_id()

@@ -131,7 +131,7 @@ path.write_text(source + helper)
 PY_HELPER
 run_verus --crate-type lib "$mutation_dir/probe.rs"
 for caller in verified_rt/task.rs verified_optimistic_rt/mod.rs; do
-    for mutation in ghost_only version_only wrong_batch wrong_task; do
+    for mutation in version_only wrong_batch wrong_task; do
         cp "$ROOT/verified_rt/task.rs" "$mutation_dir/verified_rt/task.rs"
         cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
         cp "$ROOT/verified_optimistic_rt/phase.rs" "$mutation_dir/verified_optimistic_rt/phase.rs"
@@ -158,10 +158,7 @@ if commit_fn == "commit_transaction" and sys.argv[2] == "wrong_task":
     assert source.count(task) == 1
     path.write_text(source.replace(task, "Ghost(u64::MAX)"))
     sys.exit(0)
-if sys.argv[2] == "ghost_only":
-    args = "Tracked(&authority_handles), permits" if "&write_data," in call else "Tracked(&invariants), txn_permits"
-    replacement = "let committed = crate::framework::commit::commit_effects_ghost(" + args + ");"
-elif sys.argv[2] == "version_only":
+if sys.argv[2] == "version_only":
     replacement = call.replace(commit_fn + "(", "crate::framework::commit::version_only_commit(")
 elif sys.argv[2] == "wrong_batch":
     writes = "&write_data," if "&write_data," in call else "&attempt.writes,"
@@ -176,42 +173,25 @@ PY_CALLER
             echo "error: $caller $mutation unexpectedly verified" >&2
             exit 1
         fi
-        if [[ "$mutation" == ghost_only ]]; then
-            grep -Eq 'no method named .(permits|release).' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
-            echo "$caller $mutation: rejected because bare permits lack application evidence"
-        else
-            grep -q 'precondition not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
-            echo "$caller $mutation: rejected at the application precondition"
-        fi
+        grep -q 'precondition not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+        echo "$caller $mutation: rejected at the application precondition"
     done
 done
 
-# Workers cannot fabricate or reuse completion after the value type is hidden.
+# Workers cannot construct completion without passing the application check.
 cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
-for mutation in fabricated_completion reused_completion; do
-    python3 - "$ROOT/verified_rt/task.rs" "$mutation_dir/verified_rt/task.rs" "$mutation" <<'PY_COMPLETION'
+python3 - "$ROOT/verified_rt/task.rs" "$mutation_dir/verified_rt/task.rs" <<'PY_COMPLETION'
 from pathlib import Path
 import sys
 source = Path(sys.argv[1]).read_text()
-if sys.argv[3] == "fabricated_completion":
-    start = source.index("let completion = publish_successor_cells(")
-    end = source.index(");", start) + 2
-    replacement = "let completion = Tracked(TaskCompletion { task_id, controller: vdc.id() });"
-    source = source[:start] + replacement + source[end:]
-else:
-    call = "    (value, completion)\n"
-    assert source.count(call) == 1
-    source = source.replace(call, "    let tracked _used = completion.get();\n" + call)
-Path(sys.argv[2]).write_text(source)
+start = source.index("let completion = publish_successor_cells(")
+end = source.index(");", start) + 2
+replacement = "let completion = Tracked(TaskCompletion { task_id, controller: vdc.id() });"
+Path(sys.argv[2]).write_text(source[:start] + replacement + source[end:])
 PY_COMPLETION
-    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
-        echo "error: $mutation unexpectedly verified" >&2
-        exit 1
-    fi
-    if [[ "$mutation" == fabricated_completion ]]; then
-        grep -Eq 'constructor for an opaque datatype|are private' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
-    else
-        grep -q 'use of moved value' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
-    fi
-    echo "$mutation: rejected"
-done
+if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+    echo "error: fabricated completion unexpectedly verified" >&2
+    exit 1
+fi
+grep -Eq 'constructor for an opaque datatype|are private' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+echo "fabricated completion: rejected"

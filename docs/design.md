@@ -296,9 +296,7 @@ async fn run_registered_task(store, vdc, task_id, obj_versions, registration, bo
 
 Verus verifies the registration result's cell and capability alignment before the worker consumes it.
 The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors.
-`publish_successor_cells` also constructs completion from the consumed application witness and the worker's controller identity.
-The witness supplies the task identity after the store and writes have been checked.
-Completion retains only task and controller identities.
+Only `publish_successor_cells` can construct `TaskCompletion`; it consumes matching application evidence and retains task and controller identities.
 Task handles remain independent of the value type.
 Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
 
