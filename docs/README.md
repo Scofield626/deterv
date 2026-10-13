@@ -25,6 +25,8 @@ ______________________________________________________________________
 
 ## Core Documentation
 
+- [Verification testing design](verification-testing-design.md) — Proofcheck architecture, mutation campaigns, and staged delivery.
+
 ### 📋 [Engineering Plan](engineering_plan.md)
 
 **Purpose**: Detailed project plan with progress tracking, proof inventory, and follow-on roadmap

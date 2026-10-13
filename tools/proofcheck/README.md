@@ -93,3 +93,5 @@ python3 -m tools.proofcheck tools/proofcheck/cases/pr66-before.toml \
 Use a full clone containing that historical commit, or fetch PR66's history before running it.
 The cases are reviewed regression recipes; automatic mutation discovery and full historical coverage of PR67–70 remain separate milestones.
 Failure to prove `false` in the example is a sanity check, not a consistency proof.
+
+See the [verification testing design](../../docs/verification-testing-design.md) for the property model, interpretation limits, and later stages.
