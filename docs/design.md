@@ -168,7 +168,7 @@ impl<'a, S: CommitStore> TaskStore<'a, S> {
 }
 
 impl<S: CommitStore> StoreHandle<S, ReadWrite> {
-    pub(crate) fn apply(&self, run_id: Ghost<int>, task_id: u64, writes: &Vec<(ObjId, S::Value)>,
+    pub(crate) fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>,
         permits: Tracked<&PermitList>)
         -> Tracked<StoreWitness<S::Value>>;
     fn read(&self, obj: &ObjId) -> Option<S::Value>;
@@ -195,7 +195,6 @@ The commit boundary is an `exec fn` that performs two actions in a single call: 
 ```rust
 fn commit_effects<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
-    Ghost(run_id): Ghost<int>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
@@ -205,16 +204,16 @@ fn commit_effects<S: CommitStore>(
              write_data_objs(writes@).subset_of(permits.objs()),
              permits_match_invariants(*invariants, permits),
     ensures  result.permits().advanced_from(permits),
-             result.matches(store.id(), run_id, task_id, writes@),
+             result.matches(store.id(), task_id, writes@),
 {
-    let witness = store.apply(Ghost(run_id), task_id, writes, Tracked(&permits)); // trusted
+    let witness = store.apply(task_id, writes, Tracked(&permits)); // trusted
     let advanced = commit_effects_ghost(Tracked(invariants), permits);
     CommittedEffects { permits: advanced, witness }
 }
 ```
 
 `PermitList::advanced_from` preserves permit order, object and authority identities, and advances every version by one.
-`CommittedEffects` keeps the advanced permits together with their application witness until the caller checks the intended store, run, task, and ordered writes.
+`CommittedEffects` keeps the advanced permits together with their application witness until the caller checks the intended store, task, and ordered writes.
 The witness records the input permits borrowed during application, so evidence from another authority or version cannot justify release.
 Its value guarantee covers uniquely keyed writes and does not establish final value equality on its own.
 The full witness postcondition is in [commit.rs](../framework/commit.rs).
@@ -287,7 +286,7 @@ async fn run_registered_task(store, vdc, task_id, obj_versions, registration, bo
     let view = TaskStore::new(&store, &obj_versions);
     let (value, writes) = body(&view);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
-    let committed = commit_effects(&store, Ghost(vdc.id()), task_id, &writes,
+    let committed = commit_effects(&store, task_id, &writes,
         Tracked(&authority_handles), permits);              // store + ghost commit
     publish_successor_permits(exec_bundle, committed,
         Ghost(store.id()), Ghost(vdc.id()), Ghost(task_id), Ghost(writes@));
@@ -297,7 +296,8 @@ async fn run_registered_task(store, vdc, task_id, obj_versions, registration, bo
 
 Verus verifies the registration result's cell and capability alignment before the worker consumes it.
 The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors.
-`publish_successor_cells` also constructs completion, retaining only the store, run, and task identities from the consumed application witness.
+`publish_successor_cells` also constructs completion from the consumed application witness and the worker's controller identity.
+The witness supplies the store and task identities; controller identity stays in the task lifecycle.
 Task handles remain independent of the value type.
 Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
 

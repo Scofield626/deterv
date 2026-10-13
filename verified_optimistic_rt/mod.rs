@@ -383,7 +383,6 @@ pub fn run_epoch<
             forall|j: int|
                 0 <= j < applications.len() ==> {
                     &&& #[trigger] applications[j].store_id() == store.id()
-                    &&& applications[j].run_id() == store.id()
                     &&& applications[j].task_id() == j
                     &&& applications[j].task_id() == log[j].task_id
                     &&& applications[j].input_permits().objs() == log[j].access_set
@@ -429,14 +428,12 @@ pub fn run_epoch<
         let txn_permits = PermitList { len, permits: Tracked(permits) };
         let committed = commit_effects(
             &store,
-            Ghost(store.id()),
             i as u64,
             &attempt.writes,
             Tracked(&invariants),
             txn_permits,
         );
         let (advanced, Tracked(witness)) = committed.release(
-            Ghost(store.id()),
             Ghost(store.id()),
             Ghost(i as u64),
             Ghost(attempt.writes@),

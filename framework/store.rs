@@ -31,8 +31,6 @@ pub tracked struct StoreWitness<V> {
 impl<V> StoreWitness<V> {
     pub uninterp spec fn store_id(self) -> int;
 
-    pub uninterp spec fn run_id(self) -> int;
-
     pub uninterp spec fn task_id(self) -> u64;
 
     /// Exact ordered writes, including duplicate keys and empty batches.
@@ -41,15 +39,8 @@ impl<V> StoreWitness<V> {
     /// A historical snapshot, not ownership of these permits.
     pub uninterp spec fn input_permits(self) -> PermitList;
 
-    pub open spec fn matches(
-        self,
-        store_id: int,
-        run_id: int,
-        task_id: u64,
-        writes: Seq<(ObjId, V)>,
-    ) -> bool {
+    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
         &&& self.store_id() == store_id
-        &&& self.run_id() == run_id
         &&& self.task_id() == task_id
         &&& self.writes() == writes
     }
@@ -107,7 +98,6 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     #[verifier::external_body]
     pub(crate) fn apply(
         &self,
-        Ghost(run_id): Ghost<int>,
         task_id: u64,
         writes: &Vec<(ObjId, S::Value)>,
         permits: Tracked<&PermitList>,
@@ -116,7 +106,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
             permits@.wf(),
             write_data_objs(writes@).subset_of(permits@.objs()),
         ensures
-            witness@.matches(self.id(), run_id, task_id, writes@),
+            witness@.matches(self.id(), task_id, writes@),
             witness@.input_permits() == *permits@,
             forall|i: int|
                 #![trigger writes@[i]]

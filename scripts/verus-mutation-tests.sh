@@ -15,7 +15,7 @@ from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 source = path.read_text()
-call = "let witness = store.apply(Ghost(run_id), task_id, writes, Tracked(&permits));"
+call = "let witness = store.apply(task_id, writes, Tracked(&permits));"
 assert source.count(call) == 1
 if sys.argv[2] in ("omitted_apply", "stale_application"):
     # Even an existing, unrelated witness cannot replace this application.
@@ -30,15 +30,15 @@ if sys.argv[2] in ("omitted_apply", "stale_application"):
         values = values[values.index("        forall|i: int|"):].replace("result.application()", "unrelated@")
         source = source[:contract] + source[contract:].replace("    requires\n",
             "    requires\n"
-            "        unrelated@.matches(store.id(), run_id, task_id, writes@),\n"
+            "        unrelated@.matches(store.id(), task_id, writes@),\n"
             "        permits.advanced_from(unrelated@.input_permits()),\n" + values + "\n", 1)
 elif sys.argv[2] == "wrong_batch":
-    source = source.replace(call, "let witness = store.apply(Ghost(run_id), task_id, &Vec::new(), Tracked(&permits));")
+    source = source.replace(call, "let witness = store.apply(task_id, &Vec::new(), Tracked(&permits));")
 else:
     advance = "let advanced = commit_effects_ghost(Tracked(invariants), permits);"
     assert source.count(advance) == 1
     source = source.replace(call, "").replace(advance,
-        advance + "\n    let witness = store.apply(Ghost(run_id), task_id, writes, Tracked(&advanced));")
+        advance + "\n    let witness = store.apply(task_id, writes, Tracked(&advanced));")
 path.write_text(source)
 PY
     if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
@@ -89,7 +89,6 @@ helper = """
 verus! {
 pub fn version_only_commit<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
-    Ghost(run_id): Ghost<int>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
@@ -103,7 +102,7 @@ pub fn version_only_commit<S: CommitStore>(
     ensures
         result.permits().advanced_from(permits),
 {
-    commit_effects(store, Ghost(run_id), task_id, writes, Tracked(invariants), permits)
+    commit_effects(store, task_id, writes, Tracked(invariants), permits)
 }
 }
 """

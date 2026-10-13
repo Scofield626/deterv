@@ -63,7 +63,7 @@ pub(super) fn publish_successor_cells<V>(
     Ghost(writes): Ghost<Seq<(ObjId, V)>>,
 ) -> (done: Tracked<TaskCompletion>)
     requires
-        committed.matches(store_id, controller, task_id, writes),
+        committed.matches(store_id, task_id, writes),
         cells.len() == publish_caps_in.len(),
         cells.len() == phases_in.len(),
         cells.len() == committed.permits().view().len(),
@@ -88,7 +88,6 @@ pub(super) fn publish_successor_cells<V>(
 {
     let (advanced, Tracked(witness)) = committed.release(
         Ghost(store_id),
-        Ghost(controller),
         Ghost(task_id),
         Ghost(writes),
     );
@@ -130,13 +129,7 @@ pub(super) fn publish_successor_cells<V>(
         cells[remaining - 1].publish_permit(Tracked(cap), Tracked(phase), Tracked(permit));
         remaining -= 1;
     }
-    Tracked(
-        TaskCompletion {
-            store_id: witness.store_id(),
-            task_id: witness.task_id(),
-            controller: witness.run_id(),
-        },
-    )
+    Tracked(TaskCompletion { store_id: witness.store_id(), task_id: witness.task_id(), controller })
 }
 
 } // verus!
@@ -818,7 +811,6 @@ async fn run_registered_task<
     }
     let committed = commit_effects(
         &*store,
-        Ghost(vdc.id()),
         task_id,
         &write_data,
         Tracked(&authority_handles),

@@ -67,7 +67,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   unconditional claim would be self-contradictory (hence unsound) for
   duplicate keys, and `writes` comes from an arbitrary user task body, so
   uniqueness cannot be required. Duplicated keys yield no claim.
-  The witness also records the handle and run identities, task ID, exact ordered write vector, and a historical snapshot of the borrowed input permits.
+  The witness also records the handle identity, task ID, exact ordered write vector, and a historical snapshot of the borrowed input permits.
   This snapshot does not duplicate permit ownership.
   Application requires ownership of the declared permits and write authorization; the underlying `CommitStore` interface is unchanged.
   Justification: `CommitStore::store_apply` is an external runtime effect.
@@ -256,7 +256,8 @@ Task determinism remains a workload assumption, not a postcondition of invocatio
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
 The completion module keeps its fields private; `publish_successor_cells` is its only constructor.
-That verified function consumes the checked application evidence and retains the store, run, and task identities without exposing the value type.
+That verified function consumes the checked application evidence and retains its store and task identities without exposing the value type.
+It records the worker's controller identity separately for completion accounting.
 
 (`collect_authority_handles` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional

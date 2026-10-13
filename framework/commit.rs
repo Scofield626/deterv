@@ -26,14 +26,8 @@ impl<V> CommittedEffects<V> {
         self.witness@
     }
 
-    pub open spec fn matches(
-        self,
-        store_id: int,
-        run_id: int,
-        task_id: u64,
-        writes: Seq<(ObjId, V)>,
-    ) -> bool {
-        &&& self.application().matches(store_id, run_id, task_id, writes)
+    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
+        &&& self.application().matches(store_id, task_id, writes)
         &&& self.permits().advanced_from(self.application().input_permits())
     }
 
@@ -41,12 +35,11 @@ impl<V> CommittedEffects<V> {
     pub fn release(
         self,
         Ghost(store_id): Ghost<int>,
-        Ghost(run_id): Ghost<int>,
         Ghost(task_id): Ghost<u64>,
         Ghost(writes): Ghost<Seq<(ObjId, V)>>,
     ) -> (out: (PermitList, Tracked<StoreWitness<V>>))
         requires
-            self.matches(store_id, run_id, task_id, writes),
+            self.matches(store_id, task_id, writes),
         ensures
             out.0 == self.permits(),
             out.1@ == self.application(),
@@ -63,7 +56,6 @@ impl<V> CommittedEffects<V> {
 /// The storage implementation supplies trusted evidence for uniquely keyed writes.
 pub fn commit_effects<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
-    Ghost(run_id): Ghost<int>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
@@ -76,7 +68,7 @@ pub fn commit_effects<S: CommitStore>(
         permits_match_invariants(*invariants, permits),
     ensures
         result.permits().advanced_from(permits),
-        result.matches(store.id(), run_id, task_id, writes@),
+        result.matches(store.id(), task_id, writes@),
         // The witness describes values for keys written exactly once.
         forall|i: int|
             #![trigger writes@[i]]
@@ -85,7 +77,7 @@ pub fn commit_effects<S: CommitStore>(
                 ==> result.application().store_map().contains_key(writes@[i].0)
                 && result.application().store_map()[writes@[i].0] == writes@[i].1,
 {
-    let witness = store.apply(Ghost(run_id), task_id, writes, Tracked(&permits));
+    let witness = store.apply(task_id, writes, Tracked(&permits));
     let advanced = commit_effects_ghost(Tracked(invariants), permits);
     CommittedEffects { permits: advanced, witness }
 }
