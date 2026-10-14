@@ -42,7 +42,7 @@ impl Vdc {
     /// Only the trusted registration and terminal-claim operations call this helper.
     #[verifier::external_body]
     fn claim_consumer(&mut self, slot: ObjKey) -> AuthorityCellEntry {
-        self.map.remove(&slot.0.id).expect("cell missing or already claimed")
+        self.map.remove(&slot.0).expect("cell missing or already claimed")
     }
 
     /// Create a successor and retain only the future consumer's take capability.
@@ -55,10 +55,7 @@ impl Vdc {
     ) {
         let (cell, publish_cap, phase, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
         let cell = Arc::new(cell);
-        let previous = self.map.insert(
-            slot.0.id,
-            AuthorityCellEntry { cell: cell.clone(), take_cap },
-        );
+        let previous = self.map.insert(slot.0, AuthorityCellEntry { cell: cell.clone(), take_cap });
         assert!(previous.is_none(), "successor cell already registered");
         (cell, publish_cap, phase)
     }

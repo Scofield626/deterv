@@ -214,7 +214,7 @@ Verified registration removes first-access permissions from that state exactly o
 `Vdc` is a verified struct with exclusively borrowed registration storage.
 Workers retain their own cell handles and do not access the controller.
 The map keeps one unclaimed successor per object; versions remain part of each cell's identity.
-The standard-library `HashMap` uses primitive `u64` keys and vstd's existing collection specifications.
+The standard-library `HashMap` uses `ObjId` keys and vstd's existing collection specifications.
 Those library specifications remain part of the trusted foundation.
 
 `Vdc::new` constructs empty tracked history explicitly and verifies its invariants.

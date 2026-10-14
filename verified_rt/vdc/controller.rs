@@ -35,7 +35,7 @@ impl VTaskId {
 /// Use its returned history, task IDs, and completion evidence only within that run.
 pub struct Vdc {
     /// Each object's latest cell whose consumer has not yet been assigned.
-    pub(super) map: HashMap<u64, AuthorityCellEntry>,
+    pub(super) map: HashMap<ObjId, AuthorityCellEntry>,
     next_id: u64,
 }
 
