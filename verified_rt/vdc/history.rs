@@ -385,7 +385,7 @@ impl Vdc {
             initial_permits: _,
             next_publish_caps: Tracked(next_publish_caps),
             next_phases: Tracked(next_phases),
-        } = self.claim_task_cells(task, task_spec, Tracked(&*state));
+        } = self.claim_task_cells(task_spec, Tracked(&*state));
         proof {
             assert forall|i: int|
                 #![trigger prior_cells[i]]

@@ -228,7 +228,8 @@ The pinned Verus release does not prove this key-model property for custom types
 Its allocation invariant places every issued ID below the next unused ID.
 Exhaustion returns `None` without changing the counter or history.
 
-`claim_task_cells` consumes the task allocation token and borrows the open history.
+`register_task_bundle_with_state` consumes the task allocation token and updates the open history.
+`claim_task_cells` borrows that history to assemble the task's handoffs.
 Its loop verifies agreement between each processed input, its cells, and their capabilities.
 The registry invariant tracks the latest version for processed objects and the previous version for unprocessed objects.
 Verified history updates then establish agreement for the complete task.

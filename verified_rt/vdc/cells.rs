@@ -2,7 +2,7 @@
 use std::sync::Arc;
 use std::vec::Vec;
 
-use super::controller::{VTaskId, Vdc};
+use super::controller::Vdc;
 use super::history::VdcState;
 use super::registration::{
     lemma_access_set_push, lemma_registered_match_entry_at_or_after_initial,
@@ -83,7 +83,6 @@ impl Vdc {
     /// Each iteration transfers one predecessor capability and retains the successor's capability.
     pub(super) fn claim_task_cells(
         &mut self,
-        task: VTaskId,
         task_spec: &TaskSpec,
         Tracked(state): Tracked<&VdcState>,
     ) -> (result: VerifiedRtExecHandleBundle)
@@ -91,7 +90,6 @@ impl Vdc {
             old(self).cells_match(*state),
             state.wf(),
             !state.is_closed(),
-            state.allocated_task_ids().contains(task.id()),
             obj_versions_match_registered_view(state.registered(), task_spec.view()),
             forall|obj: ObjId|
                 #![auto]
@@ -109,7 +107,6 @@ impl Vdc {
             self.next_id() == old(self).next_id(),
             result.matches(task_spec.view(), state.auth_ids()),
     {
-        let _ = task;
         proof {
             use_type_invariant(task_spec);
         }
@@ -125,10 +122,6 @@ impl Vdc {
             next_publish_caps: Tracked(Seq::tracked_empty()),
             next_phases: Tracked(Seq::tracked_empty()),
         };
-        proof {
-            assert(registered_view_after_verified_rt_registration_fn(versions, inputs@.take(0))
-                =~= versions);
-        }
         let mut i = 0usize;
         while i < inputs.len()
             invariant
@@ -159,7 +152,6 @@ impl Vdc {
             let ghost prefix = inputs@.take(i as int);
             proof {
                 lemma_registered_match_entry_at_or_after_initial(versions, inputs@, i as int);
-                assert(!obj_versions_access_set(prefix).contains(obj));
                 let current = registered_view_after_verified_rt_registration_fn(versions, prefix);
                 assert(current.contains_key(obj) == versions.contains_key(obj));
                 assert(self.pending().contains_key(obj) == versions.contains_key(obj));
