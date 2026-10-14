@@ -22,3 +22,5 @@ pub mod framework;
 pub mod verified_rt;
 
 pub mod verified_optimistic_rt;
+
+pub mod verified_block_stm;

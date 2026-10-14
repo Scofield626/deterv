@@ -4,6 +4,34 @@ set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 mutation_dir="$(mktemp -d)"
 trap 'rm -rf "$mutation_dir"' EXIT
+cp -R "$ROOT/verified_block_stm" "$mutation_dir/"
+printf 'pub mod verified_block_stm;\n' >"$mutation_dir/probe.rs"
+run_verus --crate-type lib "$mutation_dir/probe.rs"
+for mutation in ignore_estimate later_writer missing_value wrong_incarnation; do
+    cp "$ROOT/verified_block_stm/reads.rs" "$mutation_dir/verified_block_stm/reads.rs"
+    python3 - "$mutation_dir/verified_block_stm/reads.rs" "$mutation" <<'PY_READ'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+mutations = {
+    "ignore_estimate": ("if entry.estimate {", "if false {"),
+    "later_writer": ("ordered_reads::before(writes, reader)", "ordered_reads::before(writes, u32::MAX)"),
+    "missing_value": ("value: Some(&entry.value)", "value: None"),
+    "wrong_incarnation": ("incarnation: entry.incarnation", "incarnation: 0"),
+}
+before, after = mutations[sys.argv[2]]
+source = path.read_text()
+assert source.count(before) == 1
+path.write_text(source.replace(before, after))
+PY_READ
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -q 'postcondition not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    echo "BlockSTM $mutation: rejected at the read postcondition"
+done
+
 cp -R "$ROOT/framework" "$ROOT/shared" "$mutation_dir/"
 printf 'pub mod framework;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"

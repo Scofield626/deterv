@@ -33,6 +33,19 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
 
 ## Inventory
 
+### `verified_block_stm/ordered_reads.rs`
+
+- `ExRange` (`external_type_specification`, `external_body`) and `entries` (`uninterp spec`) model the remaining entries of a standard-library B-tree range.
+- `before` (`external_body`) promises that `map.range(..upper)` contains exactly the entries below `upper`, in increasing key order, with their original values.
+- `last` (`external_body`) promises that `next_back` removes and returns the last entry, or returns `None` for an empty range.
+
+The pinned vstd does not specify these range operations.
+These contracts trust standard-library collection behavior only; they make no scheduler, concurrent-map, or storage claim.
+`reads::read` is verified from those contracts: it selects the strict predecessor before inspecting the estimate flag and preserves the value/origin relation.
+The initial value is supplied by the caller; faithful capture of block-start storage is not established here.
+This component borrows values, so it needs no trusted `Clone` contract.
+The imported BlockSTM implementation remains outside the checked theorem.
+
 ### `framework/store.rs`
 
 - `StoreHandle<S, Mode>` (`external_body`)

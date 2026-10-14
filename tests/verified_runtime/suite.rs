@@ -7,13 +7,17 @@ mod runtime;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+mod block_stm_reads;
 mod optimistic;
 mod refinement;
 mod smoke;
+#[path = "../../verified_block_stm/mod.rs"]
+mod verified_block_stm;
 #[path = "../../verified_optimistic_rt/mod.rs"]
 pub mod verified_optimistic_rt;
 
 fn main() {
+    block_stm_reads::run();
     optimistic::run();
     smoke::run_smoke_cli();
 }

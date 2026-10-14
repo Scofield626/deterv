@@ -5,6 +5,18 @@ source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
 output="$(mktemp)"
 trap 'rm -f "$output"' EXIT
+run_verus --crate-type lib tests/verus/block_stm_reads.rs
+for case in reject_blockstm_future_writer reject_blockstm_wrong_value \
+    reject_blockstm_wrong_incarnation reject_blockstm_skip_estimate reject_blockstm_absence_origin; do
+    if run_verus --crate-type lib tests/verus/block_stm_reads.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -q 'assertion failed' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected"
+done
+
 run_verus --crate-type lib tests/verus/pool_preconditions.rs
 for case in reject_submit reject_detached; do
     if run_verus --crate-type lib tests/verus/pool_preconditions.rs \

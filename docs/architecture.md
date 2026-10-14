@@ -3,6 +3,7 @@
 DeterV has separate Cargo and Verus build entry points.
 `lib.rs` exposes the unverified Tokio runtime to Cargo.
 `verify.rs` verifies the shared framework, async dependency runtime, and optimistic runtime with Verus.
+It also verifies the initial BlockSTM per-key read component in `verified_block_stm/`.
 Test and benchmark binaries include those same source modules; they do not contain another implementation of the runtime.
 
 ## Code ownership
@@ -26,6 +27,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/mod.rs` | Validate reads, commit in input order, and retain execution and write witnesses |
 | `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
 | `verified_optimistic_rt/phase.rs` | Require worker joins before commits and record the committed prefix observed during speculation |
+| `verified_block_stm/reads.rs` | Select the nearest earlier writer and return its value and origin, or an estimate dependency |
+| `verified_block_stm/ordered_reads.rs` | Trusted standard-library range contracts missing from the pinned vstd |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
@@ -38,6 +41,12 @@ The [refinement implementation plan](refinement-plan.md) records the GSM design,
 `framework/refinement.rs` proves final version and task-completion equality against that model.
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.
+
+The BlockSTM read component borrows one immutable per-key map and an already captured initial value.
+Its contract covers strict predecessor selection, estimates, initial absence, and the exact supplying incarnation and value.
+It is not yet connected to the imported Aptos map or scheduler.
+Shared-map synchronization, block-start capture, publication, and validation remain unverified.
+Composition will reuse the existing framework's commit boundary, application witnesses, and version/completion theorem.
 
 This layout separates responsibilities; it does not classify whole directories as trusted or verified.
 For example, `framework/store.rs` contains both trusted storage operations and verified access checks.
