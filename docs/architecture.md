@@ -29,6 +29,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/phase.rs` | Require worker joins before commits and record the committed prefix observed during speculation |
 | `verified_block_stm/reads.rs` | Select the nearest earlier writer and return its value and origin, or an estimate dependency |
 | `verified_block_stm/captured_reads.rs` | Retain each first value and origin, including absence, for one reader |
+| `verified_block_stm/write_batch.rs` | Fold duplicate writes, identify obsolete keys, and detect newly written keys |
 | `verified_block_stm/versions.rs` | Replace, mark, and remove one writer entry under exclusive access |
 | `verified_block_stm/ordered_reads.rs` | Trusted standard-library range contracts missing from the pinned vstd |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
@@ -51,6 +52,8 @@ These updates require exclusive map access and do not verify the imported relaxe
 Captured reads retain shared value handles across map changes; unresolved dependencies leave the cache unchanged.
 The cache caller must supply the correct key's protected map and initial value.
 Callback invocation evidence and block/incarnation ownership are not established by the cache.
+Write-batch preparation borrows final values and preserves the original vector for the framework's ordered commit boundary.
+Its key set matches `framework::store::write_data_objs`; it does not publish shared entries or advance the validated prefix.
 It is not yet connected to the imported Aptos map or scheduler.
 Shared-map synchronization, block-start capture, publication, and validation remain unverified.
 Composition will reuse the existing framework's commit boundary, application witnesses, and version/completion theorem.

@@ -42,6 +42,18 @@ for case in reject_blockstm_recaptured_value reject_blockstm_recaptured_origin \
     echo "$case: rejected"
 done
 
+run_verus --crate-type lib tests/verus/block_stm_write_batch.rs
+for case in reject_blockstm_first_write reject_blockstm_keep_obsolete \
+    reject_blockstm_duplicate_added reject_blockstm_missing_new_key reject_blockstm_missing_tombstone; do
+    if run_verus --crate-type lib tests/verus/block_stm_write_batch.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -q 'assertion failed' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected"
+done
+
 run_verus --crate-type lib tests/verus/pool_preconditions.rs
 for case in reject_submit reject_detached; do
     if run_verus --crate-type lib tests/verus/pool_preconditions.rs \

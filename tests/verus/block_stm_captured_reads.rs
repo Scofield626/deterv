@@ -1,3 +1,5 @@
+#[path = "../../framework/mod.rs"]
+mod framework;
 #[path = "../../verified_block_stm/mod.rs"]
 mod verified_block_stm;
 

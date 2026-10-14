@@ -4,14 +4,16 @@ set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 mutation_dir="$(mktemp -d)"
 trap 'rm -rf "$mutation_dir"' EXIT
-cp -R "$ROOT/verified_block_stm" "$mutation_dir/"
-printf 'pub mod verified_block_stm;\n' >"$mutation_dir/probe.rs"
+cp -R "$ROOT/verified_block_stm" "$ROOT/framework" "$ROOT/shared" "$mutation_dir/"
+printf 'pub mod framework;\npub mod verified_block_stm;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
 for mutation in ignore_estimate later_writer missing_value wrong_incarnation \
-    publish_estimate mark_done retain_removed bypass_cache omit_capture discard_capture_value; do
+    publish_estimate mark_done retain_removed bypass_cache omit_capture discard_capture_value \
+    first_write_wins retain_obsolete miss_added; do
     cp "$ROOT/verified_block_stm/reads.rs" "$mutation_dir/verified_block_stm/reads.rs"
     cp "$ROOT/verified_block_stm/versions.rs" "$mutation_dir/verified_block_stm/versions.rs"
     cp "$ROOT/verified_block_stm/captured_reads.rs" "$mutation_dir/verified_block_stm/captured_reads.rs"
+    cp "$ROOT/verified_block_stm/write_batch.rs" "$mutation_dir/verified_block_stm/write_batch.rs"
     python3 - "$mutation_dir/verified_block_stm" "$mutation" <<'PY_READ'
 from pathlib import Path
 import sys
@@ -32,6 +34,14 @@ captures = {
     "omit_capture": ("self.entries.insert(key, captured.copy());", ""),
     "discard_capture_value": ("let captured = Captured { origin, value };", "let captured = Captured { origin, value: None };"),
 }
+batches = {
+    "first_write_wins": ("values.insert(key, &writes[i].1);", "if !values.contains_key(&key) { values.insert(key, &writes[i].1); }"),
+    "retain_obsolete": ("obsolete.remove(&key)", "obsolete.contains(&key)"),
+    "miss_added": ("added = true;", "added = false;"),
+}
+if sys.argv[2] in batches:
+    path = path.with_name("write_batch.rs")
+    mutations = batches
 if sys.argv[2] in captures:
     path = path.with_name("captured_reads.rs")
     mutations = captures
@@ -47,8 +57,8 @@ PY_READ
         echo "error: $mutation unexpectedly verified" >&2
         exit 1
     fi
-    grep -Eq 'postcondition not satisfied|assertion failed' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
-    echo "BlockSTM $mutation: rejected at the postcondition"
+    grep -Eq 'postcondition not satisfied|assertion failed|invariant not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    echo "BlockSTM $mutation: rejected"
 done
 
 cp -R "$ROOT/framework" "$ROOT/shared" "$mutation_dir/"
