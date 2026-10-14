@@ -55,7 +55,7 @@ done
 cp -R "$ROOT/framework" "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$mutation_dir/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
-for mutation in missing_read skipped_validation missing_changed discarded_reads cleared_reads \
+for mutation in missing_read skipped_validation missing_accessed discarded_reads cleared_reads \
     stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix missing_completion missing_application; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
     cp "$ROOT/verified_optimistic_rt/speculation.rs" "$mutation_dir/verified_optimistic_rt/speculation.rs"
@@ -69,8 +69,8 @@ retry = """Ok((retried, replacement)) => {
                     replacement"""
 mutations = {
     "missing_read": ("speculation.rs", "self.reads.insert(object.id);", ""),
-    "skipped_validation": ("mod.rs", "if !validate_reads(&speculation.reads, &changed)", "if false"),
-    "missing_changed": ("mod.rs", "changed.insert(write.0.id);", ""),
+    "skipped_validation": ("mod.rs", "if !validate_reads(&speculation.reads, &accessed)", "if false"),
+    "missing_accessed": ("mod.rs", "accessed.insert(*key);", ""),
     "discarded_reads": ("speculation.rs", "Speculation { reads: view.reads,", "Speculation { reads: HashSet::new(),"),
     "cleared_reads": ("speculation.rs", "let ghost returned = output;", "view.reads = HashSet::new();\n    let ghost returned = output;"),
     "wrong_execution_prefix": ("speculation.rs", "log_prefix_len: ticket@.element().1,", "log_prefix_len: ticket@.element().1 + 1,"),
@@ -94,6 +94,26 @@ PY_MUTATION
     grep -Eq 'postcondition not satisfied|assertion failed|invariant not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
     echo "$mutation: rejected"
 done
+
+# The contract must use the invocation's observed prefix, not the current commit prefix.
+cp "$ROOT/verified_optimistic_rt/speculation.rs" "$mutation_dir/verified_optimistic_rt/speculation.rs"
+mkdir -p "$mutation_dir/tests/verus"
+cp "$ROOT/tests/verus/optimistic_read_versions.rs" "$mutation_dir/tests/verus/"
+python3 - "$mutation_dir/verified_optimistic_rt/speculation.rs" <<'PY_PREFIX'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+observed = "log.take(self.log_prefix_len() as int)"
+assert source.count(observed) == 1
+path.write_text(source.replace(observed, "log.take(log.len() as int)"))
+PY_PREFIX
+if run_verus --crate-type lib "$mutation_dir/tests/verus/optimistic_read_versions.rs" >"$mutation_dir/output" 2>&1; then
+    echo "error: ignored observed prefix unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'assertion failed' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+echo "ignored observed prefix: rejected"
 
 cp "$ROOT/verified_optimistic_rt/speculation.rs" "$mutation_dir/verified_optimistic_rt/speculation.rs"
 

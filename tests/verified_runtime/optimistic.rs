@@ -42,13 +42,23 @@ pub fn run() {
     assert_eq!(store.read(&ObjId { id: 0 }), Some(9));
     assert_eq!(store.read(&ObjId { id: 1 }), Some(10));
     assert_eq!(store.read(&ObjId { id: 2 }), None);
+    // Shared reads retry after read-only commits; a disjoint read stays valid.
+    let calls = Arc::new(Mutex::new([0; 4]));
     let tasks = (0..4)
-        .map(|_| |view: &mut ReadView<InMemoryStore<u64>>| (view.get(ObjId { id: 0 }), vec![]))
+        .map(|index| {
+            let calls = calls.clone();
+            move |view: &mut ReadView<InMemoryStore<u64>>| {
+                calls.lock().unwrap()[index] += 1;
+                let id = if index == 3 { 1 } else { 0 };
+                (view.get(ObjId { id }), vec![])
+            }
+        })
         .collect();
     let results = run_epoch(InMemoryStore::new(), &pool, tasks)
         .unwrap()
         .results;
     assert_eq!(results, [None; 4]);
+    assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 1]);
     type Task = fn(&mut ReadView<InMemoryStore<u64>>) -> ((), Vec<(ObjId, u64)>);
     let empty = run_epoch(InMemoryStore::new(), &pool, Vec::<Task>::new())
         .unwrap()

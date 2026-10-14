@@ -29,16 +29,16 @@ spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
     ISet::new(|o: ObjId| keys.contains(o.id))
 }
 
-fn validate_reads(reads: &HashSet<u64>, changed: &HashSet<u64>) -> (out: bool)
+fn validate_reads(reads: &HashSet<u64>, accessed: &HashSet<u64>) -> (out: bool)
     ensures
-        out == reads@.disjoint(changed@),
+        out == reads@.disjoint(accessed@),
 {
     for key in iter: reads.iter()
         invariant
             iter.seq().unref().to_set() == reads@,
-            forall|j: int| 0 <= j < iter.index() ==> !changed@.contains(*#[trigger] iter.seq()[j]),
+            forall|j: int| 0 <= j < iter.index() ==> !accessed@.contains(*#[trigger] iter.seq()[j]),
     {
-        if changed.contains(key) {
+        if accessed.contains(key) {
             return false;
         }
     }
@@ -425,7 +425,7 @@ pub struct EpochOutput<S: CommitStore, R, F> {
     state: Ghost<ExecutionState>,
 }
 
-/// Committed executions either ran at their input position or read no earlier written object.
+/// Each committed execution read versions matching its application permits.
 #[verifier::prophetic]
 spec fn committed_executions<
     S: CommitStore,
@@ -452,10 +452,7 @@ spec fn committed_executions<
             &&& e.result() == results[j]
             &&& log[j].task_id == j
             &&& log[j].access_set == objects(e.reads()).union(write_data_objs(e.writes()))
-            &&& e.log_prefix_len() == j || (e.log_prefix_len() == 0 && forall|k: int|
-                0 <= k < j ==> objects(e.reads()).disjoint(
-                    write_data_objs(#[trigger] executions[k].writes()),
-                ))
+            &&& e.reads_match_permits(log.take(j), write_witnesses[j].input_permits())
         }
 }
 
@@ -531,8 +528,8 @@ pub fn run_epoch<
         Err(error) => return Err(error),
     };
 
-    // Keep committed write coverage in the concrete set used by validation.
-    let mut changed: HashSet<u64> = HashSet::new();
+    // Every committed access advances a permit, including a read-only access.
+    let mut accessed: HashSet<u64> = HashSet::new();
     let mut results = Vec::new();
     let ghost mut log: Seq<Transaction> = Seq::empty();
     let tracked mut write_witnesses = Seq::<StoreWitness<S::Value>>::tracked_empty();
@@ -562,10 +559,7 @@ pub fn run_epoch<
                     &&& speculations@[j].1.from(input[index], phase.id(), index as nat, 0, *store)
                 },
             authorities.wf(i as nat),
-            forall|j: int|
-                0 <= j < executions.len() ==> write_data_objs(
-                    #[trigger] executions[j].writes(),
-                ).subset_of(objects(changed@)),
+            objects(accessed@) == authorities.versions().dom(),
             committed_executions(executions, write_witnesses, input, results@, log, *store),
             log.len() == i,
             authorities.versions() == sequential_execution(log).object_versions,
@@ -573,7 +567,7 @@ pub fn run_epoch<
     {
         let (task, mut speculation) = speculations.pop().unwrap();
         assert(task == input[i as int]);
-        if !validate_reads(&speculation.reads, &changed) {
+        if !validate_reads(&speculation.reads, &accessed) {
             speculation =
             match retry_transaction(
                 &store,
@@ -592,26 +586,18 @@ pub fn run_epoch<
         }
         assert(speculation.wf());
         assert(speculation.execution@.log_prefix_len() == i || speculation.reads@.disjoint(
-            changed@,
+            accessed@,
         ));
         assert(speculation.execution@.log_prefix_len() == i || objects(
             speculation.execution@.reads(),
-        ).disjoint(objects(changed@)));
+        ).disjoint(objects(accessed@)));
         let ghost validated_execution = speculation.execution@;
-        assert(validated_execution.log_prefix_len() == i || (validated_execution.log_prefix_len()
-            == 0 && forall|k: int|
-            0 <= k < executions.len() ==> objects(validated_execution.reads()).disjoint(
-                write_data_objs(#[trigger] executions[k].writes()),
-            )));
 
+        // Collect one permit per read or written object after selecting the invocation.
         let ghost read_objects = speculation.reads@;
         let mut access = speculation.reads;
         for write in iter: speculation.writes.iter()
             invariant
-                forall|j: int|
-                    0 <= j < executions.len() ==> write_data_objs(
-                        #[trigger] executions[j].writes(),
-                    ).subset_of(objects(changed@)),
                 read_objects.subset_of(access@),
                 objects(access@).subset_of(
                     objects(read_objects).union(write_data_objs(speculation.writes@)),
@@ -619,10 +605,9 @@ pub fn run_epoch<
                 forall|j: int|
                     0 <= j < iter.index() ==> access@.contains(
                         #[trigger] speculation.writes@[j].0.id,
-                    ) && changed@.contains(speculation.writes@[j].0.id),
+                    ),
         {
             access.insert(write.0.id);
-            changed.insert(write.0.id);
         }
 
         assert(objects(access@) =~= objects(read_objects).union(
@@ -633,6 +618,8 @@ pub fn run_epoch<
         // Take permits for transaction i only after validation or retry determines its accesses.
         let tracked (invariants, permits) = authorities.take(access@, i as nat);
         let txn_permits = PermitList { len, permits: Tracked(permits) };
+        // Initial reads retain INITIAL_VERSION; a retry reads the current prefix.
+        assert(validated_execution.reads_match_permits(log, txn_permits));
         assert(readers.value() == 0);
         let committed = commit_transaction(
             &store,
@@ -655,10 +642,29 @@ pub fn run_epoch<
             let ghost previous_log = log;
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
             assert(log.drop_last() == previous_log);
+            // Appending a commit preserves every earlier invocation's observed prefix.
+            assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(
+                j,
+            ) by {
+                assert(log.take(j) =~= previous_log.take(j));
+            }
             assert(authorities.versions() == sequential_execution(log).object_versions);
             write_witnesses.tracked_push(witness);
             executions.tracked_push(speculation.execution.get());
         }
+        // Record all accesses so later initial speculations detect version advances.
+        let ghost prior_accessed = accessed@;
+        for key in iter: access.iter()
+            invariant
+                iter.seq().unref().to_set() == access@,
+                prior_accessed.subset_of(accessed@),
+                accessed@.subset_of(prior_accessed.union(access@)),
+                forall|j: int|
+                    0 <= j < iter.index() ==> accessed@.contains(#[trigger] *iter.seq()[j]),
+        {
+            accessed.insert(*key);
+        }
+        assert(accessed@ =~= prior_accessed.union(access@));
         results.push(speculation.result);
         i += 1;
     }

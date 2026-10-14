@@ -4,6 +4,8 @@
 //! The coordinator validates the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output to its recorded reads and read ticket.
 use super::phase::EpochPhase;
+use crate::framework::permissions::PermitList;
+use crate::framework::spec::sequential::{sequential_execution, Transaction};
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::ObjId;
 use std::collections::HashSet;
@@ -98,6 +100,24 @@ impl<F, V, R> Execution<F, V, R> {
 
     pub(super) closed spec fn result(self) -> R {
         self.result
+    }
+
+    /// Read versions come from this invocation's stable committed prefix.
+    /// Each read must match the corresponding permit supplied to commit.
+    pub(super) open spec fn reads_match_permits(
+        self,
+        log: Seq<Transaction>,
+        permits: PermitList,
+    ) -> bool {
+        &&& self.log_prefix_len() <= log.len()
+        &&& forall|key: u64| #[trigger]
+            self.reads().contains(key) ==> {
+                let obj = ObjId { id: key };
+                &&& permits.versions().contains_key(obj)
+                &&& permits.versions()[obj] == sequential_execution(
+                    log.take(self.log_prefix_len() as int),
+                ).get_version(obj)
+            }
     }
 }
 

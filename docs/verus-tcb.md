@@ -315,7 +315,9 @@ The coordinator cannot change that evidence when it validates speculative output
 `EpochPhase` gives each worker a tracked read ticket for the current committed prefix.
 Successful joins return those tickets; the coordinator must retire every ticket before it advances the prefix.
 The success contract exposes committed task completion and final-version equality with the committed transaction log.
-Each committed transaction must have run at its input position, or at epoch start without reading objects written by earlier transactions.
+Each committed execution's recorded read versions must match the input permits retained by its application evidence.
+The observed log prefix fixes those read versions; obtaining current permits alone cannot validate an earlier read.
+The coordinator retries initial speculation after any earlier access to its read objects, including a read-only access.
 Empty-access tasks have execution evidence even though they advance no object permits.
 Completion also retains application evidence for each committed task's exact ordered writes and access set.
 

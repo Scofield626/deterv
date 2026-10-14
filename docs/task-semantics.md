@@ -100,6 +100,12 @@ The coordinator cannot advance that prefix while speculative execution holds a t
 A successful `EpochOutput` exposes task completion and final-version equality with its committed transaction log.
 These guarantees include empty-access tasks.
 
+Validation requires each recorded read version to match its permit at commit.
+The read ticket identifies the observed log prefix, so the proof derives read versions without a separate version map.
+The coordinator records every committed access in a concrete set and retries initial speculation if its reads overlap that set.
+Every access advances a permit, so even an earlier read-only transaction causes a retry on a shared read object.
+Blind writes do not cause retries because they have no observed read version to validate.
+
 The value argument additionally assumes deterministic callback control flow, faithful storage, stable values, and the same no-bypass restriction as above.
 Equal immutable inputs and equal responses to corresponding reads must produce the same next read, result, and ordered writes.
 This includes branch-dependent reads, absent objects, and duplicate write keys.
@@ -107,7 +113,7 @@ The callback's Verus postcondition is not a proof of this determinism assumption
 
 Induct on committed transactions in input order.
 All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the storage and no-bypass assumptions.
-When initial speculation passes validation, no earlier committed transaction wrote an object that it read.
+When initial speculation passes validation, no earlier committed transaction accessed an object that it read.
 Faithful storage therefore preserves each recorded value through the preceding commits.
 Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.

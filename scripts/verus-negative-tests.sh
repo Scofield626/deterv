@@ -107,6 +107,7 @@ for case in reject_foreign_store reject_wrong_empty_task reject_reordered_writes
 done
 
 run_verus --crate-type lib tests/verus/optimistic_contract.rs
+run_verus --crate-type lib tests/verus/optimistic_read_versions.rs
 if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
     --cfg reject_optimistic_precondition >"$output" 2>&1; then
     echo "error: optimistic callback precondition unexpectedly verified" >&2
