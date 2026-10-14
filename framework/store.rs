@@ -8,13 +8,13 @@ use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
 
-pub use super::commit_store::CommitStore;
+pub use super::commit_store::{CommitStore, VersionedCommitStore};
 
 verus! {
 
 /// Trusted proof token attesting to the store's contents after a write.
 ///
-/// Produced *only* by [`StoreHandle::apply`]: it is the runtime's promise that
+/// Produced by the trusted ordinary and versioned application operations: it is the runtime's promise that
 /// the physical store now maps each written object to the value supplied. This
 /// is the value-refinement's trust boundary — the framework trusts the store to
 /// perform the write, and `apply` hands back a ghost reflection of that fact.
@@ -52,6 +52,9 @@ impl<V> StoreWitness<V> {
 /// Typestate marker: the framework holds this — full access including `apply`.
 pub struct ReadWrite;
 
+/// Versioned epochs apply writes only through the versioned commit boundary.
+pub struct Versioned;
+
 #[verifier::external_trait_specification]
 pub trait ExCommitStore: Send + Sync {
     type ExternalTraitSpecificationFor: CommitStore;
@@ -64,19 +67,27 @@ pub trait ExCommitStore: Send + Sync {
 }
 
 /// Runtime store owned by the framework. Tasks borrow an access-checked
-/// `TaskStore` facade; backend aliases must obey the no-bypass contract.
+/// `TaskStore` facade; storage aliases must obey the no-bypass contract.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(S)]
 #[verifier::reject_recursive_types(Mode)]
 pub struct StoreHandle<S: CommitStore, Mode> {
-    inner: S,
-    _mode: std::marker::PhantomData<Mode>,
+    pub(super) inner: S,
+    pub(super) _mode: std::marker::PhantomData<Mode>,
 }
 
-impl<S: CommitStore> StoreHandle<S, ReadWrite> {
+impl<S: CommitStore, Mode> StoreHandle<S, Mode> {
     /// Stable handle identity; this does not describe mutable store contents.
     pub uninterp spec fn id(&self) -> int;
 
+    /// Trusted runtime read call.
+    #[verifier::external_body]
+    pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {
+        self.inner.store_read(obj)
+    }
+}
+
+impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     #[verifier::external_body]
     pub fn new(store: S) -> (h: Self) {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
@@ -117,12 +128,6 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     {
         self.inner.store_apply(task_id, writes.as_slice());
         Tracked::assume_new()
-    }
-
-    /// Trusted runtime read call.
-    #[verifier::external_body]
-    pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {
-        self.inner.store_read(obj)
     }
 }
 

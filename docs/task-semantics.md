@@ -96,14 +96,24 @@ The optimistic runtime records dynamic reads through `ReadView::get` instead of 
 Its callbacks must support repeated execution, both at epoch start and after earlier transactions commit.
 Verus checks callback preconditions, preserves the complete callback output in execution evidence, and checks validation before commit.
 Each read records a private observation of its object and version.
-A reader/writer lock pairs the returned value with the concrete version; commits hold the write lock through application and version advancement.
-The runtime uses the verified `vstd::rwlock` implementation and no longer needs an epoch-phase state machine.
+Storage implements `VersionedCommitStore`, an extension of `CommitStore` for this runtime.
+It keeps only the current value and version for each object; historical values are unnecessary.
+`read_versioned` returns the value and version from the same storage observation, including absent objects.
+`version` supplies the current version for validation without requiring a value copy.
+`commit_versioned` applies the ordered writes and advances each distinct accessed object once.
+`reset_versions` starts each epoch at `INITIAL_VERSION` while preserving values.
+The runtime joins all initial speculation before committing and finishes each retry before its commit.
+This execution order requires neither atomic storage batches nor a runtime read/write lock.
+Concurrent committers or overlapping reads and commits would require a stronger storage protocol.
 A successful `EpochOutput` exposes task completion and final-version equality with its committed transaction log.
 These guarantees include empty-access tasks.
 
 Validation requires each recorded read version to match its permit at commit.
-The lock invariant ties the concrete version map to a `GhostVar` token.
-Its matching `GhostVarAuth` stays with the coordinator and connects that map to the current object permits.
+A private `StoreVersions` token records the storage handle and its current version map in ghost state.
+Trusted storage contracts connect concrete version reads and commits to this token.
+The coordinator proves that its map equals the versions in the current object permits.
+A `Versioned` handle exposes versioned application only, so ordinary `commit_effects` cannot bypass version advancement.
+The storage implementation remains responsible for returning faithful values and versions and for applying the requested accesses.
 Observations copy version information without owning those permits or preventing later commits.
 Validation checks every observation, including repeated reads and absent objects.
 An earlier stale read cannot be hidden by a later current read of the same object.

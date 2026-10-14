@@ -3,10 +3,10 @@
 //! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
 //! The coordinator validates the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output to its read observations.
-use super::store::{Observation, ObservedStore};
 use crate::framework::permissions::PermitList;
-use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
+use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::ObjId;
+use crate::framework::versioned_store::ReadObservation as Observation;
 use std::sync::Arc;
 use vstd::prelude::*;
 use vstd::std_specs::hash::*;
@@ -18,12 +18,12 @@ broadcast use {group_hash_axioms, vstd::seq::group_seq_lemmas, vstd::seq_lib::gr
 /// Read access for one callback invocation, with a fresh observation sequence.
 /// Each call records its version, including repeated reads and absent objects.
 #[verifier::reject_recursive_types(S)]
-pub struct ReadView<'a, S: CommitStore> {
-    store: &'a ObservedStore<S>,
+pub struct ReadView<'a, S: VersionedCommitStore> {
+    store: &'a StoreHandle<S, Versioned>,
     reads: Vec<Observation>,
 }
 
-impl<'a, S: CommitStore> ReadView<'a, S> {
+impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     pub closed spec fn reads(&self) -> Set<u64> {
         self.reads@.map_values(|read: Observation| read.object().id).to_set()
     }
@@ -32,7 +32,7 @@ impl<'a, S: CommitStore> ReadView<'a, S> {
         ensures
             self.reads() == old(self).reads().insert(object.id),
     {
-        let (value, observation) = self.store.read(object);
+        let (value, observation) = self.store.observe(object);
         let ghost before = self.reads@;
         self.reads.push(observation);
         assert(self.reads@.map_values(|read: Observation| read.object().id) =~= before.map_values(
@@ -62,14 +62,14 @@ impl<F, V, R> Execution<F, V, R> {
     // `speculate` proves these facts from the verified callback invocation after its borrow ends.
     #[verifier::deprecated_postcondition_mut_ref_style(false)]
     #[verifier::prophetic]
-    pub(super) closed spec fn invoked<S: CommitStore<Value = V>>(
+    pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(
         self,
-        store: StoreHandle<S, ReadWrite>,
+        store: StoreHandle<S, Versioned>,
     ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
         exists|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)| #[trigger]
-            self.task.ensures((view,), output) && view.store.handle() == store && view.reads@.len()
-                == 0 && mut_ref_future(view).reads@ == self.reads && output.0 == self.result
-                && output.1@ == self.writes
+            self.task.ensures((view,), output) && *view.store == store && view.reads@.len() == 0
+                && mut_ref_future(view).reads@ == self.reads && output.0 == self.result && output.1@
+                == self.writes
     }
 
     // Open contracts expose these identity facts without exposing private fields.
@@ -122,11 +122,11 @@ impl<F, V, R> Speculation<F, V, R> {
     }
 
     #[verifier::prophetic]
-    pub(super) open spec fn from<S: CommitStore<Value = V>>(
+    pub(super) open spec fn from<S: VersionedCommitStore<Value = V>>(
         self,
         task: F,
         task_id: nat,
-        store: StoreHandle<S, ReadWrite>,
+        store: StoreHandle<S, Versioned>,
     ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
         &&& self.wf()
         &&& self.execution@.invoked(store)
@@ -139,10 +139,10 @@ impl<F, V, R> Speculation<F, V, R> {
 /// Return the task for possible retry; observations grant no write permission.
 #[verifier::deprecated_postcondition_mut_ref_style(false)]
 pub(super) async fn speculate<
-    S: CommitStore,
+    S: VersionedCommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(store: Arc<ObservedStore<S>>, task: F, task_id: Ghost<nat>) -> (out: (
+>(store: Arc<StoreHandle<S, Versioned>>, task: F, task_id: Ghost<nat>) -> (out: (
     F,
     Speculation<F, S::Value, R>,
 ))
@@ -151,14 +151,14 @@ pub(super) async fn speculate<
             view.reads().is_empty() ==> #[trigger] task.requires((view,)),
     ensures
         out.0 == task,
-        out.1.from(task, task_id@, store.handle()),
+        out.1.from(task, task_id@, *store),
 {
     let mut view = ReadView { store: &store, reads: Vec::new() };
     let output = task(&mut view);
     // The callback's borrow has ended, so its final observations equal the current `view.reads`.
     assert(exists|call: &mut ReadView<S>| #[trigger]
         task.ensures((call,), output) && call.reads@.len() == 0 && mut_ref_future(call).reads@
-            == view.reads@ && call.store.handle() == store.handle());
+            == view.reads@ && *call.store == *store);
     let ghost returned = output;
     let (result, writes) = output;
     let tracked execution = Execution {
@@ -171,9 +171,9 @@ pub(super) async fn speculate<
     proof {
         let call = choose|call: &mut ReadView<S>| #[trigger]
             task.ensures((call,), returned) && call.reads@.len() == 0 && mut_ref_future(call).reads@
-                == view.reads@ && call.store.handle() == store.handle();
+                == view.reads@ && *call.store == *store;
         assert(execution.task.ensures((call,), returned));
-        assert(execution.invoked::<S>(store.handle()));
+        assert(execution.invoked::<S>(*store));
     }
     (task, Speculation { reads: view.reads, writes, result, execution: Tracked(execution) })
 }

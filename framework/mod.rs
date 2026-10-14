@@ -23,3 +23,4 @@ pub mod refinement;
 pub mod spec;
 pub mod store;
 pub mod types;
+pub mod versioned_store;

@@ -24,7 +24,8 @@ Storage must return current values and apply writes in order.
 [`run_epoch`](verified_optimistic_rt/mod.rs) speculates concurrently, then validates and commits transactions in input order.
 Speculation records each read and its version, and buffers writes.
 Validation compares every observed version with the coordinator's current version authority.
-A reader/writer lock pairs values with versions and protects write application plus version advancement.
+Storage implements `VersionedCommitStore`, returning each value with its version and advancing versions when it commits.
+The runtime adds no storage wrapper, version map, or lock.
 Every access advances a version, so validation also retries readers after read-only accesses.
 If validation fails, the runtime discards that invocation and retries against the current store state.
 The retry must also pass validation before commit.

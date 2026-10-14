@@ -1,46 +1,39 @@
-//! A foreign coordinator cannot validate or update the version map.
+//! A foreign coordinator cannot validate or commit through this storage handle.
 #[path = "../../framework/mod.rs"]
 pub mod framework;
-#[path = "../../verified_optimistic_rt/store.rs"]
-mod store;
+#[path = "../../verified_optimistic_rt/validation.rs"]
+mod validation;
+use framework::commit::commit_versioned_effects;
 use framework::permissions::{ObjInvariant, PermitList};
-use framework::store::{CommitStore, ReadWrite, StoreHandle};
+use framework::store::{StoreHandle, VersionedCommitStore};
 use framework::types::ObjId;
-use std::collections::HashSet;
 use std::sync::Arc;
-use store::ObservedStore;
 use vstd::prelude::*;
 
 verus! {
 
-broadcast use vstd::std_specs::hash::group_hash_axioms;
-
-spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
-    ISet::new(|o: ObjId| keys.contains(o.id))
-}
-
-fn coordinator_identity<S: CommitStore>(handle: Arc<StoreHandle<S, ReadWrite>>) {
-    let (store, Tracked(mut authority)) = ObservedStore::new(handle.clone());
-    let (other, Tracked(foreign)) = ObservedStore::new(handle);
+fn coordinator_identity<S: VersionedCommitStore>(first: S, second: S) {
+    let (store, Tracked(mut authority)) = StoreHandle::new_versioned(first);
+    let (other, Tracked(foreign)) = StoreHandle::new_versioned(second);
     #[cfg(reject_foreign_validation)]
-    let valid = other.validate(&Vec::new(), Tracked(&authority));
+    let valid = validation::validate_reads(&other, &Vec::new(), Tracked(&authority));
     #[cfg(not(reject_foreign_validation))]
-    let valid = store.validate(&Vec::new(), Tracked(&authority));
+    let valid = validation::validate_reads(&store, &Vec::new(), Tracked(&authority));
     assert(valid);
-    let access = HashSet::new();
-    assert(objects(access@) =~= ISet::<ObjId>::empty());
+    let access: Vec<ObjId> = Vec::new();
     let tracked invariants: Seq<Arc<ObjInvariant>> = Seq::tracked_empty();
     let permits = PermitList { len: 0, permits: Tracked(Seq::tracked_empty()) };
-    assert(permits.objs() =~= objects(access@));
+    assert(permits.objs() =~= access@.to_set().to_iset());
     assert(permits.versions() =~= IMap::new(
-        |obj: ObjId| access@.contains(obj.id),
+        |obj: ObjId| permits.objs().contains(obj),
         |obj: ObjId| framework::spec::versions::head_version(authority@, obj),
     ));
     #[cfg(reject_foreign_commit)]
     let target = &other;
     #[cfg(not(reject_foreign_commit))]
     let target = &store;
-    let _ = target.commit_transaction(
+    let _ = commit_versioned_effects(
+        target,
         0,
         &Vec::new(),
         &access,
@@ -48,6 +41,29 @@ fn coordinator_identity<S: CommitStore>(handle: Arc<StoreHandle<S, ReadWrite>>) 
         permits,
         Tracked(&mut authority),
     );
+}
+
+#[cfg(reject_unversioned_commit)]
+fn unversioned_commit<S: VersionedCommitStore>(input: S) {
+    let (store, Tracked(authority)) = StoreHandle::new_versioned(input);
+    let tracked invariants = Seq::tracked_empty();
+    let permits = PermitList { len: 0, permits: Tracked(Seq::tracked_empty()) };
+    let _ = framework::commit::commit_effects(
+        &store,
+        0,
+        &Vec::new(),
+        Tracked(&invariants),
+        permits,
+    );
+}
+
+#[cfg(reject_fabricated_observation)]
+fn fabricated_observation() -> framework::versioned_store::ReadObservation {
+    framework::versioned_store::ReadObservation {
+        object: ObjId { id: 0 },
+        version: framework::types::SeqNum { value: 2 },
+        store_id: Ghost(0),
+    }
 }
 
 } // verus!

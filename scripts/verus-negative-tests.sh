@@ -125,3 +125,12 @@ for case in reject_foreign_validation reject_foreign_commit; do
     grep -Eq 'assertion failed|precondition not satisfied' "$output" || { cat "$output"; exit 1; }
     echo "$case: rejected"
 done
+
+for case in reject_unversioned_commit reject_fabricated_observation; do
+    if run_verus --crate-type lib tests/verus/optimistic_observation_authority.rs --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'mismatched types|are private|constructor for an opaque datatype' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected at the storage boundary"
+done

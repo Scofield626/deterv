@@ -3,8 +3,6 @@
 pub mod framework;
 #[path = "../../verified_optimistic_rt/speculation.rs"]
 mod speculation;
-#[path = "../../verified_optimistic_rt/store.rs"]
-mod store;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
