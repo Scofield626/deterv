@@ -3,7 +3,6 @@
 import argparse
 import difflib
 import hashlib
-import io
 import json
 import math
 import os
@@ -33,12 +32,12 @@ def digest(path):
 
 def edit_source(root, edits, protected):
     patches = []
+    protected_paths = {source_path(root, entry) for entry in protected}
     for edit in edits:
         name = edit["file"]
         before = edit["before"]
         after = edit["after"]
         path = source_path(root, name)
-        protected_paths = {source_path(root, entry) for entry in protected}
         if path in protected_paths:
             raise ValueError(f"cannot edit protected property: {name}")
         source = path.read_text()
@@ -65,11 +64,14 @@ def snapshot(repo, revision, output):
         ["git", "-C", str(repo), "rev-parse", "--verify", revision + "^{commit}"],
         text=True,
     ).strip()
-    archive = subprocess.check_output(["git", "-C", str(repo), "archive", commit])
-    (output / "source.tar").write_bytes(archive)
+    archive = output / "source.tar"
+    with archive.open("wb") as stream:
+        subprocess.run(
+            ["git", "-C", str(repo), "archive", commit], stdout=stream, check=True
+        )
     root = output / "baseline" / "source"
     root.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+    with tarfile.open(archive) as tar:
         for member in tar.getmembers():
             source_path(root, member.name)
             if not member.isfile() and not member.isdir():
@@ -143,15 +145,13 @@ def run(args):
         report["revision"] = commit
         support = output / "support"
         support.mkdir()
+        report["support_sha256"] = {}
         for name in suite.get("support", []):
             original = source_path(args.suite.parent, name)
             target = source_path(support, name)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(original, target)
-        report["support_sha256"] = {
-            name: digest(source_path(support, name))
-            for name in suite.get("support", [])
-        }
+            report["support_sha256"][name] = digest(target)
         protected = {
             name: digest(source_path(baseline, name)) for name in suite["protected"]
         }
