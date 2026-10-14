@@ -55,6 +55,30 @@ done
 cp -R "$ROOT/framework" "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$mutation_dir/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
+# The relay must connect its concrete readiness bit to stored token ownership.
+for mutation in publish_without_ready claim_without_clear; do
+    cp "$ROOT/verified_rt/signal.rs" "$mutation_dir/verified_rt/signal.rs"
+    python3 - "$mutation_dir/verified_rt/signal.rs" "$mutation" <<'PY_RELAY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+old, new = {
+    "publish_without_ready": ("store(true)", "store(false)"),
+    "claim_without_clear": ("swap(false)", "swap(true)"),
+}[sys.argv[2]]
+assert source.count(old) == 1
+path.write_text(source.replace(old, new))
+PY_RELAY
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'invariant|assertion failed' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    echo "$mutation: rejected at the atomic ownership invariant"
+done
+cp "$ROOT/verified_rt/signal.rs" "$mutation_dir/verified_rt/signal.rs"
+
 for mutation in missing_read skipped_validation missing_changed discarded_reads cleared_reads \
     stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix missing_completion missing_application; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
