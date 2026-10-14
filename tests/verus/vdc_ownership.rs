@@ -40,6 +40,7 @@ pub fn claim_terminal_object_once(
     Tracked(state): Tracked<&mut VdcState>,
 )
     requires
+        old(vdc).cells_match(*old(state)),
         old(state).wf(),
         old(state).is_closed(),
         !old(state).claimed_terminal_objects().contains(obj),
@@ -55,6 +56,7 @@ pub fn claim_terminal_object_once(
 
 pub fn first_access_once(vdc: &mut Vdc, obj: ObjId, Tracked(state): Tracked<&mut VdcState>)
     requires
+        old(vdc).cells_match(*old(state)),
         old(vdc).allocations_wf(*old(state)),
         old(state).wf(),
         !old(state).is_closed(),

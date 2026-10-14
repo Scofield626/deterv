@@ -216,6 +216,7 @@ pub fn spawn_task<
     body: F,
 ) -> (result: TaskHandle<T>)
     requires
+        old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
@@ -235,6 +236,7 @@ pub fn spawn_task<
                 ==> authorities.handles.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
+        vdc.cells_match(*vdc_state),
         vdc.next_id() == old(vdc).next_id(),
         result.wf(),
         result.task_id() == task.id(),
@@ -288,6 +290,7 @@ pub fn spawn_task_detached<
     body: F,
 )
     requires
+        old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
@@ -307,6 +310,7 @@ pub fn spawn_task_detached<
                 ==> authorities.handles.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
+        vdc.cells_match(*vdc_state),
         vdc.next_id() == old(vdc).next_id(),
         vdc_state.wf(),
         !vdc_state.is_closed(),
@@ -348,6 +352,7 @@ pub fn collect_terminal_permit(
     Tracked(terminal_permits): Tracked<&mut TerminalPermits>,
 )
     requires
+        old(vdc).cells_match(*old(vdc_state)),
         old(vdc_state).wf(),
         old(vdc_state).is_closed(),
         !old(vdc_state).claimed_terminal_objects().contains(obj),
@@ -356,6 +361,7 @@ pub fn collect_terminal_permit(
         old(vdc_state).auth_ids().contains_key(obj),
         old(vdc_state).terminal_matches(*old(terminal_permits)),
     ensures
+        vdc.cells_match(*vdc_state),
         vdc.next_id() == old(vdc).next_id(),
         vdc_state.wf(),
         vdc_state.is_closed(),
@@ -563,6 +569,7 @@ fn spawn_task_impl<
     detached: bool,
 ) -> (result: Option<TaskHandle<T>>)
     requires
+        old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
@@ -582,6 +589,7 @@ fn spawn_task_impl<
                 ==> authorities.handles.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
+        vdc.cells_match(*vdc_state),
         vdc.next_id() == old(vdc).next_id(),
         vdc_state.wf(),
         !vdc_state.is_closed(),

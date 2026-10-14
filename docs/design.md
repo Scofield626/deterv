@@ -315,8 +315,10 @@ No cycle is possible, but progress also requires that tasks complete successfull
 Closing prevents registration without waiting for workers; terminal permission collection can block until publication.
 
 **Trust surface.**
-The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, concurrent map, async notifications, and store), which is trusted.
-The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::thread`, `crossbeam-channel`, Tokio, `DashMap`) and the user-provided `CommitStore`.
+The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, async notifications, and store), which is trusted.
+The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::thread`, `crossbeam-channel`, Tokio) and the user-provided `CommitStore`.
+Controller registration verifies its standard-library map operations against vstd's collection specifications and assumes the `ObjId` key model.
+The phase-token relay verifies atomic ownership transfer; notification only wakes a consumer and cannot create a token.
 This follows the standard Verus systems pattern: verify the ghost protocol end-to-end, trust the OS and concurrency substrate.
 See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 

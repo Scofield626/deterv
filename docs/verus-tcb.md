@@ -199,15 +199,16 @@ The returned permit's object, version, and authority identity follow from the TS
 ### `verified_rt/vdc/`
 
 `Vdc` and `VdcState` name the controller and its proof state without classifying the whole component as trusted.
-Registration-history reasoning and permit handoff are verified; the concrete controller operations listed below retain their trusted contracts.
+All controller operations, registration-history reasoning, and permit handoff are verified under the trusted specifications and key-model assumption below.
+There are no `external_body` or `assume_new` annotations in `verified_rt/vdc/`.
 Each execution run uses one VDC and only the history, allocated task IDs, handles, and completion evidence created within that run.
-This is an assumption of the trusted controller interface, not a verified singleton restriction.
+Single-run use remains a scope restriction, not a verified singleton property.
 The API does not verify isolation between runs or reject mixing their histories and completion evidence.
 
 `controller.rs` contains construction and task-ID allocation.
 `history.rs` contains verified registration, completion accounting, and closure.
 `controller.rs` also verifies cell creation and consumer-capability removal.
-`cells.rs` still trusts task registration and terminal claims.
+`cells.rs` verifies task handoff registration and terminal claims.
 `registration.rs` contains task-input validation and slot specifications.
 `register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
 Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
@@ -227,21 +228,23 @@ The pinned Verus release does not prove this key-model property for custom types
 Its allocation invariant places every issued ID below the next unused ID.
 Exhaustion returns `None` without changing the counter or history.
 
-- `claim_task_cells` (`external_body`) consumes the task allocation token and borrows the open history.
-  It accepts a validated `TaskSpec` and returns named prior/successor cells and their capabilities.
-  Matching registered versions and setup authorities justify the claims; verified registration then advances the history.
+`claim_task_cells` consumes the task allocation token and borrows the open history.
+Its loop verifies agreement between each processed input, its cells, and their capabilities.
+The registry invariant tracks the latest version for processed objects and the previous version for unprocessed objects.
+Verified history updates then establish agreement for the complete task.
 
 `create_successor` and `claim_consumer` are verified map operations under the key-model assumption above.
 Their contracts establish the exact insertion or removal in the map's cell view.
 An entry's type invariant binds its owned take capability to its cell's TSM instance.
 Creation retains that capability and returns the publisher's tokens.
 Claiming removes the entry and transfers the existing capability, without minting a replacement.
-The surrounding registration and terminal-claim contracts still assume correspondence between this map and logical history.
+`Vdc::cells_match` connects the concrete map to registered versions, setup authorities, and terminal claims.
+Construction establishes this invariant; registration and collection preserve it.
 
-- `take_terminal_cell` (`external_body`) requires closed registration and claims the object's terminal take capability once.
-  `claimed_terminal_objects` records object IDs at this claim, before waiting for publication.
-  `collect_terminal_permit` then waits for publication and obtains the actual permit through the verified handoff.
-  Repeated claims for the same object are rejected.
+`take_terminal_cell` verifies that closed registration has the object's final cell and removes its consumer capability.
+It updates `claimed_terminal_objects` in checked proof code before waiting for publication.
+`collect_terminal_permit` then waits for publication and obtains the actual permit through the verified handoff.
+Repeated claims for the same object are rejected.
 
 ### `verified_rt/state.rs`
 
@@ -297,8 +300,8 @@ Benchmark drivers that use the same spawn implementation still need to establish
 
 ## Open trust-reduction work
 
-The logical controller history is now exclusively owned, but concrete map routing and its correspondence to that history remain trusted.
-Verifying those map operations and reads and writes to shared store state would reduce trust further.
+Controller routing and token transfer are verified against vstd collection and atomic specifications.
+Those foundational specifications, the `ObjId` key model, runtime scheduling, notification delivery, and reads and writes to shared store state remain trusted.
 The value induction remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
 
 ## Verification evidence

@@ -34,7 +34,7 @@ impl VTaskId {
 
 /// Coordinator-owned dependency controller for one execution run.
 ///
-/// The trusted interface assumes this is the run's only VDC.
+/// The proof scope assumes this is the run's only VDC.
 /// Use its returned history, task IDs, and completion evidence only within that run.
 pub struct Vdc {
     /// Each object's latest cell whose consumer has not yet been assigned.
@@ -97,6 +97,30 @@ impl Vdc {
         (cell, publish_cap, phase)
     }
 
+    /// Exactly the latest unclaimed handoff for each registered object.
+    pub open spec fn pending_matches(
+        &self,
+        versions: IMap<ObjId, SeqNum>,
+        auth_ids: IMap<ObjId, AuthorityId>,
+        claimed: ISet<ObjId>,
+    ) -> bool {
+        forall|obj: ObjId|
+            #![trigger self.pending().contains_key(obj)]
+            {
+                &&& (self.pending().contains_key(obj) <==> versions.contains_key(obj)
+                    && !claimed.contains(obj))
+                &&& self.pending().contains_key(obj) ==> {
+                    &&& auth_ids.contains_key(obj)
+                    &&& self.pending()[obj].slot() == (obj, versions[obj])
+                    &&& self.pending()[obj].auth_id() == auth_ids[obj]
+                }
+            }
+    }
+
+    pub open spec fn cells_match(&self, state: VdcState) -> bool {
+        self.pending_matches(state.registered(), state.auth_ids(), state.claimed_terminal_objects())
+    }
+
     /// Concrete entries projected to their shared handoff cells.
     pub closed spec fn pending(&self) -> Map<ObjId, Arc<AuthorityCell>> {
         self.map@.map_values(|entry: AuthorityCellEntry| entry.cell)
@@ -118,6 +142,7 @@ impl Vdc {
             result.1@.wf(),
             result.0.pending() == Map::<ObjId, Arc<AuthorityCell>>::empty(),
             result.0.allocations_wf(result.1@),
+            result.0.cells_match(result.1@),
             !result.1@.is_closed(),
             result.1@.claimed_terminal_objects() == ISet::<ObjId>::empty(),
             result.1@.registered() == IMap::<ObjId, SeqNum>::empty(),

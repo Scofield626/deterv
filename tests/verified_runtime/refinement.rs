@@ -72,6 +72,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             i <= count,
             count < MAX_VERSION - INITIAL_VERSION,
             state.wf(),
+            vdc.cells_match(state),
             vdc.allocations_wf(state),
             authorities.wf(),
             state.auth_ids() == auth_ids,
@@ -199,6 +200,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         invariant
             count < MAX_VERSION - INITIAL_VERSION,
             state.wf(),
+            vdc.cells_match(state),
             state.auth_ids().dom() == ISet::<ObjId>::empty().insert(x).insert(y),
             state.completed().subset_of(log_task_ids(log)),
             state.is_closed(),

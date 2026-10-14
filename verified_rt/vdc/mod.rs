@@ -2,7 +2,7 @@
 //! Versioned dependency controller module for the verified runtime.
 //!
 //! Each execution run uses one coordinator-owned VDC and its own history and task evidence.
-//! The trusted interface assumes callers do not mix evidence from separate runs.
+//! The proof scope assumes callers do not mix evidence from separate runs.
 //!
 //! The public `verified_rt::vdc` surface is intentionally small:
 //! `Vdc`, `VdcState`, `TaskSpec`, and the spec helpers that
@@ -10,7 +10,7 @@
 //!
 //! - `controller.rs`: construction and task-ID allocation
 //! - `history.rs`: verified registration, completion history, and closure
-//! - `cells.rs`: trusted cell creation and capability claims
+//! - `cells.rs`: verified handoff registration and terminal claims
 //! - `registration.rs`: pure list/slot modeling for registrations
 
 mod cells;
