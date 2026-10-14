@@ -120,6 +120,30 @@ PY_CELL
 done
 cp "$ROOT/verified_rt/vdc/controller.rs" "$mutation_dir/verified_rt/vdc/controller.rs"
 
+for mutation in wrong_predecessor unrecorded_terminal missing_registry_agreement; do
+    cp "$ROOT/verified_rt/vdc/cells.rs" "$mutation_dir/verified_rt/vdc/cells.rs"
+    python3 - "$mutation_dir/verified_rt/vdc/cells.rs" "$mutation" <<'PY_REGISTRATION'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+old, new = {
+    "wrong_predecessor": ("(obj, version),\n                );", "(obj, version.next_exec()),\n                );"),
+    "unrecorded_terminal": ("state.claim_terminal(obj_id);", ""),
+    "missing_registry_agreement": ("old(self).cells_match(*old(state)),", "true,"),
+}[sys.argv[2]]
+assert source.count(old) == 1
+path.write_text(source.replace(old, new))
+PY_REGISTRATION
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'postcondition not satisfied|precondition not satisfied|assertion failed' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    echo "$mutation: rejected by registration verification"
+done
+cp "$ROOT/verified_rt/vdc/cells.rs" "$mutation_dir/verified_rt/vdc/cells.rs"
+
 for mutation in missing_read skipped_validation missing_changed discarded_reads cleared_reads \
     stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix missing_completion missing_application; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"

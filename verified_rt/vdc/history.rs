@@ -89,6 +89,23 @@ impl VdcState {
         self.allocated_task_ids = self.allocated_task_ids.insert(id);
     }
 
+    pub(super) proof fn claim_terminal(tracked &mut self, obj: ObjId)
+        requires
+            old(self).wf(),
+            old(self).is_closed(),
+        ensures
+            self.wf(),
+            self.is_closed(),
+            self.registered() == old(self).registered(),
+            self.log() == old(self).log(),
+            self.allocated_task_ids() == old(self).allocated_task_ids(),
+            self.completed() == old(self).completed(),
+            self.auth_ids() == old(self).auth_ids(),
+            self.claimed_terminal_objects() == old(self).claimed_terminal_objects().insert(obj),
+    {
+        self.claimed_terminal_objects = self.claimed_terminal_objects.insert(obj);
+    }
+
     /// Initial permissions remain with the coordinator until their first registration.
     pub closed spec fn initial_permissions_wf(self) -> bool {
         &&& self.registered().dom().subset_of(self.auth_ids().dom())
@@ -194,6 +211,7 @@ impl Vdc {
         Tracked(state): Tracked<&mut VdcState>,
     )
         requires
+            self.cells_match(*old(state)),
             old(state).wf(),
             !old(state).is_closed(),
             forall|a: int, b: int|
@@ -210,6 +228,7 @@ impl Vdc {
                 #![auto]
                 0 <= i < init_objs@.len() ==> !old(state).auth_ids().contains_key(init_objs@[i]),
         ensures
+            self.cells_match(*state),
             state.wf(),
             !state.is_closed(),
             state.registered() == old(state).registered(),
@@ -263,6 +282,7 @@ impl Vdc {
         Tracked(state): Tracked<&mut VdcState>,
     ) -> (result: VerifiedRtExecHandleBundle)
         requires
+            old(self).cells_match(*old(state)),
             old(state).wf(),
             !old(state).is_closed(),
             old(state).allocated_task_ids().contains(task.id()),
@@ -285,6 +305,7 @@ impl Vdc {
                 ).registered().contains_key(obj) ==> old(state).registered()[obj].value
                     < MAX_VERSION,
         ensures
+            self.cells_match(*state),
             self.next_id() == old(self).next_id(),
             state.wf(),
             !state.is_closed(),
@@ -364,7 +385,7 @@ impl Vdc {
             initial_permits: _,
             next_publish_caps: Tracked(next_publish_caps),
             next_phases: Tracked(next_phases),
-        } = self.claim_task_cells(task, task_spec, Tracked(&*state));
+        } = self.claim_task_cells(task_spec, Tracked(&*state));
         proof {
             assert forall|i: int|
                 #![trigger prior_cells[i]]
@@ -374,6 +395,7 @@ impl Vdc {
                     prior_cells[i].slot().0,
                 )
                 &&& prior_cells[i].auth_id() == auth_ids[prior_slot_seq(task_spec.view())[i].0]
+                &&& next_cells[i].slot() == next_slot_seq(task_spec.view())[i]
                 &&& next_cells[i].auth_id() == auth_ids[next_slot_seq(task_spec.view())[i].0]
             } by {
                 lemma_prior_slot_seq_entry(task_spec.view(), i);
