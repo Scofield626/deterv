@@ -15,7 +15,7 @@ pub struct Entry<V> {
 }
 
 /// Origins identify writers, not the framework's committed-access versions.
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Origin {
     Initial,
     Published { writer: u32, incarnation: u32 },

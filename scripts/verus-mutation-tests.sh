@@ -8,9 +8,10 @@ cp -R "$ROOT/verified_block_stm" "$mutation_dir/"
 printf 'pub mod verified_block_stm;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
 for mutation in ignore_estimate later_writer missing_value wrong_incarnation \
-    publish_estimate mark_done retain_removed; do
+    publish_estimate mark_done retain_removed bypass_cache omit_capture discard_capture_value; do
     cp "$ROOT/verified_block_stm/reads.rs" "$mutation_dir/verified_block_stm/reads.rs"
     cp "$ROOT/verified_block_stm/versions.rs" "$mutation_dir/verified_block_stm/versions.rs"
+    cp "$ROOT/verified_block_stm/captured_reads.rs" "$mutation_dir/verified_block_stm/captured_reads.rs"
     python3 - "$mutation_dir/verified_block_stm" "$mutation" <<'PY_READ'
 from pathlib import Path
 import sys
@@ -26,6 +27,14 @@ updates = {
     "mark_done": ("entry.estimate = true;", "entry.estimate = false;"),
     "retain_removed": ("writes.remove(&writer);", ""),
 }
+captures = {
+    "bypass_cache": ("self.entries.get(&key)", "Option::<&Captured<V>>::None"),
+    "omit_capture": ("self.entries.insert(key, captured.copy());", ""),
+    "discard_capture_value": ("let captured = Captured { origin, value };", "let captured = Captured { origin, value: None };"),
+}
+if sys.argv[2] in captures:
+    path = path.with_name("captured_reads.rs")
+    mutations = captures
 if sys.argv[2] in updates:
     path = path.with_name("versions.rs")
     mutations = updates
@@ -38,7 +47,7 @@ PY_READ
         echo "error: $mutation unexpectedly verified" >&2
         exit 1
     fi
-    grep -q 'postcondition not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    grep -Eq 'postcondition not satisfied|assertion failed' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
     echo "BlockSTM $mutation: rejected at the postcondition"
 done
 

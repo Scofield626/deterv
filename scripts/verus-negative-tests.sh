@@ -30,6 +30,18 @@ for case in reject_blockstm_estimate_value reject_blockstm_same_incarnation \
     echo "$case: rejected"
 done
 
+run_verus --crate-type lib tests/verus/block_stm_captured_reads.rs
+for case in reject_blockstm_recaptured_value reject_blockstm_recaptured_origin \
+    reject_blockstm_cached_dependency reject_blockstm_omitted_absence reject_blockstm_retry_absence; do
+    if run_verus --crate-type lib tests/verus/block_stm_captured_reads.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -q 'assertion failed' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected"
+done
+
 run_verus --crate-type lib tests/verus/pool_preconditions.rs
 for case in reject_submit reject_detached; do
     if run_verus --crate-type lib tests/verus/pool_preconditions.rs \
