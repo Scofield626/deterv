@@ -95,14 +95,20 @@ The separate Tokio runtime has no machine-checked refinement to this verified ru
 The optimistic runtime records dynamic reads through `ReadView::get` instead of requiring a declared access set.
 Its callbacks must support repeated execution, both at epoch start and after earlier transactions commit.
 Verus checks callback preconditions, preserves the complete callback output in execution evidence, and checks validation before commit.
-A tracked read ticket identifies the committed prefix observed during each speculative execution.
-The coordinator cannot advance that prefix while speculative execution holds a ticket.
+Each read records a private observation of its object and version.
+A reader/writer lock pairs the returned value with the concrete version; commits hold the write lock through application and version advancement.
+The runtime uses the verified `vstd::rwlock` implementation and no longer needs an epoch-phase state machine.
 A successful `EpochOutput` exposes task completion and final-version equality with its committed transaction log.
 These guarantees include empty-access tasks.
 
 Validation requires each recorded read version to match its permit at commit.
-The read ticket identifies the observed log prefix, so the proof derives read versions without a separate version map.
-The coordinator records every committed access in a concrete set and retries initial speculation if its reads overlap that set.
+The lock invariant ties the concrete version map to a `GhostVar` token.
+Its matching `GhostVarAuth` stays with the coordinator and connects that map to the current object permits.
+Observations copy version information without owning those permits or preventing later commits.
+Validation checks every observation, including repeated reads and absent objects.
+An earlier stale read cannot be hidden by a later current read of the same object.
+A mismatch rejects that invocation before any of its writes are applied.
+The initial invocation may retry once; a mismatched retry returns an error.
 Every access advances a permit, so even an earlier read-only transaction causes a retry on a shared read object.
 Blind writes do not cause retries because they have no observed read version to validate.
 
@@ -113,11 +119,11 @@ The callback's Verus postcondition is not a proof of this determinism assumption
 
 Induct on committed transactions in input order.
 All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the storage and no-bypass assumptions.
-When initial speculation passes validation, no earlier committed transaction accessed an object that it read.
-Faithful storage therefore preserves each recorded value through the preceding commits.
+Matching observed and current versions exclude any intervening committed access to each read object.
+Under faithful storage and no bypass mutation, each recorded value therefore equals the value at validation.
 Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
-No commit overlaps the retry, so the same callback argument applies directly to that prefix.
+The retry also validates every observation before commit, so the same callback argument applies.
 Faithful application of the validated writes extends the sequential prefix, including ordered duplicate writes.
 This establishes final-value equality for successful epochs as a written argument, outside Verus.
 

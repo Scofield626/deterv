@@ -1,82 +1,83 @@
+//! Observed versions cannot be replaced with current permits or a later repeated read.
 #[path = "../../framework/mod.rs"]
 pub mod framework;
-#[path = "../../verified_optimistic_rt/phase.rs"]
-mod phase;
 #[path = "../../verified_optimistic_rt/speculation.rs"]
 mod speculation;
+#[path = "../../verified_optimistic_rt/store.rs"]
+mod store;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
 use framework::permissions::PermitList;
-use framework::spec::sequential::{sequential_execution, Transaction};
 use framework::types::{ObjId, SeqNum, INITIAL_VERSION};
 use speculation::Execution;
 use vstd::prelude::*;
 
 verus! {
 
-broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties};
-// Current permits for x and y cannot validate an earlier read of x followed by a write to y.
+spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
+    ISet::new(|o: ObjId| keys.contains(o.id))
+}
 
 proof fn stale_read_with_current_permits(
     execution: Execution<(), u64, ()>,
     permits: PermitList,
     x: ObjId,
-    y: ObjId,
 )
     requires
-        x != y,
-        execution.log_prefix_len() == 0,
-        execution.reads() == set![x.id],
-        execution.writes() == seq![(y, 1u64)],
-        permits.versions()
-            == imap![
-            x => SeqNum { value: (INITIAL_VERSION + 1) as u64 },
-            y => SeqNum { value: INITIAL_VERSION },
-        ],
+        execution.reads().len() == 1,
+        execution.reads()[0].object() == x,
+        execution.reads()[0].version().value == INITIAL_VERSION,
+        permits.versions() == imap![x => SeqNum { value: (INITIAL_VERSION + 1) as u64 }],
 {
-    let log = seq![Transaction { task_id: 0, access_set: iset![x] }];
-    assert(execution.reads().contains(x.id));
-    assert(!execution.reads_match_permits(log, permits));
+    assert(!execution.reads_match_permits(permits));
 }
 
-// A retry observes the same prefix as the current permits, including after a read-only commit.
 proof fn retry_with_matching_read_version(
     execution: Execution<(), u64, ()>,
     permits: PermitList,
     x: ObjId,
 )
     requires
-        execution.log_prefix_len() == 1,
-        execution.reads() == set![x.id],
+        execution.reads().len() == 1,
+        execution.reads()[0].object() == x,
+        execution.reads()[0].version().value == INITIAL_VERSION + 1,
         permits.versions() == imap![x => SeqNum { value: (INITIAL_VERSION + 1) as u64 }],
 {
-    let log = seq![Transaction { task_id: 0, access_set: iset![x] }];
-    reveal_with_fuel(sequential_execution, 2);
-    assert(execution.reads_match_permits(log, permits));
+    assert(execution.reads_match_permits(permits));
 }
 
-// A write permit cannot replace a missing read permit.
 proof fn missing_read_permit(execution: Execution<(), u64, ()>, permits: PermitList, x: ObjId)
     requires
-        execution.log_prefix_len() == 0,
-        execution.reads().contains(x.id),
+        execution.reads().len() == 1,
+        execution.reads()[0].object() == x,
         !permits.versions().contains_key(x),
 {
-    assert(!execution.reads_match_permits(Seq::empty(), permits));
+    assert(!execution.reads_match_permits(permits));
 }
 
-// Blind writes have no observed read versions, even when their write permits have advanced.
-proof fn no_reads_to_validate(
+proof fn no_reads_to_validate(execution: Execution<(), u64, ()>, permits: PermitList)
+    requires
+        execution.reads().len() == 0,
+{
+    assert(execution.reads_match_permits(permits));
+}
+
+// A later current read must not hide an earlier stale read of the same object.
+proof fn repeated_read_keeps_earlier_version(
     execution: Execution<(), u64, ()>,
     permits: PermitList,
-    log: Seq<Transaction>,
+    x: ObjId,
 )
     requires
-        execution.log_prefix_len() == 0,
-        execution.reads().is_empty(),
+        execution.reads().len() == 2,
+        execution.reads()[0].object() == x,
+        execution.reads()[1].object() == x,
+        execution.reads()[0].version().value == INITIAL_VERSION,
+        execution.reads()[1].version().value == INITIAL_VERSION + 1,
+        permits.versions() == imap![x => SeqNum { value: (INITIAL_VERSION + 1) as u64 }],
 {
-    assert(execution.reads_match_permits(log, permits));
+    assert(!execution.reads_match_permits(permits));
 }
 
 } // verus!

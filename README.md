@@ -22,10 +22,12 @@ Storage must return current values and apply writes in order.
 ## Optimistic runtimes
 
 [`run_epoch`](verified_optimistic_rt/mod.rs) speculates concurrently, then validates and commits transactions in input order.
-Speculation records reads and buffers writes.
-Validation checks that no earlier committed transaction accessed an object read during speculation.
-This makes each observed read version match its commit permit, but also retries readers after read-only accesses.
-If validation fails, the runtime retries the transaction against the current store state.
+Speculation records each read and its version, and buffers writes.
+Validation compares every observed version with the coordinator's current version authority.
+A reader/writer lock pairs values with versions and protects write application plus version advancement.
+Every access advances a version, so validation also retries readers after read-only accesses.
+If validation fails, the runtime discards that invocation and retries against the current store state.
+The retry must also pass validation before commit.
 Commit applies the writes before the runtime proceeds to the next transaction.
 A successful `EpochOutput` proves callback completion, matching write application, and final-version equality with its committed transaction log, including tasks with no accesses.
 Physical storage remains trusted; final-value equality and eventual completion remain outside the verified guarantees.

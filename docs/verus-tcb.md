@@ -309,15 +309,20 @@ Value claims remain conditional on the assumptions and induction in [task semant
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`, `StoreHandle`, and `commit_effects`.
 It introduces no new trusted annotations.
 Callback invocation is verified and requires each callback's precondition for each `ReadView` with an empty read set.
-The private execution evidence connects the callback's postcondition to its complete recorded read set, ordered writes, result, task identity, and read-ticket prefix.
+The private execution evidence connects the callback's postcondition to its complete read observations, ordered writes, result, and task identity.
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
-`EpochPhase` gives each worker a tracked read ticket for the current committed prefix.
-Successful joins return those tickets; the coordinator must retire every ticket before it advances the prefix.
+`ObservedStore` uses the verified `vstd::rwlock` to protect its storage handle and concrete version map.
+Reads borrow both under a read lock; commits hold a write lock through application and version advancement.
+A `GhostVar` in the lock agrees with the coordinator's `GhostVarAuth`, whose map matches the current object permits.
+Private read observations retain a non-owning snapshot of that token.
+Their type invariant ties the recorded version to the snapshot, without freezing the authority.
+This replaces `EpochPhase`, read-ticket allocation and retirement, and the accumulated access set.
 The success contract exposes committed task completion and final-version equality with the committed transaction log.
 Each committed execution's recorded read versions must match the input permits retained by its application evidence.
-The observed log prefix fixes those read versions; obtaining current permits alone cannot validate an earlier read.
-The coordinator retries initial speculation after any earlier access to its read objects, including a read-only access.
+Every read is retained, including repeated and absent reads; validation cannot replace an earlier observation with a current version.
+The coordinator rejects mismatched versions and retries the initial invocation once, including after read-only accesses.
+A retry must pass the same validation before application.
 Empty-access tasks have execution evidence even though they advance no object permits.
 Completion also retains application evidence for each committed task's exact ordered writes and access set.
 

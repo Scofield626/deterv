@@ -10,16 +10,15 @@ use crate::framework::spec::versions::{advance_head, head_version};
 use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
-mod phase;
 mod speculation;
-use phase::{commit_transaction, EpochPhase};
+mod store;
 pub use speculation::ReadView;
 use speculation::{speculate, Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
+use store::{read_objects, ObservedStore};
 use vstd::prelude::*;
 use vstd::std_specs::hash::*;
-use vstd::tokens::InstanceId;
 
 verus! {
 
@@ -29,24 +28,8 @@ spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
     ISet::new(|o: ObjId| keys.contains(o.id))
 }
 
-fn validate_reads(reads: &HashSet<u64>, accessed: &HashSet<u64>) -> (out: bool)
-    ensures
-        out == reads@.disjoint(accessed@),
-{
-    for key in iter: reads.iter()
-        invariant
-            iter.seq().unref().to_set() == reads@,
-            forall|j: int| 0 <= j < iter.index() ==> !accessed@.contains(*#[trigger] iter.seq()[j]),
-    {
-        if accessed.contains(key) {
-            return false;
-        }
-    }
-    true
-}
-
 /// The coordinator retains each object's authority and current permit between commits.
-/// Workers hold read tickets; they never receive these permits.
+/// Workers record versions; they never receive these permits.
 /// Discarded speculations create or advance no object permits.
 tracked struct AuthoritiesAndPermits {
     entries: IMap<ObjId, (Arc<ObjInvariant>, Permit)>,
@@ -198,148 +181,71 @@ impl AuthoritiesAndPermits {
     }
 }
 
-/// Successful jobs return the read ticket only after constructing execution evidence.
-/// Inherits `prophetic` from `Speculation::from`, which checks the callback borrow's final read set.
-#[verifier::prophetic]
-spec fn completed_job<S: CommitStore, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>), R>(
-    out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>),
-    task: F,
-    epoch: InstanceId,
-    task_id: nat,
-    log_prefix_len: nat,
-    store: StoreHandle<S, ReadWrite>,
-) -> bool {
-    &&& out.0 == task
-    &&& out.1.from(task, epoch, task_id, log_prefix_len, store)
-    &&& out.2@.instance_id() == epoch
-    &&& out.2@.element() == (task_id, log_prefix_len)
-}
-
-/// Join all initial speculation before committing any transaction, including after worker errors.
-/// Return speculative outputs in reverse order so the coordinator can pop them in input order.
+/// Join all initial speculation, including after worker errors.
+/// Return outputs in reverse order so the coordinator can pop them in input order.
 fn speculate_epoch<
     S: CommitStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(
-    store: &Arc<StoreHandle<S, ReadWrite>>,
-    pool: &TrustedPool,
-    tasks: Vec<F>,
-    Tracked(phase): Tracked<&EpochPhase::Instance>,
-    Tracked(log_prefix_len): Tracked<&EpochPhase::log_prefix_len>,
-    Tracked(readers): Tracked<&mut EpochPhase::readers>,
-) -> (out: Result<Vec<(F, Speculation<F, S::Value, R>)>, String>) where S::Value: 'static
+>(store: &Arc<ObservedStore<S>>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
+    Vec<(F, Speculation<F, S::Value, R>)>,
+    String,
+>) where S::Value: 'static
     requires
-        log_prefix_len.instance_id() == phase.id(),
-        log_prefix_len.value() == 0,
-        old(readers).instance_id() == phase.id(),
-        old(readers).value() == 0,
         forall|j: int, view: &mut ReadView<S>|
             0 <= j < tasks.len() && view.reads().is_empty() ==> #[trigger] tasks@[j].requires(
                 (view,),
             ),
     ensures
-        readers.instance_id() == phase.id(),
-        out is Ok ==> readers.value() == 0,
         out is Ok ==> out->Ok_0.len() == tasks.len(),
         out is Ok ==> forall|j: int|
             #![trigger out->Ok_0@[j]]
             0 <= j < out->Ok_0.len() ==> {
                 let index = tasks.len() - 1 - j;
                 &&& out->Ok_0@[j].0 == tasks@[index]
-                &&& out->Ok_0@[j].1.from(tasks@[index], phase.id(), index as nat, 0, **store)
+                &&& out->Ok_0@[j].1.from(tasks@[index], index as nat, store.handle())
             },
 {
     let n = tasks.len();
     let ghost input = tasks@;
-    let mut jobs: Vec<PoolHandle<(F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)>> =
-        Vec::new();
+    let mut jobs: Vec<PoolHandle<(F, Speculation<F, S::Value, R>)>> = Vec::new();
     for task in submit: tasks.into_iter()
         invariant
             jobs.len() == submit.index(),
             submit.seq() == input,
             n == input.len(),
-            log_prefix_len.instance_id() == phase.id(),
-            log_prefix_len.value() == 0,
-            readers.instance_id() == phase.id(),
-            readers.value() == jobs.len(),
             forall|j: int, view: &mut ReadView<S>|
                 0 <= j < input.len() && view.reads().is_empty() ==> #[trigger] input[j].requires(
                     (view,),
                 ),
-            forall|j: int, out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
-                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> completed_job(
-                    out,
-                    input[j],
-                    phase.id(),
-                    j as nat,
-                    0,
-                    **store,
-                ),
+            forall|j: int, out: (F, Speculation<F, S::Value, R>)|
+                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
+                    && out.1.from(input[j], j as nat, store.handle()),
     {
-        let ghost task_id = jobs.len() as nat;
-        let tracked ticket = phase.start(task_id, log_prefix_len, readers);
-        let shared = store.clone();
-        let ghost epoch = phase.id();
-        let ghost snapshot_store = store;
-        let job = pool.submit(
-            move || -> (future: LocalFuture<
-                (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>),
-            >)
-                ensures
-                    forall|out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
-                     #[trigger]
-                        future.predicate(out) ==> completed_job(
-                            out,
-                            task,
-                            epoch,
-                            task_id,
-                            0,
-                            **snapshot_store,
-                        ),
-                { LocalFuture::new(speculate(shared, task, Tracked(ticket))) },
-        );
-        jobs.push(job);
+        jobs.push(submit_speculation(store, pool, task, Ghost(jobs.len() as nat)));
     }
-
     let mut speculations: Vec<(F, Speculation<F, S::Value, R>)> = Vec::new();
     let mut failure = None;
     while jobs.len() > 0
         invariant
             n == input.len(),
             jobs.len() + speculations.len() <= n,
-            log_prefix_len.instance_id() == phase.id(),
-            log_prefix_len.value() == 0,
-            readers.instance_id() == phase.id(),
-            failure is None ==> readers.value() == jobs.len(),
             failure is None ==> jobs.len() + speculations.len() == n,
-            forall|j: int, out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
-                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> completed_job(
-                    out,
-                    input[j],
-                    phase.id(),
-                    j as nat,
-                    0,
-                    **store,
-                ),
+            forall|j: int, out: (F, Speculation<F, S::Value, R>)|
+                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
+                    && out.1.from(input[j], j as nat, store.handle()),
             failure is None ==> forall|j: int|
                 #![trigger speculations@[j]]
                 0 <= j < speculations.len() ==> {
                     let index = n - 1 - j;
                     &&& speculations@[j].0 == input[index]
-                    &&& speculations@[j].1.from(input[index], phase.id(), index as nat, 0, **store)
+                    &&& speculations@[j].1.from(input[index], index as nat, store.handle())
                 },
         decreases jobs.len(),
     {
         let job = jobs.pop().unwrap();
         match job.join() {
-            Ok((task, speculation, ticket)) => {
-                let Tracked(ticket) = ticket;
-                proof {
-                    phase.finish(jobs.len() as nat, 0, log_prefix_len, readers, ticket);
-                }
-                speculations.push((task, speculation));
-            },
+            Ok(output) => speculations.push(output),
             Err(error) => failure = Some(error),
         }
     }
@@ -349,69 +255,29 @@ fn speculate_epoch<
     Ok(speculations)
 }
 
-/// The retry's ticket records the coordinator's current `log_prefix_len`.
-fn retry_transaction<
+/// Both initial execution and retry use the same invocation contract.
+fn submit_speculation<
     S: CommitStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(
-    store: &Arc<StoreHandle<S, ReadWrite>>,
-    pool: &TrustedPool,
-    task: F,
-    Tracked(phase): Tracked<&EpochPhase::Instance>,
-    Tracked(log_prefix_len): Tracked<&EpochPhase::log_prefix_len>,
-    Tracked(readers): Tracked<&mut EpochPhase::readers>,
-) -> (out: Result<(F, Speculation<F, S::Value, R>), String>) where S::Value: 'static
+>(store: &Arc<ObservedStore<S>>, pool: &TrustedPool, task: F, Ghost(task_id): Ghost<nat>) -> (job:
+    PoolHandle<(F, Speculation<F, S::Value, R>)>) where S::Value: 'static
     requires
-        log_prefix_len.instance_id() == phase.id(),
-        old(readers).instance_id() == phase.id(),
-        old(readers).value() == 0,
         forall|view: &mut ReadView<S>|
             view.reads().is_empty() ==> #[trigger] task.requires((view,)),
     ensures
-        readers.instance_id() == phase.id(),
-        out is Ok ==> readers.value() == 0,
-        out is Ok ==> out->Ok_0.0 == task,
-        out is Ok ==> out->Ok_0.1.from(
-            task,
-            phase.id(),
-            log_prefix_len.value(),
-            log_prefix_len.value(),
-            **store,
-        ),
+        forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
+            job.predicate(out) ==> out.0 == task && out.1.from(task, task_id, store.handle()),
 {
-    let ghost position = log_prefix_len.value();
-    let tracked ticket = phase.start(position, log_prefix_len, readers);
     let shared = store.clone();
-    let ghost epoch = phase.id();
-    let ghost snapshot_store = store;
-    let job = pool.submit(
-        move || -> (future: LocalFuture<
-            (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>),
-        >)
+    let ghost handle = store.handle();
+    pool.submit(
+        move || -> (future: LocalFuture<(F, Speculation<F, S::Value, R>)>)
             ensures
-                forall|out: (F, Speculation<F, S::Value, R>, Tracked<EpochPhase::tickets>)|
-                 #[trigger]
-                    future.predicate(out) ==> completed_job(
-                        out,
-                        task,
-                        epoch,
-                        position,
-                        position,
-                        **snapshot_store,
-                    ),
-            { LocalFuture::new(speculate(shared, task, Tracked(ticket))) },
-    );
-    match job.join() {
-        Ok((task, speculation, ticket)) => {
-            let Tracked(ticket) = ticket;
-            proof {
-                phase.finish(position, position, log_prefix_len, readers, ticket);
-            }
-            Ok((task, speculation))
-        },
-        Err(error) => Err(error),
-    }
+                forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
+                    future.predicate(out) ==> out.0 == task && out.1.from(task, task_id, handle),
+            { LocalFuture::new(speculate(shared, task, Ghost(task_id))) },
+    )
 }
 
 /// Successful epoch output, with private evidence for committed executions, applied writes, and final versions.
@@ -451,8 +317,8 @@ spec fn committed_executions<
             &&& write_witnesses[j].input_permits().objs() == log[j].access_set
             &&& e.result() == results[j]
             &&& log[j].task_id == j
-            &&& log[j].access_set == objects(e.reads()).union(write_data_objs(e.writes()))
-            &&& e.reads_match_permits(log.take(j), write_witnesses[j].input_permits())
+            &&& log[j].access_set == read_objects(e.reads()).union(write_data_objs(e.writes()))
+            &&& e.reads_match_permits(write_witnesses[j].input_permits())
         }
 }
 
@@ -515,21 +381,13 @@ pub fn run_epoch<
     let store = Arc::new(StoreHandle::new(store));
     let n = tasks.len();
     let ghost input = tasks@;
-    let tracked (phase, mut log_prefix_len, mut readers, tickets) = EpochPhase::Instance::new();
-    let mut speculations = match speculate_epoch(
-        &store,
-        pool,
-        tasks,
-        Tracked(&phase),
-        Tracked(&log_prefix_len),
-        Tracked(&mut readers),
-    ) {
+    let (observed, Tracked(mut versions)) = ObservedStore::new(store.clone());
+    let observed = Arc::new(observed);
+    let mut speculations = match speculate_epoch(&observed, pool, tasks) {
         Ok(speculations) => speculations,
         Err(error) => return Err(error),
     };
 
-    // Every committed access advances a permit, including a read-only access.
-    let mut accessed: HashSet<u64> = HashSet::new();
     let mut results = Vec::new();
     let ghost mut log: Seq<Transaction> = Seq::empty();
     let tracked mut write_witnesses = Seq::<StoreWitness<S::Value>>::tracked_empty();
@@ -547,19 +405,17 @@ pub fn run_epoch<
                 0 <= j < input.len() && view.reads().is_empty() ==> #[trigger] input[j].requires(
                     (view,),
                 ),
-            log_prefix_len.instance_id() == phase.id(),
-            log_prefix_len.value() == i,
-            readers.instance_id() == phase.id(),
-            readers.value() == 0,
             forall|j: int|
                 #![trigger speculations@[j]]
                 0 <= j < speculations.len() ==> {
                     let index = n - 1 - j;
                     &&& speculations@[j].0 == input[index]
-                    &&& speculations@[j].1.from(input[index], phase.id(), index as nat, 0, *store)
+                    &&& speculations@[j].1.from(input[index], index as nat, *store)
                 },
             authorities.wf(i as nat),
-            objects(accessed@) == authorities.versions().dom(),
+            observed.handle() == *store,
+            versions.id() == observed.authority_id(),
+            versions@ == authorities.versions(),
             committed_executions(executions, write_witnesses, input, results@, log, *store),
             log.len() == i,
             authorities.versions() == sequential_execution(log).object_versions,
@@ -567,40 +423,42 @@ pub fn run_epoch<
     {
         let (task, mut speculation) = speculations.pop().unwrap();
         assert(task == input[i as int]);
-        if !validate_reads(&speculation.reads, &accessed) {
+        if !observed.validate(&speculation.reads, Tracked(&versions)) {
             speculation =
-            match retry_transaction(
-                &store,
-                pool,
-                task,
-                Tracked(&phase),
-                Tracked(&log_prefix_len),
-                Tracked(&mut readers),
-            ) {
+            match submit_speculation(&observed, pool, task, Ghost(i as nat)).join() {
                 Ok((retried, replacement)) => {
                     assert(retried == input[i as int]);
                     replacement
                 },
                 Err(error) => return Err(error),
             };
+            assert(speculation.from(input[i as int], i as nat, *store));
+            // Validate retries too; no invocation may commit mismatched observations.
+            if !observed.validate(&speculation.reads, Tracked(&versions)) {
+                return Err("read version changed during retry".to_string());
+            }
         }
-        assert(speculation.wf());
-        assert(speculation.execution@.log_prefix_len() == i || speculation.reads@.disjoint(
-            accessed@,
-        ));
-        assert(speculation.execution@.log_prefix_len() == i || objects(
-            speculation.execution@.reads(),
-        ).disjoint(objects(accessed@)));
         let ghost validated_execution = speculation.execution@;
-
-        // Collect one permit per read or written object after selecting the invocation.
-        let ghost read_objects = speculation.reads@;
-        let mut access = speculation.reads;
+        let ghost read_objects = read_objects(speculation.reads@);
+        let mut access: HashSet<u64> = HashSet::new();
+        for read in iter: speculation.reads.iter()
+            invariant
+                read_objects == store::read_objects(speculation.reads@),
+                objects(access@).subset_of(read_objects),
+                forall|j: int|
+                    0 <= j < iter.index() ==> access@.contains(
+                        #[trigger] speculation.reads@[j].object().id,
+                    ),
+        {
+            assert(read_objects.contains(read.object()));
+            access.insert(read.key().id);
+        }
+        assert(objects(access@) =~= read_objects);
         for write in iter: speculation.writes.iter()
             invariant
-                read_objects.subset_of(access@),
+                read_objects.subset_of(objects(access@)),
                 objects(access@).subset_of(
-                    objects(read_objects).union(write_data_objs(speculation.writes@)),
+                    read_objects.union(write_data_objs(speculation.writes@)),
                 ),
                 forall|j: int|
                     0 <= j < iter.index() ==> access@.contains(
@@ -610,26 +468,20 @@ pub fn run_epoch<
             access.insert(write.0.id);
         }
 
-        assert(objects(access@) =~= objects(read_objects).union(
-            write_data_objs(speculation.writes@),
-        ));
+        assert(objects(access@) =~= read_objects.union(write_data_objs(speculation.writes@)));
         let ghost prior_versions = authorities.versions();
         let len = access.len();
         // Take permits for transaction i only after validation or retry determines its accesses.
         let tracked (invariants, permits) = authorities.take(access@, i as nat);
         let txn_permits = PermitList { len, permits: Tracked(permits) };
-        // Initial reads retain INITIAL_VERSION; a retry reads the current prefix.
-        assert(validated_execution.reads_match_permits(log, txn_permits));
-        assert(readers.value() == 0);
-        let committed = commit_transaction(
-            &store,
+        assert(validated_execution.reads_match_permits(txn_permits));
+        let committed = observed.commit_transaction(
             i as u64,
             &speculation.writes,
+            &access,
             Tracked(&invariants),
             txn_permits,
-            Tracked(&phase),
-            Tracked(&mut log_prefix_len),
-            Tracked(&readers),
+            Tracked(&mut versions),
         );
         let (advanced, Tracked(witness)) = committed.release(
             Ghost(store.id()),
@@ -642,30 +494,12 @@ pub fn run_epoch<
             let ghost previous_log = log;
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
             assert(log.drop_last() == previous_log);
-            // Appending a commit preserves every earlier invocation's observed prefix.
-            assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(
-                j,
-            ) by {
-                assert(log.take(j) =~= previous_log.take(j));
-            }
             assert(authorities.versions() == sequential_execution(log).object_versions);
             write_witnesses.tracked_push(witness);
             executions.tracked_push(speculation.execution.get());
         }
-        // Record all accesses so later initial speculations detect version advances.
-        let ghost prior_accessed = accessed@;
-        for key in iter: access.iter()
-            invariant
-                iter.seq().unref().to_set() == access@,
-                prior_accessed.subset_of(accessed@),
-                accessed@.subset_of(prior_accessed.union(access@)),
-                forall|j: int|
-                    0 <= j < iter.index() ==> accessed@.contains(#[trigger] *iter.seq()[j]),
-        {
-            accessed.insert(*key);
-        }
-        assert(accessed@ =~= prior_accessed.union(access@));
         results.push(speculation.result);
+        assert(committed_executions(executions, write_witnesses, input, results@, log, *store));
         i += 1;
     }
     proof {

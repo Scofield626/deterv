@@ -55,10 +55,11 @@ done
 cp -R "$ROOT/framework" "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$mutation_dir/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
-for mutation in missing_read skipped_validation missing_accessed discarded_reads cleared_reads \
-    stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix missing_completion missing_application; do
+for mutation in missing_read skipped_validation missing_version_update discarded_reads cleared_reads \
+    stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_task missing_completion missing_application; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
     cp "$ROOT/verified_optimistic_rt/speculation.rs" "$mutation_dir/verified_optimistic_rt/speculation.rs"
+    cp "$ROOT/verified_optimistic_rt/store.rs" "$mutation_dir/verified_optimistic_rt/store.rs"
     python3 - "$mutation_dir/verified_optimistic_rt" "$mutation" <<'PY_MUTATION'
 from pathlib import Path
 import sys
@@ -68,12 +69,12 @@ retry = """Ok((retried, replacement)) => {
                     assert(retried == input[i as int]);
                     replacement"""
 mutations = {
-    "missing_read": ("speculation.rs", "self.reads.insert(object.id);", ""),
-    "skipped_validation": ("mod.rs", "if !validate_reads(&speculation.reads, &accessed)", "if false"),
-    "missing_accessed": ("mod.rs", "accessed.insert(*key);", ""),
-    "discarded_reads": ("speculation.rs", "Speculation { reads: view.reads,", "Speculation { reads: HashSet::new(),"),
-    "cleared_reads": ("speculation.rs", "let ghost returned = output;", "view.reads = HashSet::new();\n    let ghost returned = output;"),
-    "wrong_execution_prefix": ("speculation.rs", "log_prefix_len: ticket@.element().1,", "log_prefix_len: ticket@.element().1 + 1,"),
+    "missing_read": ("speculation.rs", "self.reads.push(observation);", ""),
+    "skipped_validation": ("mod.rs", "if !observed.validate(&speculation.reads, Tracked(&versions))", "if false"),
+    "missing_version_update": ("store.rs", "state.values.insert(*key, current + 1);", ""),
+    "discarded_reads": ("speculation.rs", "Speculation { reads: view.reads,", "Speculation { reads: Vec::new(),"),
+    "cleared_reads": ("speculation.rs", "let ghost returned = output;", "view.reads = Vec::new();\n    let ghost returned = output;"),
+    "wrong_execution_task": ("speculation.rs", "task_id: task_id@,", "task_id: task_id@ + 1,"),
     "missing_completion": ("mod.rs", "executions.tracked_push(speculation.execution.get());", ""),
     "missing_application": ("mod.rs", "write_witnesses.tracked_push(witness);", ""),
 }
@@ -84,7 +85,7 @@ for field in ("reads", "writes", "result"):
 filename, before, after = mutations[mutation]
 path = root / filename
 source = path.read_text()
-assert source.count(before) == 1, mutation
+assert source.count(before) == (2 if mutation == "skipped_validation" else 1), mutation
 path.write_text(source.replace(before, after))
 PY_MUTATION
     if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
@@ -95,27 +96,58 @@ PY_MUTATION
     echo "$mutation: rejected"
 done
 
-# The contract must use the invocation's observed prefix, not the current commit prefix.
+# Version comparison must use every recorded observation.
 cp "$ROOT/verified_optimistic_rt/speculation.rs" "$mutation_dir/verified_optimistic_rt/speculation.rs"
+cp "$ROOT/verified_optimistic_rt/store.rs" "$mutation_dir/verified_optimistic_rt/store.rs"
 mkdir -p "$mutation_dir/tests/verus"
 cp "$ROOT/tests/verus/optimistic_read_versions.rs" "$mutation_dir/tests/verus/"
-python3 - "$mutation_dir/verified_optimistic_rt/speculation.rs" <<'PY_PREFIX'
+python3 - "$mutation_dir/verified_optimistic_rt/speculation.rs" <<'PY_OBSERVATION'
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 source = path.read_text()
-observed = "log.take(self.log_prefix_len() as int)"
-assert source.count(observed) == 1
-path.write_text(source.replace(observed, "log.take(log.len() as int)"))
-PY_PREFIX
+comparison = "permits.versions()[read.object()] == read.version()"
+assert source.count(comparison) == 1
+path.write_text(source.replace(comparison, "true"))
+PY_OBSERVATION
 if run_verus --crate-type lib "$mutation_dir/tests/verus/optimistic_read_versions.rs" >"$mutation_dir/output" 2>&1; then
-    echo "error: ignored observed prefix unexpectedly verified" >&2
+    echo "error: ignored read version unexpectedly verified" >&2
     exit 1
 fi
 grep -q 'assertion failed' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
-echo "ignored observed prefix: rejected"
-
+echo "ignored read version: rejected"
 cp "$ROOT/verified_optimistic_rt/speculation.rs" "$mutation_dir/verified_optimistic_rt/speculation.rs"
+
+# Observations need the right version and a storage borrow protected by the lock.
+for mutation in fabricated_read_version released_before_read released_before_apply; do
+    cp "$ROOT/verified_optimistic_rt/store.rs" "$mutation_dir/verified_optimistic_rt/store.rs"
+    cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
+    python3 - "$mutation_dir/verified_optimistic_rt/store.rs" "$mutation" <<'PY_VERSION'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+mutations = {
+    "fabricated_read_version": ("version: SeqNum { value: version },", "version: SeqNum { value: INITIAL_VERSION },"),
+    "released_before_read": ("let value = state.store.read(&object);", "guard.release_read();\n        let value = state.store.read(&object);"),
+    "released_before_apply": ("let committed = commit_effects(", "guard.release_write(state);\n        let committed = commit_effects("),
+}
+before, after = mutations[sys.argv[2]]
+assert source.count(before) == 1
+path.write_text(source.replace(before, after))
+PY_VERSION
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    if [[ "$mutation" == fabricated_read_version ]]; then
+        grep -Eq 'invariant|precondition not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    else
+        grep -Eq 'cannot move out of|borrow of moved value|use of moved value' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    fi
+    echo "$mutation: rejected"
+done
+cp "$ROOT/verified_optimistic_rt/store.rs" "$mutation_dir/verified_optimistic_rt/store.rs"
 
 # Keep the replacement helper verified, but expose only the ghost advancement contract.
 # Callers must reject that contract even when the helper's implementation applies writes.
@@ -154,26 +186,26 @@ for caller in verified_rt/task.rs verified_optimistic_rt/mod.rs; do
     for mutation in version_only wrong_batch wrong_task; do
         cp "$ROOT/verified_rt/task.rs" "$mutation_dir/verified_rt/task.rs"
         cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
-        cp "$ROOT/verified_optimistic_rt/phase.rs" "$mutation_dir/verified_optimistic_rt/phase.rs"
+        cp "$ROOT/verified_optimistic_rt/store.rs" "$mutation_dir/verified_optimistic_rt/store.rs"
         python3 - "$mutation_dir/$caller" "$mutation" <<'PY_CALLER'
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 source = path.read_text()
 commit_fn = "commit_effects" if "&write_data," in source else "commit_transaction"
-start = source.index("let committed = " + commit_fn + "(")
+start = source.index("let committed = " + ("observed." if commit_fn == "commit_transaction" else "") + commit_fn + "(")
 end = source.index("\n", source.index(");", start))
 call = source[start:end]
 if commit_fn == "commit_transaction" and sys.argv[2] == "version_only":
-    # Preserve the epoch transition and weaken only its application guarantees.
-    phase = path.with_name("phase.rs")
-    contract = phase.read_text()
-    application = contract.index("        out.matches(store.id(), task_id, writes@),")
-    body = contract.index("\n{", application)
-    phase.write_text(contract[:application] + contract[body:])
+    # Preserve version updates and weaken only the application guarantees.
+    store = path.with_name("store.rs")
+    contract = store.read_text()
+    application = contract.index("            out.matches(self.handle().id(), task_id, writes@),")
+    body = contract.index("\n    {", application)
+    store.write_text(contract[:application] + contract[body:])
     sys.exit(0)
 if commit_fn == "commit_transaction" and sys.argv[2] == "wrong_task":
-    # Test application release without failing the existing phase precondition.
+    # Test application release for the intended input transaction.
     task = "Ghost(i as u64)"
     assert source.count(task) == 1
     path.write_text(source.replace(task, "Ghost(u64::MAX)"))
