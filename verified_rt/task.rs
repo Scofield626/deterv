@@ -208,7 +208,7 @@ pub fn spawn_task<
 >(
     pool: &TrustedPool,
     store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: Arc<Vdc>,
+    vdc: &mut Vdc,
     task_spec: TaskSpec,
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
@@ -235,6 +235,7 @@ pub fn spawn_task<
                 ==> authorities.handles.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
+        vdc.next_id() == old(vdc).next_id(),
         result.wf(),
         result.task_id() == task.id(),
         vdc_state.wf(),
@@ -279,7 +280,7 @@ pub fn spawn_task_detached<
 >(
     pool: &TrustedPool,
     store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: Arc<Vdc>,
+    vdc: &mut Vdc,
     task_spec: TaskSpec,
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
@@ -306,6 +307,7 @@ pub fn spawn_task_detached<
                 ==> authorities.handles.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
+        vdc.next_id() == old(vdc).next_id(),
         vdc_state.wf(),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
@@ -339,7 +341,7 @@ pub fn spawn_task_detached<
 /// Collect one object's final permit after the controller closes.
 /// The controller's recorded authority identity binds the permit to this run.
 pub fn collect_terminal_permit(
-    vdc: &Vdc,
+    vdc: &mut Vdc,
     obj: ObjId,
     terminal: SeqNum,
     Tracked(vdc_state): Tracked<&mut VdcState>,
@@ -354,6 +356,7 @@ pub fn collect_terminal_permit(
         old(vdc_state).auth_ids().contains_key(obj),
         old(vdc_state).terminal_matches(*old(terminal_permits)),
     ensures
+        vdc.next_id() == old(vdc).next_id(),
         vdc_state.wf(),
         vdc_state.is_closed(),
         vdc_state.registered() == old(vdc_state).registered(),
@@ -551,7 +554,7 @@ fn spawn_task_impl<
 >(
     pool: &TrustedPool,
     store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: Arc<Vdc>,
+    vdc: &mut Vdc,
     task_spec: TaskSpec,
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
@@ -579,6 +582,7 @@ fn spawn_task_impl<
                 ==> authorities.handles.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
+        vdc.next_id() == old(vdc).next_id(),
         vdc_state.wf(),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),

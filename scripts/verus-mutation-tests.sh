@@ -79,6 +79,24 @@ PY_RELAY
 done
 cp "$ROOT/verified_rt/signal.rs" "$mutation_dir/verified_rt/signal.rs"
 
+# An allocated ID must advance the counter beyond every issued ID.
+cp "$ROOT/verified_rt/vdc/controller.rs" "$mutation_dir/verified_rt/vdc/controller.rs"
+python3 - "$mutation_dir/verified_rt/vdc/controller.rs" <<'PY_COUNTER'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+assert source.count("self.next_id = id + 1;") == 1
+path.write_text(source.replace("self.next_id = id + 1;", "self.next_id = id;"))
+PY_COUNTER
+if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+    echo "error: repeated task ID unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'postcondition not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+echo "repeated task ID: rejected at the allocation postcondition"
+cp "$ROOT/verified_rt/vdc/controller.rs" "$mutation_dir/verified_rt/vdc/controller.rs"
+
 for mutation in missing_read skipped_validation missing_changed discarded_reads cleared_reads \
     stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix missing_completion missing_application; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"

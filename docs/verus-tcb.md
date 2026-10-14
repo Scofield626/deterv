@@ -211,27 +211,25 @@ The API does not verify isolation between runs or reject mixing their histories 
 `register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
 Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
 
-- `Vdc` (`external_body`)
-  Trusted predicate: owns the concrete dependency-controller runtime state —
-  a `DashMap` plus atomic task-ID counter.
-  Justification: the concrete concurrent map is outside Verus.
-  Downstream callers: verified-runtime registration and terminal-collection paths.
+`Vdc` is a verified struct with exclusively borrowed registration storage.
+Workers retain their own cell handles and do not access the controller.
+The map keeps one unclaimed successor per object; versions remain part of each cell's identity.
+The standard-library `HashMap` uses primitive `u64` keys and vstd's existing collection specifications.
+Those library specifications remain part of the trusted foundation.
 
-- `Vdc::new` (`external_body`) constructs an empty controller and its sole tracked history together.
-  `VdcState::wf` describes registration history and lifecycle state without a controller identity.
-  There is no repeatable `init_state` authority mint.
-
-- `next_task_id_with_state` (`external_body`) returns an opaque, consumable task ID for the run.
-  The atomic checked increment returns `None` at exhaustion and never wraps; the mutable history records successful allocations.
+`Vdc::new` constructs empty tracked history explicitly and verifies its invariants.
+`next_task_id_with_state` uses a checked sequential counter and updates the allocated-ID set in verified code.
+Its allocation invariant places every issued ID below the next unused ID.
+Exhaustion returns `None` without changing the counter or history.
 
 - `claim_task_cells` (`external_body`) consumes the task allocation token and borrows the open history.
   It accepts a validated `TaskSpec` and returns named prior/successor cells and their capabilities.
   Matching registered versions and setup authorities justify the claims; verified registration then advances the history.
 
-- `create_successor` and `take_cell` are private `external_body` helpers within the trusted map boundary.
+- `create_successor` and `claim_consumer` are private `external_body` helpers within the trusted map boundary.
   Creation returns the publisher's tokens immediately and stores only the cell and its unclaimed take capability.
   Claiming removes the whole map entry and transfers it to the consumer.
-  Neither helper returns a map guard, so predecessor and successor operations cannot hold the same shard lock together.
+  Exclusive controller access prevents concurrent map mutation.
   Tasks retain the cell through `Arc` ownership until publication and consumption finish.
 
 - `take_terminal_cell` (`external_body`) requires closed registration and claims the object's terminal take capability once.
@@ -293,7 +291,7 @@ Benchmark drivers that use the same spawn implementation still need to establish
 
 ## Open trust-reduction work
 
-The logical controller history is now exclusively owned, but concrete DashMap routing and its correspondence to that history remain trusted.
+The logical controller history is now exclusively owned, but concrete map routing and its correspondence to that history remain trusted.
 Verifying those map operations and reads and writes to shared store state would reduce trust further.
 The value induction remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
 
