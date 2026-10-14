@@ -59,33 +59,29 @@ for mutation in missing_read skipped_validation missing_changed discarded_reads 
     stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_prefix missing_completion missing_application; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
     cp "$ROOT/verified_optimistic_rt/speculation.rs" "$mutation_dir/verified_optimistic_rt/speculation.rs"
-    python3 - "$mutation_dir/verified_optimistic_rt" "$mutation" <<'PY_MUTATION'
+    python3 - "$mutation_dir" "$mutation" "$ROOT" <<'PY_MUTATION'
 from pathlib import Path
 import sys
+sys.path.insert(0, sys.argv[3])
+from tools.proofcheck.__main__ import edit_source, load_suite
 root = Path(sys.argv[1])
 mutation = sys.argv[2]
-retry = """Ok((retried, replacement)) => {
-                    assert(retried == input[i as int]);
-                    replacement"""
-mutations = {
+suite = load_suite(Path(sys.argv[3]) / "tools/proofcheck/cases/runtime.toml")
+mutations = {case["id"]: case["edit"] for case in suite["case"]}
+# Reuse the retry shape for the read and result variants.
+retry, = mutations["stale_retry_writes"]
+for field in ("reads", "result"):
+    mutations[f"stale_retry_{field}"] = [
+        {**retry, "after": retry["after"].replace(".writes", f".{field}")}
+    ]
+for name, (filename, before, after) in {
     "missing_read": ("speculation.rs", "self.reads.insert(object.id);", ""),
     "skipped_validation": ("mod.rs", "if !validate_reads(&speculation.reads, &changed)", "if false"),
     "missing_changed": ("mod.rs", "changed.insert(write.0.id);", ""),
-    "discarded_reads": ("speculation.rs", "Speculation { reads: view.reads,", "Speculation { reads: HashSet::new(),"),
     "cleared_reads": ("speculation.rs", "let ghost returned = output;", "view.reads = HashSet::new();\n    let ghost returned = output;"),
-    "wrong_execution_prefix": ("speculation.rs", "log_prefix_len: ticket@.element().1,", "log_prefix_len: ticket@.element().1 + 1,"),
-    "missing_completion": ("mod.rs", "executions.tracked_push(speculation.execution.get());", ""),
-    "missing_application": ("mod.rs", "write_witnesses.tracked_push(witness);", ""),
-}
-for field in ("reads", "writes", "result"):
-    mutations[f"stale_retry_{field}"] = ("mod.rs", retry,
-        retry.replace("retried, replacement", "retried, mut replacement")
-        .replace("                    replacement", f"                    replacement.{field} = speculation.{field};\n                    replacement"))
-filename, before, after = mutations[mutation]
-path = root / filename
-source = path.read_text()
-assert source.count(before) == 1, mutation
-path.write_text(source.replace(before, after))
+}.items():
+    mutations[name] = [{"file": f"verified_optimistic_rt/{filename}", "before": before, "after": after}]
+edit_source(root, mutations[mutation], suite["protected"])
 PY_MUTATION
     if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
         echo "error: $mutation unexpectedly verified" >&2
