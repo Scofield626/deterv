@@ -41,21 +41,21 @@ impl Vdc {
     /// The publisher and consumer keep the cell alive through their own `Arc`s.
     /// Only the trusted registration and terminal-claim operations call this helper.
     #[verifier::external_body]
-    fn take_cell(&self, slot: ObjKey) -> AuthorityCellEntry {
-        self.map.remove(&slot).expect("cell missing or already claimed").1
+    fn claim_consumer(&mut self, slot: ObjKey) -> AuthorityCellEntry {
+        self.map.remove(&slot.0).expect("cell missing or already claimed")
     }
 
     /// Create a successor and retain only the future consumer's take capability.
     /// Registration guarantees this object/version slot has not been created before.
     #[verifier::external_body]
-    fn create_successor(&self, slot: ObjKey, auth_id: Ghost<AuthorityId>) -> (
+    fn create_successor(&mut self, slot: ObjKey, auth_id: Ghost<AuthorityId>) -> (
         Arc<AuthorityCell>,
         Tracked<AuthorityProtocol::publish_cap>,
         Tracked<AuthorityProtocol::phase>,
     ) {
         let (cell, publish_cap, phase, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
         let cell = Arc::new(cell);
-        let previous = self.map.insert(slot, AuthorityCellEntry { cell: cell.clone(), take_cap });
+        let previous = self.map.insert(slot.0, AuthorityCellEntry { cell: cell.clone(), take_cap });
         assert!(previous.is_none(), "successor cell already registered");
         (cell, publish_cap, phase)
     }
@@ -66,7 +66,7 @@ impl Vdc {
     /// The consumed task token and matching registered versions prevent repeated claims.
     #[verifier::external_body]
     pub(super) fn claim_task_cells(
-        &self,
+        &mut self,
         task: VTaskId,
         task_spec: &TaskSpec,
         Tracked(state): Tracked<&VdcState>,
@@ -81,6 +81,7 @@ impl Vdc {
                 obj_versions_access_set(task_spec.view()).contains(obj)
                     ==> state.auth_ids().contains_key(obj),
         ensures
+            self.next_id() == old(self).next_id(),
             result.prior_cells.len() == task_spec.view().len(),
             result.next_cells.len() == task_spec.view().len(),
             result.prior_take_caps@.len() == task_spec.view().len(),
@@ -129,7 +130,7 @@ impl Vdc {
                     prior_take_caps.tracked_push(None);
                 }
             } else {
-                let AuthorityCellEntry { cell, take_cap: Tracked(cap) } = self.take_cell(
+                let AuthorityCellEntry { cell, take_cap: Tracked(cap) } = self.claim_consumer(
                     (obj, version),
                 );
                 prior_cells.push(PriorCell::Predecessor(cell));
@@ -160,11 +161,11 @@ impl Vdc {
 
     /// Consume a terminal slot once, after registration is closed.
     ///
-    /// Trusted DashMap retrieval: the exclusive history guarantees that the
+    /// Trusted map retrieval: the exclusive history guarantees that the
     /// slot exists, belongs to this authority, and has not been claimed.
     #[verifier::external_body]
     pub fn take_terminal_cell(
-        &self,
+        &mut self,
         obj_id: ObjId,
         seq_num: SeqNum,
         Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>,
@@ -180,6 +181,7 @@ impl Vdc {
             old(state).auth_ids().contains_key(obj_id),
             old(state).auth_ids()[obj_id] == auth_ids[obj_id],
         ensures
+            self.next_id() == old(self).next_id(),
             state.wf(),
             state.is_closed(),
             state.registered() == old(state).registered(),
@@ -194,7 +196,7 @@ impl Vdc {
             result.0.auth_id() == auth_ids[obj_id],
             result.1@.instance_id() == result.0.inst_id(),
     {
-        let AuthorityCellEntry { cell, take_cap } = self.take_cell((obj_id, seq_num));
+        let AuthorityCellEntry { cell, take_cap } = self.claim_consumer((obj_id, seq_num));
         (cell, take_cap)
     }
 }

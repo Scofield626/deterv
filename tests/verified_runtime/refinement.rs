@@ -36,8 +36,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let y = ObjId { id: 2 };
     let initial = SeqNum { value: INITIAL_VERSION };
     let (pool, store) = e2e_pool_store(2);
-    let (vdc, Tracked(mut state)) = Vdc::new();
-    let vdc = Arc::new(vdc);
+    let (mut vdc, Tracked(mut state)) = Vdc::new();
     let ghost head = IMap::<ObjId, SeqNum>::empty().insert(x, initial).insert(y, initial);
     let tracked (authorities, permits) = Authorities::new(head);
     let mut objects = Vec::new();
@@ -73,6 +72,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             i <= count,
             count < MAX_VERSION - INITIAL_VERSION,
             state.wf(),
+            vdc.allocations_wf(state),
             authorities.wf(),
             state.auth_ids() == auth_ids,
             forall|obj: ObjId| #[trigger]
@@ -148,7 +148,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         let handle = spawn_task(
             &pool,
             store.clone(),
-            vdc.clone(),
+            &mut vdc,
             spec,
             task,
             Tracked(&mut state),
@@ -183,7 +183,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let empty_handle = spawn_task(
         &pool,
         store,
-        vdc.clone(),
+        &mut vdc,
         empty,
         task,
         Tracked(&mut state),
@@ -236,14 +236,14 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let tracked mut terminal_permits = TerminalPermits::empty();
     if count > 0 {
         collect_terminal_permit(
-            &vdc,
+            &mut vdc,
             x,
             SeqNum { value: INITIAL_VERSION + count },
             Tracked(&mut state),
             Tracked(&mut terminal_permits),
         );
         collect_terminal_permit(
-            &vdc,
+            &mut vdc,
             y,
             SeqNum { value: INITIAL_VERSION + count },
             Tracked(&mut state),

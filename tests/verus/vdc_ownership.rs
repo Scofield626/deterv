@@ -10,7 +10,7 @@ use vstd::prelude::*;
 verus! {
 
 pub fn allocation() {
-    let (vdc, Tracked(mut state)) = Vdc::new();
+    let (mut vdc, Tracked(mut state)) = Vdc::new();
     let ghost before = state.allocated_task_ids();
     if let Some(task) = vdc.next_task_id_with_state(Tracked(&mut state)) {
         proof {
@@ -23,7 +23,7 @@ pub fn allocation() {
 }
 
 pub fn close_once() {
-    let (vdc, Tracked(mut state)) = Vdc::new();
+    let (mut vdc, Tracked(mut state)) = Vdc::new();
     proof {
         vdc.close(&mut state);
         #[cfg(reject_double_close)]
@@ -34,7 +34,7 @@ pub fn close_once() {
 }
 
 pub fn claim_terminal_object_once(
-    vdc: &Vdc,
+    vdc: &mut Vdc,
     obj: ObjId,
     seq: SeqNum,
     Tracked(state): Tracked<&mut VdcState>,
@@ -53,8 +53,9 @@ pub fn claim_terminal_object_once(
     let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
 }
 
-pub fn first_access_once(vdc: &Vdc, obj: ObjId, Tracked(state): Tracked<&mut VdcState>)
+pub fn first_access_once(vdc: &mut Vdc, obj: ObjId, Tracked(state): Tracked<&mut VdcState>)
     requires
+        old(vdc).allocations_wf(*old(state)),
         old(state).wf(),
         !old(state).is_closed(),
         !old(state).registered().contains_key(obj),

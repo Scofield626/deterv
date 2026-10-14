@@ -42,6 +42,53 @@ pub tracked struct VdcState {
 }
 
 impl VdcState {
+    pub(super) proof fn empty() -> (tracked state: Self)
+        ensures
+            state.wf(),
+            !state.is_closed(),
+            state.claimed_terminal_objects() == ISet::<ObjId>::empty(),
+            state.registered() == IMap::<ObjId, SeqNum>::empty(),
+            state.log() == Seq::<Transaction>::empty(),
+            state.completed() == ISet::<TaskId>::empty(),
+            state.allocated_task_ids() == ISet::<TaskId>::empty(),
+            state.auth_ids() == IMap::<ObjId, AuthorityId>::empty(),
+    {
+        broadcast use {vstd::imap::group_imap_lemmas, vstd::iset::group_iset_lemmas};
+
+        let tracked state = Self {
+            closed: false,
+            claimed_terminal_objects: ISet::empty(),
+            registered: IMap::empty(),
+            log: Seq::empty(),
+            completed: ISet::empty(),
+            allocated_task_ids: ISet::empty(),
+            auth_ids: IMap::empty(),
+            initial_permits: IMap::tracked_empty(),
+        };
+        assert(state.initial_permits.dom() =~= state.auth_ids().dom().difference(
+            state.registered().dom(),
+        ));
+        assert(state.initial_permissions_wf());
+        assert(log_well_formed(state.log()));
+        state
+    }
+
+    pub(super) proof fn record_allocation(tracked &mut self, id: TaskId)
+        requires
+            old(self).wf(),
+        ensures
+            self.wf(),
+            self.is_closed() == old(self).is_closed(),
+            self.registered() == old(self).registered(),
+            self.log() == old(self).log(),
+            self.completed() == old(self).completed(),
+            self.auth_ids() == old(self).auth_ids(),
+            self.claimed_terminal_objects() == old(self).claimed_terminal_objects(),
+            self.allocated_task_ids() == old(self).allocated_task_ids().insert(id),
+    {
+        self.allocated_task_ids = self.allocated_task_ids.insert(id);
+    }
+
     /// Initial permissions remain with the coordinator until their first registration.
     pub closed spec fn initial_permissions_wf(self) -> bool {
         &&& self.registered().dom().subset_of(self.auth_ids().dom())
@@ -209,7 +256,7 @@ impl Vdc {
 
     /// Register the task, record its access set, and return the cells its worker uses.
     pub(crate) fn register_task_bundle_with_state(
-        &self,
+        &mut self,
         task: VTaskId,
         task_spec: &TaskSpec,
         Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>,
@@ -238,6 +285,7 @@ impl Vdc {
                 ).registered().contains_key(obj) ==> old(state).registered()[obj].value
                     < MAX_VERSION,
         ensures
+            self.next_id() == old(self).next_id(),
             state.wf(),
             !state.is_closed(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
@@ -358,7 +406,10 @@ impl Vdc {
                     i,
                 );
                 if prior_cells[i] is Initial {
-                    assert(!old_registered.contains_key(prior_cells[i].slot().0));
+                    let obj = prior_cells[i].slot().0;
+                    assert(!old_registered.contains_key(obj));
+                    assert(keys.contains(obj));
+                    assert(initial_permits.contains_key(obj));
                 }
             }
         }

@@ -1,7 +1,7 @@
 #![deny(unsafe_code)]
 //! Versioned dependency controller module for the verified runtime.
 //!
-//! Each execution run uses one shared VDC and its own history and task evidence.
+//! Each execution run uses one coordinator-owned VDC and its own history and task evidence.
 //! The trusted interface assumes callers do not mix evidence from separate runs.
 //!
 //! The public `verified_rt::vdc` surface is intentionally small:

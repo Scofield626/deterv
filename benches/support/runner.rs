@@ -21,7 +21,7 @@ pub(crate) fn run_throughput_round(
         workers > 0,
 {
     let init_objs: Vec<ObjId> = touched_objs.iter().map(|obj| obj_id(*obj)).collect();
-    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
+    let (pool, store, mut vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
         workers,
         &init_objs,
     );
@@ -36,7 +36,7 @@ pub(crate) fn run_throughput_round(
         let handle = spawn_task(
             &pool,
             store.clone(),
-            vdc.clone(),
+            &mut vdc,
             obj_versions,
             Tracked(&mut vdc_state),
             Tracked(&authorities),
@@ -82,7 +82,7 @@ pub fn run_round_verified(
         workers > 0,
 {
     let init_objs: Vec<ObjId> = touched_objs.iter().map(|obj| obj_id(*obj)).collect();
-    let (pool, store, vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
+    let (pool, store, mut vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
         workers,
         &init_objs,
     );
@@ -131,7 +131,7 @@ pub fn run_round_verified(
         verified_rt::spawn_task_detached(
             &pool,
             store.clone(),
-            vdc.clone(),
+            &mut vdc,
             task_spec,
             task,
             Tracked(&mut vdc_state),

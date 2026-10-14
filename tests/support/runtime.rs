@@ -13,7 +13,7 @@ pub(crate) type DirectStore = StoreHandle<InMemoryStore<u64>, ReadWrite>;
 pub(crate) type RuntimeHandles = (
     TrustedPool,
     Arc<DirectStore>,
-    Arc<Vdc>,
+    Vdc,
     Tracked<VdcState>,
     Tracked<Authorities>,
 );
@@ -37,8 +37,7 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
 {
     let pool = TrustedPool::new(workers);
     let store = Arc::new(StoreHandle::new(InMemoryStore::new()));
-    let (vdc, Tracked(mut vdc_state)) = Vdc::new();
-    let vdc = Arc::new(vdc);
+    let (mut vdc, Tracked(mut vdc_state)) = Vdc::new();
     let ghost init_head = IMap::new(
         |obj: ObjId| exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
         |_obj: ObjId| SeqNum { value: INITIAL_VERSION },
@@ -54,7 +53,7 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
 pub(crate) fn spawn_task<T, F>(
     pool: &TrustedPool,
     store: Arc<DirectStore>,
-    vdc: Arc<Vdc>,
+    vdc: &mut Vdc,
     obj_versions: Vec<(ObjId, SeqNum)>,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
