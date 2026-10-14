@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -62,17 +63,39 @@ def matches(diagnostic, expected, cwd):
     """Match the actual primary span, not an arbitrary word in the log."""
     if diagnostic["message"] != expected["message"]:
         return False
+    expected_path = (cwd / expected["file"]).resolve()
     for span in diagnostic.get("spans", []):
+        if not span.get("is_primary"):
+            continue
         path = Path(span["file_name"])
         if not path.is_absolute():
             path = cwd / path
-        if (
-            span.get("is_primary")
-            and path.resolve() == (cwd / expected["file"]).resolve()
-            and any(expected["text"] in line["text"] for line in span.get("text", []))
-        ):
-            return True
+        if path.resolve() != expected_path:
+            continue
+        for line in span.get("text", []):
+            # Columns are one-based; the end is exclusive.
+            start = line["highlight_start"] - 1
+            end = line["highlight_end"] - 1
+            for match in re.finditer(re.escape(expected["text"]), line["text"]):
+                # Allow context such as assert(...), but require span overlap.
+                if start < end and match.start() < end and start < match.end():
+                    return True
     return False
+
+
+def read_errors(artifact):
+    """Read error diagnostics, excluding the compiler's final error count."""
+    errors = []
+    for line in (artifact / "stderr.log").read_text().splitlines():
+        if not line.startswith("{"):
+            continue
+        diagnostic = json.loads(line)
+        if diagnostic.get("level") != "error":
+            continue
+        if diagnostic["message"].startswith("aborting due to "):
+            continue
+        errors.append(diagnostic)
+    return errors
 
 
 def classify(process, artifact, version, functions, expected=None):
@@ -90,15 +113,7 @@ def classify(process, artifact, version, functions, expected=None):
         summary = report["verification-results"]
         if report["verus"]["version"] != version:
             return outcome("inconclusive", "Verus version does not match the case")
-        diagnostics = []
-        for line in (artifact / "stderr.log").read_text().splitlines():
-            if line.startswith("{"):
-                message = json.loads(line)
-                if message.get("level") == "error":
-                    diagnostics.append(message)
-        errors = [
-            d for d in diagnostics if not d["message"].startswith("aborting due to ")
-        ]
+        errors = read_errors(artifact)
         success = (
             process["returncode"] == 0
             and summary["success"] is True
@@ -113,14 +128,19 @@ def classify(process, artifact, version, functions, expected=None):
                 return outcome(
                     "inconclusive", "verification filters excluded part of the crate"
                 )
-            found = report["func-details"]
-            if not functions or not all(
-                any(name.endswith("::" + function) for name in found)
-                for function in functions
-            ):
+            reported_functions = report["func-details"]
+            if not functions:
                 return outcome(
                     "inconclusive", "required function is absent from the report"
                 )
+            for function in functions:
+                found = any(
+                    name.endswith("::" + function) for name in reported_functions
+                )
+                if not found:
+                    return outcome(
+                        "inconclusive", "required function is absent from the report"
+                    )
             return outcome("verified", "selected crate and required functions verified")
         if process["returncode"] == 0 or not errors:
             return outcome("inconclusive", "no consistent verification result")

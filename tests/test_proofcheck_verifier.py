@@ -59,7 +59,13 @@ class VerifierTests(unittest.TestCase):
                     {
                         "file_name": "probe.rs",
                         "is_primary": True,
-                        "text": [{"text": "    assert(result == input);"}],
+                        "text": [
+                            {
+                                "text": "    assert(result == input);",
+                                "highlight_start": 12,
+                                "highlight_end": 27,
+                            }
+                        ],
                     }
                 ],
             }
@@ -101,6 +107,31 @@ class VerifierTests(unittest.TestCase):
         self.reject()
         self.errors.append({"level": "error", "message": "unknown name"})
         self.assertEqual(self.status(), "invalid")
+
+    def test_expected_text_must_overlap_the_primary_highlight(self):
+        self.reject()
+        line = self.errors[0]["spans"][0]["text"][0]
+        line.update(
+            text="assert(true); assert(false); // assert(true)",
+            highlight_start=22,
+            highlight_end=27,
+        )
+        self.expected["text"] = "assert(true)"
+        self.assertEqual(self.status(), "inconclusive")
+        self.expected["text"] = "assert(false)"
+        self.assertEqual(self.status(), "proof_rejected")
+
+        # The first occurrence can be outside the highlight.
+        line.update(
+            text="assert(false); assert(false);",
+            highlight_start=23,
+            highlight_end=28,
+        )
+        self.assertEqual(self.status(), "proof_rejected")
+        line["highlight_end"] = line["highlight_start"]
+        self.assertEqual(self.status(), "inconclusive")
+        del line["highlight_start"]
+        self.assertEqual(self.status(), "inconclusive")
 
     def test_intended_ownership_failure_is_separate(self):
         message = "use of moved value: `token`"
@@ -201,6 +232,25 @@ class VerifierTests(unittest.TestCase):
                 "status"
             ],
             "ownership_rejected",
+        )
+        source.write_text(
+            "use vstd::prelude::*;\nverus! {\n"
+            "fn client() { assert(true); assert(false); }\n}\n"
+        )
+        result = execute(command, self.root, self.root / "adjacent", 30)
+        expected.update(message="assertion failed", text="assert(true)")
+        self.assertEqual(
+            classify(result, self.root / "adjacent", version, ["client"], expected)[
+                "status"
+            ],
+            "inconclusive",
+        )
+        expected["text"] = "assert(false)"
+        self.assertEqual(
+            classify(result, self.root / "adjacent", version, ["client"], expected)[
+                "status"
+            ],
+            "proof_rejected",
         )
 
 
