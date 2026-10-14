@@ -117,6 +117,7 @@ pub(super) fn commit_transaction<S: CommitStore>(
         log_prefix_len.value() == old(log_prefix_len).value() + 1,
         out.permits().advanced_from(permits),
         out.matches(store.id(), task_id, writes@),
+        out.application().input_permits() == permits,
         forall|i: int|
             #![trigger writes@[i]]
             0 <= i < writes.len() && (forall|j: int|
