@@ -177,26 +177,24 @@ These are safety contracts for completed runs, not verified scheduling or recove
   Justification: concrete wakeup semantics live in `std::sync`.
   Downstream callers: none on the verified path (retained for harness use).
 
-- `GhostOneShot<G>` (`external_body` struct) + `new`/`send`/`wait`
-  (`external_body`)
-  Trusted predicate: a one-shot cross-thread ghost channel with an acceptance
-  predicate fixed at construction. `send` consumes a token satisfying the
-  predicate and publishes one notification permit; `wait` awaits and consumes it before returning a token
-  satisfying the predicate (`Tracked::assume_new` inside `wait` — **the single
-  `assume_new` on the handoff path**). Content is constrained by the channel
-  predicate; the trusted part is the cross-thread relay of the one linear
-  token (Tokio notification delivery and consumption).
-  Downstream callers: `AuthorityCell::{publish_permit, wait_and_take}`.
+- `Wakeup` (`external_body` struct) and `new`/`signal`/`wait` (`external_body`)
+  wrap Tokio notification without ghost inputs or token-producing postconditions.
+  Notification delivery and executor scheduling remain progress assumptions.
+  They cannot establish token ownership.
+
+`GhostOneShot` and its constructor, publication, atomic claim, and async wait are verified.
+Its atomic invariant stores an actual tracked payload exactly when the readiness bit is set.
+Publication deposits the payload; an atomic swap clears the bit and withdraws that payload.
+A wakeup without a successful claim cannot produce a token.
+There is no `Tracked::assume_new` on this handoff path.
+The generic relay may lose an overwritten payload; `AuthorityCell` enforces one publication through its TSM capability.
 
 ### `verified_rt/authority_cell.rs`
 
-**Zero trust markers (post-Option B).** `AuthorityCell` is a verified struct
-wrapping the SM `Instance` and a `GhostOneShot<phase>` channel;
-`publish_permit` runs the verified `do_publish` (deposit into SM storage) and
-relays the `Ready` phase token; async `wait_and_take` receives it and runs the
-verified `do_take` (withdraw), with the returned permit's
-`wf`/slot/version/`auth_id` **proven** from the SM invariants. The only trust
-on the handoff path is `GhostOneShot::{send, wait}` above.
+`AuthorityCell` is a verified struct wrapping the TSM instance and `GhostOneShot<phase>`.
+Publication deposits the permit in TSM storage and transfers the resulting `Ready` phase token into the relay.
+Consumption retrieves that token through the atomic claim and executes the TSM withdrawal.
+The returned permit's object, version, and authority identity follow from the TSM invariants.
 
 ### `verified_rt/vdc/`
 
@@ -296,7 +294,7 @@ Benchmark drivers that use the same spawn implementation still need to establish
 ## Open trust-reduction work
 
 The logical controller history is now exclusively owned, but concrete DashMap routing and its correspondence to that history remain trusted.
-Verifying those map operations, the `GhostOneShot` relay, and reads and writes to shared store state would reduce trust further.
+Verifying those map operations and reads and writes to shared store state would reduce trust further.
 The value induction remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
 
 ## Verification evidence

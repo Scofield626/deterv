@@ -5,22 +5,9 @@
 //! one-shot ghost channel that relays the single linear `phase` token from the
 //! publishing task to the taking task.
 //!
-//! # The handoff is real (Option B)
-//!
-//! `publish_permit` runs the verified `do_publish` (Pending→Ready deposit of the
-//! `Permit` into SM storage) and then `chan.send`s the now-`Ready` phase
-//! token.  `wait_and_take` `chan.wait`s for that token and runs the verified
-//! `do_take` (withdraw).  The returned permit's `wf`/slot/version/`auth_id` are
-//! **proven** from the SM `wf_authority_content` invariant — no `assume_new`.
-//!
-//! # Trust surface
-//!
-//! | Boundary               | Reason                                            |
-//! |------------------------|---------------------------------------------------|
-//! | `GhostOneShot::{send,wait}` | the cross-thread relay of the one `phase` token (Tokio notification permit); content is constrained by the channel predicate |
-//!
-//! Zero `assume(false)` and zero `assume_new` in this module.  The publish and
-//! take transitions themselves are verified.
+//! Publication deposits the permit in the TSM and stores its `Ready` phase token
+//! in the relay's atomic invariant. Consumption withdraws that same token before
+//! taking the permit. Tokio wakeups carry no proof resources.
 use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
 use super::signal::GhostOneShot;
 use crate::framework::permissions::Permit;
