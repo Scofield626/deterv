@@ -641,11 +641,7 @@ fn spawn_task_impl<
         ensures
             forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
                 future.predicate(out) ==> out.1@.task_id() == task_id,
-        {
-            LocalFuture::new(
-                run_registered_task(store, vdc, task_id, obj_versions, registration, body),
-            )
-        };
+        { LocalFuture::new(run_registered_task(store, task_id, obj_versions, registration, body)) };
     if detached {
         pool.submit_detached(worker);
         None
@@ -661,7 +657,6 @@ async fn run_registered_task<
     T: Send + 'static,
 >(
     store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: Arc<Vdc>,
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
     registration: TaskRegistration,
@@ -746,10 +741,6 @@ async fn run_registered_task<
         remaining -= 1;
     }
 
-    // Remove predecessor entries after acquiring all permits.
-    if prior_cells.len() > 0 {
-        vdc.remove_prior(&obj_versions, &prior_cells, Tracked(&prior_permits));
-    }
     // Hold all permits while the body reads and returns its writes.
 
     let view = TaskStore::new(&*store, &obj_versions);

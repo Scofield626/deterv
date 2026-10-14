@@ -171,6 +171,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         &init_objs,
     );
 
+    let (release, wait) = std::sync::mpsc::channel();
     let h1 = spawn_task(
         &pool,
         store.clone(),
@@ -178,7 +179,11 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         vec![(obj, seq_num(2))],
         Tracked(&mut vdc_state),
         Tracked(&authorities),
-        move |_store| ((), vec![(obj, 1)]),
+        move |_store|
+            {
+                wait.recv().expect("release first publisher");
+                ((), vec![(obj, 1)])
+            },
     );
     let h2 = spawn_task(
         &pool,
@@ -199,6 +204,19 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         move |_store| ((), vec![(obj, 3)]),
     );
 
+    // Claim every cell before the first publication; all remaining ownership is in task Arcs.
+    proof {
+        vdc.close(&mut vdc_state);
+    }
+    let ghost auth_ids = vdc_state.auth_ids();
+    let (terminal, cap) = vdc.take_terminal_cell(
+        obj,
+        seq_num(5),
+        Ghost(auth_ids),
+        Tracked(&mut vdc_state),
+    );
+    release.send(()).expect("first publisher is waiting");
+    let _ = crate::verified_rt::pool::block_on(terminal.wait_and_take(cap));
     let joined = h1.join().is_ok() && h2.join().is_ok() && h3.join().is_ok();
     let store_ok = store.read(&obj) == Some(3);
     pool.shutdown();

@@ -10,7 +10,7 @@
 //!
 //! - `controller.rs`: construction and task-ID allocation
 //! - `history.rs`: verified registration, completion history, and closure
-//! - `cells.rs`: trusted cell lookup, capability claims, and cleanup
+//! - `cells.rs`: trusted cell creation and capability claims
 //! - `registration.rs`: pure list/slot modeling for registrations
 
 mod cells;

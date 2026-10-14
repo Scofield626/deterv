@@ -4,8 +4,9 @@ use std::vec::Vec;
 use super::cells::VerifiedRtExecHandleBundle;
 use super::controller::{VTaskId, Vdc};
 use super::registration::{
-    lemma_prior_slot_seq_entry, lemma_registered_match_entry_at_or_after_initial, next_slot_seq,
-    obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
+    lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry,
+    lemma_prior_slot_seq_entry_obj, lemma_registered_match_entry_at_or_after_initial,
+    next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
     registered_version_from_view, registered_view_after_verified_rt_registration,
     registered_view_after_verified_rt_registration_fn, TaskSpec,
 };
@@ -302,35 +303,34 @@ impl Vdc {
     {
         proof {
             use_type_invariant(task_spec);
+            lemma_next_slot_seq_len(task_spec.view());
         }
         let ghost task_id = task.id();
         let ghost old_log = state.log();
         let ghost old_registered = state.registered();
         let ghost access = obj_versions_access_set(task_spec.view());
-        let obj_versions = task_spec.as_vec();
-        proof {
-            // Convert the task's registered-version agreement into the per-slot lookup precondition.
-            assert forall|i: int| #![auto] 0 <= i < obj_versions@.len() implies obj_versions@[i].1
-                == registered_version_from_view(old(state).registered(), obj_versions@[i].0) by {
-                lemma_registered_match_entry_at_or_after_initial(
-                    old(state).registered(),
-                    obj_versions@,
-                    i,
-                );
-            }
-        }
-        let (
+        let VerifiedRtExecHandleBundle {
             prior_cells,
             next_cells,
-            Tracked(prior_take_caps),
-            Tracked(next_publish_caps),
-            Tracked(next_phases),
-        ) = self.register_handles_primitive(task, obj_versions, Ghost(auth_ids), Tracked(&*state));
+            prior_take_caps: Tracked(prior_take_caps),
+            initial_permits: _,
+            next_publish_caps: Tracked(next_publish_caps),
+            next_phases: Tracked(next_phases),
+        } = self.claim_task_cells(task, task_spec, Tracked(&*state));
         proof {
             assert forall|i: int|
-                0 <= i < prior_cells.len() implies #[trigger] prior_cells[i].slot().1
-                == sequential_execution(old_log).get_version(prior_cells[i].slot().0) by {
+                #![trigger prior_cells[i]]
+                #![trigger next_cells[i]]
+                0 <= i < prior_cells.len() implies {
+                &&& prior_cells[i].slot().1 == sequential_execution(old_log).get_version(
+                    prior_cells[i].slot().0,
+                )
+                &&& prior_cells[i].auth_id() == auth_ids[prior_slot_seq(task_spec.view())[i].0]
+                &&& next_cells[i].auth_id() == auth_ids[next_slot_seq(task_spec.view())[i].0]
+            } by {
                 lemma_prior_slot_seq_entry(task_spec.view(), i);
+                lemma_prior_slot_seq_entry_obj(task_spec.view(), i);
+                lemma_next_slot_seq_entry(task_spec.view(), i);
                 lemma_registered_match_entry_at_or_after_initial(
                     old_registered,
                     task_spec.view(),
@@ -345,6 +345,22 @@ impl Vdc {
 
             let ghost keys = state.initial_permits.dom().intersect(access);
             initial_permits = state.initial_permits.tracked_remove_keys(keys);
+            assert forall|i: int|
+                #![trigger prior_cells[i]]
+                0 <= i < prior_cells.len() implies prior_cells[i].accepts_input(
+                prior_take_caps[i],
+                initial_permits,
+            ) by {
+                lemma_prior_slot_seq_entry_obj(task_spec.view(), i);
+                lemma_registered_match_entry_at_or_after_initial(
+                    old_registered,
+                    task_spec.view(),
+                    i,
+                );
+                if prior_cells[i] is Initial {
+                    assert(!old_registered.contains_key(prior_cells[i].slot().0));
+                }
+            }
         }
         // Record the task and advance the versions of every object in its access set.
         proof {

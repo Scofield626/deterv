@@ -208,7 +208,7 @@ The API does not verify isolation between runs or reject mixing their histories 
 
 `controller.rs` contains construction and task-ID allocation.
 `history.rs` contains verified registration, completion accounting, and closure.
-`cells.rs` contains trusted map lookup, capability distribution, and cleanup.
+`cells.rs` contains trusted cell creation and capability claims.
 `registration.rs` contains task-input validation and slot specifications.
 `register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
 Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
@@ -217,7 +217,7 @@ Verified registration removes first-access permissions from that state exactly o
   Trusted predicate: owns the concrete dependency-controller runtime state —
   a `DashMap` plus atomic task-ID counter.
   Justification: the concrete concurrent map is outside Verus.
-  Downstream callers: all verified-runtime registration and cleanup paths.
+  Downstream callers: verified-runtime registration and terminal-collection paths.
 
 - `Vdc::new` (`external_body`) constructs an empty controller and its sole tracked history together.
   `VdcState::wf` describes registration history and lifecycle state without a controller identity.
@@ -226,22 +226,20 @@ Verified registration removes first-access permissions from that state exactly o
 - `next_task_id_with_state` (`external_body`) returns an opaque, consumable task ID for the run.
   The atomic checked increment returns `None` at exhaustion and never wraps; the mutable history records successful allocations.
 
-- `register_handles_primitive` (`external_body`) consumes the allocation token
-  and borrows the open controller history immutably. It returns correctly routed
-  cells and one-shot capabilities; checked registration updates versions and the
-  reference log after this call. Unique history,
-  aligned input versions, genesis authority IDs, and closed-state checks justify
-  availability. Concrete DashMap bookkeeping remains trusted.
+- `claim_task_cells` (`external_body`) consumes the task allocation token and borrows the open history.
+  It accepts a validated `TaskSpec` and returns named prior/successor cells and their capabilities.
+  Matching registered versions and setup authorities justify the claims; verified registration then advances the history.
+
+- `create_successor` and `take_cell` are private `external_body` helpers within the trusted map boundary.
+  Creation returns the publisher's tokens immediately and stores only the cell and its unclaimed take capability.
+  Claiming removes the whole map entry and transfers it to the consumer.
+  Neither helper returns a map guard, so predecessor and successor operations cannot hold the same shard lock together.
+  Tasks retain the cell through `Arc` ownership until publication and consumption finish.
 
 - `take_terminal_cell` (`external_body`) requires closed registration and claims the object's terminal take capability once.
   `claimed_terminal_objects` records object IDs at this claim, before waiting for publication.
   `collect_terminal_permit` then waits for publication and obtains the actual permit through the verified handoff.
   Repeated claims for the same object are rejected.
-
-- `remove_prior` (`external_body`) requires borrowed ownership of permits matching
-  each cell's object, version, and authority. Atomic `remove_if` also checks concrete
-  cell identity before removing a slot.
-  It does not change dispatcher history; concrete cleanup remains trusted.
 
 ### `verified_rt/state.rs`
 

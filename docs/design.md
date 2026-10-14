@@ -277,7 +277,7 @@ fn spawn_task(pool, store, vdc, task_spec, task_id,
 }
 
 // Worker (concurrent, parallel execution)
-async fn run_registered_task(store, vdc, task_id, obj_versions, registration, body)
+async fn run_registered_task(store, task_id, obj_versions, registration, body)
 {
     let TaskRegistration {
         exec_bundle, authority_handles: Tracked(authority_handles)
@@ -295,7 +295,8 @@ async fn run_registered_task(store, vdc, task_id, obj_versions, registration, bo
 ```
 
 Verus verifies the registration result's cell and capability alignment before the worker consumes it.
-The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors.
+Registration removes each predecessor entry when transferring it to its consumer; task-owned `Arc`s keep the cell alive.
+The worker returns `TaskCompletion` only after publishing successors.
 Only `publish_successor_cells` can construct `TaskCompletion`; it consumes matching application evidence and retains the task ID.
 Task handles remain independent of the value type.
 Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.

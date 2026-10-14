@@ -48,16 +48,7 @@ pub fn claim_terminal_object_once(
         old(state).auth_ids().contains_key(obj),
 {
     let ghost auth_ids = state.auth_ids();
-    let (cell, _) = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
-    #[cfg(reject_unowned_cleanup)]
-    {
-        let mut slots = Vec::new();
-        slots.push((obj, seq));
-        let mut cells = Vec::new();
-        cells.push(verified_rt::authority_cell::PriorCell::Predecessor(cell));
-        let tracked permits = Seq::<framework::permissions::Permit>::tracked_empty();
-        vdc.remove_prior(&slots, &cells, Tracked(&permits));
-    }
+    let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
     #[cfg(reject_double_terminal_claim)]
     let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
 }

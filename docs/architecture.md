@@ -21,7 +21,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
 | `verified_rt/vdc/controller.rs` | Controller construction and task-ID allocation |
 | `verified_rt/vdc/history.rs` | Verified registration history, completion accounting, and closure |
-| `verified_rt/vdc/cells.rs` | Trusted map lookup, capability distribution, and cleanup |
+| `verified_rt/vdc/cells.rs` | Trusted cell creation and capability claims |
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |

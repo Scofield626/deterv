@@ -28,7 +28,7 @@ echo "wrong join result: rejected"
 
 run_verus --crate-type lib tests/verus/vdc_ownership.rs
 for case in reject_contradiction reject_double_close \
-    reject_closed_allocation reject_double_terminal_claim reject_unowned_cleanup \
+    reject_closed_allocation reject_double_terminal_claim \
     reject_repeated_first_access; do
     if run_verus --crate-type lib tests/verus/vdc_ownership.rs \
         --cfg "$case" >"$output" 2>&1; then
