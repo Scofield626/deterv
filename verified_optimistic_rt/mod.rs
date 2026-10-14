@@ -531,9 +531,9 @@ pub fn run_epoch<
         Err(error) => return Err(error),
     };
 
+    // Keep committed write coverage in the concrete set used by validation.
     let mut changed: HashSet<u64> = HashSet::new();
     let mut results = Vec::new();
-    let ghost mut written: ISet<ObjId> = ISet::empty();
     let ghost mut log: Seq<Transaction> = Seq::empty();
     let tracked mut write_witnesses = Seq::<StoreWitness<S::Value>>::tracked_empty();
     let tracked mut executions: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
@@ -562,11 +562,10 @@ pub fn run_epoch<
                     &&& speculations@[j].1.from(input[index], phase.id(), index as nat, 0, *store)
                 },
             authorities.wf(i as nat),
-            written.subset_of(objects(changed@)),
             forall|j: int|
                 0 <= j < executions.len() ==> write_data_objs(
                     #[trigger] executions[j].writes(),
-                ).subset_of(written),
+                ).subset_of(objects(changed@)),
             committed_executions(executions, write_witnesses, input, results@, log, *store),
             log.len() == i,
             authorities.versions() == sequential_execution(log).object_versions,
@@ -597,7 +596,7 @@ pub fn run_epoch<
         ));
         assert(speculation.execution@.log_prefix_len() == i || objects(
             speculation.execution@.reads(),
-        ).disjoint(written));
+        ).disjoint(objects(changed@)));
         let ghost validated_execution = speculation.execution@;
         assert(validated_execution.log_prefix_len() == i || (validated_execution.log_prefix_len()
             == 0 && forall|k: int|
@@ -609,7 +608,10 @@ pub fn run_epoch<
         let mut access = speculation.reads;
         for write in iter: speculation.writes.iter()
             invariant
-                written.subset_of(objects(changed@)),
+                forall|j: int|
+                    0 <= j < executions.len() ==> write_data_objs(
+                        #[trigger] executions[j].writes(),
+                    ).subset_of(objects(changed@)),
                 read_objects.subset_of(access@),
                 objects(access@).subset_of(
                     objects(read_objects).union(write_data_objs(speculation.writes@)),
@@ -655,7 +657,6 @@ pub fn run_epoch<
             assert(log.drop_last() == previous_log);
             assert(authorities.versions() == sequential_execution(log).object_versions);
             write_witnesses.tracked_push(witness);
-            written = written.union(write_data_objs(speculation.writes@));
             executions.tracked_push(speculation.execution.get());
         }
         results.push(speculation.result);
