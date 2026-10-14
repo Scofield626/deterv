@@ -46,6 +46,7 @@ The runner does not infer that dependency set.
 
 Expected outcomes are `proof_rejected`, `ownership_rejected`, and `survived`.
 Rejections require a `diagnostic` table with an exact `message`, relative `file`, and primary-span source `text`.
+The source text must overlap the highlighted primary span, not just appear elsewhere on the same line.
 Use expected survivors for reviewed controls or historical gaps, not to suppress unexplained results.
 Unknown cases, missing edits, unexpected diagnostics, and timeouts fail the gate.
 

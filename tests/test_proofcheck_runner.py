@@ -53,7 +53,8 @@ print(json.dumps({
 if bad:
     print(json.dumps({"level": "error", "message": "assertion failed", "spans": [
         {"file_name": "property.rs", "is_primary": True,
-         "text": [{"text": "required property"}]}]}), file=sys.stderr)
+         "text": [{"text": "required property", "highlight_start": 1,
+                   "highlight_end": 18}]}]}), file=sys.stderr)
 sys.exit(int(bad))
 """)
         self.suite = self.root / "cases.toml"

@@ -33,12 +33,16 @@ def digest(path):
 def edit_source(root, edits, protected):
     patches = []
     for edit in edits:
-        name, before, after = edit["file"], edit["before"], edit["after"]
+        name = edit["file"]
+        before = edit["before"]
+        after = edit["after"]
         path = source_path(root, name)
-        if path in {source_path(root, entry) for entry in protected}:
+        protected_paths = {source_path(root, entry) for entry in protected}
+        if path in protected_paths:
             raise ValueError(f"cannot edit protected property: {name}")
         source = path.read_text()
-        if not before or before == after or source.count(before) != 1:
+        changes_source = bool(before) and before != after
+        if not changes_source or source.count(before) != 1:
             raise ValueError(f"edit must change exactly one match in {name}")
         replacement = source.replace(before, after, 1)
         patches.extend(
@@ -111,8 +115,9 @@ def load_suite(path):
 
 def run(args):
     suite = load_suite(args.suite)
-    selected = args.case or [case["id"] for case in suite["case"]]
-    if set(selected) - {case["id"] for case in suite["case"]}:
+    case_ids = [case["id"] for case in suite["case"]]
+    selected = args.case or case_ids
+    if set(selected) - set(case_ids):
         raise ValueError("unknown case selected")
     verus = shutil.which(args.verus)
     if not verus:
@@ -156,19 +161,19 @@ def run(args):
             result = classify(
                 process, artifact, suite["version"], suite["functions"], expected
             )
-            if any(
-                digest(source_path(root, name)) != value
-                for name, value in protected.items()
-            ):
-                result = {
-                    "status": "invalid",
-                    "reason": "protected source changed during verification",
-                }
+            for name, original_digest in protected.items():
+                current_digest = digest(source_path(root, name))
+                if current_digest != original_digest:
+                    return {
+                        "status": "invalid",
+                        "reason": "protected source changed during verification",
+                    }
             return result
 
         report["baseline"] = verify(baseline, output / "baseline")
         if report["baseline"]["status"] != "verified":
-            print("baseline_failed: see baseline/stdout.log and baseline/stderr.log")
+            reason = report["baseline"]["reason"]
+            print(f"baseline_failed: {reason}; see {output / 'baseline'}")
             return 1
         for case in suite["case"]:
             if case["id"] not in selected:
