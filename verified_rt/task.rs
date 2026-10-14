@@ -34,16 +34,11 @@ mod completion {
 /// Application evidence returned after the worker publishes successor permits.
 pub tracked struct TaskCompletion {
     ghost task_id: TaskId,
-    ghost controller: int,
 }
 
 impl TaskCompletion {
     pub closed spec fn task_id(self) -> TaskId {
         self.task_id
-    }
-
-    pub closed spec fn controller(self) -> int {
-        self.controller
     }
 }
 
@@ -53,7 +48,6 @@ pub(super) fn publish_successor_cells<V>(
     Tracked(phases_in): Tracked<Seq<AuthorityProtocol::phase>>,
     committed: CommittedEffects<V>,
     Ghost(store_id): Ghost<int>,
-    Ghost(controller): Ghost<int>,
     Ghost(task_id): Ghost<TaskId>,
     Ghost(writes): Ghost<Seq<(ObjId, V)>>,
 ) -> (done: Tracked<TaskCompletion>)
@@ -77,7 +71,6 @@ pub(super) fn publish_successor_cells<V>(
                 && committed.permits().view()[i].auth_id == cells@[i].auth_id(),
     ensures
         done@.task_id() == task_id,
-        done@.controller() == controller,
 {
     let (advanced, Tracked(witness)) = committed.release(
         Ghost(store_id),
@@ -122,7 +115,7 @@ pub(super) fn publish_successor_cells<V>(
         cells[remaining - 1].publish_permit(Tracked(cap), Tracked(phase), Tracked(permit));
         remaining -= 1;
     }
-    Tracked(TaskCompletion { task_id: witness.task_id(), controller })
+    Tracked(TaskCompletion { task_id: witness.task_id() })
 }
 
 } // verus!
@@ -137,7 +130,6 @@ verus! {
 pub struct TaskHandle<T> {
     handle: PoolHandle<(T, Tracked<TaskCompletion>)>,
     task_id: Ghost<TaskId>,
-    controller: Ghost<int>,
 }
 
 impl<T> TaskHandle<T> {
@@ -145,14 +137,9 @@ impl<T> TaskHandle<T> {
         self.task_id@
     }
 
-    pub closed spec fn controller(&self) -> int {
-        self.controller@
-    }
-
     pub closed spec fn wf(&self) -> bool {
         forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
-            self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.controller()
-                == self.controller()
+            self.handle.predicate(out) ==> out.1@.task_id() == self.task_id()
     }
 
     pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
@@ -160,8 +147,7 @@ impl<T> TaskHandle<T> {
             self.wf(),
         ensures
             match result {
-                Ok(out) => out.1@.task_id() == self.task_id() && out.1@.controller()
-                    == self.controller(),
+                Ok(out) => out.1@.task_id() == self.task_id(),
                 Err(_) => true,
             },
     {
@@ -175,14 +161,12 @@ impl<T> TaskHandle<T> {
     >)
         requires
             self.wf(),
-            old(state).history_wf(),
-            self.controller() == old(state).controller(),
+            old(state).wf(),
             log_task_ids(old(state).log()).contains(self.task_id()),
         ensures
-            state.history_wf(),
-            state.controller() == old(state).controller(),
+            state.wf(),
             state.is_closed() == old(state).is_closed(),
-            state.harvested() == old(state).harvested(),
+            state.claimed_terminal_objects() == old(state).claimed_terminal_objects(),
             state.registered() == old(state).registered(),
             state.log() == old(state).log(),
             state.allocated_task_ids() == old(state).allocated_task_ids(),
@@ -233,9 +217,8 @@ pub fn spawn_task<
 ) -> (result: TaskHandle<T>)
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
-        vdc.state_matches(*old(vdc_state)),
+        old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
-        task.controller() == vdc.id(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
         !log_task_ids(old(vdc_state).log()).contains(task.id()),
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
@@ -254,8 +237,7 @@ pub fn spawn_task<
     ensures
         result.wf(),
         result.task_id() == task.id(),
-        result.controller() == vdc.id(),
-        vdc.state_matches(*vdc_state),
+        vdc_state.wf(),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.completed() == old(vdc_state).completed(),
@@ -306,9 +288,8 @@ pub fn spawn_task_detached<
 )
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
-        vdc.state_matches(*old(vdc_state)),
+        old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
-        task.controller() == vdc.id(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
         !log_task_ids(old(vdc_state).log()).contains(task.id()),
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
@@ -325,7 +306,7 @@ pub fn spawn_task_detached<
                 ==> authorities.handles.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
-        vdc.state_matches(*vdc_state),
+        vdc_state.wf(),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.completed() == old(vdc_state).completed(),
@@ -357,7 +338,7 @@ pub fn spawn_task_detached<
 
 /// Collect one object's final permit after the controller closes.
 /// The controller's recorded authority identity binds the permit to this run.
-pub fn harvest_terminal_permit(
+pub fn collect_terminal_permit(
     vdc: &Vdc,
     obj: ObjId,
     terminal: SeqNum,
@@ -365,22 +346,24 @@ pub fn harvest_terminal_permit(
     Tracked(terminal_permits): Tracked<&mut TerminalPermits>,
 )
     requires
-        vdc.state_matches(*old(vdc_state)),
+        old(vdc_state).wf(),
         old(vdc_state).is_closed(),
-        !old(vdc_state).harvested().contains(obj),
+        !old(vdc_state).claimed_terminal_objects().contains(obj),
         old(vdc_state).registered().contains_key(obj),
         old(vdc_state).registered()[obj] == terminal,
         old(vdc_state).auth_ids().contains_key(obj),
         old(vdc_state).terminal_matches(*old(terminal_permits)),
     ensures
-        vdc.state_matches(*vdc_state),
+        vdc_state.wf(),
         vdc_state.is_closed(),
         vdc_state.registered() == old(vdc_state).registered(),
         vdc_state.log() == old(vdc_state).log(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.completed() == old(vdc_state).completed(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
-        vdc_state.harvested() == old(vdc_state).harvested().insert(obj),
+        vdc_state.claimed_terminal_objects() == old(vdc_state).claimed_terminal_objects().insert(
+            obj,
+        ),
         vdc_state.terminal_matches(*terminal_permits),
         terminal_permits.permits == old(terminal_permits).permits.insert(
             obj,
@@ -410,7 +393,7 @@ pub fn harvest_terminal_permit(
                 assert(old(terminal_permits).permits.contains_key(o));
             }
         }
-        assert(terminal_permits.permits.dom() =~= vdc_state.harvested());
+        assert(terminal_permits.permits.dom() =~= vdc_state.claimed_terminal_objects());
     }
 }
 
@@ -578,9 +561,8 @@ fn spawn_task_impl<
 ) -> (result: Option<TaskHandle<T>>)
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
-        vdc.state_matches(*old(vdc_state)),
+        old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
-        task.controller() == vdc.id(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
         !log_task_ids(old(vdc_state).log()).contains(task.id()),
         obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
@@ -597,7 +579,7 @@ fn spawn_task_impl<
                 ==> authorities.handles.contains_key(obj),
         genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
-        vdc.state_matches(*vdc_state),
+        vdc_state.wf(),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.completed() == old(vdc_state).completed(),
@@ -614,13 +596,11 @@ fn spawn_task_impl<
             task_spec.view(),
         ),
         match result {
-            Some(handle) => !detached && handle.wf() && handle.task_id() == task.id()
-                && handle.controller() == vdc.id(),
+            Some(handle) => !detached && handle.wf() && handle.task_id() == task.id(),
             None => detached,
         },
 {
     let task_id = task.get_id();
-    let ghost controller = vdc.id();
     let ghost auth_ids = authority_ids(authorities.handles);
     proof {
         use_type_invariant(&task_spec);
@@ -660,8 +640,7 @@ fn spawn_task_impl<
     let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
         ensures
             forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
-                future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.controller()
-                    == controller,
+                future.predicate(out) ==> out.1@.task_id() == task_id,
         {
             LocalFuture::new(
                 run_registered_task(store, vdc, task_id, obj_versions, registration, body),
@@ -672,7 +651,7 @@ fn spawn_task_impl<
         None
     } else {
         let handle = pool.submit(worker);
-        Some(TaskHandle { handle, task_id: Ghost(task_id), controller: Ghost(controller) })
+        Some(TaskHandle { handle, task_id: Ghost(task_id) })
     }
 }
 
@@ -693,7 +672,6 @@ async fn run_registered_task<
         registration.wf(obj_versions@),
     ensures
         result.1@.task_id() == task_id,
-        result.1@.controller() == vdc.id(),
 {
     let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
         registration;
@@ -812,7 +790,6 @@ async fn run_registered_task<
         Tracked(phases),
         committed,
         Ghost(store.id()),
-        Ghost(vdc.id()),
         Ghost(task_id),
         Ghost(write_data@),
     );

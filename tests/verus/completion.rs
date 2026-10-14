@@ -11,16 +11,16 @@ use vstd::prelude::*;
 
 verus! {
 
-// Harvesting every object does not certify empty-footprint task completion.
+// Collecting every object's final permit does not certify empty-footprint task completion.
 #[cfg(reject_missing_completion)]
 pub proof fn finish_without_joins(
     tracked state: &VdcState,
     tracked terminal_permits: &TerminalPermits,
 )
     requires
-        state.history_wf(),
+        state.wf(),
         state.is_closed(),
-        state.harvested() == state.registered().dom(),
+        state.claimed_terminal_objects() == state.registered().dom(),
         state.terminal_matches(*terminal_permits),
 {
     state.finish(terminal_permits);
@@ -34,12 +34,12 @@ pub proof fn finish_with_foreign_permit(
     obj: ObjId,
 )
     requires
-        state.history_wf(),
+        state.wf(),
         state.is_closed(),
         state.completed() == log_task_ids(state.log()),
-        state.harvested() == state.registered().dom(),
+        state.claimed_terminal_objects() == state.registered().dom(),
         terminal_permits.wf(),
-        terminal_permits.permits.dom() == state.harvested(),
+        terminal_permits.permits.dom() == state.claimed_terminal_objects(),
         forall|o: ObjId| #[trigger]
             terminal_permits.permits.contains_key(o) ==> state.registered().contains_key(o)
                 && state.auth_ids().contains_key(o) && terminal_permits.permits[o].version()
@@ -58,12 +58,12 @@ pub proof fn finish_with_wrong_version(
     obj: ObjId,
 )
     requires
-        state.history_wf(),
+        state.wf(),
         state.is_closed(),
         state.completed() == log_task_ids(state.log()),
-        state.harvested() == state.registered().dom(),
+        state.claimed_terminal_objects() == state.registered().dom(),
         terminal_permits.wf(),
-        terminal_permits.permits.dom() == state.harvested(),
+        terminal_permits.permits.dom() == state.claimed_terminal_objects(),
         forall|o: ObjId| #[trigger]
             terminal_permits.permits.contains_key(o) ==> state.registered().contains_key(o)
                 && state.auth_ids().contains_key(o) && terminal_permits.permits[o].auth_id

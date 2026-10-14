@@ -198,10 +198,18 @@ verified `do_take` (withdraw), with the returned permit's
 `wf`/slot/version/`auth_id` **proven** from the SM invariants. The only trust
 on the handoff path is `GhostOneShot::{send, wait}` above.
 
-### `verified_rt/vdc/controller.rs`
+### `verified_rt/vdc/`
 
 `Vdc` and `VdcState` name the controller and its proof state without classifying the whole component as trusted.
 Registration-history reasoning and permit handoff are verified; the concrete controller operations listed below retain their trusted contracts.
+Each execution run uses one VDC and only the history, allocated task IDs, handles, and completion evidence created within that run.
+This is an assumption of the trusted controller interface, not a verified singleton restriction.
+The API does not verify isolation between runs or reject mixing their histories and completion evidence.
+
+`controller.rs` contains construction and task-ID allocation.
+`history.rs` contains verified registration, completion accounting, and closure.
+`cells.rs` contains trusted map lookup, capability distribution, and cleanup.
+`registration.rs` contains task-input validation and slot specifications.
 `register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
 Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
 
@@ -211,16 +219,12 @@ Verified registration removes first-access permissions from that state exactly o
   Justification: the concrete concurrent map is outside Verus.
   Downstream callers: all verified-runtime registration and cleanup paths.
 
-- `Vdc::id` (`uninterp spec`) is stable controller identity only.
-  Evolving registered versions, allocated IDs, and harvest rights live in the
-  opaque, exclusively owned `VdcState`, accessed through mutable borrows.
+- `Vdc::new` (`external_body`) constructs an empty controller and its sole tracked history together.
+  `VdcState::wf` describes registration history and lifecycle state without a controller identity.
+  There is no repeatable `init_state` authority mint.
 
-- `Vdc::new` (`external_body`) constructs an empty controller and its sole
-  tracked history together. There is no repeatable `init_state` authority mint.
-
-- `next_task_id_with_state` (`external_body`) returns an opaque, consumable,
-  controller-bound ID. The atomic checked increment returns `None` at exhaustion
-  and never wraps; the mutable history records successful allocations.
+- `next_task_id_with_state` (`external_body`) returns an opaque, consumable task ID for the run.
+  The atomic checked increment returns `None` at exhaustion and never wraps; the mutable history records successful allocations.
 
 - `register_handles_primitive` (`external_body`) consumes the allocation token
   and borrows the open controller history immutably. It returns correctly routed
@@ -229,14 +233,14 @@ Verified registration removes first-access permissions from that state exactly o
   aligned input versions, genesis authority IDs, and closed-state checks justify
   availability. Concrete DashMap bookkeeping remains trusted.
 
-- `take_terminal_cell` (`external_body`) requires closed registration and consumes
-  the object's unharvested right. It retrieves the matching terminal cell and
-  take capability under the genesis authority. `wait_and_take` then obtains the
-  actual permit through the verified handoff. Repeated harvest is rejected.
+- `take_terminal_cell` (`external_body`) requires closed registration and claims the object's terminal take capability once.
+  `claimed_terminal_objects` records object IDs at this claim, before waiting for publication.
+  `collect_terminal_permit` then waits for publication and obtains the actual permit through the verified handoff.
+  Repeated claims for the same object are rejected.
 
 - `remove_prior` (`external_body`) requires borrowed ownership of permits matching
   each cell's object, version, and authority. Atomic `remove_if` also checks concrete
-  cell identity, so cells from another controller cannot delete local slots.
+  cell identity before removing a slot.
   It does not change dispatcher history; concrete cleanup remains trusted.
 
 ### `verified_rt/state.rs`
@@ -248,7 +252,7 @@ in the same state, including for tasks with no access slots.
 
 Both spawn variants record tasks in the controller's registration history.
 Detached submission returns no handle or completion token to the caller, so it cannot by itself supply the completion evidence required by `finish`.
-Callers supply input versions matching the controller's registered versions when spawning, and the final registered versions when harvesting terminal permits.
+Callers supply input versions matching the controller's registered versions when spawning, and the final registered versions when collecting terminal permits.
 
 ### `verified_rt/task.rs`
 
@@ -257,7 +261,7 @@ Task determinism remains a workload assumption, not a postcondition of invocatio
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
 The private completion module makes `publish_successor_cells` the sole constructor.
-It consumes matching application evidence and returns completion containing only task and controller identities.
+It consumes matching application evidence and returns completion containing the task ID.
 
 (`collect_authority_handles` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional
@@ -283,7 +287,7 @@ Most smoke/benchmark setup and scheduling helpers are `external_body` drivers.
 Their dynamic `TaskSpec` validation checks shape; it is not a proof of every
 spawn precondition. They are measurement scaffolding outside checked caller
 reasoning. The exception is `run_refinement_chain` and its `run_refinement_e2e`
-entry: allocation, spawning, joins, closure, harvest, and loop invariants are verified. Only
+entry: allocation, spawning, joins, closure, terminal collection, and loop invariants are verified. Only
 `e2e_pool_store` construction is trusted and it has no ghost postconditions.
 
 The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, records their successful joins, and collects the final permits before calling `finish`.

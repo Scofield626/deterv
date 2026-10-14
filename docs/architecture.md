@@ -19,7 +19,9 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
-| `verified_rt/vdc/controller.rs` | Registration history, lifecycle, and trusted concrete map operations |
+| `verified_rt/vdc/controller.rs` | Controller construction and task-ID allocation |
+| `verified_rt/vdc/history.rs` | Verified registration history, completion accounting, and closure |
+| `verified_rt/vdc/cells.rs` | Trusted map lookup, capability distribution, and cleanup |
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
@@ -63,7 +65,7 @@ The refinement example verifies its actual calls.
 Keeping harnesses outside `verified_rt/` makes this distinction visible and avoids including timing and workload code in core verification.
 
 Benchmark task bodies perform calibrated work and return no store updates; the comparison does not measure access-check scanning overhead.
-Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and harvest premises of `VdcState::finish`.
+Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.
 The `suite.rs` test entry is deliberately not named `main.rs`: Cargo auto-discovers a test directory containing `main.rs`, while this suite requires the Verus toolchain.

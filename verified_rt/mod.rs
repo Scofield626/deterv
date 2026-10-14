@@ -41,7 +41,7 @@
 //! `Pending -> Ready(Permit) -> Taken` lifecycle.
 //!
 //! `VdcState` records registration history and successful completion tokens.
-//! Closing freezes registration; harvest obtains terminal permits. Its `finish`
+//! Closing freezes registration; collection obtains terminal object permits. Its `finish`
 //! theorem derives version/count and completion correspondence for arbitrary
 //! logs. Final store-value equality additionally needs the workload assumptions
 //! and semantic induction in `docs/task-semantics.md`.
@@ -59,6 +59,6 @@ pub use signal::TrustedNotify;
 pub use state::{Authorities, TerminalPermits};
 pub use store::InMemoryStore;
 pub use task::{
-    harvest_terminal_permit, spawn_task, spawn_task_detached, TaskCompletion, TaskHandle,
+    collect_terminal_permit, spawn_task, spawn_task_detached, TaskCompletion, TaskHandle,
 };
 pub use vdc::{TaskSpec, VTaskId, Vdc, VdcState};

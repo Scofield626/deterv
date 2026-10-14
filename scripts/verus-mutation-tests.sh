@@ -186,7 +186,7 @@ import sys
 source = Path(sys.argv[1]).read_text()
 start = source.index("let completion = publish_successor_cells(")
 end = source.index(");", start) + 2
-replacement = "let completion = Tracked(TaskCompletion { task_id, controller: vdc.id() });"
+replacement = "let completion = Tracked(TaskCompletion { task_id });"
 Path(sys.argv[2]).write_text(source[:start] + replacement + source[end:])
 PY_COMPLETION
 if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
