@@ -20,8 +20,15 @@ verus! {
 
 /// The cell and its sole unclaimed take capability.
 pub(super) struct AuthorityCellEntry {
-    cell: Arc<AuthorityCell>,
-    take_cap: Tracked<AuthorityProtocol::take_cap>,
+    pub(super) cell: Arc<AuthorityCell>,
+    pub(super) take_cap: Tracked<AuthorityProtocol::take_cap>,
+}
+
+impl AuthorityCellEntry {
+    #[verifier::type_invariant]
+    pub(super) open spec fn wf(&self) -> bool {
+        self.take_cap@.instance_id() == self.cell.inst_id()
+    }
 }
 
 /// Prior and successor cells with their matching authority-protocol capabilities.
@@ -37,29 +44,6 @@ pub(crate) struct VerifiedRtExecHandleBundle {
 }
 
 impl Vdc {
-    /// Remove the map entry when its sole consumer claims it.
-    /// The publisher and consumer keep the cell alive through their own `Arc`s.
-    /// Only the trusted registration and terminal-claim operations call this helper.
-    #[verifier::external_body]
-    fn claim_consumer(&mut self, slot: ObjKey) -> AuthorityCellEntry {
-        self.map.remove(&slot.0).expect("cell missing or already claimed")
-    }
-
-    /// Create a successor and retain only the future consumer's take capability.
-    /// Registration guarantees this object/version slot has not been created before.
-    #[verifier::external_body]
-    fn create_successor(&mut self, slot: ObjKey, auth_id: Ghost<AuthorityId>) -> (
-        Arc<AuthorityCell>,
-        Tracked<AuthorityProtocol::publish_cap>,
-        Tracked<AuthorityProtocol::phase>,
-    ) {
-        let (cell, publish_cap, phase, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
-        let cell = Arc::new(cell);
-        let previous = self.map.insert(slot.0, AuthorityCellEntry { cell: cell.clone(), take_cap });
-        assert!(previous.is_none(), "successor cell already registered");
-        (cell, publish_cap, phase)
-    }
-
     /// Claim each predecessor and create its successor, in task-input order.
     ///
     /// Trusted map operations preserve cell/capability identity and claim each entry once.

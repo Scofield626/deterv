@@ -1,5 +1,8 @@
 //! Controller construction and task-ID allocation for one execution run.
+use crate::verified_rt::authority_cell::AuthorityCell;
+use crate::verified_rt::authority_protocol::AuthorityProtocol;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::cells::AuthorityCellEntry;
 use super::history::VdcState;
@@ -36,10 +39,69 @@ impl VTaskId {
 pub struct Vdc {
     /// Each object's latest cell whose consumer has not yet been assigned.
     pub(super) map: HashMap<ObjId, AuthorityCellEntry>,
-    next_id: u64,
+    pub(super) next_id: u64,
 }
 
 impl Vdc {
+    /// Move the sole consumer capability out of the registry; publication may still be pending.
+    pub(super) fn claim_consumer(&mut self, slot: ObjKey) -> (entry: AuthorityCellEntry)
+        requires
+            old(self).pending().contains_key(slot.0),
+            old(self).pending()[slot.0].slot() == slot,
+        ensures
+            self.next_id() == old(self).next_id(),
+            self.pending() == old(self).pending().remove(slot.0),
+            entry.cell == old(self).pending()[slot.0],
+            entry.take_cap@.instance_id() == entry.cell.inst_id(),
+    {
+        let ghost before = self.pending();
+        proof {
+            // Trust ObjId's derived Hash, Eq, and Clone implementations; see docs/verus-tcb.md.
+            assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
+        }
+        let entry = self.map.remove(&slot.0).unwrap();
+        proof {
+            use_type_invariant(&entry);
+            assert(self.pending() =~= before.remove(slot.0));
+        }
+        entry
+    }
+
+    /// Create one handoff and retain its consumer capability until the next claim.
+    pub(super) fn create_successor(&mut self, slot: ObjKey, auth_id: Ghost<AuthorityId>) -> (result:
+        (
+        Arc<AuthorityCell>,
+        Tracked<AuthorityProtocol::publish_cap>,
+        Tracked<AuthorityProtocol::phase>,
+    ))
+        requires
+            !old(self).pending().contains_key(slot.0),
+        ensures
+            self.next_id() == old(self).next_id(),
+            self.pending() == old(self).pending().insert(slot.0, result.0),
+            result.0.slot() == slot,
+            result.0.auth_id() == auth_id@,
+            result.1@.instance_id() == result.0.inst_id(),
+            result.2@.instance_id() == result.0.inst_id(),
+            result.2@.value() is Pending,
+    {
+        let ghost before = self.pending();
+        let (cell, publish_cap, phase, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
+        let cell = Arc::new(cell);
+        proof {
+            // Trust ObjId's derived Hash, Eq, and Clone implementations; see docs/verus-tcb.md.
+            assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
+        }
+        self.map.insert(slot.0, AuthorityCellEntry { cell: cell.clone(), take_cap });
+        assert(self.pending() =~= before.insert(slot.0, cell));
+        (cell, publish_cap, phase)
+    }
+
+    /// Concrete entries projected to their shared handoff cells.
+    pub closed spec fn pending(&self) -> Map<ObjId, Arc<AuthorityCell>> {
+        self.map@.map_values(|entry: AuthorityCellEntry| entry.cell)
+    }
+
     pub closed spec fn next_id(&self) -> u64 {
         self.next_id
     }
@@ -54,6 +116,7 @@ impl Vdc {
     pub fn new() -> (result: (Self, Tracked<VdcState>))
         ensures
             result.1@.wf(),
+            result.0.pending() == Map::<ObjId, Arc<AuthorityCell>>::empty(),
             result.0.allocations_wf(result.1@),
             !result.1@.is_closed(),
             result.1@.claimed_terminal_objects() == ISet::<ObjId>::empty(),
@@ -63,7 +126,9 @@ impl Vdc {
             result.1@.allocated_task_ids() == ISet::<TaskId>::empty(),
             result.1@.auth_ids() == IMap::<ObjId, AuthorityId>::empty(),
     {
-        (Vdc { map: HashMap::new(), next_id: 0 }, Tracked(VdcState::empty()))
+        let controller = Vdc { map: HashMap::new(), next_id: 0 };
+        assert(controller.pending() =~= Map::empty());
+        (controller, Tracked(VdcState::empty()))
     }
 
     /// Allocate without wraparound. Exhaustion leaves the history unchanged.
@@ -76,6 +141,7 @@ impl Vdc {
         ensures
             state.wf(),
             self.allocations_wf(*state),
+            self.pending() == old(self).pending(),
             !state.is_closed(),
             state.registered() == old(state).registered(),
             state.log() == old(state).log(),
