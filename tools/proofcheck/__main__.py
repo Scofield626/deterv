@@ -95,11 +95,13 @@ def load_suite(path):
             isinstance(v, str) and v for v in values
         ):
             raise ValueError(f"{key} must be an array of nonempty strings")
-    if suite.keys() - (required | {"support"}):
+    allowed_suite_fields = required | {"support"}
+    if suite.keys() - allowed_suite_fields:
         raise ValueError("unknown suite field")
     ids = {"baseline", "support", "cache"}
+    allowed_case_fields = {"id", "campaign", "property", "expect", "diagnostic", "edit"}
     for case in suite["case"]:
-        if case.keys() - {"id", "campaign", "property", "expect", "diagnostic", "edit"}:
+        if case.keys() - allowed_case_fields:
             raise ValueError("unknown case field")
         name = case["id"]
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) or name in ids:

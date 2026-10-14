@@ -11,13 +11,18 @@ id = "discarded_reads"
 campaign = "implementation"
 property = "execution_integrity"
 expect = "survived"
-edit = [{ file = "verified_optimistic_rt/mod.rs", before = "Attempt { reads: view.reads,", after = "Attempt { reads: HashSet::new()," }]
+
+[[case.edit]]
+file = "verified_optimistic_rt/mod.rs"
+before = "Attempt { reads: view.reads,"
+after = "Attempt { reads: HashSet::new(),"
 
 [[case]]
 id = "stale_retry_writes"
 campaign = "implementation"
 property = "execution_integrity"
 expect = "survived"
+
 [[case.edit]]
 file = "verified_optimistic_rt/mod.rs"
 before = """Ok((retried, replacement)) => {

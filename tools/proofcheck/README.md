@@ -69,6 +69,9 @@ python3 -m tools.proofcheck tools/proofcheck/examples/cases.toml \
 
 The runtime cases target the newer runtime on `verus`, which is separate from `main`.
 They check six failures from the PR67–70 work, including weakening the commit helper's application guarantee while preserving its executable body.
+These cases overlap the existing mutation script; they do not replace its broader coverage.
+Contract and ghost-evidence changes can leave executable behavior unchanged, so ordinary runtime tests cannot detect those changes.
+CI runs the standalone example; run the runtime and historical suites explicitly.
 
 ```sh
 git fetch origin verus
