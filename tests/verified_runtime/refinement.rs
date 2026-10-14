@@ -5,7 +5,7 @@ use super::runtime::DirectStore;
 use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
 use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
-use crate::verified_rt::task::{harvest_terminal_permit, spawn_task};
+use crate::verified_rt::task::{collect_terminal_permit, spawn_task};
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
 use crate::verified_rt::{
     Authorities, InMemoryStore, TaskHandle, TaskSpec, TerminalPermits, TrustedPool, Vdc,
@@ -36,8 +36,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let y = ObjId { id: 2 };
     let initial = SeqNum { value: INITIAL_VERSION };
     let (pool, store) = e2e_pool_store(2);
-    let (vdc, Tracked(mut state)) = Vdc::new();
-    let vdc = Arc::new(vdc);
+    let (mut vdc, Tracked(mut state)) = Vdc::new();
     let ghost head = IMap::<ObjId, SeqNum>::empty().insert(x, initial).insert(y, initial);
     let tracked (authorities, permits) = Authorities::new(head);
     let mut objects = Vec::new();
@@ -72,7 +71,9 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         invariant
             i <= count,
             count < MAX_VERSION - INITIAL_VERSION,
-            vdc.state_matches(state),
+            state.wf(),
+            vdc.cells_match(state),
+            vdc.allocations_wf(state),
             authorities.wf(),
             state.auth_ids() == auth_ids,
             forall|obj: ObjId| #[trigger]
@@ -92,8 +93,8 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                 ).insert(y, SeqNum { value: (INITIAL_VERSION + i) as u64 })
             },
             forall|j: int|
-                0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].controller()
-                    == state.controller() && handles@[j].task_id() == state.log()[j].task_id,
+                0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].task_id()
+                    == state.log()[j].task_id,
         decreases count - i,
     {
         let input = SeqNum { value: INITIAL_VERSION + i };
@@ -148,7 +149,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         let handle = spawn_task(
             &pool,
             store.clone(),
-            vdc.clone(),
+            &mut vdc,
             spec,
             task,
             Tracked(&mut state),
@@ -183,7 +184,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let empty_handle = spawn_task(
         &pool,
         store,
-        vdc.clone(),
+        &mut vdc,
         empty,
         task,
         Tracked(&mut state),
@@ -198,12 +199,13 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     while handles.len() > 0
         invariant
             count < MAX_VERSION - INITIAL_VERSION,
-            vdc.state_matches(state),
+            state.wf(),
+            vdc.cells_match(state),
             state.auth_ids().dom() == ISet::<ObjId>::empty().insert(x).insert(y),
             state.completed().subset_of(log_task_ids(log)),
             state.is_closed(),
             state.log() == log,
-            state.harvested() == ISet::<ObjId>::empty(),
+            state.claimed_terminal_objects() == ISet::<ObjId>::empty(),
             state.registered() == if count == 0 {
                 IMap::<ObjId, SeqNum>::empty()
             } else {
@@ -214,8 +216,8 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             },
             handles.len() <= log.len(),
             forall|j: int|
-                0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].controller()
-                    == state.controller() && handles@[j].task_id() == log[j].task_id,
+                0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].task_id()
+                    == log[j].task_id,
             forall|j: int|
                 handles.len() <= j < log.len() ==> state.completed().contains(
                     #[trigger] log[j].task_id,
@@ -235,15 +237,15 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     }
     let tracked mut terminal_permits = TerminalPermits::empty();
     if count > 0 {
-        harvest_terminal_permit(
-            &vdc,
+        collect_terminal_permit(
+            &mut vdc,
             x,
             SeqNum { value: INITIAL_VERSION + count },
             Tracked(&mut state),
             Tracked(&mut terminal_permits),
         );
-        harvest_terminal_permit(
-            &vdc,
+        collect_terminal_permit(
+            &mut vdc,
             y,
             SeqNum { value: INITIAL_VERSION + count },
             Tracked(&mut state),

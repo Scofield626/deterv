@@ -10,7 +10,7 @@ use vstd::prelude::*;
 verus! {
 
 pub fn allocation() {
-    let (vdc, Tracked(mut state)) = Vdc::new();
+    let (mut vdc, Tracked(mut state)) = Vdc::new();
     let ghost before = state.allocated_task_ids();
     if let Some(task) = vdc.next_task_id_with_state(Tracked(&mut state)) {
         proof {
@@ -22,16 +22,8 @@ pub fn allocation() {
     }
 }
 
-// Rejection requires no controller-ID inequality theorem: equality is unproven.
-#[cfg(reject_unproven_controller_match)]
-pub fn unproven_controller_match() {
-    let (first, Tracked(first_state)) = Vdc::new();
-    let (second, Tracked(mut second_state)) = Vdc::new();
-    let _ = first.next_task_id_with_state(Tracked(&mut second_state));
-}
-
 pub fn close_once() {
-    let (vdc, Tracked(mut state)) = Vdc::new();
+    let (mut vdc, Tracked(mut state)) = Vdc::new();
     proof {
         vdc.close(&mut state);
         #[cfg(reject_double_close)]
@@ -41,33 +33,32 @@ pub fn close_once() {
     let _ = vdc.next_task_id_with_state(Tracked(&mut state));
 }
 
-pub fn harvest_once(vdc: &Vdc, obj: ObjId, seq: SeqNum, Tracked(state): Tracked<&mut VdcState>)
+pub fn claim_terminal_object_once(
+    vdc: &mut Vdc,
+    obj: ObjId,
+    seq: SeqNum,
+    Tracked(state): Tracked<&mut VdcState>,
+)
     requires
-        vdc.state_matches(*old(state)),
+        old(vdc).cells_match(*old(state)),
+        old(state).wf(),
         old(state).is_closed(),
-        !old(state).harvested().contains(obj),
+        !old(state).claimed_terminal_objects().contains(obj),
         old(state).registered().contains_key(obj),
         old(state).registered()[obj] == seq,
         old(state).auth_ids().contains_key(obj),
 {
     let ghost auth_ids = state.auth_ids();
-    let (cell, _) = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
-    #[cfg(reject_unowned_cleanup)]
-    {
-        let mut slots = Vec::new();
-        slots.push((obj, seq));
-        let mut cells = Vec::new();
-        cells.push(verified_rt::authority_cell::PriorCell::Predecessor(cell));
-        let tracked permits = Seq::<framework::permissions::Permit>::tracked_empty();
-        vdc.remove_prior(&slots, &cells, Tracked(&permits));
-    }
-    #[cfg(reject_double_harvest)]
+    let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
+    #[cfg(reject_double_terminal_claim)]
     let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
 }
 
-pub fn first_access_once(vdc: &Vdc, obj: ObjId, Tracked(state): Tracked<&mut VdcState>)
+pub fn first_access_once(vdc: &mut Vdc, obj: ObjId, Tracked(state): Tracked<&mut VdcState>)
     requires
-        vdc.state_matches(*old(state)),
+        old(vdc).cells_match(*old(state)),
+        old(vdc).allocations_wf(*old(state)),
+        old(state).wf(),
         !old(state).is_closed(),
         !old(state).registered().contains_key(obj),
         old(state).auth_ids().contains_key(obj),
