@@ -189,11 +189,6 @@ class VerifierTests(unittest.TestCase):
     )
     def test_real_verus_diagnostics(self):
         version = "0.2026.10.04.426d8b0"
-        source = self.root / "probe.rs"
-        source.write_text(
-            "use vstd::prelude::*;\nverus! {\n"
-            "fn client() -> (r: u64) ensures r == 1, { 1 }\n}\n"
-        )
         command = [
             os.environ["VERUS"],
             "--crate-type",
@@ -203,55 +198,45 @@ class VerifierTests(unittest.TestCase):
             "--output-json",
             "probe.rs",
         ]
-        result = execute(command, self.root, self.root / "positive", 30)
+
+        def probe(name, body, message=None, text=None):
+            (self.root / "probe.rs").write_text(
+                "use vstd::prelude::*;\nverus! {\n" + body + "\n}\n"
+            )
+            artifact = self.root / name
+            result = execute(command, self.root, artifact, 30)
+            expected = {"message": message, "file": "probe.rs", "text": text}
+            return classify(result, artifact, version, ["client"], expected)["status"]
+
+        body = "fn client() -> (r: u64) ensures r == 1, { 1 }"
+        self.assertEqual(probe("positive", body), "verified")
         self.assertEqual(
-            classify(result, self.root / "positive", version, ["client"])["status"],
-            "verified",
-        )
-        source.write_text(source.read_text().replace("{ 1 }", "{ 0 }"))
-        expected = {
-            "message": "postcondition not satisfied",
-            "file": "probe.rs",
-            "text": "ensures r == 1",
-        }
-        result = execute(command, self.root, self.root / "negative", 30)
-        self.assertEqual(
-            classify(result, self.root / "negative", version, ["client"], expected)[
-                "status"
-            ],
+            probe(
+                "negative",
+                body.replace("{ 1 }", "{ 0 }"),
+                "postcondition not satisfied",
+                "ensures r == 1",
+            ),
             "proof_rejected",
         )
-        source.write_text(
-            "use vstd::prelude::*;\nverus! {\n"
-            "fn client(x: Vec<u64>) { let y = x; let z = x; }\n}\n"
-        )
-        expected.update(message="use of moved value: `x`", text="let z = x")
-        result = execute(command, self.root, self.root / "ownership", 30)
         self.assertEqual(
-            classify(result, self.root / "ownership", version, ["client"], expected)[
-                "status"
-            ],
+            probe(
+                "ownership",
+                "fn client(x: Vec<u64>) { let y = x; let z = x; }",
+                "use of moved value: `x`",
+                "let z = x",
+            ),
             "ownership_rejected",
         )
-        source.write_text(
-            "use vstd::prelude::*;\nverus! {\n"
-            "fn client() { assert(true); assert(false); }\n}\n"
-        )
-        result = execute(command, self.root, self.root / "adjacent", 30)
-        expected.update(message="assertion failed", text="assert(true)")
-        self.assertEqual(
-            classify(result, self.root / "adjacent", version, ["client"], expected)[
-                "status"
-            ],
-            "inconclusive",
-        )
-        expected["text"] = "assert(false)"
-        self.assertEqual(
-            classify(result, self.root / "adjacent", version, ["client"], expected)[
-                "status"
-            ],
-            "proof_rejected",
-        )
+        body = "fn client() { assert(true); assert(false); }"
+        for text, status in (
+            ("assert(true)", "inconclusive"),
+            ("assert(false)", "proof_rejected"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    probe("adjacent", body, "assertion failed", text), status
+                )
 
 
 if __name__ == "__main__":
