@@ -1,0 +1,106 @@
+command = ["bash", "{support}/verus.sh", "{verus}", "{cache}", "tests/verus/optimistic_contract.rs"]
+version = "0.2026.10.04.426d8b0"
+functions = ["completion_contract", "verified_optimistic_rt::run_epoch"]
+protected = ["tests/verus/optimistic_contract.rs", "framework/spec/sequential.rs", "framework/spec/versions.rs"]
+support = ["verus.sh"]
+
+[[case]]
+id = "discarded_reads"
+campaign = "implementation"
+property = "execution_integrity"
+expect = "proof_rejected"
+
+[case.diagnostic]
+message = "postcondition not satisfied"
+file = "verified_optimistic_rt/speculation.rs"
+text = "out.1.from("
+
+[[case.edit]]
+file = "verified_optimistic_rt/speculation.rs"
+before = "Speculation { reads: view.reads,"
+after = "Speculation { reads: HashSet::new(),"
+
+[[case]]
+id = "missing_completion"
+campaign = "implementation"
+property = "completion"
+expect = "proof_rejected"
+
+[case.diagnostic]
+message = "invariant not satisfied at end of loop body"
+file = "verified_optimistic_rt/mod.rs"
+text = "committed_executions("
+
+[[case.edit]]
+file = "verified_optimistic_rt/mod.rs"
+before = "executions.tracked_push(speculation.execution.get());"
+after = "// Mutation: omit completion evidence."
+
+[[case]]
+id = "version_only_commit"
+campaign = "contract_weakening"
+property = "application"
+expect = "proof_rejected"
+
+[case.diagnostic]
+message = "precondition not satisfied"
+file = "verified_optimistic_rt/mod.rs"
+text = "committed.release("
+
+[[case.edit]]
+file = "verified_optimistic_rt/phase.rs"
+before = "        out.matches(store.id(), task_id, writes@),"
+after = "        true,"
+
+[[case]]
+id = "wrong_execution_prefix"
+campaign = "implementation"
+property = "read_phase"
+expect = "proof_rejected"
+
+[case.diagnostic]
+message = "postcondition not satisfied"
+file = "verified_optimistic_rt/speculation.rs"
+text = "ticket@.element().1"
+
+[[case.edit]]
+file = "verified_optimistic_rt/speculation.rs"
+before = "log_prefix_len: ticket@.element().1,"
+after = "log_prefix_len: ticket@.element().1 + 1,"
+
+[[case]]
+id = "stale_retry_writes"
+campaign = "implementation"
+property = "execution_integrity"
+expect = "proof_rejected"
+
+[case.diagnostic]
+message = "assertion failed"
+file = "verified_optimistic_rt/mod.rs"
+text = "speculation.wf()"
+
+[[case.edit]]
+file = "verified_optimistic_rt/mod.rs"
+before = """Ok((retried, replacement)) => {
+                    assert(retried == input[i as int]);
+                    replacement"""
+after = """Ok((retried, mut replacement)) => {
+                    assert(retried == input[i as int]);
+                    replacement.writes = speculation.writes;
+                    replacement"""
+
+[[case]]
+id = "missing_application"
+campaign = "implementation"
+property = "application"
+expect = "proof_rejected"
+
+[case.diagnostic]
+message = "invariant not satisfied at end of loop body"
+file = "verified_optimistic_rt/mod.rs"
+text = "committed_executions("
+
+[[case.edit]]
+file = "verified_optimistic_rt/mod.rs"
+before = "write_witnesses.tracked_push(witness);"
+after = "// Mutation: omit application evidence."

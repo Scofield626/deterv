@@ -1,0 +1,63 @@
+command = ["{verus}", "--crate-type", "lib", "--edition=2021", "--output-json", "--error-format=json", "--no-cheating", "tools/proofcheck/examples/client.rs"]
+version = "0.2026.10.04.426d8b0"
+functions = ["client", "implementation::increment"]
+protected = ["tools/proofcheck/examples/client.rs"]
+
+[[case]]
+id = "omit_increment"
+campaign = "implementation"
+property = "increment_result"
+expect = "proof_rejected"
+
+[case.diagnostic]
+message = "postcondition not satisfied"
+file = "tools/proofcheck/examples/implementation.rs"
+text = "result == input + 1"
+
+[[case.edit]]
+file = "tools/proofcheck/examples/implementation.rs"
+before = "{\n    input + 1\n}"
+after = "{\n    input\n}"
+
+[[case]]
+id = "weaken_contract"
+campaign = "contract_weakening"
+property = "client_result"
+expect = "proof_rejected"
+
+[case.diagnostic]
+message = "assertion failed"
+file = "tools/proofcheck/examples/client.rs"
+text = "assert(result == input + 1)"
+
+[[case.edit]]
+file = "tools/proofcheck/examples/implementation.rs"
+before = "result == input + 1,"
+after = "result >= input,"
+
+[[case]]
+id = "equivalent_increment"
+campaign = "implementation"
+property = "increment_result"
+expect = "survived"
+
+[[case.edit]]
+file = "tools/proofcheck/examples/implementation.rs"
+before = "{\n    input + 1\n}"
+after = "{\n    1 + input\n}"
+
+[[case]]
+id = "reachable_body"
+campaign = "vacuity"
+property = "increment_reachability"
+expect = "proof_rejected"
+
+[case.diagnostic]
+message = "assertion failed"
+file = "tools/proofcheck/examples/implementation.rs"
+text = "assert(false)"
+
+[[case.edit]]
+file = "tools/proofcheck/examples/implementation.rs"
+before = "{\n    input + 1\n}"
+after = "{\n    assert(false);\n    input + 1\n}"

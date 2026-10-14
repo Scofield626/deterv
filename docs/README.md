@@ -7,6 +7,7 @@
 - [Trusted-code inventory](verus-tcb.md).
 - [Unverified Tokio runtime](unverified-runtime.md).
 - [Coding style](coding-style.md).
+- [Verification testing design](verification-testing-design.md) — proof mutation campaigns, properties, and interpretation limits.
 
 The [archive](archive/) contains superseded implementation plans and progress records.
 Their old paths, theorem names, and verification counts describe earlier implementations.

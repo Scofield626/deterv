@@ -34,3 +34,6 @@ target
 
 # Verus library depfile
 /verify.d
+
+# Python tooling
+__pycache__/
