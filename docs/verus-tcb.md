@@ -206,7 +206,8 @@ The API does not verify isolation between runs or reject mixing their histories 
 
 `controller.rs` contains construction and task-ID allocation.
 `history.rs` contains verified registration, completion accounting, and closure.
-`cells.rs` contains trusted cell creation and capability claims.
+`controller.rs` also verifies cell creation and consumer-capability removal.
+`cells.rs` still trusts task registration and terminal claims.
 `registration.rs` contains task-input validation and slot specifications.
 `register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
 Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
@@ -216,6 +217,10 @@ Workers retain their own cell handles and do not access the controller.
 The map keeps one unclaimed successor per object; versions remain part of each cell's identity.
 The standard-library `HashMap` uses `ObjId` keys and vstd's existing collection specifications.
 Those library specifications remain part of the trusted foundation.
+`create_successor` and `claim_consumer` explicitly assume `vstd::std_specs::hash::obeys_key_model::<ObjId>()`.
+This assumes deterministic hashing, agreement between runtime and logical equality, and cloning that preserves the value.
+`ObjId` contains one `u64` field and derives `Hash`, `Eq`, and `Clone`.
+The pinned Verus release does not prove this key-model property for custom types.
 
 `Vdc::new` constructs empty tracked history explicitly and verifies its invariants.
 `next_task_id_with_state` uses a checked sequential counter and updates the allocated-ID set in verified code.
@@ -226,11 +231,12 @@ Exhaustion returns `None` without changing the counter or history.
   It accepts a validated `TaskSpec` and returns named prior/successor cells and their capabilities.
   Matching registered versions and setup authorities justify the claims; verified registration then advances the history.
 
-- `create_successor` and `claim_consumer` are private `external_body` helpers within the trusted map boundary.
-  Creation returns the publisher's tokens immediately and stores only the cell and its unclaimed take capability.
-  Claiming removes the whole map entry and transfers it to the consumer.
-  Exclusive controller access prevents concurrent map mutation.
-  Tasks retain the cell through `Arc` ownership until publication and consumption finish.
+`create_successor` and `claim_consumer` are verified map operations under the key-model assumption above.
+Their contracts establish the exact insertion or removal in the map's cell view.
+An entry's type invariant binds its owned take capability to its cell's TSM instance.
+Creation retains that capability and returns the publisher's tokens.
+Claiming removes the entry and transfers the existing capability, without minting a replacement.
+The surrounding registration and terminal-claim contracts still assume correspondence between this map and logical history.
 
 - `take_terminal_cell` (`external_body`) requires closed registration and claims the object's terminal take capability once.
   `claimed_terminal_objects` records object IDs at this claim, before waiting for publication.
