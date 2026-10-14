@@ -28,6 +28,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
 | `verified_optimistic_rt/phase.rs` | Require worker joins before commits and record the committed prefix observed during speculation |
 | `verified_block_stm/reads.rs` | Select the nearest earlier writer and return its value and origin, or an estimate dependency |
+| `verified_block_stm/versions.rs` | Replace, mark, and remove one writer entry under exclusive access |
 | `verified_block_stm/ordered_reads.rs` | Trusted standard-library range contracts missing from the pinned vstd |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
@@ -44,6 +45,8 @@ Runtime proofs stay with the components whose ownership rules they enforce.
 
 The BlockSTM read component borrows one immutable per-key map and an already captured initial value.
 Its contract covers strict predecessor selection, estimates, initial absence, and the exact supplying incarnation and value.
+Per-key updates preserve unrelated entries; replacement requires a higher incarnation and clears the estimate flag.
+These updates require exclusive map access and do not verify the imported relaxed atomic flag.
 It is not yet connected to the imported Aptos map or scheduler.
 Shared-map synchronization, block-start capture, publication, and validation remain unverified.
 Composition will reuse the existing framework's commit boundary, application witnesses, and version/completion theorem.

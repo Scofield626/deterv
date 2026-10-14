@@ -7,18 +7,28 @@ trap 'rm -rf "$mutation_dir"' EXIT
 cp -R "$ROOT/verified_block_stm" "$mutation_dir/"
 printf 'pub mod verified_block_stm;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
-for mutation in ignore_estimate later_writer missing_value wrong_incarnation; do
+for mutation in ignore_estimate later_writer missing_value wrong_incarnation \
+    publish_estimate mark_done retain_removed; do
     cp "$ROOT/verified_block_stm/reads.rs" "$mutation_dir/verified_block_stm/reads.rs"
-    python3 - "$mutation_dir/verified_block_stm/reads.rs" "$mutation" <<'PY_READ'
+    cp "$ROOT/verified_block_stm/versions.rs" "$mutation_dir/verified_block_stm/versions.rs"
+    python3 - "$mutation_dir/verified_block_stm" "$mutation" <<'PY_READ'
 from pathlib import Path
 import sys
-path = Path(sys.argv[1])
+path = Path(sys.argv[1]) / "reads.rs"
 mutations = {
     "ignore_estimate": ("if entry.estimate {", "if false {"),
     "later_writer": ("ordered_reads::before(writes, reader)", "ordered_reads::before(writes, u32::MAX)"),
     "missing_value": ("value: Some(&entry.value)", "value: None"),
     "wrong_incarnation": ("incarnation: entry.incarnation", "incarnation: 0"),
 }
+updates = {
+    "publish_estimate": ("writes.insert(writer, Entry { incarnation, value, estimate: false });", "writes.insert(writer, Entry { incarnation, value, estimate: true });"),
+    "mark_done": ("entry.estimate = true;", "entry.estimate = false;"),
+    "retain_removed": ("writes.remove(&writer);", ""),
+}
+if sys.argv[2] in updates:
+    path = path.with_name("versions.rs")
+    mutations = updates
 before, after = mutations[sys.argv[2]]
 source = path.read_text()
 assert source.count(before) == 1
@@ -29,7 +39,7 @@ PY_READ
         exit 1
     fi
     grep -q 'postcondition not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
-    echo "BlockSTM $mutation: rejected at the read postcondition"
+    echo "BlockSTM $mutation: rejected at the postcondition"
 done
 
 cp -R "$ROOT/framework" "$ROOT/shared" "$mutation_dir/"

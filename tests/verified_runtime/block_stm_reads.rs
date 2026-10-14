@@ -1,4 +1,5 @@
 use crate::verified_block_stm::reads::{read, Entry, Origin, Read};
+use crate::verified_block_stm::versions::{mark_estimate, publish, remove};
 use std::collections::BTreeMap;
 
 pub fn run() {
@@ -49,18 +50,27 @@ pub fn run() {
         read(&writes, &initial, u32::MAX),
         Read::Dependency(3)
     ));
-    writes.get_mut(&3).unwrap().estimate = false;
+    publish(&mut writes, 3, 5, None);
+    assert_eq!(writes[&3].incarnation, 5);
+    assert!(!writes[&3].estimate);
     assert!(matches!(
         read(&writes, &initial, u32::MAX),
         Read::Value {
             origin: Origin::Published {
                 writer: 3,
-                incarnation: 4
+                incarnation: 5
             },
             value: Some(&None)
         }
     ));
-    writes.remove(&3);
+    mark_estimate(&mut writes, 3);
+    assert!(matches!(
+        read(&writes, &initial, u32::MAX),
+        Read::Dependency(3)
+    ));
+    assert_eq!(writes[&3].value, None);
+    assert_eq!(writes[&3].incarnation, 5);
+    remove(&mut writes, 3);
     assert!(matches!(
         read(&writes, &initial, u32::MAX),
         Read::Value {

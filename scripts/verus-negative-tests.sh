@@ -17,6 +17,19 @@ for case in reject_blockstm_future_writer reject_blockstm_wrong_value \
     echo "$case: rejected"
 done
 
+run_verus --crate-type lib tests/verus/block_stm_versions.rs
+for case in reject_blockstm_estimate_value reject_blockstm_same_incarnation \
+    reject_blockstm_retained_estimate reject_blockstm_removed_writer \
+    reject_blockstm_incarnation_regression reject_blockstm_missing_entry; do
+    if run_verus --crate-type lib tests/verus/block_stm_versions.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'assertion failed|precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected"
+done
+
 run_verus --crate-type lib tests/verus/pool_preconditions.rs
 for case in reject_submit reject_detached; do
     if run_verus --crate-type lib tests/verus/pool_preconditions.rs \

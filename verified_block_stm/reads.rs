@@ -1,4 +1,4 @@
-//! O1: choose the nearest earlier writer, then inspect its estimate flag.
+//! Choose the nearest earlier writer, then inspect its estimate flag.
 //! This sequential read borrows one key's map and captured block-start value.
 //! Shared-map locking and faithful block-start capture are separate obligations.
 use super::ordered_reads;
