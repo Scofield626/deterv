@@ -327,7 +327,7 @@ fn reclaim_store<S: VersionedCommitStore>(shared: Arc<StoreHandle<S, Versioned>>
 /// Successful epoch output, with private evidence for committed executions, applied writes, and final versions.
 #[verifier::reject_recursive_types(S)]
 pub struct EpochOutput<S: VersionedCommitStore, R, F> {
-    pub store: Arc<StoreHandle<S, Versioned>>,
+    pub store: StoreHandle<S, Versioned>,
     pub results: Vec<R>,
     executions: Tracked<Seq<Execution<F, S::Value, R>>>,
     write_witnesses: Tracked<Seq<StoreWitness<S::Value>>>,
@@ -571,7 +571,7 @@ pub fn run_epoch<
     };
     Ok(
         EpochOutput {
-            store: Arc::new(store),
+            store,
             results,
             executions: Tracked(executions),
             write_witnesses: Tracked(write_witnesses),

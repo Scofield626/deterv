@@ -140,14 +140,7 @@ impl crate::framework::store::VersionedCommitStore for DropStore {
 fn releases_storage() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    type EmptyTask = fn(&mut ReadView<VersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
     let pool = TrustedPool::new(2);
-    let empty = run_epoch(VersionedStore::new(), &pool, Vec::<EmptyTask>::new()).unwrap();
-    let weak = Arc::downgrade(&empty.store);
-    assert_eq!(Arc::strong_count(&empty.store), 1);
-    drop(empty);
-    assert!(weak.upgrade().is_none());
-
     for failure in [
         Failure::None,
         Failure::InitialCallback,
@@ -183,14 +176,7 @@ fn releases_storage() {
             .collect();
         let outcome = catch_unwind(AssertUnwindSafe(|| run_epoch(store, &pool, tasks)));
         match failure {
-            Failure::None => {
-                let output = outcome.unwrap().unwrap();
-                assert_eq!(output.results, [0, 1]);
-                assert_eq!(Arc::strong_count(&output.store), 1);
-                let weak = Arc::downgrade(&output.store);
-                drop(output);
-                assert!(weak.upgrade().is_none());
-            }
+            Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1]),
             Failure::Commit => assert!(outcome.is_err()),
             _ => assert!(outcome.unwrap().is_err()),
         }
