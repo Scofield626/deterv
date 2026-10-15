@@ -2,7 +2,7 @@
 use crate::framework::spec::versions::head_version;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
-use crate::framework::versioned_store::{ReadObservation, StoreVersions};
+use crate::framework::versioned_store::ReadObservation;
 use vstd::prelude::*;
 
 verus! {
@@ -27,25 +27,19 @@ pub(super) open spec fn observations_match(
 pub(super) fn validate_reads<S: VersionedCommitStore>(
     store: &StoreHandle<S, Versioned>,
     reads: &Vec<ReadObservation>,
-    Tracked(versions): Tracked<&StoreVersions>,
 ) -> (valid: bool)
-    requires
-        versions.store_id() == store.id(),
-        versions@ == store.versions(),
     ensures
-        valid == observations_match(reads@, versions@),
+        valid == observations_match(reads@, store.versions()),
 {
     for read in iter: reads.iter()
         invariant
-            versions.store_id() == store.id(),
-            versions@ == store.versions(),
             forall|j: int|
                 0 <= j < iter.index() ==> (#[trigger] reads@[j]).version() == head_version(
-                    versions@,
+                    store.versions(),
                     reads@[j].object(),
                 ),
     {
-        let current = store.version(read.key(), Tracked(versions));
+        let current = store.version(read.key());
         if !read.matches(current) {
             return false;
         }

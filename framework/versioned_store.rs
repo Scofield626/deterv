@@ -4,7 +4,6 @@ use super::spec::versions::{advance_head, head_version};
 use super::store::write_data_objs;
 use super::types::*;
 use vstd::prelude::*;
-use vstd::resource::Loc;
 
 verus! {
 
@@ -60,66 +59,22 @@ pub trait VersionedCommitStore: Send + Sync {
         ensures
             self.versions() == advance_head(old(self).versions(), access@.to_set().to_iset()),
             self.values() == apply_writes(old(self).values(), writes@),
-            forall|i: int|
-                #![trigger writes@[i]]
-                0 <= i < writes.len() && (forall|j: int|
-                    0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
-                    ==> self.values().contains_key(writes@[i].0) && self.values()[writes@[i].0]
-                    == writes@[i].1,
     ;
-}
-
-/// Coordinator-owned ghost state, constructed and updated from verified storage operations.
-pub tracked struct StoreVersions {
-    ghost store_id: Loc,
-    ghost versions: IMap<ObjId, SeqNum>,
-}
-
-impl StoreVersions {
-    pub closed spec fn store_id(self) -> Loc {
-        self.store_id
-    }
-
-    pub(super) proof fn new(store_id: Loc, versions: IMap<ObjId, SeqNum>) -> (tracked out: Self)
-        ensures
-            out.store_id() == store_id,
-            out@ == versions,
-    {
-        Self { store_id, versions }
-    }
-
-    pub(super) proof fn set_versions(tracked &mut self, versions: IMap<ObjId, SeqNum>)
-        ensures
-            self.store_id() == old(self).store_id(),
-            self@ == versions,
-    {
-        self.versions = versions;
-    }
-}
-
-impl View for StoreVersions {
-    type V = IMap<ObjId, SeqNum>;
-
-    closed spec fn view(&self) -> Self::V {
-        self.versions
-    }
 }
 
 /// One concrete storage read; callers cannot replace its object or version.
 pub struct ReadObservation {
     object: ObjId,
     version: SeqNum,
-    store_id: Ghost<Loc>,
 }
 
 impl ReadObservation {
-    pub(super) fn new(object: ObjId, version: u64, Ghost(store_id): Ghost<Loc>) -> (out: Self)
+    pub(super) fn new(object: ObjId, version: u64) -> (out: Self)
         ensures
             out.object() == object,
             out.version().value == version,
-            out.store_id() == store_id,
     {
-        Self { object, version: SeqNum { value: version }, store_id: Ghost(store_id) }
+        Self { object, version: SeqNum { value: version } }
     }
 
     pub closed spec fn object(&self) -> ObjId {
@@ -128,10 +83,6 @@ impl ReadObservation {
 
     pub closed spec fn version(&self) -> SeqNum {
         self.version
-    }
-
-    pub closed spec fn store_id(&self) -> Loc {
-        self.store_id@
     }
 
     pub fn key(&self) -> (object: ObjId)

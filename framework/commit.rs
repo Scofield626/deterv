@@ -4,7 +4,6 @@ use super::spec::versions::{advance_head, head_version};
 use super::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use super::store::{Versioned, VersionedCommitStore};
 use super::types::*;
-use super::versioned_store::StoreVersions;
 use std::sync::Arc;
 use std::vec::Vec;
 use vstd::invariant::{create_open_invariant_credit, open_atomic_invariant_in_proof};
@@ -96,37 +95,28 @@ pub fn commit_versioned_effects<S: VersionedCommitStore>(
     access: &Vec<ObjId>,
     Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
-    Tracked(versions): Tracked<&mut StoreVersions>,
 ) -> (result: CommittedEffects<S::Value>)
     requires
-        old(versions).store_id() == old(store).id(),
-        old(versions)@ == old(store).versions(),
         permits.wf(),
         permits.no_overflow(),
         permits_match_invariants(*invariants, permits),
         write_data_objs(writes@).subset_of(permits.objs()),
         access@.no_duplicates(),
         access@.to_set().to_iset() == permits.objs(),
+        forall|o: ObjId| #[trigger]
+            access@.contains(o) ==> head_version(old(store).versions(), o).value < MAX_VERSION,
         permits.versions() == IMap::new(
             |obj: ObjId| permits.objs().contains(obj),
-            |obj: ObjId| head_version(old(versions)@, obj),
+            |obj: ObjId| head_version(old(store).versions(), obj),
         ),
     ensures
         store.id() == old(store).id(),
-        store.versions() == versions@,
-        versions.store_id() == old(versions).store_id(),
-        versions@ == advance_head(old(versions)@, permits.objs()),
+        store.versions() == advance_head(old(store).versions(), permits.objs()),
         result.permits().advanced_from(permits),
         result.matches(store.id(), task_id, writes@),
         result.application().input_permits() == permits,
 {
-    let witness = store.apply_versioned(
-        task_id,
-        writes,
-        access,
-        Tracked(&permits),
-        Tracked(versions),
-    );
+    let witness = store.apply_versioned(task_id, writes, access, Tracked(&permits));
     let advanced = commit_effects_ghost(Tracked(invariants), permits);
     CommittedEffects { permits: advanced, witness }
 }

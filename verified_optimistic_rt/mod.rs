@@ -433,7 +433,7 @@ pub fn run_epoch<
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
 {
-    let (store, Tracked(mut versions)) = StoreHandle::new_versioned(store);
+    let store = StoreHandle::new_versioned(store);
     let store = Arc::new(store);
     let ghost store_id = store.id();
     let n = tasks.len();
@@ -472,9 +472,7 @@ pub fn run_epoch<
                     &&& speculations@[j].1.from::<S>(input[index], index as nat, store.id())
                 },
             authorities.wf(i as nat),
-            versions.store_id() == store.id(),
-            versions@ == authorities.versions(),
-            versions@ == store.versions(),
+            store.versions() == authorities.versions(),
             store.id() == store_id,
             committed_executions(executions, write_witnesses, input, results@, log, store.id()),
             log.len() == i,
@@ -483,7 +481,7 @@ pub fn run_epoch<
     {
         let (task, mut speculation) = speculations.pop().unwrap();
         assert(task == input[i as int]);
-        if !validate_reads(&store, &speculation.reads, Tracked(&versions)) {
+        if !validate_reads(&store, &speculation.reads) {
             let shared = Arc::new(store);
             let retried = submit_speculation(&shared, pool, task, Ghost(i as nat)).join();
             store =
@@ -501,7 +499,7 @@ pub fn run_epoch<
             };
             assert(speculation.from::<S>(input[i as int], i as nat, store.id()));
             // Validate retries too; no invocation may commit mismatched observations.
-            if !validate_reads(&store, &speculation.reads, Tracked(&versions)) {
+            if !validate_reads(&store, &speculation.reads) {
                 return Err("read version changed during retry".to_string());
             }
         }
@@ -550,7 +548,7 @@ pub fn run_epoch<
         assert(validated_execution.reads_match_permits(txn_permits));
         assert(txn_permits.versions() =~= IMap::new(
             |obj: ObjId| txn_permits.objs().contains(obj),
-            |obj: ObjId| head_version(versions@, obj),
+            |obj: ObjId| head_version(store.versions(), obj),
         ));
         let committed = commit_versioned_effects(
             &mut store,
@@ -559,7 +557,6 @@ pub fn run_epoch<
             &access_objects,
             Tracked(&invariants),
             txn_permits,
-            Tracked(&mut versions),
         );
         let (advanced, Tracked(witness)) = committed.release(
             Ghost(store.id()),

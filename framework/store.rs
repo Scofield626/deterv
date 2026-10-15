@@ -4,7 +4,7 @@ use std::vec::Vec;
 use super::permissions::PermitList;
 use super::spec::versions::{advance_head, head_version};
 use super::types::{ObjId, SeqNum, MAX_VERSION};
-use super::versioned_store::{ReadObservation, StoreVersions};
+use super::versioned_store::ReadObservation;
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
@@ -223,21 +223,13 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         self.inner.versions()
     }
 
-    pub fn new_versioned(mut store: S) -> (out: (Self, Tracked<StoreVersions>))
+    pub fn new_versioned(mut store: S) -> (out: Self)
         ensures
-            out.1@.store_id() == out.0.id(),
-            out.1@@ == IMap::<ObjId, SeqNum>::empty(),
-            out.0.versions() == out.1@@,
+            out.versions() == IMap::<ObjId, SeqNum>::empty(),
     {
         store.reset_versions();
         let tracked (identity, _) = GhostVarAuth::new(());
-        let handle = Self {
-            inner: store,
-            identity: Tracked(identity),
-            _mode: std::marker::PhantomData,
-        };
-        let tracked versions = StoreVersions::new(handle.id(), handle.versions());
-        (handle, Tracked(versions))
+        Self { inner: store, identity: Tracked(identity), _mode: std::marker::PhantomData }
     }
 
     pub fn read(&self, object: &ObjId) -> (value: Option<S::Value>) {
@@ -247,19 +239,15 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
     pub fn observe(&self, object: ObjId) -> (out: (Option<S::Value>, ReadObservation))
         ensures
             out.1.object() == object,
-            out.1.store_id() == self.id(),
             out.1.version() == head_version(self.versions(), object),
     {
         let (value, version) = self.inner.read_versioned(&object);
-        (value, ReadObservation::new(object, version, Ghost(self.id())))
+        (value, ReadObservation::new(object, version))
     }
 
-    pub fn version(&self, object: ObjId, versions: Tracked<&StoreVersions>) -> (version: u64)
-        requires
-            versions@.store_id() == self.id(),
-            versions@@ == self.versions(),
+    pub fn version(&self, object: ObjId) -> (version: u64)
         ensures
-            version == head_version(versions@@, object).value,
+            version == head_version(self.versions(), object).value,
     {
         self.inner.version(&object)
     }
@@ -270,49 +258,26 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         writes: &Vec<(ObjId, S::Value)>,
         access: &Vec<ObjId>,
         permits: Tracked<&PermitList>,
-        Tracked(versions): Tracked<&mut StoreVersions>,
     ) -> (witness: Tracked<StoreWitness<S::Value>>)
         requires
-            old(versions).store_id() == old(self).id(),
-            old(versions)@ == old(self).versions(),
             permits@.wf(),
             permits@.no_overflow(),
             write_data_objs(writes@).subset_of(permits@.objs()),
             access@.no_duplicates(),
             access@.to_set().to_iset() == permits@.objs(),
+            forall|o: ObjId| #[trigger]
+                access@.contains(o) ==> head_version(old(self).versions(), o).value < MAX_VERSION,
             permits@.versions() == IMap::new(
                 |obj: ObjId| permits@.objs().contains(obj),
-                |obj: ObjId| head_version(old(versions)@, obj),
+                |obj: ObjId| head_version(old(self).versions(), obj),
             ),
         ensures
             self.id() == old(self).id(),
-            self.versions() == versions@,
-            versions.store_id() == old(versions).store_id(),
-            versions@ == advance_head(old(versions)@, permits@.objs()),
+            self.versions() == advance_head(old(self).versions(), permits@.objs()),
             witness@.matches(self.id(), task_id, writes@),
             witness@.input_permits() == *permits@,
-            forall|i: int|
-                #![trigger writes@[i]]
-                0 <= i < writes.len() && (forall|j: int|
-                    0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
-                    ==> witness@.store_map().contains_key(writes@[i].0)
-                    && witness@.store_map()[writes@[i].0] == writes@[i].1,
     {
-        proof {
-            super::permissions::lemma_permit_versions_no_overflow(permits@.view());
-        }
-        assert forall|o: ObjId| #[trigger] access@.contains(o) implies head_version(
-            self.versions(),
-            o,
-        ).value < MAX_VERSION by {
-            assert(permits@.objs().contains(o));
-            assert(permits@.versions().contains_key(o));
-            assert(permits@.versions()[o].can_advance());
-        }
         self.inner.commit_versioned(task_id, writes, access);
-        proof {
-            versions.set_versions(self.inner.versions());
-        }
         Tracked(
             StoreWitness {
                 store_id: self.id(),

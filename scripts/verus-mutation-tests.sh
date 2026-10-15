@@ -79,7 +79,7 @@ elif mutation == "versioned_apply_after_advance":
     source = source[:start] + advance + "\n" + call.replace("Tracked(&permits)", "Tracked(&advanced)") + tail.replace(advance, "", 1)
 else:
     argument = "writes" if mutation == "versioned_wrong_batch" else "access"
-    replacement = call.replace(f"        {argument},", "        &Vec::new(),")
+    replacement = call.replace(f" {argument},", " &Vec::new(),")
     assert replacement != call
     source = source[:start] + replacement + source[end:]
 path.write_text(source)
@@ -225,8 +225,8 @@ retry = """Ok((retried, replacement)) => {
                     replacement"""
 mutations = {
     "missing_read": ("speculation.rs", "self.reads.push(observation);", ""),
-    "skipped_validation": ("mod.rs", "if !validate_reads(&store, &speculation.reads, Tracked(&versions))", "if false"),
-    "fabricated_current_version": ("validation.rs", "store.version(read.key(), Tracked(versions))", "INITIAL_VERSION"),
+    "skipped_validation": ("mod.rs", "if !validate_reads(&store, &speculation.reads)", "if false"),
+    "fabricated_current_version": ("validation.rs", "store.version(read.key())", "INITIAL_VERSION"),
     "discarded_reads": ("speculation.rs", "Speculation { reads: view.reads,", "Speculation { reads: Vec::new(),"),
     "cleared_reads": ("speculation.rs", "let ghost returned = output;", "view.reads = Vec::new();\n    let ghost returned = output;"),
     "wrong_execution_task": ("speculation.rs", "task_id: task_id@,", "task_id: task_id@ + 1,"),

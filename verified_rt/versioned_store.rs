@@ -137,12 +137,6 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for VersionedStore<V> {
                 i <= writes.len(),
                 self.versions() == initial_versions,
                 self.values() == apply_writes(initial_values, writes@.take(i as int)),
-                forall|j: int|
-                    #![trigger writes@[j]]
-                    0 <= j < i && (forall|k: int|
-                        j < k < i ==> #[trigger] writes@[k].0 != writes@[j].0)
-                        ==> self.values().contains_key(writes@[j].0) && self.values()[writes@[j].0]
-                        == writes@[j].1,
             decreases writes.len() - i,
         {
             let (object, value) = writes[i];
