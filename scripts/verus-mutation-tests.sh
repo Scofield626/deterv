@@ -220,9 +220,7 @@ from pathlib import Path
 import sys
 root = Path(sys.argv[1])
 mutation = sys.argv[2]
-retry = """Ok((retried, replacement)) => {
-                    assert(retried == input[i as int]);
-                    replacement"""
+retry = "Ok((_, replacement)) => replacement,"
 mutations = {
     "missing_read": ("speculation.rs", "self.reads.push(observation);", ""),
     "skipped_validation": ("mod.rs", "if !validate_reads(&store, &speculation.reads)", "if false"),
@@ -235,8 +233,7 @@ mutations = {
 }
 for field in ("reads", "writes", "result"):
     mutations[f"stale_retry_{field}"] = ("mod.rs", retry,
-        retry.replace("retried, replacement", "retried, mut replacement")
-        .replace("                    replacement", f"                    replacement.{field} = speculation.{field};\n                    replacement"))
+        f"Ok((_, mut replacement)) => {{ replacement.{field} = speculation.{field}; replacement }},")
 filename, before, after = mutations[mutation]
 path = root / filename
 source = path.read_text()

@@ -31,10 +31,7 @@ impl<V: Copy + Send + Sync> VersionedStore<V> {
             out.versions() == IMap::<ObjId, SeqNum>::empty(),
             out.values() == IMap::<ObjId, V>::empty(),
     {
-        let out = Self { entries: HashMap::new() };
-        assert(out.versions() =~= IMap::<ObjId, SeqNum>::empty());
-        assert(out.values() =~= IMap::<ObjId, V>::empty());
-        out
+        Self { entries: HashMap::new() }
     }
 
     /// Preload or replace a value without changing its version.
@@ -48,8 +45,6 @@ impl<V: Copy + Send + Sync> VersionedStore<V> {
             None => None,
         };
         self.entries.insert(object.id, Entry { value: Some(value), version });
-        assert(self.versions() =~= old(self).versions());
-        assert(self.values() =~= old(self).values().insert(object, value));
     }
 }
 
@@ -144,7 +139,6 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for VersionedStore<V> {
             assert(writes@.take(i as int + 1).drop_last() =~= writes@.take(i as int));
             i += 1;
         }
-        assert(writes@.take(writes.len() as int) == writes@);
         let ghost written = self.values();
         let mut i = 0;
         while i < access.len()
@@ -161,9 +155,6 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for VersionedStore<V> {
             decreases access.len() - i,
         {
             let object = access[i];
-            assert(!access@.take(i as int).contains(object));
-            assert(!access@.take(i as int).to_set().to_iset().contains(object));
-            assert(head_version(self.versions(), object) == head_version(initial_versions, object));
             assert(access@.contains(object));
             let version = self.version(&object);
             let value = match self.entries.get(&object.id) {
@@ -179,18 +170,8 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for VersionedStore<V> {
                 object,
                 SeqNum { value: (version + 1) as u64 },
             ));
-            assert(self.values() =~= written);
-            assert(access@.take(i as int + 1) =~= access@.take(i as int).push(object));
-            assert(access@.take(i as int + 1).to_set().to_iset() =~= access@.take(
-                i as int,
-            ).to_set().to_iset().insert(object));
-            assert(self.versions() =~= advance_head(
-                initial_versions,
-                access@.take(i as int + 1).to_set().to_iset(),
-            ));
             i += 1;
         }
-        assert(access@.take(access.len() as int) == access@);
     }
 }
 

@@ -44,17 +44,11 @@ fn insert_access(keys: &mut HashSet<u64>, access: &mut Vec<ObjId>, object: ObjId
 {
     broadcast use {Seq::to_set_ensures, Seq::lemma_push_to_set_commute};
 
-    let ghost before = access@;
-    let ghost prior_keys = keys@;
     assert(access@.to_set().contains(object) == keys@.contains(object.id));
     if !keys.contains(&object.id) {
-        assert(!access@.contains(object));
         access.push(object);
     }
     keys.insert(object.id);
-    assert(access@.to_set() =~= before.to_set().insert(object));
-    assert(objects(keys@) =~= objects(prior_keys).insert(object));
-    assert(access@.to_set().to_iset() =~= objects(keys@));
 }
 
 /// The coordinator retains each object's authority and current permit between commits.
@@ -480,7 +474,6 @@ pub fn run_epoch<
         decreases n - i,
     {
         let (task, mut speculation) = speculations.pop().unwrap();
-        assert(task == input[i as int]);
         if !validate_reads(&store, &speculation.reads) {
             let shared = Arc::new(store);
             let retried = submit_speculation(&shared, pool, task, Ghost(i as nat)).join();
@@ -491,10 +484,7 @@ pub fn run_epoch<
             };
             speculation =
             match retried {
-                Ok((retried, replacement)) => {
-                    assert(retried == input[i as int]);
-                    replacement
-                },
+                Ok((_, replacement)) => replacement,
                 Err(error) => return Err(error),
             };
             assert(speculation.from::<S>(input[i as int], i as nat, store.id()));
@@ -503,8 +493,6 @@ pub fn run_epoch<
                 return Err("read version changed during retry".to_string());
             }
         }
-        assert(speculation.from::<S>(input[i as int], i as nat, store.id()));
-        let ghost validated_execution = speculation.execution@;
         let ghost read_objects = read_objects(speculation.reads@);
         let mut access: HashSet<u64> = HashSet::new();
         let mut access_objects: Vec<ObjId> = Vec::new();
@@ -519,10 +507,8 @@ pub fn run_epoch<
                         #[trigger] speculation.reads@[j].object().id,
                     ),
         {
-            assert(read_objects.contains(read.object()));
             insert_access(&mut access, &mut access_objects, read.key());
         }
-        assert(objects(access@) =~= read_objects);
         for write in iter: speculation.writes.iter()
             invariant
                 access_objects@.no_duplicates(),
@@ -540,12 +526,10 @@ pub fn run_epoch<
         }
 
         assert(objects(access@) =~= read_objects.union(write_data_objs(speculation.writes@)));
-        let ghost prior_versions = authorities.versions();
         let len = access.len();
         // Take permits for transaction i only after validation or retry determines its accesses.
         let tracked (invariants, permits) = authorities.take(access@, i as nat);
         let txn_permits = PermitList { len, permits: Tracked(permits) };
-        assert(validated_execution.reads_match_permits(txn_permits));
         assert(txn_permits.versions() =~= IMap::new(
             |obj: ObjId| txn_permits.objs().contains(obj),
             |obj: ObjId| head_version(store.versions(), obj),
@@ -565,42 +549,13 @@ pub fn run_epoch<
         );
         proof {
             authorities.put_back(invariants, advanced.permits.get(), (i + 1) as nat);
-            assert(authorities.versions() =~= advance_head(prior_versions, objects(access@)));
             let ghost previous_log = log;
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
             assert(log.drop_last() == previous_log);
-            assert(authorities.versions() == sequential_execution(log).object_versions);
             write_witnesses.tracked_push(witness);
             executions.tracked_push(speculation.execution.get());
         }
         results.push(speculation.result);
-        assert(executions[i as int] == validated_execution);
-        assert(write_witnesses[i as int].input_permits() == txn_permits);
-        assert(log[i as int].access_set == validation::read_objects(
-            validated_execution.reads(),
-        ).union(write_data_objs(validated_execution.writes())));
-        assert(validated_execution.reads_match_permits(write_witnesses[i as int].input_permits()));
-        assert(committed_executions(executions, write_witnesses, input, results@, log, store.id()))
-            by {
-            assert forall|j: int| 0 <= j < executions.len() implies {
-                let e = #[trigger] executions[j];
-                &&& e.invoked::<S>(store.id())
-                &&& e.task() == input[j]
-                &&& e.task_id() == j
-                &&& write_witnesses[j].matches(store_id, j as u64, e.writes())
-                &&& write_witnesses[j].input_permits().objs() == log[j].access_set
-                &&& e.result() == results@[j]
-                &&& log[j].task_id == j
-                &&& log[j].access_set == validation::read_objects(e.reads()).union(
-                    write_data_objs(e.writes()),
-                )
-                &&& e.reads_match_permits(write_witnesses[j].input_permits())
-            } by {
-                if j == i {
-                    assert(executions[j] == validated_execution);
-                }
-            }
-        }
         i += 1;
     }
     proof {
