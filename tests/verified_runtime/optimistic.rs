@@ -1,6 +1,6 @@
 use crate::framework::types::ObjId;
 use crate::verified_optimistic_rt::{run_epoch, ReadView};
-use crate::verified_rt::{InMemoryStore, TrustedPool};
+use crate::verified_rt::{TrustedPool, VersionedStore};
 use std::sync::{Arc, Mutex};
 
 pub fn run() {
@@ -9,7 +9,7 @@ pub fn run() {
     let tasks: Vec<_> = (0..6)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<InMemoryStore<u64>>| {
+            move |view: &mut ReadView<VersionedStore<u64>>| {
                 calls.lock().unwrap()[index] += 1;
                 let x = ObjId { id: 0 };
                 let y = ObjId { id: 1 };
@@ -35,7 +35,7 @@ pub fn run() {
             }
         })
         .collect();
-    let output = run_epoch(InMemoryStore::new(), &pool, tasks).unwrap();
+    let output = run_epoch(VersionedStore::new(), &pool, tasks).unwrap();
     let (store, results) = (output.store, output.results);
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
@@ -47,20 +47,20 @@ pub fn run() {
     let tasks = (0..4)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<InMemoryStore<u64>>| {
+            move |view: &mut ReadView<VersionedStore<u64>>| {
                 calls.lock().unwrap()[index] += 1;
                 let id = if index == 3 { 1 } else { 0 };
                 (view.get(ObjId { id }), vec![])
             }
         })
         .collect();
-    let results = run_epoch(InMemoryStore::new(), &pool, tasks)
+    let results = run_epoch(VersionedStore::new(), &pool, tasks)
         .unwrap()
         .results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 1]);
-    type Task = fn(&mut ReadView<InMemoryStore<u64>>) -> ((), Vec<(ObjId, u64)>);
-    let empty = run_epoch(InMemoryStore::new(), &pool, Vec::<Task>::new())
+    type Task = fn(&mut ReadView<VersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
+    let empty = run_epoch(VersionedStore::new(), &pool, Vec::<Task>::new())
         .unwrap()
         .results;
     assert!(empty.is_empty());
@@ -70,17 +70,17 @@ pub fn run() {
 }
 
 fn storage_versions() {
-    use crate::framework::store::{CommitStore, VersionedCommitStore};
+    use crate::framework::store::VersionedCommitStore;
     use crate::framework::types::INITIAL_VERSION;
     let x = ObjId { id: 0 };
     let absent = ObjId { id: 1 };
-    let mut store = InMemoryStore::new();
-    store.store_apply(0, &[(x, 7)]);
+    let mut store = VersionedStore::new();
+    store.insert(x, 7);
     assert_eq!(store.read_versioned(&x), (Some(7), INITIAL_VERSION));
-    store.commit_versioned(0, &[(x, 8), (x, 9)], &[x, absent]);
+    store.commit_versioned(0, &vec![(x, 8), (x, 9)], &vec![x, absent]);
     assert_eq!(store.read_versioned(&x), (Some(9), INITIAL_VERSION + 1));
     assert_eq!(store.read_versioned(&absent), (None, INITIAL_VERSION + 1));
-    store.commit_versioned(1, &[], &[absent]);
+    store.commit_versioned(1, &vec![], &vec![absent]);
     assert_eq!(store.version(&absent), INITIAL_VERSION + 2);
     assert_eq!(store.version(&x), INITIAL_VERSION + 1);
     store.reset_versions();
@@ -99,7 +99,7 @@ enum Failure {
 }
 
 struct DropStore {
-    inner: InMemoryStore<u64>,
+    inner: VersionedStore<u64>,
     drops: Arc<std::sync::atomic::AtomicUsize>,
     failure: Failure,
 }
@@ -110,19 +110,21 @@ impl Drop for DropStore {
     }
 }
 
-impl crate::framework::store::CommitStore for DropStore {
+// Failure injection is runtime-only; it is not a verified storage implementation.
+vstd::prelude::verus! {
+
+#[verifier::external]
+impl crate::framework::store::VersionedCommitStore for DropStore {
     type Value = u64;
 
-    fn store_read(&self, object: &ObjId) -> Option<u64> {
-        self.inner.store_read(object)
+    spec fn versions(&self) -> vstd::imap::IMap<ObjId, crate::framework::types::SeqNum> {
+        self.inner.versions()
     }
 
-    fn store_apply(&self, task_id: u64, writes: &[(ObjId, u64)]) {
-        self.inner.store_apply(task_id, writes);
+    spec fn values(&self) -> vstd::imap::IMap<ObjId, u64> {
+        self.inner.values()
     }
-}
 
-impl crate::framework::store::VersionedCommitStore for DropStore {
     fn reset_versions(&mut self) {
         assert!(self.failure != Failure::Reset, "reset failure");
         self.inner.reset_versions();
@@ -137,18 +139,19 @@ impl crate::framework::store::VersionedCommitStore for DropStore {
         self.inner.version(object)
     }
 
-    fn commit_versioned(&self, task_id: u64, writes: &[(ObjId, u64)], access: &[ObjId]) {
+    fn commit_versioned(&mut self, task_id: u64, writes: &Vec<(ObjId, u64)>, access: &Vec<ObjId>) {
         self.inner.commit_versioned(task_id, writes, access);
         assert!(self.failure != Failure::Commit, "storage commit failure");
     }
 }
 
+} // verus!
 fn releases_storage() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    type EmptyTask = fn(&mut ReadView<InMemoryStore<u64>>) -> ((), Vec<(ObjId, u64)>);
+    type EmptyTask = fn(&mut ReadView<VersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
     let pool = TrustedPool::new(2);
-    let empty = run_epoch(InMemoryStore::new(), &pool, Vec::<EmptyTask>::new()).unwrap();
+    let empty = run_epoch(VersionedStore::new(), &pool, Vec::<EmptyTask>::new()).unwrap();
     let weak = Arc::downgrade(&empty.store);
     assert_eq!(Arc::strong_count(&empty.store), 1);
     drop(empty);
@@ -164,7 +167,7 @@ fn releases_storage() {
     ] {
         let drops = Arc::new(AtomicUsize::new(0));
         let store = DropStore {
-            inner: InMemoryStore::new(),
+            inner: VersionedStore::new(),
             drops: drops.clone(),
             failure,
         };

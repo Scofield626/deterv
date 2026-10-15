@@ -13,8 +13,8 @@ use vstd::prelude::*;
 verus! {
 
 fn coordinator_identity<S: VersionedCommitStore>(first: S, second: S) {
-    let (store, Tracked(mut authority)) = StoreHandle::new_versioned(first);
-    let (other, Tracked(foreign)) = StoreHandle::new_versioned(second);
+    let (mut store, Tracked(mut authority)) = StoreHandle::new_versioned(first);
+    let (mut other, Tracked(foreign)) = StoreHandle::new_versioned(second);
     #[cfg(reject_foreign_validation)]
     let valid = validation::validate_reads(&other, &Vec::new(), Tracked(&authority));
     #[cfg(not(reject_foreign_validation))]
@@ -29,9 +29,9 @@ fn coordinator_identity<S: VersionedCommitStore>(first: S, second: S) {
         |obj: ObjId| framework::spec::versions::head_version(authority@, obj),
     ));
     #[cfg(reject_foreign_commit)]
-    let target = &other;
+    let target = &mut other;
     #[cfg(not(reject_foreign_commit))]
-    let target = &store;
+    let target = &mut store;
     let _ = commit_versioned_effects(
         target,
         0,
@@ -44,7 +44,7 @@ fn coordinator_identity<S: VersionedCommitStore>(first: S, second: S) {
 }
 
 #[cfg(reject_unversioned_commit)]
-fn unversioned_commit<S: VersionedCommitStore>(input: S) {
+fn unversioned_commit<S: VersionedCommitStore + framework::store::CommitStore>(input: S) {
     let (store, Tracked(authority)) = StoreHandle::new_versioned(input);
     let tracked invariants = Seq::tracked_empty();
     let permits = PermitList { len: 0, permits: Tracked(Seq::tracked_empty()) };
@@ -58,11 +58,13 @@ fn unversioned_commit<S: VersionedCommitStore>(input: S) {
 }
 
 #[cfg(reject_fabricated_observation)]
-fn fabricated_observation() -> framework::versioned_store::ReadObservation {
+fn fabricated_observation(
+    Ghost(store_id): Ghost<vstd::resource::Loc>,
+) -> framework::versioned_store::ReadObservation {
     framework::versioned_store::ReadObservation {
         object: ObjId { id: 0 },
         version: framework::types::SeqNum { value: 2 },
-        store_id: Ghost(0),
+        store_id: Ghost(store_id),
     }
 }
 

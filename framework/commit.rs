@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::vec::Vec;
 use vstd::invariant::{create_open_invariant_credit, open_atomic_invariant_in_proof};
 use vstd::prelude::*;
+use vstd::resource::Loc;
 use vstd::seq::{group_seq_lemmas, Seq};
 
 verus! {
@@ -29,7 +30,7 @@ impl<V> CommittedEffects<V> {
         self.witness@
     }
 
-    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
+    pub open spec fn matches(self, store_id: Loc, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
         &&& self.application().matches(store_id, task_id, writes)
         &&& self.permits().advanced_from(self.application().input_permits())
     }
@@ -37,7 +38,7 @@ impl<V> CommittedEffects<V> {
     /// Consume this commit only for the intended store, task, and ordered writes.
     pub fn release(
         self,
-        Ghost(store_id): Ghost<int>,
+        Ghost(store_id): Ghost<Loc>,
         Ghost(task_id): Ghost<u64>,
         Ghost(writes): Ghost<Seq<(ObjId, V)>>,
     ) -> (out: (PermitList, Tracked<StoreWitness<V>>))
@@ -89,7 +90,7 @@ pub fn commit_effects<S: CommitStore>(
 
 /// Apply a validated invocation, advancing storage versions and the same object permits.
 pub fn commit_versioned_effects<S: VersionedCommitStore>(
-    store: &StoreHandle<S, Versioned>,
+    store: &mut StoreHandle<S, Versioned>,
     task_id: u64,
     writes: &Vec<(ObjId, S::Value)>,
     access: &Vec<ObjId>,
@@ -98,7 +99,8 @@ pub fn commit_versioned_effects<S: VersionedCommitStore>(
     Tracked(versions): Tracked<&mut StoreVersions>,
 ) -> (result: CommittedEffects<S::Value>)
     requires
-        old(versions).store_id() == store.id(),
+        old(versions).store_id() == old(store).id(),
+        old(versions)@ == old(store).versions(),
         permits.wf(),
         permits.no_overflow(),
         permits_match_invariants(*invariants, permits),
@@ -110,6 +112,8 @@ pub fn commit_versioned_effects<S: VersionedCommitStore>(
             |obj: ObjId| head_version(old(versions)@, obj),
         ),
     ensures
+        store.id() == old(store).id(),
+        store.versions() == versions@,
         versions.store_id() == old(versions).store_id(),
         versions@ == advance_head(old(versions)@, permits.objs()),
         result.permits().advanced_from(permits),

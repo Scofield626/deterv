@@ -9,13 +9,13 @@ pub mod verified_rt;
 use framework::spec::sequential::sequential_execution;
 use framework::types::*;
 use verified_optimistic_rt::{run_epoch, ReadView};
-use verified_rt::{InMemoryStore, TrustedPool};
+use verified_rt::{TrustedPool, VersionedStore};
 use vstd::prelude::*;
 
 verus! {
 
 pub fn completion_contract(
-    store: InMemoryStore<u64>,
+    store: VersionedStore<u64>,
     pool: &TrustedPool,
     count: usize,
     reads_object: bool,
@@ -23,7 +23,7 @@ pub fn completion_contract(
     requires
         count < MAX_VERSION - INITIAL_VERSION,
 {
-    let task = move |view: &mut ReadView<InMemoryStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
+    let task = move |view: &mut ReadView<VersionedStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
         requires
             view.reads().is_empty(),
         {
@@ -53,6 +53,7 @@ pub fn completion_contract(
             assert(output.result_values().len() == count);
             assert(output.log().len() == count);
             assert(output.final_state() == sequential_execution(output.log()));
+            assert(output.storage_versions() == output.final_state().object_versions);
             assert forall|j: int| 0 <= j < count implies #[trigger] output.log()[j].task_id
                 == j by {};
         },
@@ -61,10 +62,10 @@ pub fn completion_contract(
 }
 
 #[cfg(reject_optimistic_precondition)]
-pub fn rejected_callback(store: InMemoryStore<u64>, pool: &TrustedPool) {
+pub fn rejected_callback(store: VersionedStore<u64>, pool: &TrustedPool) {
     let mut tasks = Vec::new();
     tasks.push(
-        |_view: &mut ReadView<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>)
+        |_view: &mut ReadView<VersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
             requires
                 false,
             { ((), Vec::new()) },

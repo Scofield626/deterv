@@ -174,6 +174,35 @@ pub open spec fn permit_versions(permits: Seq<Permit>) -> IMap<ObjId, SeqNum>
     }
 }
 
+/// Project the per-permit overflow bound into the object-indexed version map.
+pub(crate) proof fn lemma_permit_versions_no_overflow(permits: Seq<Permit>)
+    requires
+        forall|i: int| 0 <= i < permits.len() ==> #[trigger] permits[i].version().can_advance(),
+    ensures
+        forall|o: ObjId| #[trigger]
+            permit_versions(permits).contains_key(o) ==> permit_versions(permits)[o].can_advance(),
+    decreases permits.len(),
+{
+    if permits.len() > 0 {
+        let prefix = permits.take(permits.len() - 1);
+        let last = permits[permits.len() - 1];
+        lemma_permit_versions_no_overflow(prefix);
+        assert(last.version().can_advance());
+        assert(permit_versions(permits) == permit_versions(prefix).insert(
+            last.obj,
+            last.version(),
+        ));
+        assert forall|o: ObjId| #[trigger]
+            permit_versions(permits).contains_key(o) implies permit_versions(
+            permits,
+        )[o].can_advance() by {
+            if o != last.obj {
+                assert(permit_versions(prefix).contains_key(o));
+            }
+        }
+    }
+}
+
 /// Advancing each permit preserves the object set and advances its version map.
 pub(crate) proof fn lemma_advanced_versions_correspondence(before: Seq<Permit>, after: Seq<Permit>)
     requires

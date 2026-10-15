@@ -9,6 +9,7 @@ use crate::framework::types::ObjId;
 use crate::framework::versioned_store::ReadObservation as Observation;
 use std::sync::Arc;
 use vstd::prelude::*;
+use vstd::resource::Loc;
 use vstd::std_specs::hash::*;
 
 verus! {
@@ -64,12 +65,12 @@ impl<F, V, R> Execution<F, V, R> {
     #[verifier::prophetic]
     pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(
         self,
-        store: StoreHandle<S, Versioned>,
+        store_id: Loc,
     ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
         exists|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)| #[trigger]
-            self.task.ensures((view,), output) && *view.store == store && view.reads@.len() == 0
-                && mut_ref_future(view).reads@ == self.reads && output.0 == self.result && output.1@
-                == self.writes
+            self.task.ensures((view,), output) && view.store.id() == store_id && view.reads@.len()
+                == 0 && mut_ref_future(view).reads@ == self.reads && output.0 == self.result
+                && output.1@ == self.writes
     }
 
     // Open contracts expose these identity facts without exposing private fields.
@@ -126,10 +127,10 @@ impl<F, V, R> Speculation<F, V, R> {
         self,
         task: F,
         task_id: nat,
-        store: StoreHandle<S, Versioned>,
+        store_id: Loc,
     ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
         &&& self.wf()
-        &&& self.execution@.invoked(store)
+        &&& self.execution@.invoked::<S>(store_id)
         &&& self.execution@.task() == task
         &&& self.execution@.task_id() == task_id
     }
@@ -151,7 +152,7 @@ pub(super) async fn speculate<
             view.reads().is_empty() ==> #[trigger] task.requires((view,)),
     ensures
         out.0 == task,
-        out.1.from(task, task_id@, *store),
+        out.1.from::<S>(task, task_id@, store.id()),
 {
     let mut view = ReadView { store: &store, reads: Vec::new() };
     let output = task(&mut view);
@@ -173,7 +174,7 @@ pub(super) async fn speculate<
             task.ensures((call,), returned) && call.reads@.len() == 0 && mut_ref_future(call).reads@
                 == view.reads@ && *call.store == *store;
         assert(execution.task.ensures((call,), returned));
-        assert(execution.invoked::<S>(*store));
+        assert(execution.invoked::<S>(store.id()));
     }
     (task, Speculation { reads: view.reads, writes, result, execution: Tracked(execution) })
 }

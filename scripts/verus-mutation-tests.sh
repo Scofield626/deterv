@@ -95,6 +95,32 @@ done
 cp -R "$ROOT/framework" "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$mutation_dir/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
+# Version bookkeeping must be proved by the storage implementation itself.
+for mutation in skipped_reset wrong_read_version skipped_write skipped_version_increment; do
+    cp "$ROOT/verified_rt/versioned_store.rs" "$mutation_dir/verified_rt/versioned_store.rs"
+    python3 - "$mutation_dir/verified_rt/versioned_store.rs" "$mutation" <<'PY_STORAGE'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+old, new = {
+    "skipped_reset": ("Entry { value: entry.value, version: None }", "Entry { value: entry.value, version: entry.version }"),
+    "wrong_read_version": ("Some(v) => v.value,", "Some(v) => INITIAL_VERSION,"),
+    "skipped_write": ("self.insert(object, value);", ""),
+    "skipped_version_increment": ("Entry { value, version: Some(SeqNum { value: version + 1 }) }", "Entry { value, version: Some(SeqNum { value: version }) }"),
+}[sys.argv[2]]
+assert source.count(old) == (2 if sys.argv[2] == "wrong_read_version" else 1)
+path.write_text(source.replace(old, new))
+PY_STORAGE
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'postcondition not satisfied|assertion failed|invariant not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    echo "$mutation: rejected by storage verification"
+done
+cp "$ROOT/verified_rt/versioned_store.rs" "$mutation_dir/verified_rt/versioned_store.rs"
+
 # The relay must connect its concrete readiness bit to stored token ownership.
 for mutation in publish_without_ready claim_without_clear; do
     cp "$ROOT/verified_rt/signal.rs" "$mutation_dir/verified_rt/signal.rs"

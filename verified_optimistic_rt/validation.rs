@@ -31,12 +31,14 @@ pub(super) fn validate_reads<S: VersionedCommitStore>(
 ) -> (valid: bool)
     requires
         versions.store_id() == store.id(),
+        versions@ == store.versions(),
     ensures
         valid == observations_match(reads@, versions@),
 {
     for read in iter: reads.iter()
         invariant
             versions.store_id() == store.id(),
+            versions@ == store.versions(),
             forall|j: int|
                 0 <= j < iter.index() ==> (#[trigger] reads@[j]).version() == head_version(
                     versions@,

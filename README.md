@@ -24,14 +24,15 @@ Storage must return current values and apply writes in order.
 [`run_epoch`](verified_optimistic_rt/mod.rs) speculates concurrently, then validates and commits transactions in input order.
 Speculation records each read and its version, and buffers writes.
 Validation compares every observed version with the coordinator's current version authority.
-Storage implements `VersionedCommitStore`, returning each value with its version and advancing versions when it commits.
+Storage implements the verified `VersionedCommitStore` trait, returning each value with its version and advancing versions under exclusive ownership.
+The reference `VersionedStore<V>` verifies these operations over one map of copyable values and versions.
 The runtime adds no storage wrapper, version map, or lock.
 Every access advances a version, so validation also retries readers after read-only accesses.
 If validation fails, the runtime discards that invocation and retries against the current store state.
 The retry must also pass validation before commit.
 Commit applies the writes before the runtime proceeds to the next transaction.
 A successful `EpochOutput` proves callback completion, matching write application, and final-version equality with its committed transaction log, including tasks with no accesses.
-Physical storage remains trusted; final-value equality and eventual completion remain outside the verified guarantees.
+The reference storage operations are verified against vstd collection specifications; final-value equality with serial callback execution and eventual completion remain outside the theorem.
 See the [optimistic task contract](docs/task-semantics.md#optimistic-epochs) and [verified tests](tests/verified_runtime/optimistic.rs).
 
 [`OptimisticRuntime`](unverified_rt/optimistic/mod.rs) tracks reads during execution and commits in batch order, retrying stale reads.
