@@ -183,8 +183,7 @@ impl AuthoritiesAndPermits {
     }
 }
 
-/// Join all initial speculation, including after worker errors.
-/// Join all initial speculation, including after worker errors.
+/// Join every initial speculation before committing, even when a worker fails.
 /// Return outputs in reverse order so the coordinator can pop them in input order.
 fn speculate_epoch<
     S: VersionedStore + 'static,
