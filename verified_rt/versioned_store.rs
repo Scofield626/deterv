@@ -7,7 +7,6 @@ use crate::framework::versioned_store::{apply_writes, VersionedCommitStore};
 use std::collections::HashMap;
 use vstd::prelude::*;
 use vstd::std_specs::hash::*;
-use vstd::std_specs::iter::IteratorSpec;
 
 verus! {
 
@@ -63,41 +62,6 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for VersionedStore<V> {
             |o: ObjId| self.entries@.contains_key(o.id) && self.entries@[o.id].value is Some,
             |o: ObjId| self.entries@[o.id].value->Some_0,
         )
-    }
-
-    fn reset_versions(&mut self) {
-        let mut reset: HashMap<u64, Entry<V>> = HashMap::new();
-        let entries = self.entries.iter();
-        let ghost pairs = entries.remaining();
-        for (key, entry) in iter: entries
-            invariant
-                iter.seq() == pairs,
-                pairs.unref().to_set() == self.entries@.kv_pairs(),
-                forall|j: int|
-                    0 <= j < pairs.len() ==> self.entries@.contains_key(*pairs[j].0)
-                        && self.entries@[#[trigger] *pairs[j].0] == *pairs[j].1,
-                forall|key: u64| #[trigger]
-                    reset@.contains_key(key) ==> reset@[key].version is None,
-                forall|key: u64| #[trigger]
-                    reset@.contains_key(key) ==> self.entries@.contains_key(key)
-                        && reset@[key].value == self.entries@[key].value,
-                forall|j: int|
-                    0 <= j < iter.index() ==> reset@.contains_key(#[trigger] *pairs[j].0),
-        {
-            reset.insert(*key, Entry { value: entry.value, version: None });
-        }
-        let ghost before = self.values();
-        assert forall|key: u64| #[trigger]
-            self.entries@.contains_key(key) implies reset@.contains_key(key) by {
-            let pair = (key, self.entries@[key]);
-            assert(self.entries@.kv_pairs().contains(pair));
-            let j = choose|j: int|
-                0 <= j < pairs.len() && (#[trigger] *pairs[j].0, *pairs[j].1) == pair;
-            assert(reset@.contains_key(*pairs[j].0));
-        }
-        self.entries = reset;
-        assert(self.versions() =~= IMap::<ObjId, SeqNum>::empty());
-        assert(self.values() =~= before);
     }
 
     fn read_versioned(&self, object: &ObjId) -> (out: (Option<V>, u64)) {

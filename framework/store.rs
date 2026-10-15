@@ -223,11 +223,10 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         self.inner.versions()
     }
 
-    pub fn new_versioned(mut store: S) -> (out: Self)
+    pub fn new_versioned(store: S) -> (out: Self)
         ensures
-            out.versions() == IMap::<ObjId, SeqNum>::empty(),
+            out.versions() == store.versions(),
     {
-        store.reset_versions();
         let tracked (identity, _) = GhostVarAuth::new(());
         Self { inner: store, identity: Tracked(identity), _mode: std::marker::PhantomData }
     }

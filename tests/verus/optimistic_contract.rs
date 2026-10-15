@@ -14,12 +14,7 @@ use vstd::prelude::*;
 
 verus! {
 
-pub fn completion_contract(
-    store: VersionedStore<u64>,
-    pool: &TrustedPool,
-    count: usize,
-    reads_object: bool,
-)
+pub fn completion_contract(pool: &TrustedPool, count: usize, reads_object: bool)
     requires
         count < MAX_VERSION - INITIAL_VERSION,
 {
@@ -47,7 +42,7 @@ pub fn completion_contract(
         i += 1;
     }
     let ghost input = tasks@;
-    match run_epoch(store, pool, tasks) {
+    match run_epoch(VersionedStore::new(), pool, tasks) {
         Ok(output) => {
             assert(output.completed(input));
             assert(output.result_values().len() == count);
@@ -62,7 +57,7 @@ pub fn completion_contract(
 }
 
 #[cfg(reject_optimistic_precondition)]
-pub fn rejected_callback(store: VersionedStore<u64>, pool: &TrustedPool) {
+pub fn rejected_callback(pool: &TrustedPool) {
     let mut tasks = Vec::new();
     tasks.push(
         |_view: &mut ReadView<VersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
@@ -70,7 +65,7 @@ pub fn rejected_callback(store: VersionedStore<u64>, pool: &TrustedPool) {
                 false,
             { ((), Vec::new()) },
     );
-    let _ = run_epoch(store, pool, tasks);
+    let _ = run_epoch(VersionedStore::new(), pool, tasks);
 }
 
 } // verus!

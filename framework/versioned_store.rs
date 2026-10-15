@@ -28,12 +28,6 @@ pub trait VersionedCommitStore: Send + Sync {
 
     spec fn values(&self) -> IMap<ObjId, Self::Value>;
 
-    fn reset_versions(&mut self)
-        ensures
-            self.versions() == IMap::<ObjId, SeqNum>::empty(),
-            self.values() == old(self).values(),
-    ;
-
     fn read_versioned(&self, object: &ObjId) -> (out: (Option<Self::Value>, u64))
         ensures
             out.1 == head_version(self.versions(), *object).value,

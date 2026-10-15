@@ -413,6 +413,7 @@ pub fn run_epoch<
     S::Value: 'static,
 
     requires
+        store.versions() == IMap::<ObjId, SeqNum>::empty(),
         tasks.len() < MAX_VERSION - INITIAL_VERSION,
         forall|j: int, view: &mut ReadView<S>|
             0 <= j < tasks.len() && view.reads().is_empty() ==> #[trigger] tasks@[j].requires(

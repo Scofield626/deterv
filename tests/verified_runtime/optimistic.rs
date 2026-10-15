@@ -83,9 +83,6 @@ fn storage_versions() {
     store.commit_versioned(1, &vec![], &vec![absent]);
     assert_eq!(store.version(&absent), INITIAL_VERSION + 2);
     assert_eq!(store.version(&x), INITIAL_VERSION + 1);
-    store.reset_versions();
-    assert_eq!(store.read_versioned(&x), (Some(9), INITIAL_VERSION));
-    assert_eq!(store.read_versioned(&absent), (None, INITIAL_VERSION));
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -95,7 +92,6 @@ enum Failure {
     RetryCallback,
     Read,
     Commit,
-    Reset,
 }
 
 struct DropStore {
@@ -123,11 +119,6 @@ impl crate::framework::store::VersionedCommitStore for DropStore {
 
     spec fn values(&self) -> vstd::imap::IMap<ObjId, u64> {
         self.inner.values()
-    }
-
-    fn reset_versions(&mut self) {
-        assert!(self.failure != Failure::Reset, "reset failure");
-        self.inner.reset_versions();
     }
 
     fn read_versioned(&self, object: &ObjId) -> (Option<u64>, u64) {
@@ -163,7 +154,6 @@ fn releases_storage() {
         Failure::RetryCallback,
         Failure::Read,
         Failure::Commit,
-        Failure::Reset,
     ] {
         let drops = Arc::new(AtomicUsize::new(0));
         let store = DropStore {
@@ -201,7 +191,7 @@ fn releases_storage() {
                 drop(output);
                 assert!(weak.upgrade().is_none());
             }
-            Failure::Commit | Failure::Reset => assert!(outcome.is_err()),
+            Failure::Commit => assert!(outcome.is_err()),
             _ => assert!(outcome.unwrap().is_err()),
         }
         assert_eq!(drops.load(Ordering::SeqCst), 1);
