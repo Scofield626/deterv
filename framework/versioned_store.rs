@@ -1,11 +1,14 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! Verified storage interface for epochs with shared readers and an exclusive committer.
-use super::spec::versions::{advance_head, head_version};
-use super::store::write_data_objs;
+//! Storage for optimistic epochs: each object has a current value and version.
+use super::spec::versions::head_version;
 use super::types::*;
+use std::collections::HashMap;
 use vstd::prelude::*;
+use vstd::std_specs::hash::*;
 
 verus! {
+
+broadcast use group_hash_axioms;
 
 /// Apply an ordered write sequence; the last write to an object wins.
 pub open spec fn apply_writes<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>) -> IMap<ObjId, V>
@@ -19,19 +22,20 @@ pub open spec fn apply_writes<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>
     }
 }
 
-/// Implementations prove version operations against their concrete storage representation.
-/// Unlike `CommitStore`, mutation requires exclusive ownership of the storage.
-pub trait VersionedCommitStore: Send + Sync {
+/// Workers share reads during speculation; the coordinator owns storage for updates.
+/// Implementations prove these contracts against their concrete representation.
+pub trait VersionedStore: Send + Sync {
     type Value: Send;
 
     spec fn versions(&self) -> IMap<ObjId, SeqNum>;
 
     spec fn values(&self) -> IMap<ObjId, Self::Value>;
 
-    fn read_versioned(&self, object: &ObjId) -> (out: (Option<Self::Value>, u64))
+    /// Return the value and version from one entry, including absent objects.
+    fn read(&self, object: &ObjId) -> (out: (Option<Self::Value>, u64))
         ensures
-            out.1 == head_version(self.versions(), *object).value,
             out.0 == self.values().get(*object),
+            out.1 == head_version(self.versions(), *object).value,
     ;
 
     fn version(&self, object: &ObjId) -> (out: u64)
@@ -39,58 +43,94 @@ pub trait VersionedCommitStore: Send + Sync {
             out == head_version(self.versions(), *object).value,
     ;
 
-    fn commit_versioned(
-        &mut self,
-        task_id: u64,
-        writes: &Vec<(ObjId, Self::Value)>,
-        access: &Vec<ObjId>,
-    )
-        requires
-            access@.no_duplicates(),
-            write_data_objs(writes@).subset_of(access@.to_set().to_iset()),
-            forall|o: ObjId| #[trigger]
-                access@.contains(o) ==> head_version(old(self).versions(), o).value < MAX_VERSION,
+    fn write(&mut self, object: ObjId, value: Self::Value)
         ensures
-            self.versions() == advance_head(old(self).versions(), access@.to_set().to_iset()),
-            self.values() == apply_writes(old(self).values(), writes@),
+            self.values() == old(self).values().insert(object, value),
+            self.versions() == old(self).versions(),
+    ;
+
+    fn advance(&mut self, object: ObjId)
+        requires
+            head_version(old(self).versions(), object).can_advance(),
+        ensures
+            self.values() == old(self).values(),
+            self.versions() == old(self).versions().insert(
+                object,
+                head_version(old(self).versions(), object).next_spec(),
+            ),
     ;
 }
 
-/// One concrete storage read; callers cannot replace its object or version.
-pub struct ReadObservation {
-    object: ObjId,
-    version: SeqNum,
+struct Entry<V: Copy> {
+    value: Option<V>,
+    // None is the epoch's initial version, including preloaded values.
+    version: Option<SeqNum>,
 }
 
-impl ReadObservation {
-    pub(super) fn new(object: ObjId, version: u64) -> (out: Self)
+/// One map from each object to its current value and version.
+/// Copyable values let this implementation prove exact returned values.
+pub struct InMemoryVersionedStore<V: Copy + Send + Sync> {
+    entries: HashMap<u64, Entry<V>>,
+}
+
+impl<V: Copy + Send + Sync> InMemoryVersionedStore<V> {
+    pub fn new() -> (out: Self)
         ensures
-            out.object() == object,
-            out.version().value == version,
+            out.versions() == IMap::<ObjId, SeqNum>::empty(),
+            out.values() == IMap::<ObjId, V>::empty(),
     {
-        Self { object, version: SeqNum { value: version } }
+        Self { entries: HashMap::new() }
+    }
+}
+
+impl<V: Copy + Send + Sync> VersionedStore for InMemoryVersionedStore<V> {
+    type Value = V;
+
+    closed spec fn versions(&self) -> IMap<ObjId, SeqNum> {
+        IMap::new(
+            |o: ObjId| self.entries@.contains_key(o.id) && self.entries@[o.id].version is Some,
+            |o: ObjId| self.entries@[o.id].version->Some_0,
+        )
     }
 
-    pub closed spec fn object(&self) -> ObjId {
-        self.object
+    closed spec fn values(&self) -> IMap<ObjId, V> {
+        IMap::new(
+            |o: ObjId| self.entries@.contains_key(o.id) && self.entries@[o.id].value is Some,
+            |o: ObjId| self.entries@[o.id].value->Some_0,
+        )
     }
 
-    pub closed spec fn version(&self) -> SeqNum {
-        self.version
+    fn read(&self, object: &ObjId) -> (out: (Option<V>, u64)) {
+        match self.entries.get(&object.id) {
+            Some(entry) => (
+                entry.value,
+                match entry.version {
+                    Some(v) => v.value,
+                    None => INITIAL_VERSION,
+                },
+            ),
+            None => (None, INITIAL_VERSION),
+        }
     }
 
-    pub fn key(&self) -> (object: ObjId)
-        ensures
-            object == self.object(),
-    {
-        self.object
+    fn version(&self, object: &ObjId) -> (out: u64) {
+        self.read(object).1
     }
 
-    pub fn matches(&self, current: u64) -> (valid: bool)
-        ensures
-            valid == (self.version().value == current),
-    {
-        self.version.value == current
+    fn write(&mut self, object: ObjId, value: V) {
+        let version = match self.entries.get(&object.id) {
+            Some(entry) => entry.version,
+            None => None,
+        };
+        self.entries.insert(object.id, Entry { value: Some(value), version });
+    }
+
+    fn advance(&mut self, object: ObjId) {
+        let (value, version) = self.read(&object);
+        self.entries.insert(
+            object.id,
+            Entry { value, version: Some(SeqNum { value: version + 1 }) },
+        );
     }
 }
 

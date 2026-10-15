@@ -15,7 +15,6 @@
 //! | `vdc`     | `Vdc` (`DashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
-//! | `versioned_store` | Verified single-version `VersionedStore` implementation |
 //! | `state`   | `Authorities` and `TerminalPermits`                  |
 //! | `task`    | `spawn_task` orchestration       |
 //!
@@ -54,7 +53,6 @@ mod state;
 pub mod store;
 pub mod task;
 pub mod vdc;
-pub mod versioned_store;
 
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
@@ -64,4 +62,3 @@ pub use task::{
     collect_terminal_permit, spawn_task, spawn_task_detached, TaskCompletion, TaskHandle,
 };
 pub use vdc::{TaskSpec, VTaskId, Vdc, VdcState};
-pub use versioned_store::VersionedStore;

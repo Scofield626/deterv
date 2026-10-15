@@ -8,8 +8,9 @@ pub mod verified_rt;
 
 use framework::spec::sequential::sequential_execution;
 use framework::types::*;
+use framework::versioned_store::{InMemoryVersionedStore, VersionedStore};
 use verified_optimistic_rt::{run_epoch, ReadView};
-use verified_rt::{TrustedPool, VersionedStore};
+use verified_rt::TrustedPool;
 use vstd::prelude::*;
 
 verus! {
@@ -18,7 +19,10 @@ pub fn completion_contract(pool: &TrustedPool, count: usize, reads_object: bool)
     requires
         count < MAX_VERSION - INITIAL_VERSION,
 {
-    let task = move |view: &mut ReadView<VersionedStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
+    let task = move |view: &mut ReadView<InMemoryVersionedStore<u64>>| -> (
+        Option<u64>,
+        Vec<(ObjId, u64)>,
+    )
         requires
             view.reads().is_empty(),
         {
@@ -42,9 +46,11 @@ pub fn completion_contract(pool: &TrustedPool, count: usize, reads_object: bool)
         i += 1;
     }
     let ghost input = tasks@;
-    match run_epoch(VersionedStore::new(), pool, tasks) {
+    let store = InMemoryVersionedStore::new();
+    let ghost initial = store.values();
+    match run_epoch(store, pool, tasks) {
         Ok(output) => {
-            assert(output.completed(input));
+            assert(output.completed(input, initial));
             assert(output.result_values().len() == count);
             assert(output.log().len() == count);
             assert(output.final_state() == sequential_execution(output.log()));
@@ -60,12 +66,12 @@ pub fn completion_contract(pool: &TrustedPool, count: usize, reads_object: bool)
 pub fn rejected_callback(pool: &TrustedPool) {
     let mut tasks = Vec::new();
     tasks.push(
-        |_view: &mut ReadView<VersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
+        |_view: &mut ReadView<InMemoryVersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
             requires
                 false,
             { ((), Vec::new()) },
     );
-    let _ = run_epoch(VersionedStore::new(), pool, tasks);
+    let _ = run_epoch(InMemoryVersionedStore::new(), pool, tasks);
 }
 
 } // verus!

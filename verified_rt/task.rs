@@ -47,7 +47,7 @@ pub(super) fn publish_successor_cells<V>(
     Tracked(publish_caps_in): Tracked<Seq<AuthorityProtocol::publish_cap>>,
     Tracked(phases_in): Tracked<Seq<AuthorityProtocol::phase>>,
     committed: CommittedEffects<V>,
-    Ghost(store_id): Ghost<vstd::resource::Loc>,
+    Ghost(store_id): Ghost<int>,
     Ghost(task_id): Ghost<TaskId>,
     Ghost(writes): Ghost<Seq<(ObjId, V)>>,
 ) -> (done: Tracked<TaskCompletion>)

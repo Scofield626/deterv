@@ -1,14 +1,11 @@
 //! Apply task writes and advance the permits that authorize them.
 use super::permissions::*;
-use super::spec::versions::{advance_head, head_version};
 use super::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
-use super::store::{Versioned, VersionedCommitStore};
 use super::types::*;
 use std::sync::Arc;
 use std::vec::Vec;
 use vstd::invariant::{create_open_invariant_credit, open_atomic_invariant_in_proof};
 use vstd::prelude::*;
-use vstd::resource::Loc;
 use vstd::seq::{group_seq_lemmas, Seq};
 
 verus! {
@@ -29,7 +26,7 @@ impl<V> CommittedEffects<V> {
         self.witness@
     }
 
-    pub open spec fn matches(self, store_id: Loc, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
+    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
         &&& self.application().matches(store_id, task_id, writes)
         &&& self.permits().advanced_from(self.application().input_permits())
     }
@@ -37,7 +34,7 @@ impl<V> CommittedEffects<V> {
     /// Consume this commit only for the intended store, task, and ordered writes.
     pub fn release(
         self,
-        Ghost(store_id): Ghost<Loc>,
+        Ghost(store_id): Ghost<int>,
         Ghost(task_id): Ghost<u64>,
         Ghost(writes): Ghost<Seq<(ObjId, V)>>,
     ) -> (out: (PermitList, Tracked<StoreWitness<V>>))
@@ -83,40 +80,6 @@ pub fn commit_effects<S: CommitStore>(
                 && result.application().store_map()[writes@[i].0] == writes@[i].1,
 {
     let witness = store.apply(task_id, writes, Tracked(&permits));
-    let advanced = commit_effects_ghost(Tracked(invariants), permits);
-    CommittedEffects { permits: advanced, witness }
-}
-
-/// Apply a validated invocation, advancing storage versions and the same object permits.
-pub fn commit_versioned_effects<S: VersionedCommitStore>(
-    store: &mut StoreHandle<S, Versioned>,
-    task_id: u64,
-    writes: &Vec<(ObjId, S::Value)>,
-    access: &Vec<ObjId>,
-    Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
-    permits: PermitList,
-) -> (result: CommittedEffects<S::Value>)
-    requires
-        permits.wf(),
-        permits.no_overflow(),
-        permits_match_invariants(*invariants, permits),
-        write_data_objs(writes@).subset_of(permits.objs()),
-        access@.no_duplicates(),
-        access@.to_set().to_iset() == permits.objs(),
-        forall|o: ObjId| #[trigger]
-            access@.contains(o) ==> head_version(old(store).versions(), o).value < MAX_VERSION,
-        permits.versions() == IMap::new(
-            |obj: ObjId| permits.objs().contains(obj),
-            |obj: ObjId| head_version(old(store).versions(), obj),
-        ),
-    ensures
-        store.id() == old(store).id(),
-        store.versions() == advance_head(old(store).versions(), permits.objs()),
-        result.permits().advanced_from(permits),
-        result.matches(store.id(), task_id, writes@),
-        result.application().input_permits() == permits,
-{
-    let witness = store.apply_versioned(task_id, writes, access, Tracked(&permits));
     let advanced = commit_effects_ghost(Tracked(invariants), permits);
     CommittedEffects { permits: advanced, witness }
 }

@@ -3,8 +3,8 @@
 //! Reusable, mechanism-agnostic verification framework.
 //!
 //! - types              — ObjId, SeqNum, TaskId, AuthorityId
-//! - store              — storage handles and application evidence
-//! - versioned_store    — verified storage contract and read observations
+//! - store              — trusted runtime store abstraction
+//! - versioned_store    — verified storage with per-object versions for optimistic epochs
 //! - spec::versions     — advance_head, head_version
 //! - spec::sequential   — Transaction, ExecutionState, local model lemmas
 //! - permissions        — per-object Permit, ObjInvariant

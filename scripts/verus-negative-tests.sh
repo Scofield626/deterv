@@ -107,7 +107,6 @@ for case in reject_foreign_store reject_wrong_empty_task reject_reordered_writes
 done
 
 run_verus --crate-type lib tests/verus/optimistic_contract.rs
-run_verus --crate-type lib tests/verus/optimistic_read_versions.rs
 if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
     --cfg reject_optimistic_precondition >"$output" 2>&1; then
     echo "error: optimistic callback precondition unexpectedly verified" >&2
@@ -116,22 +115,13 @@ fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
 echo "optimistic callback precondition: rejected"
 
-run_verus --crate-type lib tests/verus/optimistic_observation_authority.rs
-for case in reject_unversioned_commit reject_fabricated_observation; do
-    if run_verus --crate-type lib tests/verus/optimistic_observation_authority.rs --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
-    fi
-    grep -Eq 'mismatched types|are private|constructor for an opaque datatype' "$output" || { cat "$output"; exit 1; }
-    echo "$case: rejected at the storage boundary"
-done
+run_verus --crate-type lib tests/verus/optimistic_read_versions.rs
 
 run_verus --crate-type lib tests/verus/versioned_storage.rs
-for case in reject_storage_overflow reject_missing_write_access reject_duplicate_access; do
-    if run_verus --crate-type lib tests/verus/versioned_storage.rs --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
-    fi
-    grep -Eq 'precondition not satisfied|assertion failed' "$output" || { cat "$output"; exit 1; }
-    echo "$case: rejected at versioned storage commit"
-done
+if run_verus --crate-type lib tests/verus/versioned_storage.rs \
+    --cfg reject_storage_overflow >"$output" 2>&1; then
+    echo "error: storage overflow unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+echo "reject_storage_overflow: rejected"

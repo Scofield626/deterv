@@ -1,5 +1,6 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Speculate concurrently, then validate and commit transactions in input order.
+use crate::framework::commit::commit_effects_ghost;
 use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit, PermitList};
 use crate::framework::permissions::{permit_objs, permit_versions};
 use crate::framework::spec::sequential::{
@@ -7,21 +8,18 @@ use crate::framework::spec::sequential::{
     Transaction,
 };
 use crate::framework::spec::versions::{advance_head, head_version};
-use crate::framework::store::{
-    write_data_objs, StoreHandle, StoreWitness, Versioned, VersionedCommitStore,
-};
+use crate::framework::store::write_data_objs;
 use crate::framework::types::*;
+use crate::framework::versioned_store::{apply_writes, VersionedStore};
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 mod speculation;
 mod validation;
-use crate::framework::commit::commit_versioned_effects;
 pub use speculation::ReadView;
 use speculation::{speculate, Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
-use validation::{read_objects, validate_reads};
+use validation::{read_objects, reads_match, validate_reads};
 use vstd::prelude::*;
-use vstd::resource::Loc;
 use vstd::std_specs::hash::*;
 
 verus! {
@@ -30,25 +28,6 @@ broadcast use {group_hash_axioms, vstd::seq::group_seq_lemmas, vstd::seq_lib::gr
 
 spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
     ISet::new(|o: ObjId| keys.contains(o.id))
-}
-
-/// Keep the lookup set and the distinct object list passed to storage in agreement.
-fn insert_access(keys: &mut HashSet<u64>, access: &mut Vec<ObjId>, object: ObjId)
-    requires
-        old(access)@.no_duplicates(),
-        old(access)@.to_set().to_iset() == objects(old(keys)@),
-    ensures
-        keys@ == old(keys)@.insert(object.id),
-        access@.no_duplicates(),
-        access@.to_set().to_iset() == objects(keys@),
-{
-    broadcast use {Seq::to_set_ensures, Seq::lemma_push_to_set_commute};
-
-    assert(access@.to_set().contains(object) == keys@.contains(object.id));
-    if !keys.contains(&object.id) {
-        access.push(object);
-    }
-    keys.insert(object.id);
 }
 
 /// The coordinator retains each object's authority and current permit between commits.
@@ -205,12 +184,13 @@ impl AuthoritiesAndPermits {
 }
 
 /// Join all initial speculation, including after worker errors.
+/// Join all initial speculation, including after worker errors.
 /// Return outputs in reverse order so the coordinator can pop them in input order.
 fn speculate_epoch<
-    S: VersionedCommitStore + 'static,
+    S: VersionedStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(store: &Arc<StoreHandle<S, Versioned>>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
+>(store: &Arc<S>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
     Vec<(F, Speculation<F, S::Value, R>)>,
     String,
 >) where S::Value: 'static
@@ -226,7 +206,7 @@ fn speculate_epoch<
             0 <= j < out->Ok_0.len() ==> {
                 let index = tasks.len() - 1 - j;
                 &&& out->Ok_0@[j].0 == tasks@[index]
-                &&& out->Ok_0@[j].1.from::<S>(tasks@[index], index as nat, store.id())
+                &&& out->Ok_0@[j].1.from::<S>(tasks@[index], index as nat)
             },
 {
     let n = tasks.len();
@@ -243,7 +223,7 @@ fn speculate_epoch<
                 ),
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
-                    && out.1.from::<S>(input[j], j as nat, store.id()),
+                    && out.1.from::<S>(input[j], j as nat),
     {
         jobs.push(submit_speculation(store, pool, task, Ghost(jobs.len() as nat)));
     }
@@ -256,13 +236,13 @@ fn speculate_epoch<
             failure is None ==> jobs.len() + speculations.len() == n,
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
-                    && out.1.from::<S>(input[j], j as nat, store.id()),
+                    && out.1.from::<S>(input[j], j as nat),
             failure is None ==> forall|j: int|
                 #![trigger speculations@[j]]
                 0 <= j < speculations.len() ==> {
                     let index = n - 1 - j;
                     &&& speculations@[j].0 == input[index]
-                    &&& speculations@[j].1.from::<S>(input[index], index as nat, store.id())
+                    &&& speculations@[j].1.from::<S>(input[index], index as nat)
                 },
         decreases jobs.len(),
     {
@@ -280,33 +260,25 @@ fn speculate_epoch<
 
 /// Both initial execution and retry use the same invocation contract.
 fn submit_speculation<
-    S: VersionedCommitStore + 'static,
+    S: VersionedStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(
-    store: &Arc<StoreHandle<S, Versioned>>,
-    pool: &TrustedPool,
-    task: F,
-    Ghost(task_id): Ghost<nat>,
-) -> (job: PoolHandle<(F, Speculation<F, S::Value, R>)>) where S::Value: 'static
+>(store: &Arc<S>, pool: &TrustedPool, task: F, Ghost(task_id): Ghost<nat>) -> (job: PoolHandle<
+    (F, Speculation<F, S::Value, R>),
+>) where S::Value: 'static
     requires
         forall|view: &mut ReadView<S>|
             view.reads().is_empty() ==> #[trigger] task.requires((view,)),
     ensures
         forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
-            job.predicate(out) ==> out.0 == task && out.1.from::<S>(task, task_id, store.id()),
+            job.predicate(out) ==> out.0 == task && out.1.from::<S>(task, task_id),
 {
     let shared = store.clone();
-    let ghost handle = store;
     pool.submit(
         move || -> (future: LocalFuture<(F, Speculation<F, S::Value, R>)>)
             ensures
                 forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
-                    future.predicate(out) ==> out.0 == task && out.1.from::<S>(
-                        task,
-                        task_id,
-                        handle.id(),
-                    ),
+                    future.predicate(out) ==> out.0 == task && out.1.from::<S>(task, task_id),
             { LocalFuture::new(speculate(shared, task, Ghost(task_id))) },
     )
 }
@@ -314,63 +286,72 @@ fn submit_speculation<
 /// Recover exclusive ownership after all worker handles have joined.
 /// The pinned vstd lacks a specification for `Arc::try_unwrap`.
 #[verifier::external_body]
-fn reclaim_store<S: VersionedCommitStore>(shared: Arc<StoreHandle<S, Versioned>>) -> (out: Result<
-    StoreHandle<S, Versioned>,
-    String,
->)
+fn reclaim_store<S>(shared: Arc<S>) -> (out: Result<S, String>)
     ensures
         out is Ok ==> out->Ok_0 == *shared,
 {
     Arc::try_unwrap(shared).map_err(|_| "storage still shared after joining workers".to_string())
 }
 
-/// Successful epoch output, with private evidence for committed executions, applied writes, and final versions.
+/// Successful epoch output, with private evidence for committed executions and final versions.
 #[verifier::reject_recursive_types(S)]
-pub struct EpochOutput<S: VersionedCommitStore, R, F> {
-    pub store: StoreHandle<S, Versioned>,
+pub struct EpochOutput<S: VersionedStore, R, F> {
+    pub store: S,
     pub results: Vec<R>,
     executions: Tracked<Seq<Execution<F, S::Value, R>>>,
-    write_witnesses: Tracked<Seq<StoreWitness<S::Value>>>,
     log: Ghost<Seq<Transaction>>,
     state: Ghost<ExecutionState>,
 }
 
-/// Each committed execution read versions matching its application permits.
+/// Values after applying each execution's writes in input order.
+spec fn apply_executions<F, V, R>(
+    values: IMap<ObjId, V>,
+    executions: Seq<Execution<F, V, R>>,
+) -> IMap<ObjId, V>
+    decreases executions.len(),
+{
+    if executions.len() == 0 {
+        values
+    } else {
+        apply_writes(
+            apply_executions(values, executions.drop_last()),
+            executions[executions.len() - 1].writes(),
+        )
+    }
+}
+
+/// Each committed execution read the versions left by the preceding log prefix.
 #[verifier::prophetic]
 spec fn committed_executions<
-    S: VersionedCommitStore,
+    S: VersionedStore,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
     R,
 >(
     executions: Seq<Execution<F, S::Value, R>>,
-    write_witnesses: Seq<StoreWitness<S::Value>>,
     tasks: Seq<F>,
     results: Seq<R>,
     log: Seq<Transaction>,
-    store_id: Loc,
 ) -> bool {
-    &&& executions.len() == write_witnesses.len() == results.len() == log.len()
+    &&& executions.len() == results.len() == log.len()
     &&& executions.len() <= tasks.len()
     &&& forall|j: int|
         0 <= j < executions.len() ==> {
             let e = #[trigger] executions[j];
-            &&& e.invoked::<S>(store_id)
+            &&& e.invoked::<S>()
             &&& e.task() == tasks[j]
             &&& e.task_id() == j
-            &&& write_witnesses[j].matches(store_id, j as u64, e.writes())
-            &&& write_witnesses[j].input_permits().objs() == log[j].access_set
             &&& e.result() == results[j]
             &&& log[j].task_id == j
             &&& log[j].access_set == read_objects(e.reads()).union(write_data_objs(e.writes()))
-            &&& e.reads_match_permits(write_witnesses[j].input_permits())
+            &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
         }
 }
 
-impl<
-    S: VersionedCommitStore,
+impl<S: VersionedStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)> EpochOutput<
+    S,
     R,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
-> EpochOutput<S, R, F> {
+    F,
+> {
     pub closed spec fn result_values(&self) -> Seq<R> {
         self.results@
     }
@@ -387,26 +368,21 @@ impl<
         self.state@
     }
 
-    /// Every input task has one committed execution, its corresponding result, and evidence that its writes were applied.
+    /// Every input task has one committed execution and its result.
+    /// Storage holds the result of applying their writes in input order.
     #[verifier::prophetic]
-    pub closed spec fn completed(&self, tasks: Seq<F>) -> bool {
+    pub closed spec fn completed(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
         &&& self.results.len() == tasks.len()
-        &&& committed_executions(
-            self.executions@,
-            self.write_witnesses@,
-            tasks,
-            self.results@,
-            self.log@,
-            self.store.id(),
-        )
+        &&& committed_executions::<S, F, R>(self.executions@, tasks, self.results@, self.log@)
+        &&& self.store.values() == apply_executions(initial, self.executions@)
     }
 }
 
 /// Speculate one epoch, then validate and commit transactions in input order.
 /// Each callback starts with an empty read set, including on retry.
-/// Task determinism, no bypass access, and faithful storage remain application assumptions.
+/// Task determinism and no bypass access remain application assumptions.
 pub fn run_epoch<
-    S: VersionedCommitStore + 'static,
+    S: VersionedStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(store: S, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<EpochOutput<S, R, F>, String>) where
@@ -420,7 +396,7 @@ pub fn run_epoch<
                 (view,),
             ),
     ensures
-        out is Ok ==> out->Ok_0.completed(tasks@),
+        out is Ok ==> out->Ok_0.completed(tasks@, store.values()),
         out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
         out is Ok ==> out->Ok_0.log().len() == tasks.len(),
         out is Ok ==> forall|j: int|
@@ -428,11 +404,10 @@ pub fn run_epoch<
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
 {
-    let store = StoreHandle::new_versioned(store);
-    let store = Arc::new(store);
-    let ghost store_id = store.id();
+    let ghost initial_values = store.values();
     let n = tasks.len();
     let ghost input = tasks@;
+    let store = Arc::new(store);
     let mut speculations = match speculate_epoch(&store, pool, tasks) {
         Ok(speculations) => speculations,
         Err(error) => return Err(error),
@@ -444,7 +419,6 @@ pub fn run_epoch<
     };
     let mut results = Vec::new();
     let ghost mut log: Seq<Transaction> = Seq::empty();
-    let tracked mut write_witnesses = Seq::<StoreWitness<S::Value>>::tracked_empty();
     let tracked mut executions: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
     let tracked mut authorities = AuthoritiesAndPermits { entries: IMap::tracked_empty() };
     let mut i = 0;
@@ -464,12 +438,12 @@ pub fn run_epoch<
                 0 <= j < speculations.len() ==> {
                     let index = n - 1 - j;
                     &&& speculations@[j].0 == input[index]
-                    &&& speculations@[j].1.from::<S>(input[index], index as nat, store.id())
+                    &&& speculations@[j].1.from::<S>(input[index], index as nat)
                 },
             authorities.wf(i as nat),
             store.versions() == authorities.versions(),
-            store.id() == store_id,
-            committed_executions(executions, write_witnesses, input, results@, log, store.id()),
+            store.values() == apply_executions(initial_values, executions),
+            committed_executions::<S, F, R>(executions, input, results@, log),
             log.len() == i,
             authorities.versions() == sequential_execution(log).object_versions,
         decreases n - i,
@@ -488,75 +462,78 @@ pub fn run_epoch<
                 Ok((_, replacement)) => replacement,
                 Err(error) => return Err(error),
             };
-            assert(speculation.from::<S>(input[i as int], i as nat, store.id()));
+            assert(speculation.from::<S>(input[i as int], i as nat));
             // Validate retries too; no invocation may commit mismatched observations.
             if !validate_reads(&store, &speculation.reads) {
                 return Err("read version changed during retry".to_string());
             }
         }
-        let ghost read_objects = read_objects(speculation.reads@);
-        let mut access: HashSet<u64> = HashSet::new();
-        let mut access_objects: Vec<ObjId> = Vec::new();
-        for read in iter: speculation.reads.iter()
-            invariant
-                access_objects@.no_duplicates(),
-                access_objects@.to_set().to_iset() == objects(access@),
-                read_objects == validation::read_objects(speculation.reads@),
-                objects(access@).subset_of(read_objects),
-                forall|j: int|
-                    0 <= j < iter.index() ==> access@.contains(
-                        #[trigger] speculation.reads@[j].object().id,
-                    ),
-        {
-            insert_access(&mut access, &mut access_objects, read.key());
-        }
-        for write in iter: speculation.writes.iter()
-            invariant
-                access_objects@.no_duplicates(),
-                access_objects@.to_set().to_iset() == objects(access@),
-                read_objects.subset_of(objects(access@)),
-                objects(access@).subset_of(
-                    read_objects.union(write_data_objs(speculation.writes@)),
-                ),
-                forall|j: int|
-                    0 <= j < iter.index() ==> access@.contains(
-                        #[trigger] speculation.writes@[j].0.id,
-                    ),
-        {
-            insert_access(&mut access, &mut access_objects, write.0);
-        }
+        let Speculation { reads, writes, result, execution } = speculation;
+        let ghost prior_versions = authorities.versions();
+        let ghost prior_values = store.values();
+        let ghost read_set = read_objects(reads@);
+        let ghost write_seq = writes@;
 
-        assert(objects(access@) =~= read_objects.union(write_data_objs(speculation.writes@)));
-        let len = access.len();
+        // Advance each accessed object once, then apply writes in order.
+        let mut access: HashSet<u64> = HashSet::new();
+        for read in iter: reads.iter()
+            invariant
+                i < MAX_VERSION - INITIAL_VERSION,
+                authorities.wf(i as nat),
+                authorities.versions() == prior_versions,
+                store.values() == prior_values,
+                store.versions() == advance_head(prior_versions, objects(access@)),
+                read_set == read_objects(reads@),
+                objects(access@).subset_of(read_set),
+                forall|j: int|
+                    0 <= j < iter.index() ==> access@.contains(#[trigger] reads@[j].0.id),
+        {
+            if access.insert(read.0.id) {
+                store.advance(read.0);
+            }
+        }
+        for write in iter: writes.into_iter()
+            invariant
+                iter.seq() == write_seq,
+                i < MAX_VERSION - INITIAL_VERSION,
+                authorities.wf(i as nat),
+                authorities.versions() == prior_versions,
+                store.values() == apply_writes(prior_values, write_seq.take(iter.index() as int)),
+                store.versions() == advance_head(prior_versions, objects(access@)),
+                read_set.subset_of(objects(access@)),
+                objects(access@).subset_of(read_set.union(write_data_objs(write_seq))),
+                forall|j: int|
+                    0 <= j < iter.index() ==> access@.contains(#[trigger] write_seq[j].0.id),
+        {
+            let ghost k = iter.index() as int;
+            let (object, value) = write;
+            if access.insert(object.id) {
+                store.advance(object);
+            }
+            store.write(object, value);
+            assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
+        }
+        assert(objects(access@) =~= read_set.union(write_data_objs(write_seq)));
+
         // Take permits for transaction i only after validation or retry determines its accesses.
+        let len = access.len();
         let tracked (invariants, permits) = authorities.take(access@, i as nat);
-        let txn_permits = PermitList { len, permits: Tracked(permits) };
-        assert(txn_permits.versions() =~= IMap::new(
-            |obj: ObjId| txn_permits.objs().contains(obj),
-            |obj: ObjId| head_version(store.versions(), obj),
-        ));
-        let committed = commit_versioned_effects(
-            &mut store,
-            i as u64,
-            &speculation.writes,
-            &access_objects,
+        let advanced = commit_effects_ghost(
             Tracked(&invariants),
-            txn_permits,
-        );
-        let (advanced, Tracked(witness)) = committed.release(
-            Ghost(store.id()),
-            Ghost(i as u64),
-            Ghost(speculation.writes@),
+            PermitList { len, permits: Tracked(permits) },
         );
         proof {
             authorities.put_back(invariants, advanced.permits.get(), (i + 1) as nat);
             let ghost previous_log = log;
+            let ghost previous_executions = executions;
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
-            assert(log.drop_last() == previous_log);
-            write_witnesses.tracked_push(witness);
-            executions.tracked_push(speculation.execution.get());
+            executions.tracked_push(execution.get());
+            assert(executions.drop_last() == previous_executions);
+            assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(
+                j,
+            ) by {}
         }
-        results.push(speculation.result);
+        results.push(result);
         i += 1;
     }
     proof {
@@ -574,7 +551,6 @@ pub fn run_epoch<
             store,
             results,
             executions: Tracked(executions),
-            write_witnesses: Tracked(write_witnesses),
             log: Ghost(log),
             state: Ghost(state),
         },

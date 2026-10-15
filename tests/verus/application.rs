@@ -10,7 +10,7 @@ verus! {
 // Equal keys and final values do not identify the exact ordered application.
 pub fn release_duplicate_writes(
     committed: CommittedEffects<u64>,
-    Ghost(store_id): Ghost<vstd::resource::Loc>,
+    Ghost(store_id): Ghost<int>,
     Ghost(task_id): Ghost<u64>,
     obj: ObjId,
 )
@@ -20,8 +20,7 @@ pub fn release_duplicate_writes(
     let ghost writes = seq![(obj, 1u64), (obj, 2u64), (obj, 3u64)];
     #[cfg(reject_foreign_store)]
     {
-        let tracked (other, _) = vstd::resource::ghost_var::GhostVarAuth::new(());
-        let _ = committed.release(Ghost(other.id()), Ghost(task_id), Ghost(writes));
+        let _ = committed.release(Ghost(store_id + 1), Ghost(task_id), Ghost(writes));
     }
     #[cfg(reject_reordered_writes)]
     {
@@ -41,7 +40,7 @@ pub fn release_duplicate_writes(
 // Empty-access tasks still require application evidence for their own task ID.
 pub fn release_empty_application(
     committed: CommittedEffects<u64>,
-    Ghost(store_id): Ghost<vstd::resource::Loc>,
+    Ghost(store_id): Ghost<int>,
     Ghost(task_id): Ghost<u64>,
 )
     requires

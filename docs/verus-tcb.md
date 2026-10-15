@@ -35,10 +35,24 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
 
 ### `framework/store.rs`
 
-`StoreHandle` and its ordinary constructor are verified.
-The handle stores a ghost identity allocated through vstd's resource API.
-Application witnesses retain that identity across storage mutations.
-The ordinary `CommitStore` implementation remains a trusted source of physical reads and writes.
+- `StoreHandle<S, Mode>` (`external_body`)
+  Trusted predicate: the wrapper stores one concrete `CommitStore` value plus a
+  typestate marker, with no verified aliasing or ownership bugs introduced by
+  the wrapper itself.
+  Justification: the struct contains ordinary Rust fields and typestate
+  `PhantomData`, but Verus does not inspect the concrete layout of this runtime
+  wrapper.
+  Downstream callers: all verified-runtime task orchestration and commit paths.
+
+- `StoreHandle<S, ReadWrite>::new` (`external_body`)
+  Trusted predicate: wraps a concrete `CommitStore` value in a `ReadWrite`
+  handle.
+  Justification: constructor for an opaque runtime wrapper.
+  Downstream callers: runtime setup before `spawn_task`.
+
+- `StoreHandle<S, ReadWrite>::id` (`uninterp spec`)
+  Identifies the immutable handle, without exposing a mutable view of store contents.
+  Application witnesses preserve this identity until release checks the intended store.
 
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
   Trusted predicate: applies concrete writes to the runtime store **and mints a
@@ -46,8 +60,9 @@ The ordinary `CommitStore` implementation remains a trusted source of physical r
   trusted body) whose `store_map()` maps each written object to the supplied
   value**. This postcondition is the value-refinement trust boundary: the
   framework trusts the store to perform the write, and the witness is the
-  proof-side reflection of that fact. Both application operations call storage before producing a witness.
-  `commit_effects` cannot produce application evidence from version advancement alone.
+  proof-side reflection of that fact. Because the witness type has no other
+  constructor, `commit_effects` cannot return without the physical
+  write actually running.
   The value claim is stated only for keys occurring **once** in `writes`: an
   unconditional claim would be self-contradictory (hence unsound) for
   duplicate keys, and `writes` comes from an arbitrary user task body, so
@@ -59,10 +74,12 @@ The ordinary `CommitStore` implementation remains a trusted source of physical r
   Justification: `CommitStore::store_apply` is an external runtime effect.
   Downstream callers: `framework/commit.rs::commit_effects`.
 
-`StoreWitness` is a concrete tracked record with private ghost fields and verified accessors.
-Ordinary `apply` still supplies its evidence through the trusted boundary above.
-Versioned application constructs its record from a verified storage postcondition.
-`CommittedEffects::release` and both runtimes check the intended store, task, ordered writes, and permits.
+- `StoreWitness<V>` (`external_body` tracked struct) and its metadata accessors
+  (`uninterp spec`)
+  Trusted predicate: a ghost token attesting to store contents after a write;
+  only minted by `apply`.
+  Downstream callers: `CommittedEffects::release` and pessimistic successor publication.
+  These verified consumers require application evidence; a version-only contract is insufficient.
 
 - `StoreHandle<S, ReadWrite>::read` (`external_body`)
   Trusted predicate: returns the runtime store's current concrete value for one
@@ -74,35 +91,6 @@ Versioned application constructs its record from a verified storage postconditio
 `TaskStore::read` is verified and checks declared access before using the trusted read above.
 `reject_access` is a trusted, unconditionally panicking failure shell.
 See [task semantics](task-semantics.md) for assumptions about access to shared store state, including through captured references.
-
-### `framework/versioned_store.rs` and `verified_rt/versioned_store.rs`
-
-`VersionedCommitStore` is a verified trait with contracts for values and versions.
-It uses shared reads and exclusive mutation, unlike the ordinary `CommitStore` shared-write interface.
-Existing ordinary storage implementations do not need to implement this trait.
-`StoreHandle<S, Versioned>` exposes verified initialization, observation, version lookup, and application.
-None of these versioned operations uses `external_body` or `assume_new`.
-Its distinct mode prevents ordinary application from bypassing version advancement.
-
-`VersionedStore<V>` implements this trait with one `HashMap<u64, Entry<V>>` containing current values and versions.
-The reference implementation accepts copyable values so it can prove exact returned values without a trusted clone contract.
-Other implementations must prove the trait's contracts.
-Reads return the value and version from the same entry, including absent values.
-Commit proves the exact ordered value update and advances each distinct accessed object once, including read-only and absent accesses.
-It preserves values outside the write set and gives duplicate keys last-write-wins behavior.
-The implementation proves version bounds before incrementing.
-Its proofs use vstd's standard-library collection specifications and the built-in key model for `u64`.
-No custom collection axioms or storage-version assumptions are added.
-
-The coordinator proves that the storage version map equals the authority versions.
-`apply_versioned` constructs application evidence from the storage's proved postcondition and the exact input permits.
-The runtime's validation loop, access collection, permit advancement, and completion evidence remain verified.
-
-The runtime shares storage through `Arc` during speculation and recovers exclusive ownership after joining readers.
-`reclaim_store` is a narrow `external_body` adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
-It only promises that a successful unwrap returns the same owned value.
-It makes no claims about versions, reads, writes, reference counts, or eventual success.
-A failed unwrap returns an error instead of permitting a shared commit.
 
 ### `verified_rt/pool.rs` and `shared/worker_pool.rs`
 
@@ -324,27 +312,25 @@ Use the repaired contracts and regression probes; the later fuel hint alone does
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
 
-### `verified_optimistic_rt/mod.rs`
+### `framework/versioned_store.rs` and `verified_optimistic_rt/mod.rs`
 
-`run_epoch` is a blocking, single-epoch example that reuses `TrustedPool` and the framework's storage and permit operations.
-The versioned storage implementation and its operations are verified as described above.
+`run_epoch` is a blocking, single-epoch example that reuses `TrustedPool` and `commit_effects_ghost`.
+It does not use `StoreHandle`, `StoreWitness`, or `commit_effects`.
+Storage implements the verified `VersionedStore` trait; other implementations must prove its contracts.
+`InMemoryVersionedStore<V>` proves them against vstd's `HashMap` specifications, using copyable values.
+`reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
+It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for each `ReadView` with an empty read set.
-The private execution evidence connects the callback's postcondition to its complete read observations, ordered writes, result, and task identity.
+The private execution evidence connects the callback's postcondition to its complete recorded reads, ordered writes, result, and task identity.
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
-`ReadView::get` records the version returned by storage with each value.
-`validate_reads` compares every observation with the current storage version, which agrees with the coordinator's current object permits.
-`commit_versioned_effects` composes proved storage updates with verified permit advancement.
-The success contract exposes committed task completion and equality between concrete storage versions, the final proof state, and the sequential transaction log.
-Each committed execution's recorded read versions must match the input permits retained by its application evidence.
-Every read is retained, including repeated and absent reads; validation cannot replace an earlier observation with a current version.
-The coordinator rejects mismatched versions and retries the initial invocation once, including after read-only accesses.
-A retry must pass the same validation before application.
+Workers share storage through `Arc` during speculation; the coordinator mutates it only after recovering exclusive ownership.
+Each committed execution's recorded versions must equal the versions left by the preceding log prefix.
+The success contract exposes committed task completion and final-version equality with the committed transaction log.
+It also states that final storage values result from applying the committed writes in input order.
 Empty-access tasks have execution evidence even though they advance no object permits.
-Completion also retains application evidence for each committed task's exact ordered writes and access set.
 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning; retry errors leave the committed prefix, and storage panics have no rollback guarantee.
-Final-value equality and eventual completion remain outside the checked theorem.
+Final-value equality with serial callback execution and eventual completion remain outside the checked theorem.
 The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.
-As in the pessimistic runtime, the storage witness is local; the final-version theorem does not establish whole-store value equality.

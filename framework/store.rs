@@ -1,70 +1,56 @@
-//! Storage handles and application evidence for ordinary and versioned commits.
+//! Trusted runtime store abstraction for exec-level `commit_effects`.
 use std::vec::Vec;
 
 use super::permissions::PermitList;
-use super::spec::versions::{advance_head, head_version};
-use super::types::{ObjId, SeqNum, MAX_VERSION};
-use super::versioned_store::ReadObservation;
+use super::types::{ObjId, SeqNum};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
 
 pub use super::commit_store::CommitStore;
-pub use super::versioned_store::VersionedCommitStore;
-use vstd::resource::ghost_var::GhostVarAuth;
-use vstd::resource::Loc;
 
 verus! {
 
-/// Application evidence for one task's exact writes and input permits.
-/// Ordinary storage supplies this evidence through its trusted apply boundary.
-/// Versioned storage constructs it from the verified implementation's postcondition.
+/// Trusted proof token attesting to the store's contents after a write.
+///
+/// Produced *only* by [`StoreHandle::apply`]: it is the runtime's promise that
+/// the physical store now maps each written object to the value supplied. This
+/// is the value-refinement's trust boundary — the framework trusts the store to
+/// perform the write, and `apply` hands back a ghost reflection of that fact.
+///
+/// It is a fresh tracked token rather than a claim about a `&self` view, so it
+/// avoids the unsoundness of asserting that a shared `&self` store's spec view
+/// changed in place.
+#[verifier::external_body]
 #[verifier::reject_recursive_types(V)]
 pub tracked struct StoreWitness<V> {
-    ghost store_id: Loc,
-    ghost task_id: u64,
-    ghost writes: Seq<(ObjId, V)>,
-    ghost input_permits: PermitList,
-    ghost store_map: IMap<ObjId, V>,
+    _marker: std::marker::PhantomData<V>,
 }
 
 impl<V> StoreWitness<V> {
-    pub closed spec fn store_id(self) -> Loc {
-        self.store_id
-    }
+    pub uninterp spec fn store_id(self) -> int;
 
-    pub closed spec fn task_id(self) -> u64 {
-        self.task_id
-    }
+    pub uninterp spec fn task_id(self) -> u64;
 
     /// Exact ordered writes, including duplicate keys and empty batches.
-    pub closed spec fn writes(self) -> Seq<(ObjId, V)> {
-        self.writes
-    }
+    pub uninterp spec fn writes(self) -> Seq<(ObjId, V)>;
 
     /// A historical snapshot, not ownership of these permits.
-    pub closed spec fn input_permits(self) -> PermitList {
-        self.input_permits
-    }
+    pub uninterp spec fn input_permits(self) -> PermitList;
 
-    pub open spec fn matches(self, store_id: Loc, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
+    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
         &&& self.store_id() == store_id
         &&& self.task_id() == task_id
         &&& self.writes() == writes
     }
 
     /// The store contents this witness attests to.
-    pub closed spec fn store_map(self) -> IMap<ObjId, V> {
-        self.store_map
-    }
+    pub uninterp spec fn store_map(self) -> IMap<ObjId, V>;
 }
 
 /// Typestate marker: the framework holds this — full access including `apply`.
 pub struct ReadWrite;
-
-/// Versioned epochs apply writes only through the versioned commit boundary.
-pub struct Versioned;
 
 #[verifier::external_trait_specification]
 pub trait ExCommitStore: Send + Sync {
@@ -77,32 +63,23 @@ pub trait ExCommitStore: Send + Sync {
     fn store_read(&self, obj: &ObjId) -> Option<Self::Value>;
 }
 
-/// Storage and a stable ghost identity, shared by both commit interfaces.
-/// Versioned mutation requires exclusive access to this handle.
+/// Runtime store owned by the framework. Tasks borrow an access-checked
+/// `TaskStore` facade; backend aliases must obey the no-bypass contract.
+#[verifier::external_body]
 #[verifier::reject_recursive_types(S)]
 #[verifier::reject_recursive_types(Mode)]
-pub struct StoreHandle<S, Mode> {
-    pub(super) identity: Tracked<GhostVarAuth<()>>,
-    pub(super) inner: S,
-    pub(super) _mode: std::marker::PhantomData<Mode>,
-}
-
-impl<S, Mode> StoreHandle<S, Mode> {
-    pub closed spec fn id(&self) -> Loc {
-        self.identity@.id()
-    }
+pub struct StoreHandle<S: CommitStore, Mode> {
+    inner: S,
+    _mode: std::marker::PhantomData<Mode>,
 }
 
 impl<S: CommitStore> StoreHandle<S, ReadWrite> {
-    /// Trusted runtime read call.
-    #[verifier::external_body]
-    pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {
-        self.inner.store_read(obj)
-    }
+    /// Stable handle identity; this does not describe mutable store contents.
+    pub uninterp spec fn id(&self) -> int;
 
+    #[verifier::external_body]
     pub fn new(store: S) -> (h: Self) {
-        let tracked (identity, _) = GhostVarAuth::new(());
-        StoreHandle { inner: store, identity: Tracked(identity), _mode: std::marker::PhantomData }
+        StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
 
     /// Trusted runtime apply call.  Only available on `ReadWrite` handles.
@@ -140,6 +117,12 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     {
         self.inner.store_apply(task_id, writes.as_slice());
         Tracked::assume_new()
+    }
+
+    /// Trusted runtime read call.
+    #[verifier::external_body]
+    pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {
+        self.inner.store_read(obj)
     }
 }
 
@@ -216,77 +199,6 @@ pub fn writes_within_access<V>(writes: &Vec<(ObjId, V)>, access: &Vec<(ObjId, Se
 /// Project object IDs from runtime write data.
 pub open spec fn write_data_objs<V>(writes: Seq<(ObjId, V)>) -> ISet<ObjId> {
     ISet::new(|obj: ObjId| exists|i: int| 0 <= i < writes.len() && #[trigger] writes[i].0 == obj)
-}
-
-impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
-    pub closed spec fn versions(&self) -> IMap<ObjId, SeqNum> {
-        self.inner.versions()
-    }
-
-    pub fn new_versioned(store: S) -> (out: Self)
-        ensures
-            out.versions() == store.versions(),
-    {
-        let tracked (identity, _) = GhostVarAuth::new(());
-        Self { inner: store, identity: Tracked(identity), _mode: std::marker::PhantomData }
-    }
-
-    pub fn read(&self, object: &ObjId) -> (value: Option<S::Value>) {
-        self.inner.read_versioned(object).0
-    }
-
-    pub fn observe(&self, object: ObjId) -> (out: (Option<S::Value>, ReadObservation))
-        ensures
-            out.1.object() == object,
-            out.1.version() == head_version(self.versions(), object),
-    {
-        let (value, version) = self.inner.read_versioned(&object);
-        (value, ReadObservation::new(object, version))
-    }
-
-    pub fn version(&self, object: ObjId) -> (version: u64)
-        ensures
-            version == head_version(self.versions(), object).value,
-    {
-        self.inner.version(&object)
-    }
-
-    pub(crate) fn apply_versioned(
-        &mut self,
-        task_id: u64,
-        writes: &Vec<(ObjId, S::Value)>,
-        access: &Vec<ObjId>,
-        permits: Tracked<&PermitList>,
-    ) -> (witness: Tracked<StoreWitness<S::Value>>)
-        requires
-            permits@.wf(),
-            permits@.no_overflow(),
-            write_data_objs(writes@).subset_of(permits@.objs()),
-            access@.no_duplicates(),
-            access@.to_set().to_iset() == permits@.objs(),
-            forall|o: ObjId| #[trigger]
-                access@.contains(o) ==> head_version(old(self).versions(), o).value < MAX_VERSION,
-            permits@.versions() == IMap::new(
-                |obj: ObjId| permits@.objs().contains(obj),
-                |obj: ObjId| head_version(old(self).versions(), obj),
-            ),
-        ensures
-            self.id() == old(self).id(),
-            self.versions() == advance_head(old(self).versions(), permits@.objs()),
-            witness@.matches(self.id(), task_id, writes@),
-            witness@.input_permits() == *permits@,
-    {
-        self.inner.commit_versioned(task_id, writes, access);
-        Tracked(
-            StoreWitness {
-                store_id: self.id(),
-                task_id,
-                writes: writes@,
-                input_permits: *permits@,
-                store_map: self.inner.values(),
-            },
-        )
-    }
 }
 
 } // verus!

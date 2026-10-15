@@ -23,15 +23,13 @@ Storage must return current values and apply writes in order.
 
 [`run_epoch`](verified_optimistic_rt/mod.rs) speculates concurrently, then validates and commits transactions in input order.
 Speculation records each read and its version, and buffers writes.
-Validation compares every observed version with the coordinator's current version authority.
-Storage implements the verified `VersionedCommitStore` trait, returning each value with its version and advancing versions under exclusive ownership.
-The reference `VersionedStore<V>` verifies these operations over one map of copyable values and versions.
+Validation compares every recorded version with the current storage version.
 Every access advances a version, so validation also retries readers after read-only accesses.
-If validation fails, the runtime discards that invocation and retries against the current store state.
-The retry must also pass validation before commit.
+If validation fails, the runtime retries the transaction once against the current store state; the retry must also pass validation.
 Commit applies the writes before the runtime proceeds to the next transaction.
-A successful `EpochOutput` proves callback completion, matching write application, and final-version equality with its committed transaction log, including tasks with no accesses.
-The reference storage operations are verified against vstd collection specifications; final-value equality with serial callback execution and eventual completion remain outside the theorem.
+Storage implements the verified [`VersionedStore`](framework/versioned_store.rs) trait; `InMemoryVersionedStore<V>` proves it over one map of values and versions.
+A successful `EpochOutput` proves callback completion, final storage values from the committed writes, and final-version equality with its committed transaction log, including tasks with no accesses.
+Final-value equality with serial callback execution and eventual completion remain outside the verified guarantees.
 See the [optimistic task contract](docs/task-semantics.md#optimistic-epochs) and [verified tests](tests/verified_runtime/optimistic.rs).
 
 [`OptimisticRuntime`](unverified_rt/optimistic/mod.rs) tracks reads during execution and commits in batch order, retrying stale reads.
