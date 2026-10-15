@@ -87,7 +87,6 @@ Its distinct mode prevents ordinary application from bypassing version advanceme
 `VersionedStore<V>` implements this trait with one `HashMap<u64, Entry<V>>` containing current values and versions.
 The reference implementation accepts copyable values so it can prove exact returned values without a trusted clone contract.
 Other implementations must prove the trait's contracts.
-Reset preserves values and removes epoch-local version metadata.
 Reads return the value and version from the same entry, including absent values.
 Commit proves the exact ordered value update and advances each distinct accessed object once, including read-only and absent accesses.
 It preserves values outside the write set and gives duplicate keys last-write-wins behavior.
@@ -95,8 +94,7 @@ The implementation proves version bounds before incrementing.
 Its proofs use vstd's standard-library collection specifications and the built-in key model for `u64`.
 No custom collection axioms or storage-version assumptions are added.
 
-The coordinator constructs `StoreVersions` in proof code and updates it from verified storage postconditions.
-It proves that this ghost map equals both the concrete storage view and the authority versions.
+The coordinator proves that the storage version map equals the authority versions.
 `apply_versioned` constructs application evidence from the storage's proved postcondition and the exact input permits.
 The runtime's validation loop, access collection, permit advancement, and completion evidence remain verified.
 
@@ -105,7 +103,6 @@ The runtime shares storage through `Arc` during speculation and recovers exclusi
 It only promises that a successful unwrap returns the same owned value.
 It makes no claims about versions, reads, writes, reference counts, or eventual success.
 A failed unwrap returns an error instead of permitting a shared commit.
-The reference store has no runtime lock or separate version table.
 
 ### `verified_rt/pool.rs` and `shared/worker_pool.rs`
 
@@ -336,10 +333,8 @@ The private execution evidence connects the callback's postcondition to its comp
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
 `ReadView::get` records the version returned by storage with each value.
-`validate_reads` compares every observation with a concrete storage version justified by the coordinator's `StoreVersions` token.
-That token's ghost map agrees with the coordinator's current object permits.
+`validate_reads` compares every observation with the current storage version, which agrees with the coordinator's current object permits.
 `commit_versioned_effects` composes proved storage updates with verified permit advancement.
-The runtime has no separate storage wrapper, concrete version map, or read/write lock.
 The success contract exposes committed task completion and equality between concrete storage versions, the final proof state, and the sequential transaction log.
 Each committed execution's recorded read versions must match the input permits retained by its application evidence.
 Every read is retained, including repeated and absent reads; validation cannot replace an earlier observation with a current version.
