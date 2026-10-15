@@ -17,15 +17,9 @@
 //! | 1     | None        | Some     | Some(p)    |
 //! | 2     | None        | None     | None       |
 //!
-//! # Trust surface
-//!
-//! The SM itself is fully verified (all inductive proofs close).  The
-//! `do_publish` / `do_take` proof wrappers (phase passed as an argument) drive
-//! the real transitions, so `AuthorityCell::{publish_permit, wait_and_take}` are
-//! now verified — `do_take`'s returned permit content is *proven* from
-//! `wf_authority_content`.  The only residual handoff trust is
-//! `GhostOneShot::{send, wait}` (the cross-thread relay of the one `phase`
-//! token); no `assume_new`, no `assume(false)`.
+//! The transitions, their wrappers, and the atomic phase-token relay are verified.
+//! Tokio notification remains a trusted wakeup mechanism, with no authority to
+//! create tokens. Scheduling and notification delivery are separate progress assumptions.
 use verus_state_machines_macros::tokenized_state_machine;
 
 use crate::framework::permissions::Permit;

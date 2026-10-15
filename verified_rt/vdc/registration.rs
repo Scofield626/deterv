@@ -213,6 +213,33 @@ pub open spec fn obj_versions_access_set(obj_versions: Seq<(ObjId, SeqNum)>) -> 
     )
 }
 
+/// Extending a task prefix adds exactly the appended object's access.
+pub(super) proof fn lemma_access_set_push(prefix: Seq<ObjKey>, entry: ObjKey)
+    ensures
+        obj_versions_access_set(prefix.push(entry)) == obj_versions_access_set(prefix).insert(
+            entry.0,
+        ),
+{
+    let extended = prefix.push(entry);
+    assert forall|obj: ObjId| #[trigger]
+        obj_versions_access_set(extended).contains(obj) <==> obj_versions_access_set(
+            prefix,
+        ).contains(obj) || obj == entry.0 by {
+        if obj_versions_access_set(extended).contains(obj) {
+            let j = choose|j: int| 0 <= j < extended.len() && #[trigger] extended[j].0 == obj;
+            if j < prefix.len() {
+                assert(prefix[j].0 == obj);
+            }
+        } else if obj_versions_access_set(prefix).contains(obj) {
+            let j = choose|j: int| 0 <= j < prefix.len() && #[trigger] prefix[j].0 == obj;
+            assert(extended[j].0 == obj);
+        } else if obj == entry.0 {
+            assert(extended[prefix.len() as int].0 == obj);
+        }
+    }
+    assert(obj_versions_access_set(extended) =~= obj_versions_access_set(prefix).insert(entry.0));
+}
+
 /// The sequence number associated with `obj` in `obj_versions`.
 ///
 /// With `TaskSpec` normalization, each object appears at most once, so

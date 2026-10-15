@@ -29,7 +29,7 @@ This decomposition is the enabling decision for everything that follows: the gho
 ### Specification target
 
 The runtime's final theorem compares an `ExecutionState` with sequential execution of the registration log.
-This state contains the harvested object versions and completed-task IDs.
+This state contains the collected object versions and completed-task IDs.
 Workers advance distributed object authorities; they do not mutate this final snapshot.
 The live committed-version model is the product of the object protocols, projected through `gsm::head`.
 The controller's registration map records expected future versions and is separate from committed state.
@@ -109,8 +109,8 @@ Its `lemma_init` and `lemma_next` prove the initial projection and each local st
 The two-object proof in `tests/verus/gsm.rs` composes these calls with the projection lemmas.
 This establishes per-object transitions, not one atomic whole-task step or a global runtime execution trace.
 
-`VdcState::finish` proves final version and completion equality from registration history, successful joins, and harvested terminal permits.
-It constructs `ExecutionState` directly and calls `lemma_runtime_refines_sequential` through the harvest helper.
+`VdcState::finish` proves final version and completion equality from registration history, successful joins, and collected terminal permits.
+It constructs `ExecutionState` directly and calls `lemma_runtime_refines_sequential` through the terminal-permission helper.
 That algebraic lemma uses access counts, completed-task IDs, and sparse-map well-formedness to prove equality with `sequential_execution`.
 The theorem also identifies the GSM projection of terminal object states with the final reference version map.
 There is no additional `DepState` representation or identity abstraction.
@@ -277,7 +277,7 @@ fn spawn_task(pool, store, vdc, task_spec, task_id,
 }
 
 // Worker (concurrent, parallel execution)
-async fn run_registered_task(store, vdc, task_id, obj_versions, registration, body)
+async fn run_registered_task(store, task_id, obj_versions, registration, body)
 {
     let TaskRegistration {
         exec_bundle, authority_handles: Tracked(authority_handles)
@@ -289,14 +289,15 @@ async fn run_registered_task(store, vdc, task_id, obj_versions, registration, bo
     let committed = commit_effects(&store, task_id, &writes,
         Tracked(&authority_handles), permits);              // store + ghost commit
     publish_successor_permits(exec_bundle, committed,
-        Ghost(store.id()), Ghost(vdc.id()), Ghost(task_id), Ghost(writes@));
+        Ghost(store.id()), Ghost(task_id), Ghost(writes@));
     value
 }
 ```
 
 Verus verifies the registration result's cell and capability alignment before the worker consumes it.
-The pseudocode omits cleanup and completion bookkeeping: cleanup requires acquired permits, and the worker returns `TaskCompletion` only after publishing successors.
-Only `publish_successor_cells` can construct `TaskCompletion`; it consumes matching application evidence and retains task and controller identities.
+Registration removes each predecessor entry when transferring it to its consumer; task-owned `Arc`s keep the cell alive.
+The worker returns `TaskCompletion` only after publishing successors.
+Only `publish_successor_cells` can construct `TaskCompletion`; it consumes matching application evidence and retains the task ID.
 Task handles remain independent of the value type.
 Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
 
@@ -311,11 +312,13 @@ The framework guarantees safety (if all tasks commit, the result is deterministi
 For the pessimistic runtime, progress follows from a structural argument: dependencies only point backward in the reference total order, so the wait graph is acyclic by construction.
 A task waits only on signals from predecessors that are strictly earlier in the reference order; those predecessors in turn wait only on their own earlier predecessors.
 No cycle is possible, but progress also requires that tasks complete successfully: a rejected or panicking task may hold permits and strand successors.
-Closing prevents registration without waiting for workers; terminal harvest can block until publication.
+Closing prevents registration without waiting for workers; terminal permission collection can block until publication.
 
 **Trust surface.**
-The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, concurrent map, async notifications, and store), which is trusted.
-The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::thread`, `crossbeam-channel`, Tokio, `DashMap`) and the user-provided `CommitStore`.
+The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, async notifications, and store), which is trusted.
+The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::thread`, `crossbeam-channel`, Tokio) and the user-provided `CommitStore`.
+Controller registration verifies its standard-library map operations against vstd's collection specifications and assumes the `ObjId` key model.
+The phase-token relay verifies atomic ownership transfer; notification only wakes a consumer and cannot create a token.
 This follows the standard Verus systems pattern: verify the ghost protocol end-to-end, trust the OS and concurrency substrate.
 See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 
@@ -332,9 +335,9 @@ Worker acquires every predecessor permit
     ├─ commit_one for each object                      ← ObjectVersion::advance
     └─ publishes successor permits, returns completion evidence
 
-Successful joins + terminal harvest
+Successful joins + terminal permission collection
     └─ VdcState::finish
-         ├─ lemma_harvested_refines_sequential
+         ├─ lemma_terminal_permits_refine_sequential
          │    └─ lemma_runtime_refines_sequential
          │         └─ final_state == sequential_execution(log)
          └─ gsm::head(terminal_objects) == reference final versions

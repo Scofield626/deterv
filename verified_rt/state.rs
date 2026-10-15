@@ -75,10 +75,10 @@ impl VdcState {
         }
     }
 
-    /// Local ownership facts established by terminal harvest; no reference-log premise.
+    /// Local ownership facts established by terminal permission collection; no reference-log premise.
     pub open spec fn terminal_matches(self, terminal_permits: TerminalPermits) -> bool {
         &&& terminal_permits.wf()
-        &&& terminal_permits.permits.dom() == self.harvested()
+        &&& terminal_permits.permits.dom() == self.claimed_terminal_objects()
         &&& forall|obj: ObjId| #[trigger]
             terminal_permits.permits.contains_key(obj) ==> self.registered().contains_key(obj)
                 && self.auth_ids().contains_key(obj) && terminal_permits.permits[obj].auth_id
@@ -89,10 +89,10 @@ impl VdcState {
     /// Counts follow from registration history; completion requires successful joins.
     pub proof fn finish(tracked &self, tracked terminal_permits: &TerminalPermits)
         requires
-            self.history_wf(),
+            self.wf(),
             self.is_closed(),
             self.completed() == log_task_ids(self.log()),
-            self.harvested() == self.registered().dom(),
+            self.claimed_terminal_objects() == self.registered().dom(),
             self.terminal_matches(*terminal_permits),
         ensures
             self.final_state(*terminal_permits) == sequential_execution(self.log()),
@@ -110,15 +110,15 @@ impl VdcState {
                 assert(access_count(self.log(), obj) > 0);
             }
         }
-        lemma_harvested_refines_sequential(terminal_permits, self.completed(), self.log());
+        lemma_terminal_permits_refine_sequential(terminal_permits, self.completed(), self.log());
         assert(gsm::head(terminal_permits.terminal_objects()) =~= terminal_permits.head());
     }
 }
 
 /// Algebraic bridge used by `VdcState::finish` after its owned history,
-/// successful joins, and harvest have established these premises.
+/// successful joins, and terminal permission collection have established these premises.
 /// This helper is not a standalone runtime-to-log theorem.
-pub(crate) proof fn lemma_harvested_refines_sequential(
+pub(crate) proof fn lemma_terminal_permits_refine_sequential(
     tracked terminal_permits: &TerminalPermits,
     completed_tasks: ISet<TaskId>,
     log: Seq<Transaction>,
@@ -133,7 +133,7 @@ pub(crate) proof fn lemma_harvested_refines_sequential(
             executed_tasks: completed_tasks,
         }).well_formed(),
         forall|obj: ObjId| #![auto] INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
-        // Established by the controller history and terminal harvest:
+        // Established by the controller history and terminal permission collection:
         forall|obj: ObjId|
             #![auto]
             terminal_permits.permits.contains_key(obj)

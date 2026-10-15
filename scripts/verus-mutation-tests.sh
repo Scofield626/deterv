@@ -95,6 +95,95 @@ done
 cp -R "$ROOT/framework" "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$mutation_dir/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$mutation_dir/probe.rs"
 run_verus --crate-type lib "$mutation_dir/probe.rs"
+# The relay must connect its concrete readiness bit to stored token ownership.
+for mutation in publish_without_ready claim_without_clear; do
+    cp "$ROOT/verified_rt/signal.rs" "$mutation_dir/verified_rt/signal.rs"
+    python3 - "$mutation_dir/verified_rt/signal.rs" "$mutation" <<'PY_RELAY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+old, new = {
+    "publish_without_ready": ("store(true)", "store(false)"),
+    "claim_without_clear": ("swap(false)", "swap(true)"),
+}[sys.argv[2]]
+assert source.count(old) == 1
+path.write_text(source.replace(old, new))
+PY_RELAY
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'invariant|assertion failed' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    echo "$mutation: rejected at the atomic ownership invariant"
+done
+cp "$ROOT/verified_rt/signal.rs" "$mutation_dir/verified_rt/signal.rs"
+
+# An allocated ID must advance the counter beyond every issued ID.
+cp "$ROOT/verified_rt/vdc/controller.rs" "$mutation_dir/verified_rt/vdc/controller.rs"
+python3 - "$mutation_dir/verified_rt/vdc/controller.rs" <<'PY_COUNTER'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+assert source.count("self.next_id = id + 1;") == 1
+path.write_text(source.replace("self.next_id = id + 1;", "self.next_id = id;"))
+PY_COUNTER
+if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+    echo "error: repeated task ID unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'postcondition not satisfied' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+echo "repeated task ID: rejected at the allocation postcondition"
+cp "$ROOT/verified_rt/vdc/controller.rs" "$mutation_dir/verified_rt/vdc/controller.rs"
+
+for mutation in wrong_cell_object wrong_claim_key; do
+    cp "$ROOT/verified_rt/vdc/controller.rs" "$mutation_dir/verified_rt/vdc/controller.rs"
+    python3 - "$mutation_dir/verified_rt/vdc/controller.rs" "$mutation" <<'PY_CELL'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+old, new = {
+    "wrong_cell_object": ("AuthorityCell::new(slot.0,", "AuthorityCell::new(ObjId { id: 0 },"),
+    "wrong_claim_key": ("self.map.remove(&slot.0)", "self.map.remove(&ObjId { id: 0 })"),
+}[sys.argv[2]]
+assert source.count(old) == 1
+path.write_text(source.replace(old, new))
+PY_CELL
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'postcondition not satisfied|precondition not satisfied|assertion failed' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    echo "$mutation: rejected by the cell-storage contract"
+done
+cp "$ROOT/verified_rt/vdc/controller.rs" "$mutation_dir/verified_rt/vdc/controller.rs"
+
+for mutation in wrong_predecessor unrecorded_terminal missing_registry_agreement; do
+    cp "$ROOT/verified_rt/vdc/cells.rs" "$mutation_dir/verified_rt/vdc/cells.rs"
+    python3 - "$mutation_dir/verified_rt/vdc/cells.rs" "$mutation" <<'PY_REGISTRATION'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+old, new = {
+    "wrong_predecessor": ("(obj, version),\n                );", "(obj, version.next_exec()),\n                );"),
+    "unrecorded_terminal": ("state.claim_terminal(obj_id);", ""),
+    "missing_registry_agreement": ("old(self).cells_match(*old(state)),", "true,"),
+}[sys.argv[2]]
+assert source.count(old) == 1
+path.write_text(source.replace(old, new))
+PY_REGISTRATION
+    if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then
+        echo "error: $mutation unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -Eq 'postcondition not satisfied|precondition not satisfied|assertion failed' "$mutation_dir/output" || { cat "$mutation_dir/output"; exit 1; }
+    echo "$mutation: rejected by registration verification"
+done
+cp "$ROOT/verified_rt/vdc/cells.rs" "$mutation_dir/verified_rt/vdc/cells.rs"
+
 for mutation in missing_read skipped_validation fabricated_current_version discarded_reads cleared_reads \
     stale_retry_reads stale_retry_writes stale_retry_result wrong_execution_task missing_completion missing_application; do
     cp "$ROOT/verified_optimistic_rt/mod.rs" "$mutation_dir/verified_optimistic_rt/mod.rs"
@@ -214,7 +303,7 @@ import sys
 source = Path(sys.argv[1]).read_text()
 start = source.index("let completion = publish_successor_cells(")
 end = source.index(");", start) + 2
-replacement = "let completion = Tracked(TaskCompletion { task_id, controller: vdc.id() });"
+replacement = "let completion = Tracked(TaskCompletion { task_id });"
 Path(sys.argv[2]).write_text(source[:start] + replacement + source[end:])
 PY_COMPLETION
 if run_verus --crate-type lib "$mutation_dir/probe.rs" >"$mutation_dir/output" 2>&1; then

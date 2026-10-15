@@ -546,7 +546,26 @@ pub fn run_epoch<
             validated_execution.reads(),
         ).union(write_data_objs(validated_execution.writes())));
         assert(validated_execution.reads_match_permits(write_witnesses[i as int].input_permits()));
-        assert(committed_executions(executions, write_witnesses, input, results@, log, *store));
+        assert(committed_executions(executions, write_witnesses, input, results@, log, *store)) by {
+            assert forall|j: int| 0 <= j < executions.len() implies {
+                let e = #[trigger] executions[j];
+                &&& e.invoked(*store)
+                &&& e.task() == input[j]
+                &&& e.task_id() == j
+                &&& write_witnesses[j].matches(store.id(), j as u64, e.writes())
+                &&& write_witnesses[j].input_permits().objs() == log[j].access_set
+                &&& e.result() == results@[j]
+                &&& log[j].task_id == j
+                &&& log[j].access_set == validation::read_objects(e.reads()).union(
+                    write_data_objs(e.writes()),
+                )
+                &&& e.reads_match_permits(write_witnesses[j].input_permits())
+            } by {
+                if j == i {
+                    assert(executions[j] == validated_execution);
+                }
+            }
+        }
         i += 1;
     }
     proof {
