@@ -1,0 +1,12 @@
+diff --git a/verified_rt/vdc/controller.rs b/verified_rt/vdc/controller.rs
+--- a/verified_rt/vdc/controller.rs
++++ b/verified_rt/vdc/controller.rs
+@@ -184,7 +184,7 @@
+         if id == u64::MAX {
+             None
+         } else {
+-            self.next_id = id + 1;
++            self.next_id = id;
+             proof {
+                 state.record_allocation(id);
+             }

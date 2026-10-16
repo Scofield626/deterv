@@ -1,0 +1,12 @@
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -31,7 +31,7 @@
+     {
+         let (value, version) = self.store.read(&object);
+         let ghost before = self.reads@;
+-        self.reads.push((object, version));
++
+         assert(self.reads@.map_values(|read: (ObjId, u64)| read.0.id) =~= before.map_values(
+             |read: (ObjId, u64)| read.0.id,
+         ).push(object.id));

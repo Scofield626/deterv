@@ -55,7 +55,7 @@ The trust inventory identifies the assumptions used by verified callers.
 | `tests/verified_runtime/optimistic.rs` | Validation, retries, ordered commits, and epoch completion | Included in the smoke suite |
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
-| `scripts/verus-mutation-tests.sh` | Reject invalid application evidence, read tracking, retries, and completion | Included in `scripts/verus-test.sh` |
+| `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, or completion | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
 | `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
 | `benches/compare.rs` | Offered-load comparison of both actual runtimes | `scripts/verus-compare.sh` |
 | `benches/support/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
@@ -64,6 +64,18 @@ The trust inventory identifies the assumptions used by verified callers.
 Harness setup and benchmark scheduling are outside checked caller reasoning.
 The refinement example verifies its actual calls.
 Keeping harnesses outside `verified_rt/` makes this distinction visible and avoids including timing and workload code in core verification.
+
+The mutation runner verifies each unchanged entry point before applying its mutation patches.
+Each mutation starts from a fresh copy of that verified source.
+The runner requires both verification failure and the diagnostic listed beside its patch group in `scripts/verus-mutation-tests.sh`.
+The `controls/` patch adds a helper that applies writes but guarantees only version advancement; the runner verifies this helper before testing its callers.
+
+To add a mutation, put a unified `.patch` file in the group with the required entry point and expected diagnostic.
+The runner discovers every patch in each listed group.
+Create another group when those requirements differ.
+Use paths relative to the repository root, with `a/` and `b/` prefixes, and include unchanged context around each edit.
+Patches must match all context lines; update a patch when changes to nearby source prevent it from applying.
+Run `scripts/verus-mutation-tests.sh` to check the controls and all mutation cases.
 
 Benchmark task bodies perform calibrated work and return no store updates; the comparison does not measure access-check scanning overhead.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.

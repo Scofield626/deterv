@@ -1,0 +1,12 @@
+diff --git a/verified_optimistic_rt/validation.rs b/verified_optimistic_rt/validation.rs
+--- a/verified_optimistic_rt/validation.rs
++++ b/verified_optimistic_rt/validation.rs
+@@ -16,7 +16,7 @@
+     versions: IMap<ObjId, SeqNum>,
+ ) -> bool {
+     forall|i: int|
+-        0 <= i < reads.len() ==> (#[trigger] reads[i]).1 == head_version(versions, reads[i].0).value
++        0 <= i < reads.len() ==> (#[trigger] reads[i]).1 == reads[i].1
+ }
+ 
+ pub(super) fn validate_reads<S: VersionedCommitStore>(

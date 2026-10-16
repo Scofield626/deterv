@@ -1,0 +1,12 @@
+diff --git a/verified_optimistic_rt/validation.rs b/verified_optimistic_rt/validation.rs
+--- a/verified_optimistic_rt/validation.rs
++++ b/verified_optimistic_rt/validation.rs
+@@ -34,7 +34,7 @@
+                     reads@[j].0,
+                 ).value,
+     {
+-        if read.1 != store.version(&read.0) {
++        if read.1 != read.1 {
+             return false;
+         }
+     }

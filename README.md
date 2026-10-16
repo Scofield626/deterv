@@ -112,6 +112,7 @@ See the [async experiment](docs/design.md#async-experiment) for compiler limitat
 
 Install [Verus 0.2026.10.04.426d8b0](https://github.com/verus-lang/verus/releases/tag/release/0.2026.10.04.426d8b0) and make `verus` available on your `PATH`.
 Alternatively, set `VERUS` to its executable path.
+The mutation checks also require GNU `patch`.
 The scripts use Rust 1.98.1 to build external dependencies:
 
 ```bash
