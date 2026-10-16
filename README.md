@@ -27,7 +27,8 @@ Validation compares every recorded version with the current storage version.
 Only writes advance versions, so read-only transactions never cause a retry.
 If validation fails, the runtime retries the transaction once against the current store state; Verus proves that the retry's reads match that state.
 Commit applies the writes before the runtime proceeds to the next transaction.
-Storage implements the verified [`VersionedCommitStore`](framework/versioned_store.rs) trait; `InMemoryVersionedStore<V>` proves it over one map of values and versions.
+Storage implements [`VersionedCommitStore`](shared/commit_store.rs), which extends `CommitStore` with version operations under the same trust.
+Verus relies on the storage contracts without checking the implementation; `InMemoryStore<V>` keeps each object's value and version in one `DashMap` entry.
 Callers pass storage to `run_epoch` as `StoreHandle<S, Versioned>`; only the runtime can write through this handle.
 To run another epoch on the same storage, call `clear_versions` on the returned store; it keeps values and returns every object to the initial version.
 A successful `EpochOutput` proves callback completion, final storage values from the committed writes, and final-version equality with its committed transaction log, including tasks with no accesses.
@@ -164,6 +165,7 @@ Pessimistic runtimes run once per offered rate, because epoch size does not affe
 Set an epoch size equal to `--requests` to run one epoch per round.
 Epochs run in input order and reuse the worker pool and storage; the last epoch can be shorter.
 `run_epoch` takes a fixed batch, so each epoch starts after its last request arrives.
+Both optimistic runners use `InMemoryStore`, with capacity reserved for the workload's touched objects.
 Between epochs, the verified runner calls `clear_versions`, which keeps values and resets versions as `run_epoch` requires.
 Read/write markers represent the generated key accesses for validation and retries; the benchmark has no application payload.
 Throughput includes validation, retries, and commits.

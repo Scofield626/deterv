@@ -434,6 +434,7 @@ fn main() {
                             &arrivals,
                         ),
                         Runtime::VerifiedOptimistic => run_round_verified_optimistic(
+                            workload.touched_objs.len(),
                             cfg.workers,
                             spin_iters,
                             cfg.lat_stride,
@@ -442,6 +443,7 @@ fn main() {
                             &arrivals,
                         ),
                         Runtime::UnverifiedOptimistic => run_round_unverified_optimistic(
+                            workload.touched_objs.len(),
                             cfg.workers,
                             spin_iters,
                             cfg.lat_stride,

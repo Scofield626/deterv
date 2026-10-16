@@ -14,7 +14,7 @@
 //! | `signal`  | `TrustedNotify` + `GhostOneShot<G>` (legacy blocking signal / async ghost channel) |
 //! | `vdc`     | `Vdc` (`DashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
-//! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
+//! | `store`   | `InMemoryStore` sample `VersionedCommitStore` implementation |
 //! | `state`   | `Authorities` and `TerminalPermits`                  |
 //! | `task`    | `spawn_task` orchestration       |
 //!

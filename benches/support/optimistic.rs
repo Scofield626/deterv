@@ -3,7 +3,6 @@
 use super::workload::{calibrated_work, spin_until, summarize, RoundStats};
 use crate::framework::store::StoreHandle;
 use crate::framework::types::ObjId;
-use crate::framework::versioned_store::InMemoryVersionedStore;
 use crate::unverified_rt;
 use crate::verified_optimistic_rt::{run_epoch, ReadView};
 use crate::verified_rt::{InMemoryStore, TrustedPool};
@@ -61,6 +60,7 @@ fn run_epochs<T>(
 }
 
 pub fn run_round_verified_optimistic(
+    objects: usize,
     workers: usize,
     spin_iters: u64,
     lat_stride: u64,
@@ -69,7 +69,9 @@ pub fn run_round_verified_optimistic(
     arrivals_ns: &[u64],
 ) -> RoundStats {
     let pool = TrustedPool::new(workers);
-    let mut store = Some(StoreHandle::new_versioned(InMemoryVersionedStore::new()));
+    let mut store = Some(StoreHandle::new_versioned(InMemoryStore::with_capacity(
+        objects,
+    )));
     let stats = run_epochs(
         lat_stride,
         epoch_size,
@@ -80,7 +82,7 @@ pub fn run_round_verified_optimistic(
                 .iter()
                 .cloned()
                 .map(|request| {
-                    move |view: &ReadView<InMemoryVersionedStore<()>>| {
+                    move |view: &ReadView<InMemoryStore<()>>| {
                         let writes = execute(
                             &request,
                             spin_iters,
@@ -127,6 +129,7 @@ impl unverified_rt::CommitStore for InMemoryStore<()> {
 }
 
 pub fn run_round_unverified_optimistic(
+    objects: usize,
     workers: usize,
     spin_iters: u64,
     lat_stride: u64,
@@ -140,7 +143,10 @@ pub fn run_round_unverified_optimistic(
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let mut runtime = OptimisticRuntime::new(InMemoryStore::new(), workers.try_into().unwrap());
+    let mut runtime = OptimisticRuntime::new(
+        InMemoryStore::with_capacity(objects),
+        workers.try_into().unwrap(),
+    );
     run_epochs(
         lat_stride,
         epoch_size,
