@@ -6,10 +6,6 @@ use vstd::prelude::*;
 
 verus! {
 
-pub(super) open spec fn read_objects(reads: Seq<(ObjId, u64)>) -> ISet<ObjId> {
-    ISet::new(|obj: ObjId| exists|i: int| 0 <= i < reads.len() && (#[trigger] reads[i]).0 == obj)
-}
-
 /// Every recorded read, including repeated and absent reads, observed its version in `versions`.
 pub(super) open spec fn reads_match(
     reads: Seq<(ObjId, u64)>,

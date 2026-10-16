@@ -1,13 +1,10 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Speculate concurrently, then validate and commit transactions in input order.
-use crate::framework::commit::commit_effects_ghost;
-use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit, PermitList};
-use crate::framework::permissions::{permit_objs, permit_versions};
 use crate::framework::spec::sequential::{
     lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
     Transaction,
 };
-use crate::framework::spec::versions::{advance_head, head_version};
+use crate::framework::spec::versions::advance_head;
 use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
 use crate::framework::versioned_store::apply_writes;
@@ -18,7 +15,7 @@ pub use speculation::ReadView;
 use speculation::{speculate, Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
-use validation::{read_objects, reads_match, validate_reads};
+use validation::{reads_match, validate_reads};
 use vstd::prelude::*;
 use vstd::std_specs::hash::*;
 
@@ -30,157 +27,10 @@ spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
     ISet::new(|o: ObjId| keys.contains(o.id))
 }
 
-/// The coordinator retains each object's authority and current permit between commits.
-/// Workers record versions; they never receive these permits.
-/// Discarded speculations create or advance no object permits.
-tracked struct AuthoritiesAndPermits {
-    entries: IMap<ObjId, (Arc<ObjInvariant>, Permit)>,
-}
-
-impl AuthoritiesAndPermits {
-    spec fn versions(self) -> IMap<ObjId, SeqNum> {
-        IMap::new(|o: ObjId| self.entries.contains_key(o), |o: ObjId| self.entries[o].1.version())
-    }
-
-    // Each committed transaction advances an object at most once, including read-only accesses.
-    spec fn wf(self, committed_count: nat) -> bool {
-        forall|o: ObjId| #[trigger]
-            self.entries.contains_key(o) ==> {
-                let (inv, p) = self.entries[o];
-                &&& p.wf() && p.obj == o
-                &&& inv.constant() == (o, p.auth_id)
-                &&& p.version().value <= INITIAL_VERSION + committed_count
-            }
-    }
-
-    /// Retain the same object authorities and their advanced permits for later transactions.
-    proof fn put_back(
-        tracked &mut self,
-        tracked invariants: Seq<Arc<ObjInvariant>>,
-        tracked permits: Seq<Permit>,
-        committed_count: nat,
-    )
-        requires
-            old(self).wf(committed_count),
-            crate::framework::commit::permit_seq_matches_invariants(invariants, permits),
-            forall|j: int|
-                0 <= j < permits.len() ==> #[trigger] permits[j].wf() && permits[j].version().value
-                    <= INITIAL_VERSION + committed_count,
-        ensures
-            self.wf(committed_count),
-            self.versions() == old(self).versions().union_prefer_right(permit_versions(permits)),
-        decreases permits.len(),
-    {
-        let ghost before = self.versions();
-        let ghost original = permits;
-        let tracked mut invariants = invariants;
-        let tracked mut permits = permits;
-        if permits.len() > 0 {
-            let tracked p = permits.tracked_pop();
-            let tracked inv = invariants.tracked_pop();
-            assert(p.wf() && p.obj == inv.constant().0 && p.auth_id == inv.constant().1);
-            assert(p.version().value <= INITIAL_VERSION + committed_count);
-            assert(original.take(original.len() - 1) == permits);
-            assert(permit_versions(original) == permit_versions(permits).insert(
-                p.obj,
-                p.version(),
-            ));
-            self.put_back(invariants, permits, committed_count);
-            let ghost rest = self.versions();
-            self.entries.tracked_insert(p.obj, (inv, p));
-            assert(self.versions() =~= rest.insert(p.obj, p.version()));
-        }
-        assert(self.versions() =~= before.union_prefer_right(permit_versions(original)));
-    }
-
-    /// Collect permits for a validated speculation's read keys and write set keys.
-    /// Reuse existing authorities; initialize unseen objects at `INITIAL_VERSION` within this epoch.
-    /// Permits identify objects, authorities, and versions, not transactions.
-    /// `committed_count` bounds version progress; the coordinator supplies transaction ordering.
-    proof fn take(tracked &mut self, objects: Set<u64>, committed_count: nat) -> (tracked out: (
-        Seq<Arc<ObjInvariant>>,
-        Seq<Permit>,
-    ))
-        requires
-            old(self).wf(committed_count),
-            objects.len() <= usize::MAX,
-            INITIAL_VERSION + committed_count < MAX_VERSION,
-        ensures
-            self.wf(committed_count),
-            self.entries == old(self).entries.restrict(
-                ISet::new(|o: ObjId| !objects.contains(o.id)),
-            ),
-            out.1.len() == objects.len(),
-            permit_versions(out.1) == IMap::new(
-                |o: ObjId| objects.contains(o.id),
-                |o: ObjId| head_version(old(self).versions(), o),
-            ),
-            (PermitList { len: out.1.len() as usize, permits: Tracked(out.1) }).wf(),
-            forall|j: int|
-                0 <= j < out.1.len() ==> #[trigger] out.1[j].version().value <= INITIAL_VERSION
-                    + committed_count,
-            crate::framework::commit::permit_seq_matches_invariants(out.0, out.1),
-            permit_objs(out.1) == ISet::new(|o: ObjId| objects.contains(o.id)),
-        decreases objects.len(),
-    {
-        let ghost prior = self.versions();
-        if objects.is_empty() {
-            (Seq::tracked_empty(), Seq::tracked_empty())
-        } else {
-            // Reuse this object's authority, or create its initial authority on first access.
-            let key = objects.choose();
-            let obj = ObjId { id: key };
-            let tracked (inv, permit) = if self.entries.contains_key(obj) {
-                self.entries.tracked_remove(obj)
-            } else {
-                let tracked (inv, permit) = init_obj_invariant(
-                    obj,
-                    SeqNum { value: INITIAL_VERSION },
-                    0,
-                );
-                (Arc::new(inv), permit)
-            };
-            // Collect the remaining objects, then append this object's permit and matching handle.
-            let tracked (mut invariants, mut permits) = self.take(
-                objects.remove(key),
-                committed_count,
-            );
-            let ghost before = permits;
-            permits.tracked_push(permit);
-            assert(permits.take(permits.len() - 1) == before);
-            assert(permit_versions(permits) == permit_versions(before).insert(
-                permit.obj,
-                permit.version(),
-            ));
-            // Show that the returned permits cover exactly the requested objects.
-            assert forall|o: ObjId| #[trigger]
-                permit_objs(permits).contains(o) == objects.contains(o.id) by {
-                if o == obj {
-                    assert(permits[before.len() as int].obj == o);
-                } else if objects.contains(o.id) {
-                    assert(permit_objs(before).contains(o));
-                    let j = choose|j: int| 0 <= j < before.len() && #[trigger] before[j].obj == o;
-                    assert(permits[j].obj == o);
-                } else if permit_objs(permits).contains(o) {
-                    let j = choose|j: int| 0 <= j < permits.len() && #[trigger] permits[j].obj == o;
-                    if j < before.len() {
-                        assert(permit_objs(before).contains(o));
-                    }
-                }
-            }
-            assert(permit_objs(permits) =~= ISet::new(|o: ObjId| objects.contains(o.id)));
-            // Show that the appended object is unique and preserves the previous versions.
-            assert forall|j: int| 0 <= j < before.len() implies #[trigger] before[j].obj != obj by {
-                assert(permit_objs(before).contains(before[j].obj));
-            }
-            invariants.tracked_push(inv);
-            assert(permit_versions(permits) =~= IMap::new(
-                |o: ObjId| objects.contains(o.id),
-                |o: ObjId| head_version(prior, o),
-            ));
-            (invariants, permits)
-        }
-    }
+// Each committed transaction advances an object at most once.
+spec fn bounded(versions: IMap<ObjId, SeqNum>, committed: int) -> bool {
+    forall|o: ObjId| #[trigger]
+        versions.contains_key(o) ==> versions[o].value - INITIAL_VERSION <= committed
 }
 
 /// Join every initial speculation before committing, even when a worker fails.
@@ -344,7 +194,7 @@ spec fn committed_executions<
             &&& e.task_id() == j
             &&& e.result() == results[j]
             &&& log[j].task_id == j
-            &&& log[j].access_set == read_objects(e.reads()).union(write_data_objs(e.writes()))
+            &&& log[j].access_set == write_data_objs(e.writes())
             &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
         }
 }
@@ -423,7 +273,6 @@ pub fn run_epoch<
     let mut results = Vec::new();
     let ghost mut log: Seq<Transaction> = Seq::empty();
     let tracked mut executions: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
-    let tracked mut authorities = AuthoritiesAndPermits { entries: IMap::tracked_empty() };
     let mut i = 0;
     while i < n
         invariant
@@ -443,12 +292,11 @@ pub fn run_epoch<
                     &&& speculations@[j].0 == input[index]
                     &&& speculations@[j].1.from::<S>(input[index], index as nat)
                 },
-            authorities.wf(i as nat),
-            store.versions() == authorities.versions(),
+            bounded(store.versions(), i as int),
             store.values() == apply_executions(initial_values, executions),
             committed_executions::<S, F, R>(executions, input, results@, log),
             log.len() == i,
-            authorities.versions() == sequential_execution(log).object_versions,
+            store.versions() == sequential_execution(log).object_versions,
         decreases n - i,
     {
         let (task, mut speculation) = speculations.pop().unwrap();
@@ -471,40 +319,21 @@ pub fn run_epoch<
                 return Err("read version changed during retry".to_string());
             }
         }
-        let Speculation { reads, writes, result, execution } = speculation;
-        let ghost prior_versions = authorities.versions();
+        let Speculation { writes, result, execution, .. } = speculation;
+        let ghost prior_versions = store.versions();
         let ghost prior_values = store.values();
-        let ghost read_set = read_objects(reads@);
         let ghost write_seq = writes@;
 
-        // Advance each accessed object once, then apply writes in order.
+        // Advance each written object once, then apply writes in order.
         let mut access: HashSet<u64> = HashSet::new();
-        for read in iter: reads.iter()
-            invariant
-                i < MAX_VERSION - INITIAL_VERSION,
-                authorities.wf(i as nat),
-                authorities.versions() == prior_versions,
-                store.values() == prior_values,
-                store.versions() == advance_head(prior_versions, objects(access@)),
-                read_set == read_objects(reads@),
-                objects(access@).subset_of(read_set),
-                forall|j: int|
-                    0 <= j < iter.index() ==> access@.contains(#[trigger] reads@[j].0.id),
-        {
-            if access.insert(read.0.id) {
-                store.advance(read.0);
-            }
-        }
         for write in iter: writes.into_iter()
             invariant
                 iter.seq() == write_seq,
                 i < MAX_VERSION - INITIAL_VERSION,
-                authorities.wf(i as nat),
-                authorities.versions() == prior_versions,
+                bounded(prior_versions, i as int),
                 store.values() == apply_writes(prior_values, write_seq.take(iter.index() as int)),
                 store.versions() == advance_head(prior_versions, objects(access@)),
-                read_set.subset_of(objects(access@)),
-                objects(access@).subset_of(read_set.union(write_data_objs(write_seq))),
+                objects(access@).subset_of(write_data_objs(write_seq)),
                 forall|j: int|
                     0 <= j < iter.index() ==> access@.contains(#[trigger] write_seq[j].0.id),
         {
@@ -516,17 +345,8 @@ pub fn run_epoch<
             store.write(object, value);
             assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
         }
-        assert(objects(access@) =~= read_set.union(write_data_objs(write_seq)));
-
-        // Take permits for transaction i only after validation or retry determines its accesses.
-        let len = access.len();
-        let tracked (invariants, permits) = authorities.take(access@, i as nat);
-        let advanced = commit_effects_ghost(
-            Tracked(&invariants),
-            PermitList { len, permits: Tracked(permits) },
-        );
         proof {
-            authorities.put_back(invariants, advanced.permits.get(), (i + 1) as nat);
+            assert(objects(access@) =~= write_data_objs(write_seq));
             let ghost previous_log = log;
             let ghost previous_executions = executions;
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
@@ -546,7 +366,7 @@ pub fn run_epoch<
         }
     }
     let ghost state = ExecutionState {
-        object_versions: authorities.versions(),
+        object_versions: store.versions(),
         executed_tasks: log_task_ids(log),
     };
     Ok(

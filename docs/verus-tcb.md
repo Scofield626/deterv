@@ -299,7 +299,7 @@ Value claims remain conditional on the assumptions and induction in [task semant
 
 ### `framework/versioned_store.rs` and `verified_optimistic_rt/mod.rs`
 
-`run_epoch` is a blocking, single-epoch example that reuses `TrustedPool` and `commit_effects_ghost`.
+`run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
 Storage implements the verified `VersionedCommitStore` trait; other implementations must prove its contracts.
 `InMemoryVersionedStore<V>` proves them against vstd's `HashMap` specifications, using copyable values.
@@ -313,7 +313,7 @@ Workers share storage through `Arc` during speculation; the coordinator mutates 
 Each committed execution's recorded versions must equal the versions left by the preceding log prefix.
 The success contract exposes committed task completion and final-version equality with the committed transaction log.
 It also states that final storage values result from applying the committed writes in input order.
-Empty-access tasks have execution evidence even though they advance no object permits.
+Read-only and empty-access tasks have execution evidence even though they advance no versions.
 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning; retry errors leave the committed prefix, and storage panics have no rollback guarantee.

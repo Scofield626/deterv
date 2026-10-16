@@ -44,7 +44,7 @@ pub fn run() {
     assert_eq!(store.read(&ObjId { id: 0 }).0, Some(9));
     assert_eq!(store.read(&ObjId { id: 1 }).0, Some(10));
     assert_eq!(store.read(&ObjId { id: 2 }).0, None);
-    // Shared reads retry after read-only commits; a disjoint read stays valid.
+    // Read-only commits leave versions unchanged, so shared reads stay valid.
     let calls = Arc::new(Mutex::new([0; 4]));
     let tasks = (0..4)
         .map(|index| {
@@ -58,7 +58,7 @@ pub fn run() {
         .collect();
     let results = run_epoch(versioned(), &pool, tasks).unwrap().results;
     assert_eq!(results, [None; 4]);
-    assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 1]);
+    assert_eq!(*calls.lock().unwrap(), [1; 4]);
     type Task = fn(&mut ReadView<InMemoryVersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
     let empty = run_epoch(versioned(), &pool, Vec::<Task>::new())
         .unwrap()

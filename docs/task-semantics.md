@@ -97,9 +97,9 @@ Each read records its object and the version returned by storage, including repe
 Storage implements the verified `VersionedCommitStore` trait, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
 The runtime joins all initial speculation before committing and finishes each retry before its commit.
 After each join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap`; failure returns an error.
-Validation requires every recorded version to equal the current storage version, which matches the coordinator's object permits.
+Validation requires every recorded version to equal the current storage version.
 A mismatch discards the invocation before any of its writes are applied; a mismatched retry returns an error.
-Every access advances a version, so an earlier read-only transaction also causes a retry on a shared read object.
+Only writes advance versions, so read-only transactions never cause a retry.
 A successful `EpochOutput` exposes task completion, final storage values, and final-version equality with its committed transaction log.
 These guarantees include empty-access tasks.
 
@@ -110,7 +110,7 @@ The callback's Verus postcondition is not a proof of this determinism assumption
 
 Induct on committed transactions in input order.
 All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
-When initial speculation passes validation, no earlier committed transaction accessed an object that it read.
+When initial speculation passes validation, no earlier committed transaction wrote an object that it read.
 Verified storage therefore preserves each recorded value through the preceding commits.
 Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
