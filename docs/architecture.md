@@ -80,7 +80,9 @@ Run `scripts/verus-mutation-tests.sh` to check the controls and all mutation cas
 
 Pessimistic benchmark task bodies perform calibrated work and return no store updates; those runners do not measure access-check scanning overhead.
 The optimistic adapters record the same accessed keys as reads and buffered writes with unit values, so validation detects conflicts without an application payload.
-They run one epoch per round and pace callbacks with the existing arrival schedule.
+`--epoch-size` bounds optimistic epochs, which execute in input order on a reused worker pool with the existing arrival schedule.
+The comparison script sweeps 1,000, 10,000, and 100,000 requests per epoch unless `--epoch-size` selects one setting.
+Verified epochs start with fresh version metadata for their payload-free access markers.
 Latency samples come from accepted callback results; a retry replaces the discarded execution's sample.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
 

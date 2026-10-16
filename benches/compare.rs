@@ -67,6 +67,7 @@ impl Runtime {
 struct Config {
     workers: usize,
     request_num: usize,
+    epoch_size: Option<usize>,
     obj_per_req: usize,
     obj_store_size: u64,
     work_us: u64,
@@ -86,6 +87,7 @@ impl Config {
         Self {
             workers: 16,
             request_num: 1_000_000,
+            epoch_size: None,
             obj_per_req: 10,
             obj_store_size: 10_000_000,
             work_us: 50,
@@ -145,6 +147,9 @@ fn parse_config() -> Config {
             }
             "--workers" => c.workers = val().parse().unwrap_or_else(|_| die("bad --workers")),
             "--requests" => c.request_num = val().parse().unwrap_or_else(|_| die("bad --requests")),
+            "--epoch-size" => {
+                c.epoch_size = Some(val().parse().unwrap_or_else(|_| die("bad --epoch-size")))
+            }
             "--objs-per-req" => {
                 c.obj_per_req = val().parse().unwrap_or_else(|_| die("bad --objs-per-req"))
             }
@@ -195,6 +200,9 @@ fn parse_config() -> Config {
     if c.rounds == 0 {
         die("--rounds must be > 0");
     }
+    if c.epoch_size == Some(0) {
+        die("--epoch-size must be > 0");
+    }
     if c.rates.iter().any(|rate| !rate.is_finite() || *rate <= 0.0) {
         die("--rates must contain positive finite rates");
     }
@@ -207,6 +215,7 @@ fn print_help() {
     println!("Flags (defaults match the agreed methodology):");
     println!("  --workers <n>         Worker threads          (default 16)");
     println!("  --requests <n>        Requests per round      (default 1000000)");
+    println!("  --epoch-size <n>      Max requests per optimistic epoch (default --requests)");
     println!("  --objs-per-req <n>    Objects per request     (default 10)");
     println!("  --obj-store-size <n>  Object id namespace     (default 10000000)");
     println!("  --work-us <n>         Per-task work, µs       (default 50)");
@@ -321,12 +330,14 @@ fn print_row(label: &str, s: &RoundStats) {
 
 fn main() {
     let cfg = parse_config();
+    let epoch_size = cfg.epoch_size.unwrap_or(cfg.request_num);
 
     println!("=== Verified vs Unverified runtime comparison ===");
     println!(
-        "workers={} requests={} objs/req={} obj-pool={} work={}µs rounds={} seed={}",
+        "workers={} requests={} epoch-size={} objs/req={} obj-pool={} work={}µs rounds={} seed={}",
         cfg.workers,
         cfg.request_num,
+        epoch_size,
         cfg.obj_per_req,
         cfg.obj_store_size,
         cfg.work_us,
@@ -402,6 +413,7 @@ fn main() {
                             cfg.workers,
                             spin_iters,
                             cfg.lat_stride,
+                            epoch_size,
                             &workload.requests,
                             &arrivals,
                         ),
@@ -409,6 +421,7 @@ fn main() {
                             cfg.workers,
                             spin_iters,
                             cfg.lat_stride,
+                            epoch_size,
                             &workload.requests,
                             &arrivals,
                         ),

@@ -154,11 +154,18 @@ To compare only the optimistic implementations:
 
 ```bash
 scripts/verus-compare.sh --runtimes verified-optimistic,unverified-optimistic
+scripts/verus-compare.sh --runtimes verified-optimistic,unverified-optimistic --epoch-size 1000
 ```
 
 Use `--objs-per-req` to vary transaction width, as in the paper experiments.
-Each optimistic round uses one epoch, with callbacks waiting until their scheduled arrival before reading the generated keys and performing calibrated work.
+The comparison script sweeps epoch sizes 1,000, 10,000, and 100,000 by default.
+`--epoch-size N` selects one setting and limits requests per optimistic epoch.
+Set it equal to `--requests` to run one epoch per round.
+Epochs run in input order and reuse the worker pool; the last epoch can be shorter.
+Arrival times and latency sampling remain relative to the full round.
+Callbacks wait until their scheduled arrival before reading the generated keys and performing calibrated work.
 Read/write markers represent those key accesses for validation and retries; the benchmark has no application payload.
+Verified epochs start with fresh version metadata, as required by `run_epoch`.
 Throughput includes validation, retries, and commits.
 Latency measures scheduled arrival to accepted callback completion, matching the existing task-body metric; epoch-result availability is a different measurement.
 Discarded speculative executions do not contribute latency samples.
