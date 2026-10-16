@@ -8,9 +8,9 @@ use crate::framework::spec::sequential::{
     Transaction,
 };
 use crate::framework::spec::versions::{advance_head, head_version};
-use crate::framework::store::write_data_objs;
+use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
-use crate::framework::versioned_store::{apply_writes, VersionedStore};
+use crate::framework::versioned_store::apply_writes;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 mod speculation;
 mod validation;
@@ -186,10 +186,10 @@ impl AuthoritiesAndPermits {
 /// Join every initial speculation before committing, even when a worker fails.
 /// Return outputs in reverse order so the coordinator can pop them in input order.
 fn speculate_epoch<
-    S: VersionedStore + 'static,
+    S: VersionedCommitStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(store: &Arc<S>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
+>(store: &Arc<StoreHandle<S, Versioned>>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
     Vec<(F, Speculation<F, S::Value, R>)>,
     String,
 >) where S::Value: 'static
@@ -259,12 +259,15 @@ fn speculate_epoch<
 
 /// Both initial execution and retry use the same invocation contract.
 fn submit_speculation<
-    S: VersionedStore + 'static,
+    S: VersionedCommitStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(store: &Arc<S>, pool: &TrustedPool, task: F, Ghost(task_id): Ghost<nat>) -> (job: PoolHandle<
-    (F, Speculation<F, S::Value, R>),
->) where S::Value: 'static
+>(
+    store: &Arc<StoreHandle<S, Versioned>>,
+    pool: &TrustedPool,
+    task: F,
+    Ghost(task_id): Ghost<nat>,
+) -> (job: PoolHandle<(F, Speculation<F, S::Value, R>)>) where S::Value: 'static
     requires
         forall|view: &mut ReadView<S>|
             view.reads().is_empty() ==> #[trigger] task.requires((view,)),
@@ -294,8 +297,8 @@ fn reclaim_store<S>(shared: Arc<S>) -> (out: Result<S, String>)
 
 /// Successful epoch output, with private evidence for committed executions and final versions.
 #[verifier::reject_recursive_types(S)]
-pub struct EpochOutput<S: VersionedStore, R, F> {
-    pub store: S,
+pub struct EpochOutput<S: VersionedCommitStore, R, F> {
+    pub store: StoreHandle<S, Versioned>,
     pub results: Vec<R>,
     executions: Tracked<Seq<Execution<F, S::Value, R>>>,
     log: Ghost<Seq<Transaction>>,
@@ -322,7 +325,7 @@ spec fn apply_executions<F, V, R>(
 /// Each committed execution read the versions left by the preceding log prefix.
 #[verifier::prophetic]
 spec fn committed_executions<
-    S: VersionedStore,
+    S: VersionedCommitStore,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
     R,
 >(
@@ -346,11 +349,11 @@ spec fn committed_executions<
         }
 }
 
-impl<S: VersionedStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)> EpochOutput<
-    S,
+impl<
+    S: VersionedCommitStore,
     R,
-    F,
-> {
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+> EpochOutput<S, R, F> {
     pub closed spec fn result_values(&self) -> Seq<R> {
         self.results@
     }
@@ -381,12 +384,13 @@ impl<S: VersionedStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>
 /// Each callback starts with an empty read set, including on retry.
 /// Task determinism and no bypass access remain application assumptions.
 pub fn run_epoch<
-    S: VersionedStore + 'static,
+    S: VersionedCommitStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(store: S, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<EpochOutput<S, R, F>, String>) where
-    S::Value: 'static,
-
+>(store: StoreHandle<S, Versioned>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
+    EpochOutput<S, R, F>,
+    String,
+>) where S::Value: 'static
     requires
         store.versions() == IMap::<ObjId, SeqNum>::empty(),
         tasks.len() < MAX_VERSION - INITIAL_VERSION,

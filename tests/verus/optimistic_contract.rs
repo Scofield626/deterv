@@ -7,8 +7,9 @@ pub mod verified_optimistic_rt;
 pub mod verified_rt;
 
 use framework::spec::sequential::sequential_execution;
+use framework::store::StoreHandle;
 use framework::types::*;
-use framework::versioned_store::{InMemoryVersionedStore, VersionedStore};
+use framework::versioned_store::InMemoryVersionedStore;
 use verified_optimistic_rt::{run_epoch, ReadView};
 use verified_rt::TrustedPool;
 use vstd::prelude::*;
@@ -46,7 +47,7 @@ pub fn completion_contract(pool: &TrustedPool, count: usize, reads_object: bool)
         i += 1;
     }
     let ghost input = tasks@;
-    let store = InMemoryVersionedStore::new();
+    let store = StoreHandle::new_versioned(InMemoryVersionedStore::new());
     let ghost initial = store.values();
     match run_epoch(store, pool, tasks) {
         Ok(output) => {
@@ -71,7 +72,7 @@ pub fn rejected_callback(pool: &TrustedPool) {
                 false,
             { ((), Vec::new()) },
     );
-    let _ = run_epoch(InMemoryVersionedStore::new(), pool, tasks);
+    let _ = run_epoch(StoreHandle::new_versioned(InMemoryVersionedStore::new()), pool, tasks);
 }
 
 } // verus!

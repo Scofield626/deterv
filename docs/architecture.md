@@ -15,7 +15,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
-| `framework/store.rs` | Store interface, checked task facade, and local application witness |
+| `framework/store.rs` | Store interfaces, `ReadWrite` and `Versioned` handle modes, checked task facade, and local application witness |
 | `framework/versioned_store.rs` | Verified per-object value and version storage for optimistic epochs |
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |

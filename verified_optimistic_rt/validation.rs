@@ -1,7 +1,7 @@
 //! Compare every read observation with the current storage versions.
 use crate::framework::spec::versions::head_version;
+use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
-use crate::framework::versioned_store::VersionedStore;
 use vstd::prelude::*;
 
 verus! {
@@ -19,8 +19,10 @@ pub(super) open spec fn reads_match(
         0 <= i < reads.len() ==> (#[trigger] reads[i]).1 == head_version(versions, reads[i].0).value
 }
 
-pub(super) fn validate_reads<S: VersionedStore>(store: &S, reads: &Vec<(ObjId, u64)>) -> (valid:
-    bool)
+pub(super) fn validate_reads<S: VersionedCommitStore>(
+    store: &StoreHandle<S, Versioned>,
+    reads: &Vec<(ObjId, u64)>,
+) -> (valid: bool)
     ensures
         valid == reads_match(reads@, store.versions()),
 {

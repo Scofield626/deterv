@@ -1,5 +1,6 @@
+use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::ObjId;
-use crate::framework::versioned_store::{InMemoryVersionedStore, VersionedStore};
+use crate::framework::versioned_store::InMemoryVersionedStore;
 use crate::verified_optimistic_rt::{run_epoch, ReadView};
 use crate::verified_rt::TrustedPool;
 use std::sync::{Arc, Mutex};
@@ -36,7 +37,7 @@ pub fn run() {
             }
         })
         .collect();
-    let output = run_epoch(InMemoryVersionedStore::new(), &pool, tasks).unwrap();
+    let output = run_epoch(versioned(), &pool, tasks).unwrap();
     let (store, results) = (output.store, output.results);
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
@@ -55,19 +56,21 @@ pub fn run() {
             }
         })
         .collect();
-    let results = run_epoch(InMemoryVersionedStore::new(), &pool, tasks)
-        .unwrap()
-        .results;
+    let results = run_epoch(versioned(), &pool, tasks).unwrap().results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 1]);
     type Task = fn(&mut ReadView<InMemoryVersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
-    let empty = run_epoch(InMemoryVersionedStore::new(), &pool, Vec::<Task>::new())
+    let empty = run_epoch(versioned(), &pool, Vec::<Task>::new())
         .unwrap()
         .results;
     assert!(empty.is_empty());
     pool.shutdown();
     storage_versions();
     releases_storage();
+}
+
+fn versioned() -> StoreHandle<InMemoryVersionedStore<u64>, Versioned> {
+    StoreHandle::new_versioned(InMemoryVersionedStore::new())
 }
 
 fn storage_versions() {
@@ -112,7 +115,7 @@ impl Drop for DropStore {
 vstd::prelude::verus! {
 
 #[verifier::external]
-impl VersionedStore for DropStore {
+impl VersionedCommitStore for DropStore {
     type Value = u64;
 
     spec fn versions(&self) -> vstd::imap::IMap<ObjId, crate::framework::types::SeqNum> {
@@ -180,7 +183,9 @@ fn releases_storage() {
                 }
             })
             .collect();
-        let outcome = catch_unwind(AssertUnwindSafe(|| run_epoch(store, &pool, tasks)));
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            run_epoch(StoreHandle::new_versioned(store), &pool, tasks)
+        }));
         match failure {
             Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1]),
             Failure::Commit => assert!(outcome.is_err()),

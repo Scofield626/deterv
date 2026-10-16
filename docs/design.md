@@ -148,14 +148,14 @@ For example, suppose a task declares access only to object `A`:
 | `&impl CommitStore` | It can call `store_read(B)` or `store_apply(...)` directly. |
 | `&TaskStore` | Reading `B` is rejected, and no write method is exposed. |
 
-A `StoreHandle` wrapper, parameterized by a typestate marker, makes the store visible to Verus as an opaque `external_body` type.
+A `StoreHandle` wrapper, parameterized by a typestate marker, keeps the store in a private field.
 Tasks borrow a `TaskStore` facade that checks reads against the declared access list:
 
 ```rust
 struct ReadWrite;  // marker: framework can read and write
+struct Versioned;  // marker: optimistic epochs; reads return versions
 
-#[verifier::external_body]
-struct StoreHandle<S: CommitStore, Mode> { inner: S }
+struct StoreHandle<S, Mode> { inner: S }
 
 struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
@@ -218,7 +218,7 @@ The witness records the input permits borrowed during application, so evidence f
 Its value guarantee covers uniquely keyed writes and does not establish final value equality on its own.
 The full witness postcondition is in [commit.rs](../framework/commit.rs).
 
-The `CommitStore` implementation remains independent of permits; the trusted `StoreHandle` wrapper records the application context.
+The `CommitStore` implementation remains independent of permits; the trusted `StoreHandle::apply` call records the application context.
 The entire proof structure is *purely additive*: all ghost state (`Tracked<>`, permits, `ObjInvariant`) is erased at runtime via Verus's `Tracked<T> = PhantomData<T>` semantics, so the exec code path is identical to a non-verified runtime.
 Ghost proofs are erased, but access validation has runtime cost: each read scans the declared access list, and write validation scans it once per returned write.
 

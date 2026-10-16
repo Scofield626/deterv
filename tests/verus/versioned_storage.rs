@@ -3,13 +3,13 @@
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 use framework::spec::versions::head_version;
+use framework::store::VersionedCommitStore;
 use framework::types::*;
-use framework::versioned_store::VersionedStore;
 use vstd::prelude::*;
 
 verus! {
 
-fn advance_one<S: VersionedStore>(store: &mut S, object: ObjId)
+fn advance_one<S: VersionedCommitStore>(store: &mut S, object: ObjId)
     requires
         cfg!(reject_storage_overflow) || head_version(old(store).versions(), object).can_advance(),
 {

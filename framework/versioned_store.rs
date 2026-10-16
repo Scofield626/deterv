@@ -22,9 +22,9 @@ pub open spec fn apply_writes<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>
     }
 }
 
-/// Workers share reads during speculation; the coordinator owns storage for updates.
-/// Implementations prove these contracts against their concrete representation.
-pub trait VersionedStore: Send + Sync {
+/// Versioned counterpart of `CommitStore` for `StoreHandle<S, Versioned>`.
+/// Mutation needs exclusive ownership, so implementations prove these contracts.
+pub trait VersionedCommitStore: Send + Sync {
     type Value: Send;
 
     spec fn versions(&self) -> IMap<ObjId, SeqNum>;
@@ -83,7 +83,7 @@ impl<V: Copy + Send + Sync> InMemoryVersionedStore<V> {
     }
 }
 
-impl<V: Copy + Send + Sync> VersionedStore for InMemoryVersionedStore<V> {
+impl<V: Copy + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
     type Value = V;
 
     closed spec fn versions(&self) -> IMap<ObjId, SeqNum> {

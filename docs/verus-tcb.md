@@ -35,21 +35,6 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
 
 ### `framework/store.rs`
 
-- `StoreHandle<S, Mode>` (`external_body`)
-  Trusted predicate: the wrapper stores one concrete `CommitStore` value plus a
-  typestate marker, with no verified aliasing or ownership bugs introduced by
-  the wrapper itself.
-  Justification: the struct contains ordinary Rust fields and typestate
-  `PhantomData`, but Verus does not inspect the concrete layout of this runtime
-  wrapper.
-  Downstream callers: all verified-runtime task orchestration and commit paths.
-
-- `StoreHandle<S, ReadWrite>::new` (`external_body`)
-  Trusted predicate: wraps a concrete `CommitStore` value in a `ReadWrite`
-  handle.
-  Justification: constructor for an opaque runtime wrapper.
-  Downstream callers: runtime setup before `spawn_task`.
-
 - `StoreHandle<S, ReadWrite>::id` (`uninterp spec`)
   Identifies the immutable handle, without exposing a mutable view of store contents.
   Application witnesses preserve this identity until release checks the intended store.
@@ -315,8 +300,8 @@ Value claims remain conditional on the assumptions and induction in [task semant
 ### `framework/versioned_store.rs` and `verified_optimistic_rt/mod.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool` and `commit_effects_ghost`.
-It does not use `StoreHandle`, `StoreWitness`, or `commit_effects`.
-Storage implements the verified `VersionedStore` trait; other implementations must prove its contracts.
+It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
+Storage implements the verified `VersionedCommitStore` trait; other implementations must prove its contracts.
 `InMemoryVersionedStore<V>` proves them against vstd's `HashMap` specifications, using copyable values.
 `reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.

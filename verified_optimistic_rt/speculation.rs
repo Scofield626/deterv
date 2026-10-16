@@ -3,8 +3,8 @@
 //! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
 //! The coordinator validates the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output to its recorded reads.
+use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::ObjId;
-use crate::framework::versioned_store::VersionedStore;
 use std::sync::Arc;
 use vstd::prelude::*;
 
@@ -15,12 +15,12 @@ broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties}
 /// Read access for one callback invocation, with a fresh read sequence.
 /// Each read records its object and version, including repeated reads and absent objects.
 #[verifier::reject_recursive_types(S)]
-pub struct ReadView<'a, S: VersionedStore> {
-    store: &'a S,
+pub struct ReadView<'a, S: VersionedCommitStore> {
+    store: &'a StoreHandle<S, Versioned>,
     reads: Vec<(ObjId, u64)>,
 }
 
-impl<'a, S: VersionedStore> ReadView<'a, S> {
+impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     pub closed spec fn reads(&self) -> Set<u64> {
         self.reads@.map_values(|read: (ObjId, u64)| read.0.id).to_set()
     }
@@ -59,7 +59,7 @@ impl<F, V, R> Execution<F, V, R> {
     // `speculate` proves these facts from the verified callback invocation after its borrow ends.
     #[verifier::deprecated_postcondition_mut_ref_style(false)]
     #[verifier::prophetic]
-    pub(super) closed spec fn invoked<S: VersionedStore<Value = V>>(self) -> bool where
+    pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
         F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>),
      {
         exists|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)| #[trigger]
@@ -108,7 +108,7 @@ impl<F, V, R> Speculation<F, V, R> {
     }
 
     #[verifier::prophetic]
-    pub(super) open spec fn from<S: VersionedStore<Value = V>>(
+    pub(super) open spec fn from<S: VersionedCommitStore<Value = V>>(
         self,
         task: F,
         task_id: nat,
@@ -124,10 +124,13 @@ impl<F, V, R> Speculation<F, V, R> {
 /// Return the task for possible retry.
 #[verifier::deprecated_postcondition_mut_ref_style(false)]
 pub(super) async fn speculate<
-    S: VersionedStore,
+    S: VersionedCommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(store: Arc<S>, task: F, task_id: Ghost<nat>) -> (out: (F, Speculation<F, S::Value, R>))
+>(store: Arc<StoreHandle<S, Versioned>>, task: F, task_id: Ghost<nat>) -> (out: (
+    F,
+    Speculation<F, S::Value, R>,
+))
     requires
         forall|view: &mut ReadView<S>|
             view.reads().is_empty() ==> #[trigger] task.requires((view,)),
