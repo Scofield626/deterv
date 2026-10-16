@@ -135,8 +135,8 @@ The mutation checks reject omitted, substituted, or late store application and c
 ### Benchmark
 
 ```bash
-scripts/verus-bench.sh --help    # Verified runtime throughput
-scripts/verus-compare.sh --help  # Compare both runtimes on the same generated workload
+scripts/verus-bench.sh --help    # Throughput and counter comparisons
+scripts/verus-compare.sh --help  # Offered-load comparison of pessimistic runtimes
 ```
 
 Both scripts build optimized binaries and run the actual runtime implementations.
@@ -145,3 +145,24 @@ For example:
 ```bash
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
+
+Compare verified pessimistic, verified optimistic, and unverified optimistic execution with one counter workload:
+
+```bash
+scripts/verus-bench.sh --mode compare-counters --requests 30 --obj-store-size 8
+scripts/verus-bench.sh --mode compare-counters --dist zipf-0.9 --requests 30 --obj-store-size 8
+```
+
+All three runners increment every accessed object, perform the same `--spin-iters` work, and check final values against sequential counts.
+They reuse one generated request stream per comparison.
+Select `pessimistic-counters`, `optimistic-counters`, or `unverified-optimistic-counters` to run one implementation.
+Set `--obj-store-size 1 --objs-per-req 1` to exercise optimistic retries on a shared counter.
+
+Each round starts with empty storage; each optimistic round runs one epoch containing all requests.
+Timing includes task preparation, submission, execution, retries, and commits.
+Pool creation, initial storage setup, shutdown, and value checks are outside timing.
+This compares complete runtime implementations, including their storage and scheduling choices; it does not isolate the cost of verification.
+Benchmark setup, callbacks, and checks remain outside Verus verification; the build verifies the runtime modules.
+
+The default `--mode scheduling` retains the pessimistic workload without store updates.
+The offered-load comparison in `verus-compare.sh` retains its existing timing and workload.

@@ -6,15 +6,21 @@ use std::vec::Vec;
 pub mod framework;
 #[path = "../tests/support/runtime.rs"]
 mod runtime;
+#[path = "../verified_optimistic_rt/mod.rs"]
+pub mod verified_optimistic_rt;
 #[path = "../verified_rt/mod.rs"]
 pub mod verified_rt;
+
+#[verifier::external]
+#[path = "../unverified_rt/mod.rs"]
+pub mod unverified_rt;
 
 #[path = "support/runner.rs"]
 mod runner;
 #[path = "support/workload.rs"]
 mod workload;
 
-use runner::run_throughput_round;
+use runner::{run_optimistic_round, run_throughput_round, run_unverified_optimistic_round};
 use workload::{generate_workload, Dist, WorkloadParams};
 
 const DEFAULT_OBJ_STORE_SIZE: u64 = 10_000;
@@ -24,7 +30,19 @@ const DEFAULT_WORKER_THREADS: usize = 4;
 const DEFAULT_BENCH_RUNS: usize = 3;
 const DEFAULT_SPIN_ITERS: u64 = 0;
 const DEFAULT_SEED: u64 = 7;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Scheduling,
+    PessimisticCounters,
+    OptimisticCounters,
+    UnverifiedOptimisticCounters,
+    CompareCounters,
+}
+
 struct ThroughputConfig {
+    mode: Mode,
+    dist: Dist,
     obj_store_size: u64,
     request_num: usize,
     obj_per_req: usize,
@@ -37,6 +55,8 @@ struct ThroughputConfig {
 impl ThroughputConfig {
     fn parse() -> Self {
         let mut config = Self {
+            mode: Mode::Scheduling,
+            dist: Dist::Uniform,
             obj_store_size: DEFAULT_OBJ_STORE_SIZE,
             request_num: DEFAULT_REQUEST_NUM,
             obj_per_req: DEFAULT_OBJ_PER_REQ,
@@ -52,6 +72,23 @@ impl ThroughputConfig {
                 "--help" | "-h" => {
                     print_help();
                     process::exit(0);
+                }
+                "--mode" => {
+                    config.mode = match args.next().unwrap_or_else(|| die_missing(&flag)).as_str() {
+                        "scheduling" => Mode::Scheduling,
+                        "pessimistic-counters" => Mode::PessimisticCounters,
+                        "optimistic-counters" => Mode::OptimisticCounters,
+                        "unverified-optimistic-counters" => Mode::UnverifiedOptimisticCounters,
+                        "compare-counters" => Mode::CompareCounters,
+                        _ => die("invalid --mode (see --help)"),
+                    };
+                }
+                "--dist" => {
+                    config.dist = args
+                        .next()
+                        .unwrap_or_else(|| die_missing(&flag))
+                        .parse()
+                        .unwrap_or_else(|e| die(e));
                 }
                 "--obj-store-size" => {
                     config.obj_store_size = parse_u64_flag(&flag, args.next());
@@ -99,9 +136,13 @@ impl ThroughputConfig {
 }
 
 fn print_help() {
-    println!("Direct throughput benchmark for the real verified runtime");
+    println!("Throughput benchmarks for pessimistic and optimistic runtimes");
     println!();
     println!("Flags:");
+    println!("  --mode <name>         scheduling (default), pessimistic-counters,");
+    println!("                        optimistic-counters, unverified-optimistic-counters,");
+    println!("                        compare-counters (all three counter runners)");
+    println!("  --dist <name>         uniform (default) or zipf-<theta>, 0 < theta < 1");
     println!("  --workers <n>         Worker threads (default: {DEFAULT_WORKER_THREADS})");
     println!("  --requests <n>        Requests per round (default: {DEFAULT_REQUEST_NUM})");
     println!("  --objs-per-req <n>    Objects per request (default: {DEFAULT_OBJ_PER_REQ})");
@@ -155,15 +196,19 @@ fn main() {
         config.spin_iters,
         config.seed
     );
-    if config.request_num > DEFAULT_REQUEST_NUM || config.obj_per_req > DEFAULT_OBJ_PER_REQ {
+    if matches!(
+        config.mode,
+        Mode::Scheduling | Mode::PessimisticCounters | Mode::CompareCounters
+    ) && (config.request_num > DEFAULT_REQUEST_NUM || config.obj_per_req > DEFAULT_OBJ_PER_REQ)
+    {
         eprintln!(
             "warning: larger or wider workloads currently risk stalling the direct verified runtime; scale up gradually"
         );
     }
-    println!("Generating workload...");
+    println!("Generating {} workload...", config.dist.label());
 
     let workload = generate_workload(
-        Dist::Uniform,
+        config.dist,
         &WorkloadParams {
             obj_store_size: config.obj_store_size,
             request_num: config.request_num,
@@ -173,18 +218,47 @@ fn main() {
     );
     println!("Touched objects: {}", workload.touched_objs.len());
 
-    let mut throughputs = Vec::with_capacity(config.rounds);
-    for round in 0..config.rounds {
-        let throughput = run_throughput_round(
-            config.worker_threads,
-            config.spin_iters,
-            &workload.touched_objs,
-            &workload.requests,
-        );
-        println!("  round {}: {:>10.0} req/s", round + 1, throughput);
-        throughputs.push(throughput);
-    }
+    let modes: &[_] = match config.mode {
+        Mode::CompareCounters => &[
+            Mode::PessimisticCounters,
+            Mode::OptimisticCounters,
+            Mode::UnverifiedOptimisticCounters,
+        ],
+        _ => std::slice::from_ref(&config.mode),
+    };
+    for &mode in modes {
+        let label = match mode {
+            Mode::Scheduling => "verified pessimistic (scheduling)",
+            Mode::PessimisticCounters => "verified pessimistic (counters)",
+            Mode::OptimisticCounters => "verified optimistic (counters)",
+            Mode::UnverifiedOptimisticCounters => "unverified optimistic (counters)",
+            Mode::CompareCounters => unreachable!(),
+        };
+        println!("{label}:");
+        let mut throughputs = Vec::with_capacity(config.rounds);
+        for round in 0..config.rounds {
+            let throughput = if mode == Mode::OptimisticCounters {
+                run_optimistic_round(config.worker_threads, config.spin_iters, &workload.requests)
+            } else if mode == Mode::UnverifiedOptimisticCounters {
+                run_unverified_optimistic_round(
+                    config.worker_threads,
+                    config.spin_iters,
+                    &workload.requests,
+                )
+            } else {
+                run_throughput_round(
+                    config.worker_threads,
+                    config.spin_iters,
+                    &workload.touched_objs,
+                    &workload.requests,
+                    mode == Mode::PessimisticCounters,
+                )
+            };
+            println!("  round {}: {:>10.0} req/s", round + 1, throughput);
+            throughputs.push(throughput);
+        }
 
-    let median = median(throughputs);
-    println!("  median: {:>10.0} req/s", median);
+        let median = median(throughputs);
+        println!("  median: {:>10.0} req/s", median);
+    }
 }

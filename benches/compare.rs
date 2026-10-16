@@ -12,6 +12,8 @@
 pub mod framework;
 #[path = "../tests/support/runtime.rs"]
 mod runtime;
+#[path = "../verified_optimistic_rt/mod.rs"]
+pub mod verified_optimistic_rt;
 #[path = "../verified_rt/mod.rs"]
 pub mod verified_rt;
 
@@ -88,22 +90,6 @@ fn die(msg: &str) -> ! {
     process::exit(2);
 }
 
-fn parse_dist(s: &str) -> Dist {
-    if s == "uniform" {
-        Dist::Uniform
-    } else if let Some(theta) = s.strip_prefix("zipf-") {
-        Dist::Zipf(
-            theta
-                .parse::<f64>()
-                .unwrap_or_else(|_| die(&format!("bad zipf theta: {s}"))),
-        )
-    } else {
-        die(&format!(
-            "unknown dist: {s} (use 'uniform' or 'zipf-<theta>')"
-        ))
-    }
-}
-
 fn parse_config() -> Config {
     let mut c = Config::default();
     let mut args = env::args().skip(1);
@@ -131,7 +117,10 @@ fn parse_config() -> Config {
             "--rounds" => c.rounds = val().parse().unwrap_or_else(|_| die("bad --rounds")),
             "--seed" => c.seed = val().parse().unwrap_or_else(|_| die("bad --seed")),
             "--dists" => {
-                c.dists = val().split(',').map(parse_dist).collect();
+                c.dists = val()
+                    .split(',')
+                    .map(|s| s.parse().unwrap_or_else(|e| die(e)))
+                    .collect();
             }
             "--rates" => {
                 c.rates = val()
