@@ -1,128 +1,12 @@
-//! Scheduling and counter benchmarks over the actual runtime implementations.
+//! Benchmark scheduling over the actual verified runtime.
 use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
 use super::workload::{calibrated_work, spin_until, CachePadded, Completion};
-use crate::framework::store::StoreHandle;
 use crate::framework::types::{ObjId, SeqNum};
-use crate::framework::versioned_store::InMemoryVersionedStore;
-use crate::unverified_rt;
-use crate::verified_optimistic_rt::{run_epoch, ReadView};
 use crate::verified_rt::{self, TaskHandle, TaskSpec};
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 use std::vec::Vec;
 use vstd::prelude::*;
-
-// All counter runners execute this callback, including optimistic retries.
-fn increment<O>(
-    request: &[(u64, u64)],
-    spin_iters: u64,
-    object: impl Fn(u64) -> O,
-    mut read: impl FnMut(&O) -> Option<u64>,
-) -> ((), Vec<(O, u64)>) {
-    calibrated_work(spin_iters);
-    let writes = request
-        .iter()
-        .map(|(id, _)| {
-            let object = object(*id);
-            let next = read(&object).unwrap_or(0) + 1;
-            (object, next)
-        })
-        .collect();
-    ((), writes)
-}
-
-fn check_counters(requests: &[Vec<(u64, u64)>], mut read: impl FnMut(u64) -> Option<u64>) {
-    let mut expected = HashMap::<u64, u64>::new();
-    for request in requests {
-        for (id, _) in request {
-            *expected.entry(*id).or_default() += 1;
-        }
-    }
-    for (id, value) in expected {
-        assert_eq!(read(id), Some(value), "counter {id}");
-    }
-}
-
-/// Run one optimistic epoch with the same counter work as the pessimistic runner.
-/// Harness setup, callbacks, timing, and value checks are outside verification.
-pub(crate) fn run_optimistic_round(
-    workers: usize,
-    spin_iters: u64,
-    requests: &[Vec<(u64, u64)>],
-) -> f64 {
-    let pool = verified_rt::TrustedPool::new(workers);
-    let store = StoreHandle::new_versioned(InMemoryVersionedStore::new());
-    let start = Instant::now();
-    let tasks = requests
-        .iter()
-        .cloned()
-        .map(|request| {
-            move |view: &ReadView<InMemoryVersionedStore<u64>>| {
-                increment(&request, spin_iters, obj_id, |object| view.get(*object))
-            }
-        })
-        .collect();
-    let output = run_epoch(store, &pool, tasks).expect("optimistic epoch failed");
-    let elapsed = start.elapsed().as_secs_f64();
-    pool.shutdown();
-    assert_eq!(output.results.len(), requests.len());
-    check_counters(requests, |id| output.store.read(&obj_id(id)).0);
-    requests.len() as f64 / elapsed
-}
-
-// Reuse the pessimistic store; only the two runtimes' object-ID types differ.
-impl unverified_rt::CommitStore for verified_rt::InMemoryStore<u64> {
-    type Value = u64;
-
-    fn store_read(&self, object: &unverified_rt::ObjId) -> Option<u64> {
-        crate::framework::store::CommitStore::store_read(self, &obj_id(object.id))
-    }
-
-    fn store_apply(&self, task_id: u64, writes: &[(unverified_rt::ObjId, u64)]) {
-        for (object, value) in writes {
-            crate::framework::store::CommitStore::store_apply(
-                self,
-                task_id,
-                &[(obj_id(object.id), *value)],
-            );
-        }
-    }
-}
-
-pub(crate) fn run_unverified_optimistic_round(
-    workers: usize,
-    spin_iters: u64,
-    requests: &[Vec<(u64, u64)>],
-) -> f64 {
-    use unverified_rt::optimistic::{OptimisticRuntime, ReadView};
-    use unverified_rt::{CommitStore, ObjId};
-
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-    let mut runtime = OptimisticRuntime::new(
-        verified_rt::InMemoryStore::<u64>::new(),
-        workers.try_into().unwrap(),
-    );
-    let start = Instant::now();
-    let tasks = requests
-        .iter()
-        .cloned()
-        .map(|request| {
-            move |view: &mut ReadView<'_, verified_rt::InMemoryStore<u64>>| {
-                increment(&request, spin_iters, ObjId::new, |object| view.get(*object))
-            }
-        })
-        .collect();
-    let output = rt
-        .block_on(runtime.run_epoch(tasks))
-        .expect("unverified optimistic epoch failed");
-    let elapsed = start.elapsed().as_secs_f64();
-    assert_eq!(output.results.len(), requests.len());
-    check_counters(requests, |id| runtime.store().store_read(&ObjId::new(id)));
-    requests.len() as f64 / elapsed
-}
 
 verus! {
 
@@ -132,7 +16,6 @@ pub(crate) fn run_throughput_round(
     spin_iters: u64,
     touched_objs: &Vec<u64>,
     requests: &Vec<Vec<(u64, u64)>>,
-    counters: bool,
 ) -> (throughput: f64)
     requires
         workers > 0,
@@ -150,11 +33,6 @@ pub(crate) fn run_throughput_round(
         let obj_versions: Vec<(ObjId, SeqNum)> = request.iter().map(
             |(obj, seq)| (obj_id(*obj), seq_num(*seq)),
         ).collect();
-        let request = if counters {
-            request.clone()
-        } else {
-            Vec::new()
-        };
         let handle = spawn_task(
             &pool,
             store.clone(),
@@ -162,14 +40,12 @@ pub(crate) fn run_throughput_round(
             obj_versions,
             Tracked(&mut vdc_state),
             Tracked(&authorities),
-            move |view|
+            move |_store|
                 {
-                    if counters {
-                        increment(&request, spin_iters, obj_id, |object| view.read(object))
-                    } else {
-                        calibrated_work(spin_iters);
-                        ((), Vec::new())
+                    for _ in std::iter::repeat_n((), spin_iters as usize) {
+                        std::hint::spin_loop();
                     }
+                    ((), Vec::new())
                 },
         );
         handles.push(handle);
@@ -181,9 +57,6 @@ pub(crate) fn run_throughput_round(
 
     let elapsed = start.elapsed().as_secs_f64();
     pool.shutdown();
-    if counters {
-        check_counters(requests, |id| store.read(&obj_id(id)));
-    }
     requests.len() as f64 / elapsed
 }
 
@@ -226,7 +99,7 @@ pub fn run_round_verified(
     } else {
         lat_stride as usize
     };
-    let n_samples = requests.len() / stride + 1;
+    let n_samples = requests.len().div_ceil(stride);
     let latencies: Arc<Vec<CachePadded>> = Arc::new(
         (0..n_samples).map(|_| CachePadded::new()).collect(),
     );

@@ -1,8 +1,7 @@
-//! Faithful head-to-head benchmark: the REAL verified runtime vs the REAL
-//! tokio-based unverified runtime, replayed over the SAME pre-generated
+//! Compare verified and unverified pessimistic and optimistic runtimes over one pre-generated
 //! workload, with calibrated per-task work and tail-latency capture.
 //!
-//! Both runtimes live in one binary (the unverified runtime is pulled in as an
+//! The runtimes live in one binary (the unverified runtime is pulled in as an
 //! external module so Verus does not try to verify tokio). Compiled via
 //! `scripts/verus-compare.sh`.
 //!
@@ -17,6 +16,8 @@ pub mod verified_optimistic_rt;
 #[path = "../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+#[path = "support/optimistic.rs"]
+mod optimistic;
 #[path = "support/runner.rs"]
 mod runner;
 #[path = "support/workload.rs"]
@@ -31,6 +32,7 @@ use std::process;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use optimistic::{run_round_unverified_optimistic, run_round_verified_optimistic};
 use runner::run_round_verified;
 use workload::{
     calibrate_spin_iters, calibrated_work, generate_workload, measure_work, median_stats,
@@ -38,6 +40,25 @@ use workload::{
 };
 
 use unverified_rt::{spawn_task, ObjId, SeqNum, VersionedDependencyController};
+
+#[derive(Clone, Copy)]
+enum Runtime {
+    Verified,
+    Unverified,
+    VerifiedOptimistic,
+    UnverifiedOptimistic,
+}
+
+impl Runtime {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Unverified => "unverified",
+            Self::VerifiedOptimistic => "verified-optimistic",
+            Self::UnverifiedOptimistic => "unverified-optimistic",
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Config
@@ -57,8 +78,7 @@ struct Config {
     rates: Vec<f64>,
     /// Latency is sampled: record 1 in every `lat_stride` tasks (1 = all).
     lat_stride: u64,
-    run_verified: bool,
-    run_unverified: bool,
+    runtimes: Vec<Runtime>,
 }
 
 impl Config {
@@ -79,8 +99,12 @@ impl Config {
             ],
             rates: vec![50_000.0, 100_000.0, 200_000.0],
             lat_stride: 100,
-            run_verified: true,
-            run_unverified: true,
+            runtimes: vec![
+                Runtime::Verified,
+                Runtime::Unverified,
+                Runtime::VerifiedOptimistic,
+                Runtime::UnverifiedOptimistic,
+            ],
         }
     }
 }
@@ -88,6 +112,22 @@ impl Config {
 fn die(msg: &str) -> ! {
     eprintln!("{msg}");
     process::exit(2);
+}
+
+fn parse_dist(s: &str) -> Dist {
+    if s == "uniform" {
+        Dist::Uniform
+    } else if let Some(theta) = s.strip_prefix("zipf-") {
+        Dist::Zipf(
+            theta
+                .parse::<f64>()
+                .unwrap_or_else(|_| die(&format!("bad zipf theta: {s}"))),
+        )
+    } else {
+        die(&format!(
+            "unknown dist: {s} (use 'uniform' or 'zipf-<theta>')"
+        ))
+    }
 }
 
 fn parse_config() -> Config {
@@ -117,10 +157,7 @@ fn parse_config() -> Config {
             "--rounds" => c.rounds = val().parse().unwrap_or_else(|_| die("bad --rounds")),
             "--seed" => c.seed = val().parse().unwrap_or_else(|_| die("bad --seed")),
             "--dists" => {
-                c.dists = val()
-                    .split(',')
-                    .map(|s| s.parse().unwrap_or_else(|e| die(e)))
-                    .collect();
+                c.dists = val().split(',').map(parse_dist).collect();
             }
             "--rates" => {
                 c.rates = val()
@@ -132,9 +169,16 @@ fn parse_config() -> Config {
                 c.lat_stride = val().parse().unwrap_or_else(|_| die("bad --lat-stride"))
             }
             "--runtimes" => {
-                let v = val();
-                c.run_verified = v.split(',').any(|r| r == "verified");
-                c.run_unverified = v.split(',').any(|r| r == "unverified");
+                c.runtimes = val()
+                    .split(',')
+                    .map(|name| match name {
+                        "verified" => Runtime::Verified,
+                        "unverified" => Runtime::Unverified,
+                        "verified-optimistic" => Runtime::VerifiedOptimistic,
+                        "unverified-optimistic" => Runtime::UnverifiedOptimistic,
+                        _ => die(&format!("unknown runtime: {name} (see --help)")),
+                    })
+                    .collect();
             }
             other => die(&format!("unknown flag: {other}")),
         }
@@ -147,6 +191,12 @@ fn parse_config() -> Config {
     }
     if c.obj_store_size < c.obj_per_req as u64 {
         die("--obj-store-size must be >= --objs-per-req");
+    }
+    if c.rounds == 0 {
+        die("--rounds must be > 0");
+    }
+    if c.rates.iter().any(|rate| !rate.is_finite() || *rate <= 0.0) {
+        die("--rates must contain positive finite rates");
     }
     c
 }
@@ -165,7 +215,10 @@ fn print_help() {
     println!("  --dists <list>        uniform,zipf-0.5,...    (default uniform,zipf-0.5,zipf-0.75,zipf-0.9)");
     println!("  --rates <list>        offered req/s (Poisson) (default 50000,100000,200000)");
     println!("  --lat-stride <n>      sample 1 in n latencies (default 100; 1 = all)");
-    println!("  --runtimes <list>     verified,unverified     (default both)");
+    println!(
+        "  --runtimes <list>     verified,unverified,verified-optimistic,unverified-optimistic"
+    );
+    println!("                        (default all; verified/unverified are pessimistic)");
 }
 
 // ---------------------------------------------------------------------------
@@ -195,8 +248,11 @@ fn run_round_unverified(
         } else {
             lat_stride as usize
         };
-        let latencies: Arc<Vec<CachePadded>> =
-            Arc::new((0..n / stride + 1).map(|_| CachePadded::new()).collect());
+        let latencies: Arc<Vec<CachePadded>> = Arc::new(
+            (0..n.div_ceil(stride))
+                .map(|_| CachePadded::new())
+                .collect(),
+        );
         let mut handles = Vec::with_capacity(n);
 
         let start = Instant::now();
@@ -243,18 +299,18 @@ fn run_round_unverified(
 
 fn print_table_header() {
     println!(
-        "  {:<11} {:>12} {:>9} {:>9} {:>9} {:>9} {:>10} {:>10}",
+        "  {:<22} {:>12} {:>9} {:>9} {:>9} {:>9} {:>10} {:>10}",
         "runtime", "thrpt/s", "mean", "p50", "p90", "p99", "p99.9", "max"
     );
     println!(
-        "  {:<11} {:>12} {:>9} {:>9} {:>9} {:>9} {:>10} {:>10}",
+        "  {:<22} {:>12} {:>9} {:>9} {:>9} {:>9} {:>10} {:>10}",
         "", "(req/s)", "(µs)", "(µs)", "(µs)", "(µs)", "(µs)", "(µs)"
     );
 }
 
 fn print_row(label: &str, s: &RoundStats) {
     println!(
-        "  {:<11} {:>12.0} {:>9.1} {:>9.1} {:>9.1} {:>9.1} {:>10.1} {:>10.1}",
+        "  {:<22} {:>12.0} {:>9.1} {:>9.1} {:>9.1} {:>9.1} {:>10.1} {:>10.1}",
         label, s.throughput, s.mean_us, s.p50_us, s.p90_us, s.p99_us, s.p999_us, s.max_us
     );
 }
@@ -316,38 +372,50 @@ fn main() {
             );
             print_table_header();
 
-            if cfg.run_verified {
+            for &runtime in &cfg.runtimes {
                 let mut rounds = Vec::with_capacity(cfg.rounds);
                 for _ in 0..cfg.rounds {
-                    let (latencies_ns, wall_ns) = run_round_verified(
-                        cfg.workers,
-                        spin_iters,
-                        cfg.lat_stride,
-                        &workload.touched_objs,
-                        &workload.requests,
-                        &arrivals,
-                    );
-                    rounds.push(summarize(
-                        latencies_ns,
-                        workload.requests.len(),
-                        Duration::from_nanos(wall_ns),
-                    ));
+                    let stats = match runtime {
+                        Runtime::Verified => {
+                            let (latencies_ns, wall_ns) = run_round_verified(
+                                cfg.workers,
+                                spin_iters,
+                                cfg.lat_stride,
+                                &workload.touched_objs,
+                                &workload.requests,
+                                &arrivals,
+                            );
+                            summarize(
+                                latencies_ns,
+                                workload.requests.len(),
+                                Duration::from_nanos(wall_ns),
+                            )
+                        }
+                        Runtime::Unverified => run_round_unverified(
+                            cfg.workers,
+                            spin_iters,
+                            cfg.lat_stride,
+                            &workload.requests,
+                            &arrivals,
+                        ),
+                        Runtime::VerifiedOptimistic => run_round_verified_optimistic(
+                            cfg.workers,
+                            spin_iters,
+                            cfg.lat_stride,
+                            &workload.requests,
+                            &arrivals,
+                        ),
+                        Runtime::UnverifiedOptimistic => run_round_unverified_optimistic(
+                            cfg.workers,
+                            spin_iters,
+                            cfg.lat_stride,
+                            &workload.requests,
+                            &arrivals,
+                        ),
+                    };
+                    rounds.push(stats);
                 }
-                print_row("verified", &median_stats(&rounds));
-            }
-
-            if cfg.run_unverified {
-                let mut rounds = Vec::with_capacity(cfg.rounds);
-                for _ in 0..cfg.rounds {
-                    rounds.push(run_round_unverified(
-                        cfg.workers,
-                        spin_iters,
-                        cfg.lat_stride,
-                        &workload.requests,
-                        &arrivals,
-                    ));
-                }
-                print_row("unverified", &median_stats(&rounds));
+                print_row(runtime.label(), &median_stats(&rounds));
             }
             println!();
         }

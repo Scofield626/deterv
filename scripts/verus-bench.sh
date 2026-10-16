@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Build and run throughput benchmarks; --mode compare-counters compares runtimes.
 
 set -euo pipefail
 

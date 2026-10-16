@@ -56,8 +56,9 @@ The trust inventory identifies the assumptions used by verified callers.
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
 | `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, or completion | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
-| `benches/throughput.rs` | Scheduling throughput and counter comparisons across verified pessimistic, verified optimistic, and unverified optimistic execution | `scripts/verus-bench.sh` |
-| `benches/compare.rs` | Offered-load comparison of the pessimistic runtimes | `scripts/verus-compare.sh` |
+| `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
+| `benches/compare.rs` | Offered-load comparison of verified and unverified pessimistic and optimistic runtimes | `scripts/verus-compare.sh` |
+| `benches/support/optimistic.rs` | Epoch adapters for the existing generated accesses, arrival schedule, and timing | Included by the comparison benchmark |
 | `benches/support/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
 | `tests/support/runtime.rs` | Shared synchronous setup and submission helpers | Included by tests and benchmarks |
 
@@ -77,10 +78,10 @@ Use paths relative to the repository root, with `a/` and `b/` prefixes, and incl
 Patches must match all context lines; update a patch when changes to nearby source prevent it from applying.
 Run `scripts/verus-mutation-tests.sh` to check the controls and all mutation cases.
 
-Scheduling benchmark task bodies perform calibrated work and return no store updates; the offered-load comparison does not measure access-check scanning overhead.
-The throughput counter modes share one increment callback and compare committed values with sequential counts after timing.
-The unverified optimistic runner reuses `verified_rt::InMemoryStore` through an object-ID adapter; the verified optimistic runner uses `InMemoryVersionedStore`.
-`scripts/verus-test.sh` runs all three counter modes on sparse, skewed, and shared-counter workloads.
+Pessimistic benchmark task bodies perform calibrated work and return no store updates; those runners do not measure access-check scanning overhead.
+The optimistic adapters record the same accessed keys as reads and buffered writes with unit values, so validation detects conflicts without an application payload.
+They run one epoch per round and pace callbacks with the existing arrival schedule.
+Latency samples come from accepted callback results; a retry replaces the discarded execution's sample.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.

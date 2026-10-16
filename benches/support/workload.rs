@@ -203,22 +203,6 @@ impl Dist {
     }
 }
 
-impl std::str::FromStr for Dist {
-    type Err = &'static str;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s == "uniform" {
-            return Ok(Self::Uniform);
-        }
-        if let Some(theta) = s.strip_prefix("zipf-").and_then(|s| s.parse::<f64>().ok()) {
-            if theta > 0.0 && theta < 1.0 {
-                return Ok(Self::Zipf(theta));
-            }
-        }
-        Err("use uniform or zipf-<theta>, with 0 < theta < 1")
-    }
-}
-
 /// YCSB-style Zipfian generator over ids [0, n).
 struct Zipf {
     n: f64,

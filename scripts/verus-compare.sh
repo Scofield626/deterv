@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and run the verified-vs-unverified runtime comparison benchmark.
+# Build and run the pessimistic and optimistic runtime comparison benchmark.
 #
 # Usage:
 #   ./scripts/verus-compare.sh [--workers N] [--work-us N] [--dists ...] ...

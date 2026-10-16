@@ -135,8 +135,8 @@ The mutation checks reject omitted, substituted, or late store application and c
 ### Benchmark
 
 ```bash
-scripts/verus-bench.sh --help    # Throughput and counter comparisons
-scripts/verus-compare.sh --help  # Offered-load comparison of pessimistic runtimes
+scripts/verus-bench.sh --help    # Verified runtime throughput
+scripts/verus-compare.sh --help  # Compare pessimistic and optimistic runtimes
 ```
 
 Both scripts build optimized binaries and run the actual runtime implementations.
@@ -146,23 +146,19 @@ For example:
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
 
-Compare verified pessimistic, verified optimistic, and unverified optimistic execution with one counter workload:
+The comparison retains the paper benchmark settings: 16 workers, a 10M keyspace, 50 µs calibrated work, and uniform/Zipf access distributions.
+It reuses the generated requests, Poisson arrival schedule, throughput calculation, and sampled latency percentiles across all four runtimes.
+`verified` and `unverified` select the existing pessimistic runners; `verified-optimistic` and `unverified-optimistic` select the optimistic runners.
+All four run by default.
+To compare only the optimistic implementations:
 
 ```bash
-scripts/verus-bench.sh --mode compare-counters --requests 30 --obj-store-size 8
-scripts/verus-bench.sh --mode compare-counters --dist zipf-0.9 --requests 30 --obj-store-size 8
+scripts/verus-compare.sh --runtimes verified-optimistic,unverified-optimistic
 ```
 
-All three runners increment every accessed object, perform the same `--spin-iters` work, and check final values against sequential counts.
-They reuse one generated request stream per comparison.
-Select `pessimistic-counters`, `optimistic-counters`, or `unverified-optimistic-counters` to run one implementation.
-Set `--obj-store-size 1 --objs-per-req 1` to exercise optimistic retries on a shared counter.
-
-Each round starts with empty storage; each optimistic round runs one epoch containing all requests.
-Timing includes task preparation, submission, execution, retries, and commits.
-Pool creation, initial storage setup, shutdown, and value checks are outside timing.
-This compares complete runtime implementations, including their storage and scheduling choices; it does not isolate the cost of verification.
-Benchmark setup, callbacks, and checks remain outside Verus verification; the build verifies the runtime modules.
-
-The default `--mode scheduling` retains the pessimistic workload without store updates.
-The offered-load comparison in `verus-compare.sh` retains its existing timing and workload.
+Use `--objs-per-req` to vary transaction width, as in the paper experiments.
+Each optimistic round uses one epoch, with callbacks waiting until their scheduled arrival before reading the generated keys and performing calibrated work.
+Read/write markers represent those key accesses for validation and retries; the benchmark has no application payload.
+Throughput includes validation, retries, and commits.
+Latency measures scheduled arrival to accepted callback completion, matching the existing task-body metric; epoch-result availability is a different measurement.
+Discarded speculative executions do not contribute latency samples.
