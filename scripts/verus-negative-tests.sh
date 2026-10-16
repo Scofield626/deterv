@@ -114,6 +114,13 @@ if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
 fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
 echo "optimistic callback precondition: rejected"
+if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
+    --cfg reject_uncleared_versions >"$output" 2>&1; then
+    echo "error: reused versions unexpectedly verified" >&2
+    exit 1
+fi
+grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+echo "reject_uncleared_versions: rejected"
 
 run_verus --crate-type lib tests/verus/optimistic_read_versions.rs
 

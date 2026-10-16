@@ -138,8 +138,13 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         self.inner.values()
     }
 
+    pub closed spec fn wf(&self) -> bool {
+        self.inner.wf()
+    }
+
     pub fn new_versioned(store: S) -> (h: Self)
         ensures
+            h.wf() == store.wf(),
             h.versions() == store.versions(),
             h.values() == store.values(),
     {
@@ -163,6 +168,7 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
 
     pub(crate) fn write(&mut self, object: ObjId, value: S::Value)
         ensures
+            old(self).wf() ==> self.wf(),
             self.values() == old(self).values().insert(object, value),
             self.versions() == old(self).versions(),
     {
@@ -173,6 +179,7 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         requires
             head_version(old(self).versions(), object).can_advance(),
         ensures
+            old(self).wf() ==> self.wf(),
             self.values() == old(self).values(),
             self.versions() == old(self).versions().insert(
                 object,
@@ -180,6 +187,18 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
             ),
     {
         self.inner.advance(object)
+    }
+
+    /// Prepare storage returned by `run_epoch` for the next epoch.
+    pub fn clear_versions(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            self.wf(),
+            self.values() == old(self).values(),
+            self.versions() == IMap::<ObjId, SeqNum>::empty(),
+    {
+        self.inner.clear_versions()
     }
 }
 

@@ -96,6 +96,7 @@ Verus checks callback preconditions, preserves the complete callback output in e
 Each read records its object and the version returned by storage, including repeated reads and absent objects.
 Callbacks borrow the `ReadView` immutably, so Verus ties every recorded version to the storage that the callback read.
 Storage implements the verified `VersionedCommitStore` trait, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
+`clear_versions` establishes this for storage returned by an earlier epoch and keeps its values.
 The runtime joins all initial speculation before committing and finishes each retry before its commit.
 After each join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap`; failure returns an error.
 Validation requires every recorded version to equal the current storage version.

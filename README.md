@@ -29,6 +29,7 @@ If validation fails, the runtime retries the transaction once against the curren
 Commit applies the writes before the runtime proceeds to the next transaction.
 Storage implements the verified [`VersionedCommitStore`](framework/versioned_store.rs) trait; `InMemoryVersionedStore<V>` proves it over one map of values and versions.
 Callers pass storage to `run_epoch` as `StoreHandle<S, Versioned>`; only the runtime can write through this handle.
+To run another epoch on the same storage, call `clear_versions` on the returned store; it keeps values and returns every object to the initial version.
 A successful `EpochOutput` proves callback completion, final storage values from the committed writes, and final-version equality with its committed transaction log, including tasks with no accesses.
 It also proves that each committed read observed the value left by earlier commits.
 Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the verified guarantees.

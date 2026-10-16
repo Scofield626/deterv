@@ -1,4 +1,4 @@
-//! The public epoch theorem is available to verified callers, including empty footprints.
+//! The public epoch theorem is available to verified callers, including empty footprints and reused storage.
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 #[path = "../../verified_optimistic_rt/mod.rs"]
@@ -58,6 +58,27 @@ pub fn completion_contract(pool: &TrustedPool, count: usize, reads_object: bool)
                 == j by {};
         },
         Err(_) => {},
+    }
+}
+
+/// Verified callers can reuse storage after clearing its versions.
+pub fn chained_epochs(pool: &TrustedPool) {
+    let task = |view: &ReadView<InMemoryVersionedStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
+        { (view.get(ObjId { id: 0 }), Vec::new()) };
+    let mut tasks = Vec::new();
+    tasks.push(task);
+    if let Ok(output) = run_epoch(
+        StoreHandle::new_versioned(InMemoryVersionedStore::new()),
+        pool,
+        tasks,
+    ) {
+        let mut store = output.into_store();
+        if !cfg!(reject_uncleared_versions) {
+            store.clear_versions();
+        }
+        let mut tasks = Vec::new();
+        tasks.push(task);
+        let _ = run_epoch(store, pool, tasks);
     }
 }
 

@@ -303,6 +303,8 @@ Value claims remain conditional on the assumptions and induction in [task semant
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
 Storage implements the verified `VersionedCommitStore` trait; other implementations must prove its contracts.
 `InMemoryVersionedStore<V>` proves them against vstd's `HashMap` specifications, using copyable values.
+It stamps each version with the epoch that set it, so `clear_versions` resets all versions without visiting entries.
+`epoch_overflow` is a trusted, unconditionally panicking failure shell for a store that would exceed 2^64 epochs.
 `reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.

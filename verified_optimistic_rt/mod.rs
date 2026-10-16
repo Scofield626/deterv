@@ -231,6 +231,10 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         self.store.versions()
     }
 
+    pub closed spec fn storage_wf(&self) -> bool {
+        self.store.wf()
+    }
+
     pub closed spec fn final_state(&self) -> ExecutionState {
         self.state@
     }
@@ -242,6 +246,14 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         &&& self.results.len() == tasks.len()
         &&& committed_executions::<S, F, R>(executions, tasks, self.results@, self.log@, initial)
         &&& self.store.values() == apply_executions(initial, executions)
+    }
+
+    /// Return storage; `clear_versions` prepares it for another epoch.
+    pub fn into_store(self) -> (store: StoreHandle<S, Versioned>)
+        ensures
+            store.wf() == self.storage_wf(),
+    {
+        self.store
     }
 }
 
@@ -256,6 +268,7 @@ pub fn run_epoch<
     String,
 >) where S::Value: 'static
     requires
+        store.wf(),
         store.versions() == IMap::<ObjId, SeqNum>::empty(),
         tasks.len() < MAX_VERSION - INITIAL_VERSION,
         forall|j: int, view: &ReadView<S>|
@@ -268,6 +281,7 @@ pub fn run_epoch<
             0 <= j < tasks.len() ==> #[trigger] out->Ok_0.log()[j].task_id == j,
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
+        out is Ok ==> out->Ok_0.storage_wf(),
 {
     let ghost initial = store;
     let n = tasks.len();
@@ -302,6 +316,7 @@ pub fn run_epoch<
                     &&& speculations@[j].0 == input[index]
                     &&& speculations@[j].1.from::<S>(input[index], index as nat, initial)
                 },
+            store.wf(),
             bounded(store.versions(), i as int),
             initial.versions() == IMap::<ObjId, SeqNum>::empty(),
             unwritten(store, initial),
@@ -337,6 +352,7 @@ pub fn run_epoch<
             invariant
                 iter.seq() == write_seq,
                 i < MAX_VERSION - INITIAL_VERSION,
+                store.wf(),
                 bounded(prior_versions, i as int),
                 unwritten(store, initial),
                 store.values() == apply_writes(prior_values, write_seq.take(iter.index() as int)),
