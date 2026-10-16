@@ -305,17 +305,19 @@ Storage implements the verified `VersionedCommitStore` trait; other implementati
 `InMemoryVersionedStore<V>` proves them against vstd's `HashMap` specifications, using copyable values.
 `reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
-Callback invocation is verified and requires each callback's precondition for each `ReadView` with an empty read set.
-The private execution evidence connects the callback's postcondition to its complete recorded reads, ordered writes, result, and task identity.
+Callback invocation is verified and requires each callback's precondition for every `ReadView`.
+The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
+Verus checks that every recorded version matches that storage.
+It does not check that `ReadView::get` records every read, because the `InvCell` log hides its contents from specifications.
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
 Workers share storage through `Arc` during speculation; the coordinator mutates it only after recovering exclusive ownership.
-Each committed execution's recorded versions must equal the versions left by the preceding log prefix.
+Each committed execution's recorded versions and their values must equal those left by the preceding log prefix.
 The success contract exposes committed task completion and final-version equality with the committed transaction log.
 It also states that final storage values result from applying the committed writes in input order.
 Read-only and empty-access tasks have execution evidence even though they advance no versions.
 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning; retry errors leave the committed prefix, and storage panics have no rollback guarantee.
-Final-value equality with serial callback execution and eventual completion remain outside the checked theorem.
+Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the checked theorem.
 The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.

@@ -1,0 +1,12 @@
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -51,7 +51,7 @@
+         }
+         let (value, version) = self.store.read(&object);
+         let mut reads = self.reads.replace(Vec::new());
+-        reads.push((object, version));
++        reads.push((object, 0));
+         self.reads.set(reads);
+         value
+     }

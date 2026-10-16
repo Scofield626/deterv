@@ -20,12 +20,10 @@ pub fn completion_contract(pool: &TrustedPool, count: usize, reads_object: bool)
     requires
         count < MAX_VERSION - INITIAL_VERSION,
 {
-    let task = move |view: &mut ReadView<InMemoryVersionedStore<u64>>| -> (
+    let task = move |view: &ReadView<InMemoryVersionedStore<u64>>| -> (
         Option<u64>,
         Vec<(ObjId, u64)>,
     )
-        requires
-            view.reads().is_empty(),
         {
             let result = if reads_object {
                 view.get(ObjId { id: 0 })
@@ -67,7 +65,7 @@ pub fn completion_contract(pool: &TrustedPool, count: usize, reads_object: bool)
 pub fn rejected_callback(pool: &TrustedPool) {
     let mut tasks = Vec::new();
     tasks.push(
-        |_view: &mut ReadView<InMemoryVersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
+        |_view: &ReadView<InMemoryVersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
             requires
                 false,
             { ((), Vec::new()) },

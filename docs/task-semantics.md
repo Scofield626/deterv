@@ -94,13 +94,15 @@ The optimistic runtime records dynamic reads through `ReadView::get` instead of 
 Its callbacks must support repeated execution, both at epoch start and after earlier transactions commit.
 Verus checks callback preconditions, preserves the complete callback output in execution evidence, and checks validation before commit.
 Each read records its object and the version returned by storage, including repeated reads and absent objects.
+Callbacks borrow the `ReadView` immutably, so Verus ties every recorded version to the storage that the callback read.
 Storage implements the verified `VersionedCommitStore` trait, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
 The runtime joins all initial speculation before committing and finishes each retry before its commit.
 After each join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap`; failure returns an error.
 Validation requires every recorded version to equal the current storage version.
-A mismatch discards the invocation before any of its writes are applied; a mismatched retry returns an error.
+A mismatch discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes advance versions, so read-only transactions never cause a retry.
 A successful `EpochOutput` exposes task completion, final storage values, and final-version equality with its committed transaction log.
+It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.
 
 The value argument additionally assumes deterministic callback control flow, stable values, and the same no-bypass restriction as above.
@@ -111,11 +113,11 @@ The callback's Verus postcondition is not a proof of this determinism assumption
 Induct on committed transactions in input order.
 All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
 When initial speculation passes validation, no earlier committed transaction wrote an object that it read.
-Verified storage therefore preserves each recorded value through the preceding commits.
+Verus checks that storage therefore still holds each recorded value.
 Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
 No commit overlaps the retry, so the same callback argument applies directly to that prefix.
 Verified application of the validated writes extends the sequential prefix, including ordered duplicate writes.
-This establishes final-value equality for successful epochs as a written argument, outside Verus.
+Only the callback induction, which uses the determinism assumption, remains a written argument outside Verus.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.
