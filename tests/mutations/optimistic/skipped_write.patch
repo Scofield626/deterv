@@ -9,4 +9,4 @@ diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 +
              assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
          }
-         assert(objects(access@) =~= read_set.union(write_data_objs(write_seq)));
+         proof {
