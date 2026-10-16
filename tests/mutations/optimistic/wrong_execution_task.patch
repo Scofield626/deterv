@@ -7,6 +7,6 @@ diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/spec
          task,
 -        task_id: task_id@,
 +        task_id: task_id@ + 1,
-         values: store.values(),
+         input_state: store.values(),
          reads: reads@,
          writes: writes@,

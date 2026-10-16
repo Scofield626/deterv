@@ -63,21 +63,25 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
 pub(super) tracked struct Execution<F, V, R> {
     ghost task: F,
     ghost task_id: nat,
-    ghost values: IMap<ObjId, V>,
+    // Shared store state visible to this callback, including objects it did not read.
+    // This proof-only map binds the callback's input view to its output; it is not copied at runtime.
+    ghost input_state: IMap<ObjId, V>,
+    // Recorded (object, version) pairs; each read value is input_state.get(object).
     ghost reads: Seq<(ObjId, u64)>,
+    // Buffered (object, value) pairs returned by the callback.
     ghost writes: Seq<(ObjId, V)>,
     ghost result: R,
 }
 
 impl<F, V, R> Execution<F, V, R> {
-    // The callback returned this result and these writes from a view of `values`.
+    // The callback returned this result and these writes from a view of `input_state`.
     pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
         F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, V)>),
      {
         exists|view: &ReadView<S>, output: (R, Vec<(ObjId, V)>)|
             {
                 &&& #[trigger] self.task.ensures((view,), output)
-                &&& view.values() == self.values
+                &&& view.values() == self.input_state
                 &&& output.0 == self.result
                 &&& output.1@ == self.writes
             }
@@ -93,8 +97,8 @@ impl<F, V, R> Execution<F, V, R> {
     }
 
     // The coordinator uses these values to prove its public completion contract.
-    pub(super) closed spec fn values(self) -> IMap<ObjId, V> {
-        self.values
+    pub(super) closed spec fn input_state(self) -> IMap<ObjId, V> {
+        self.input_state
     }
 
     pub(super) closed spec fn reads(self) -> Seq<(ObjId, u64)> {
@@ -137,7 +141,7 @@ impl<F, V, R> Speculation<F, V, R> {
         &&& self.execution@.invoked::<S>()
         &&& self.execution@.task() == task
         &&& self.execution@.task_id() == task_id
-        &&& self.execution@.values() == store.values()
+        &&& self.execution@.input_state() == store.values()
         &&& reads_match(self.reads@, store.versions())
     }
 }
@@ -167,7 +171,7 @@ pub(super) async fn speculate<
     let tracked execution = Execution {
         task,
         task_id: task_id@,
-        values: store.values(),
+        input_state: store.values(),
         reads: reads@,
         writes: writes@,
         result,

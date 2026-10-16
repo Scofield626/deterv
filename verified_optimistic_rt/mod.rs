@@ -27,13 +27,17 @@ spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
     ISet::new(|o: ObjId| keys.contains(o.id))
 }
 
-// Each versioned object advanced at least once and at most once per committed transaction.
+// Each commit increases an object's version once if it writes that object.
+// After `committed` commits, every version-map entry is between
+// INITIAL_VERSION + 1 and INITIAL_VERSION + committed.
 spec fn bounded(versions: IMap<ObjId, SeqNum>, committed: int) -> bool {
     forall|o: ObjId| #[trigger]
         versions.contains_key(o) ==> 0 < versions[o].value - INITIAL_VERSION <= committed
 }
 
-// Objects without a committed write keep their epoch-start values.
+// Objects absent from the version map still have their epoch-start values.
+// Commits can change other objects; this predicate only constrains objects without a version entry.
+// For example, committing a write to x leaves an unwritten y at its initial value.
 spec fn unwritten<S: VersionedCommitStore>(
     store: StoreHandle<S, Versioned>,
     initial: StoreHandle<S, Versioned>,
@@ -207,10 +211,8 @@ spec fn committed_executions<
             &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
             &&& forall|k: int|
                 #![trigger e.reads()[k]]
-                0 <= k < e.reads().len() ==> e.values().get(e.reads()[k].0) == apply_executions(
-                    initial,
-                    executions.take(j),
-                ).get(e.reads()[k].0)
+                0 <= k < e.reads().len() ==> e.input_state().get(e.reads()[k].0)
+                    == apply_executions(initial, executions.take(j)).get(e.reads()[k].0)
         }
 }
 
