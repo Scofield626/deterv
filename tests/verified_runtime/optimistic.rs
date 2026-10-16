@@ -11,7 +11,7 @@ pub fn run() {
     let tasks: Vec<_> = (0..6)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
+            move |view: &ReadView<InMemoryVersionedStore<u64>>| {
                 calls.lock().unwrap()[index] += 1;
                 let x = ObjId { id: 0 };
                 let y = ObjId { id: 1 };
@@ -49,7 +49,7 @@ pub fn run() {
     let tasks = (0..4)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
+            move |view: &ReadView<InMemoryVersionedStore<u64>>| {
                 calls.lock().unwrap()[index] += 1;
                 let id = if index == 3 { 1 } else { 0 };
                 (view.get(ObjId { id }), vec![])
@@ -59,7 +59,7 @@ pub fn run() {
     let results = run_epoch(versioned(), &pool, tasks).unwrap().results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1; 4]);
-    type Task = fn(&mut ReadView<InMemoryVersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
+    type Task = fn(&ReadView<InMemoryVersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
     let empty = run_epoch(versioned(), &pool, Vec::<Task>::new())
         .unwrap()
         .results;
@@ -165,7 +165,7 @@ fn releases_storage() {
         };
         let tasks = (0..2)
             .map(|index| {
-                move |view: &mut ReadView<DropStore>| {
+                move |view: &ReadView<DropStore>| {
                     let x = ObjId { id: 0 };
                     if index == 0 {
                         return (0, vec![(x, 1)]);

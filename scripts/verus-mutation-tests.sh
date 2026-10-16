@@ -60,7 +60,7 @@ expect_rejections "invariant|$assertion" probe.rs signal/*.patch
 expect_rejections "$postcondition" probe.rs allocation/*.patch
 expect_rejections "$postcondition|$precondition|$assertion" probe.rs cells/*.patch
 expect_rejections "$postcondition|$precondition|$assertion" probe.rs registration/*.patch
-expect_rejections "$postcondition|$assertion|invariant not satisfied" probe.rs optimistic/*.patch
+expect_rejections "$postcondition|$precondition|$assertion|invariant not satisfied" probe.rs optimistic/*.patch
 
 # The read-version property must reject a predicate that ignores observed versions.
 mkdir -p "$baseline/tests/verus"

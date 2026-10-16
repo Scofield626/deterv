@@ -27,10 +27,20 @@ spec fn objects(keys: Set<u64>) -> ISet<ObjId> {
     ISet::new(|o: ObjId| keys.contains(o.id))
 }
 
-// Each committed transaction advances an object at most once.
+// Each versioned object advanced at least once and at most once per committed transaction.
 spec fn bounded(versions: IMap<ObjId, SeqNum>, committed: int) -> bool {
     forall|o: ObjId| #[trigger]
-        versions.contains_key(o) ==> versions[o].value - INITIAL_VERSION <= committed
+        versions.contains_key(o) ==> 0 < versions[o].value - INITIAL_VERSION <= committed
+}
+
+// Objects without a committed write keep their epoch-start values.
+spec fn unwritten<S: VersionedCommitStore>(
+    store: StoreHandle<S, Versioned>,
+    initial: StoreHandle<S, Versioned>,
+) -> bool {
+    forall|o: ObjId|
+        !#[trigger] store.versions().contains_key(o) ==> store.values().get(o)
+            == initial.values().get(o)
 }
 
 /// Join every initial speculation before committing, even when a worker fails.
@@ -38,16 +48,14 @@ spec fn bounded(versions: IMap<ObjId, SeqNum>, committed: int) -> bool {
 fn speculate_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(store: &Arc<StoreHandle<S, Versioned>>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
     Vec<(F, Speculation<F, S::Value, R>)>,
     String,
 >) where S::Value: 'static
     requires
-        forall|j: int, view: &mut ReadView<S>|
-            0 <= j < tasks.len() && view.reads().is_empty() ==> #[trigger] tasks@[j].requires(
-                (view,),
-            ),
+        forall|j: int, view: &ReadView<S>|
+            0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
     ensures
         out is Ok ==> out->Ok_0.len() == tasks.len(),
         out is Ok ==> forall|j: int|
@@ -55,7 +63,7 @@ fn speculate_epoch<
             0 <= j < out->Ok_0.len() ==> {
                 let index = tasks.len() - 1 - j;
                 &&& out->Ok_0@[j].0 == tasks@[index]
-                &&& out->Ok_0@[j].1.from::<S>(tasks@[index], index as nat)
+                &&& out->Ok_0@[j].1.from::<S>(tasks@[index], index as nat, **store)
             },
 {
     let n = tasks.len();
@@ -66,13 +74,11 @@ fn speculate_epoch<
             jobs.len() == submit.index(),
             submit.seq() == input,
             n == input.len(),
-            forall|j: int, view: &mut ReadView<S>|
-                0 <= j < input.len() && view.reads().is_empty() ==> #[trigger] input[j].requires(
-                    (view,),
-                ),
+            forall|j: int, view: &ReadView<S>|
+                0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
-                    && out.1.from::<S>(input[j], j as nat),
+                    && out.1.from::<S>(input[j], j as nat, **store),
     {
         jobs.push(submit_speculation(store, pool, task, Ghost(jobs.len() as nat)));
     }
@@ -85,13 +91,13 @@ fn speculate_epoch<
             failure is None ==> jobs.len() + speculations.len() == n,
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
-                    && out.1.from::<S>(input[j], j as nat),
+                    && out.1.from::<S>(input[j], j as nat, **store),
             failure is None ==> forall|j: int|
                 #![trigger speculations@[j]]
                 0 <= j < speculations.len() ==> {
                     let index = n - 1 - j;
                     &&& speculations@[j].0 == input[index]
-                    &&& speculations@[j].1.from::<S>(input[index], index as nat)
+                    &&& speculations@[j].1.from::<S>(input[index], index as nat, **store)
                 },
         decreases jobs.len(),
     {
@@ -111,7 +117,7 @@ fn speculate_epoch<
 fn submit_speculation<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(
     store: &Arc<StoreHandle<S, Versioned>>,
     pool: &TrustedPool,
@@ -119,18 +125,21 @@ fn submit_speculation<
     Ghost(task_id): Ghost<nat>,
 ) -> (job: PoolHandle<(F, Speculation<F, S::Value, R>)>) where S::Value: 'static
     requires
-        forall|view: &mut ReadView<S>|
-            view.reads().is_empty() ==> #[trigger] task.requires((view,)),
+        forall|view: &ReadView<S>| #[trigger] task.requires((view,)),
     ensures
         forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
-            job.predicate(out) ==> out.0 == task && out.1.from::<S>(task, task_id),
+            job.predicate(out) ==> out.0 == task && out.1.from::<S>(task, task_id, **store),
 {
     let shared = store.clone();
     pool.submit(
         move || -> (future: LocalFuture<(F, Speculation<F, S::Value, R>)>)
             ensures
                 forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
-                    future.predicate(out) ==> out.0 == task && out.1.from::<S>(task, task_id),
+                    future.predicate(out) ==> out.0 == task && out.1.from::<S>(
+                        task,
+                        task_id,
+                        **store,
+                    ),
             { LocalFuture::new(speculate(shared, task, Ghost(task_id))) },
     )
 }
@@ -172,17 +181,17 @@ spec fn apply_executions<F, V, R>(
     }
 }
 
-/// Each committed execution read the versions left by the preceding log prefix.
-#[verifier::prophetic]
+/// Each committed execution read the versions and values left by the preceding log prefix.
 spec fn committed_executions<
     S: VersionedCommitStore,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
     R,
 >(
     executions: Seq<Execution<F, S::Value, R>>,
     tasks: Seq<F>,
     results: Seq<R>,
     log: Seq<Transaction>,
+    initial: IMap<ObjId, S::Value>,
 ) -> bool {
     &&& executions.len() == results.len() == log.len()
     &&& executions.len() <= tasks.len()
@@ -196,14 +205,18 @@ spec fn committed_executions<
             &&& log[j].task_id == j
             &&& log[j].access_set == write_data_objs(e.writes())
             &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
+            &&& forall|k: int|
+                #![trigger e.reads()[k]]
+                0 <= k < e.reads().len() ==> e.values().get(e.reads()[k].0) == apply_executions(
+                    initial,
+                    executions.take(j),
+                ).get(e.reads()[k].0)
         }
 }
 
-impl<
-    S: VersionedCommitStore,
-    R,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
-> EpochOutput<S, R, F> {
+impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
+    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+ {
     pub closed spec fn result_values(&self) -> Seq<R> {
         self.results@
     }
@@ -222,21 +235,20 @@ impl<
 
     /// Every input task has one committed execution and its result.
     /// Storage holds the result of applying their writes in input order.
-    #[verifier::prophetic]
     pub closed spec fn completed(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
+        let executions = self.executions@;
         &&& self.results.len() == tasks.len()
-        &&& committed_executions::<S, F, R>(self.executions@, tasks, self.results@, self.log@)
-        &&& self.store.values() == apply_executions(initial, self.executions@)
+        &&& committed_executions::<S, F, R>(executions, tasks, self.results@, self.log@, initial)
+        &&& self.store.values() == apply_executions(initial, executions)
     }
 }
 
 /// Speculate one epoch, then validate and commit transactions in input order.
-/// Each callback starts with an empty read set, including on retry.
 /// Task determinism and no bypass access remain application assumptions.
 pub fn run_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(store: StoreHandle<S, Versioned>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
     EpochOutput<S, R, F>,
     String,
@@ -244,10 +256,8 @@ pub fn run_epoch<
     requires
         store.versions() == IMap::<ObjId, SeqNum>::empty(),
         tasks.len() < MAX_VERSION - INITIAL_VERSION,
-        forall|j: int, view: &mut ReadView<S>|
-            0 <= j < tasks.len() && view.reads().is_empty() ==> #[trigger] tasks@[j].requires(
-                (view,),
-            ),
+        forall|j: int, view: &ReadView<S>|
+            0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
     ensures
         out is Ok ==> out->Ok_0.completed(tasks@, store.values()),
         out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
@@ -257,7 +267,7 @@ pub fn run_epoch<
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
 {
-    let ghost initial_values = store.values();
+    let ghost initial = store;
     let n = tasks.len();
     let ghost input = tasks@;
     let store = Arc::new(store);
@@ -281,20 +291,20 @@ pub fn run_epoch<
             n < MAX_VERSION - INITIAL_VERSION,
             results.len() == i,
             speculations.len() == n - i,
-            forall|j: int, view: &mut ReadView<S>|
-                0 <= j < input.len() && view.reads().is_empty() ==> #[trigger] input[j].requires(
-                    (view,),
-                ),
+            forall|j: int, view: &ReadView<S>|
+                0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
             forall|j: int|
                 #![trigger speculations@[j]]
                 0 <= j < speculations.len() ==> {
                     let index = n - 1 - j;
                     &&& speculations@[j].0 == input[index]
-                    &&& speculations@[j].1.from::<S>(input[index], index as nat)
+                    &&& speculations@[j].1.from::<S>(input[index], index as nat, initial)
                 },
             bounded(store.versions(), i as int),
-            store.values() == apply_executions(initial_values, executions),
-            committed_executions::<S, F, R>(executions, input, results@, log),
+            initial.versions() == IMap::<ObjId, SeqNum>::empty(),
+            unwritten(store, initial),
+            store.values() == apply_executions(initial.values(), executions),
+            committed_executions::<S, F, R>(executions, input, results@, log, initial.values()),
             log.len() == i,
             store.versions() == sequential_execution(log).object_versions,
         decreases n - i,
@@ -313,11 +323,6 @@ pub fn run_epoch<
                 Ok((_, replacement)) => replacement,
                 Err(error) => return Err(error),
             };
-            assert(speculation.from::<S>(input[i as int], i as nat));
-            // Validate retries too; no invocation may commit mismatched observations.
-            if !validate_reads(&store, &speculation.reads) {
-                return Err("read version changed during retry".to_string());
-            }
         }
         let Speculation { writes, result, execution, .. } = speculation;
         let ghost prior_versions = store.versions();
@@ -331,6 +336,7 @@ pub fn run_epoch<
                 iter.seq() == write_seq,
                 i < MAX_VERSION - INITIAL_VERSION,
                 bounded(prior_versions, i as int),
+                unwritten(store, initial),
                 store.values() == apply_writes(prior_values, write_seq.take(iter.index() as int)),
                 store.versions() == advance_head(prior_versions, objects(access@)),
                 objects(access@).subset_of(write_data_objs(write_seq)),
@@ -352,9 +358,8 @@ pub fn run_epoch<
             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
             executions.tracked_push(execution.get());
             assert(executions.drop_last() == previous_executions);
-            assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(
-                j,
-            ) by {}
+            assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(j)
+                && executions.take(j) == previous_executions.take(j) by {}
         }
         results.push(result);
         i += 1;

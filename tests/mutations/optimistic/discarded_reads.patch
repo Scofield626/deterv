@@ -1,11 +1,11 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -160,7 +160,7 @@
-         assert(execution.task.ensures((call,), returned));
-         assert(execution.invoked::<S>());
-     }
--    (task, Speculation { reads: view.reads, writes, result, execution: Tracked(execution) })
+@@ -173,7 +173,7 @@
+         result,
+     };
+     assert(execution.task.ensures((&view,), returned));
+-    (task, Speculation { reads, writes, result, execution: Tracked(execution) })
 +    (task, Speculation { reads: Vec::new(), writes, result, execution: Tracked(execution) })
  }
  
