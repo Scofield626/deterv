@@ -155,18 +155,17 @@ To compare only the optimistic implementations:
 
 ```bash
 scripts/verus-compare.sh --runtimes verified-optimistic,unverified-optimistic
-scripts/verus-compare.sh --runtimes verified-optimistic,unverified-optimistic --epoch-size 1000
+scripts/verus-compare.sh --runtimes verified-optimistic,unverified-optimistic --epoch-sizes 1000
 ```
 
 Use `--objs-per-req` to vary transaction width, as in the paper experiments.
-The comparison script sweeps epoch sizes 1,000, 10,000, and 100,000 by default.
-`--epoch-size N` selects one setting and limits requests per optimistic epoch.
-Set it equal to `--requests` to run one epoch per round.
-Epochs run in input order and reuse the worker pool; the last epoch can be shorter.
-Arrival times and latency sampling remain relative to the full round.
-Callbacks wait until their scheduled arrival before reading the generated keys and performing calibrated work.
-Read/write markers represent those key accesses for validation and retries; the benchmark has no application payload.
-Verified epochs start with fresh version metadata, as required by `run_epoch`.
+`--epoch-sizes` lists the maximum requests per optimistic epoch; the default sweeps 1,000, 10,000, and 100,000.
+Pessimistic runtimes run once per offered rate, because epoch size does not affect them.
+Set an epoch size equal to `--requests` to run one epoch per round.
+Epochs run in input order and reuse the worker pool and storage; the last epoch can be shorter.
+`run_epoch` takes a fixed batch, so each epoch starts after its last request arrives.
+Between epochs, the verified runner calls `clear_versions`, which keeps values and resets versions as `run_epoch` requires.
+Read/write markers represent the generated key accesses for validation and retries; the benchmark has no application payload.
 Throughput includes validation, retries, and commits.
-Latency measures scheduled arrival to accepted callback completion, matching the existing task-body metric; epoch-result availability is a different measurement.
-Discarded speculative executions do not contribute latency samples.
+Latency runs from scheduled arrival until the request's epoch returns results.
+It includes waiting for the batch, speculation, validation, retries, and commit.

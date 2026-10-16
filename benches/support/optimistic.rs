@@ -29,6 +29,37 @@ fn execute<O>(
     writes
 }
 
+/// An epoch API takes a fixed batch, so each epoch starts after its last request arrives.
+/// Latency runs from a request's arrival until its epoch returns results.
+fn run_epochs<T>(
+    lat_stride: u64,
+    epoch_size: usize,
+    requests: &[Vec<(u64, u64)>],
+    arrivals_ns: &[u64],
+    mut prepare: impl FnMut(&[Vec<(u64, u64)>]) -> T,
+    mut run: impl FnMut(T),
+) -> RoundStats {
+    let start = Instant::now();
+    let mut done_ns = Vec::with_capacity(requests.len().div_ceil(epoch_size));
+    for (requests, arrivals_ns) in requests
+        .chunks(epoch_size)
+        .zip(arrivals_ns.chunks(epoch_size))
+    {
+        let tasks = prepare(requests);
+        spin_until(start, *arrivals_ns.last().unwrap());
+        run(tasks);
+        done_ns.push(start.elapsed().as_nanos() as u64);
+    }
+    let wall = start.elapsed();
+    let latencies = arrivals_ns
+        .iter()
+        .enumerate()
+        .step_by(lat_stride.max(1) as usize)
+        .map(|(index, arrival)| done_ns[index / epoch_size] - arrival)
+        .collect();
+    summarize(latencies, requests.len(), wall)
+}
+
 pub fn run_round_verified_optimistic(
     workers: usize,
     spin_iters: u64,
@@ -38,50 +69,42 @@ pub fn run_round_verified_optimistic(
     arrivals_ns: &[u64],
 ) -> RoundStats {
     let pool = TrustedPool::new(workers);
-    let stride = lat_stride.max(1) as usize;
-    let mut latencies = Vec::with_capacity(requests.len().div_ceil(stride));
-    let mut completed = 0;
-    let start = Instant::now();
-    for (epoch, (requests, arrivals_ns)) in requests
-        .chunks(epoch_size)
-        .zip(arrivals_ns.chunks(epoch_size))
-        .enumerate()
-    {
-        let tasks = requests
-            .iter()
-            .cloned()
-            .zip(arrivals_ns.iter().copied())
-            .enumerate()
-            .map(|(index, (request, arrival))| {
-                move |view: &ReadView<InMemoryVersionedStore<()>>| {
-                    // Epoch APIs accept a fixed batch. Gate execution on the original arrival time.
-                    spin_until(start, arrival);
-                    let writes = execute(
-                        &request,
-                        spin_iters,
-                        |id| ObjId { id },
-                        |object| {
-                            view.get(*object);
-                        },
-                    );
-                    let latency = ((epoch * epoch_size + index) % stride == 0)
-                        .then(|| (start.elapsed().as_nanos() as u64).saturating_sub(arrival));
-                    (latency, writes)
-                }
-            })
-            .collect();
-        // run_epoch requires fresh versions. These markers carry no application state between epochs.
-        let store = StoreHandle::new_versioned(InMemoryVersionedStore::new());
-        let output = run_epoch(store, &pool, tasks).expect("verified optimistic epoch failed");
-        completed += output.results.len();
-        // Retries replace their latency result, so discarded executions do not enter the sample.
-        latencies.extend(output.results.into_iter().flatten());
-    }
+    let mut store = Some(StoreHandle::new_versioned(InMemoryVersionedStore::new()));
+    let stats = run_epochs(
+        lat_stride,
+        epoch_size,
+        requests,
+        arrivals_ns,
+        |requests| {
+            requests
+                .iter()
+                .cloned()
+                .map(|request| {
+                    move |view: &ReadView<InMemoryVersionedStore<()>>| {
+                        let writes = execute(
+                            &request,
+                            spin_iters,
+                            |id| ObjId { id },
+                            |object| {
+                                view.get(*object);
+                            },
+                        );
+                        ((), writes)
+                    }
+                })
+                .collect::<Vec<_>>()
+        },
+        |tasks| {
+            let output = run_epoch(store.take().unwrap(), &pool, tasks)
+                .expect("verified optimistic epoch failed");
+            // Keep committed values; run_epoch requires cleared versions.
+            let mut next = output.into_store();
+            next.clear_versions();
+            store = Some(next);
+        },
+    );
     pool.shutdown();
-    let wall = start.elapsed();
-    assert_eq!(completed, requests.len());
-    assert_eq!(latencies.len(), requests.len().div_ceil(stride));
-    summarize(latencies, completed, wall)
+    stats
 }
 
 // Reuse the existing store implementation across the two object-ID types.
@@ -118,40 +141,28 @@ pub fn run_round_unverified_optimistic(
         .build()
         .unwrap();
     let mut runtime = OptimisticRuntime::new(InMemoryStore::new(), workers.try_into().unwrap());
-    let stride = lat_stride.max(1) as usize;
-    let mut latencies = Vec::with_capacity(requests.len().div_ceil(stride));
-    let mut completed = 0;
-    let start = Instant::now();
-    for (epoch, (requests, arrivals_ns)) in requests
-        .chunks(epoch_size)
-        .zip(arrivals_ns.chunks(epoch_size))
-        .enumerate()
-    {
-        let tasks = requests
-            .iter()
-            .cloned()
-            .zip(arrivals_ns.iter().copied())
-            .enumerate()
-            .map(|(index, (request, arrival))| {
-                move |view: &mut ReadView<'_, InMemoryStore<()>>| {
-                    spin_until(start, arrival);
-                    let writes = execute(&request, spin_iters, ObjId::new, |object| {
-                        view.get(*object);
-                    });
-                    let latency = ((epoch * epoch_size + index) % stride == 0)
-                        .then(|| (start.elapsed().as_nanos() as u64).saturating_sub(arrival));
-                    (latency, writes)
-                }
-            })
-            .collect();
-        let output = rt
-            .block_on(runtime.run_epoch(tasks))
-            .expect("unverified optimistic epoch failed");
-        completed += output.results.len();
-        latencies.extend(output.results.into_iter().flatten());
-    }
-    let wall = start.elapsed();
-    assert_eq!(completed, requests.len());
-    assert_eq!(latencies.len(), requests.len().div_ceil(stride));
-    summarize(latencies, completed, wall)
+    run_epochs(
+        lat_stride,
+        epoch_size,
+        requests,
+        arrivals_ns,
+        |requests| {
+            requests
+                .iter()
+                .cloned()
+                .map(|request| {
+                    move |view: &mut ReadView<'_, InMemoryStore<()>>| {
+                        let writes = execute(&request, spin_iters, ObjId::new, |object| {
+                            view.get(*object);
+                        });
+                        ((), writes)
+                    }
+                })
+                .collect::<Vec<_>>()
+        },
+        |tasks| {
+            rt.block_on(runtime.run_epoch(tasks))
+                .expect("unverified optimistic epoch failed");
+        },
+    )
 }
