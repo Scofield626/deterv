@@ -1,0 +1,12 @@
+diff --git a/framework/versioned_store.rs b/framework/versioned_store.rs
+--- a/framework/versioned_store.rs
++++ b/framework/versioned_store.rs
+@@ -122,7 +122,7 @@
+             Some(entry) => entry.version,
+             None => None,
+         };
+-        self.entries.insert(object.id, Entry { value: Some(value), version });
++
+     }
+ 
+     fn advance(&mut self, object: ObjId) {

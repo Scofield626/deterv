@@ -1,0 +1,11 @@
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -144,6 +144,7 @@
+     assert(exists|call: &mut ReadView<S>| #[trigger]
+         task.ensures((call,), output) && call.reads@.len() == 0 && mut_ref_future(call).reads@
+             == view.reads@);
++    view.reads = Vec::new();
+     let ghost returned = output;
+     let (result, writes) = output;
+     let tracked execution = Execution {

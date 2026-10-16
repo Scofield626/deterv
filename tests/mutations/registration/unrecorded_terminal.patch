@@ -1,0 +1,12 @@
+diff --git a/verified_rt/vdc/cells.rs b/verified_rt/vdc/cells.rs
+--- a/verified_rt/vdc/cells.rs
++++ b/verified_rt/vdc/cells.rs
+@@ -232,7 +232,7 @@
+         assert(self.pending().contains_key(obj_id));
+         let AuthorityCellEntry { cell, take_cap } = self.claim_consumer((obj_id, seq_num));
+         proof {
+-            state.claim_terminal(obj_id);
++
+         }
+         (cell, take_cap)
+     }

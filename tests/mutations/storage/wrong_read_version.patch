@@ -1,0 +1,12 @@
+diff --git a/framework/versioned_store.rs b/framework/versioned_store.rs
+--- a/framework/versioned_store.rs
++++ b/framework/versioned_store.rs
+@@ -105,7 +105,7 @@
+             Some(entry) => (
+                 entry.value,
+                 match entry.version {
+-                    Some(v) => v.value,
++                    Some(v) => INITIAL_VERSION,
+                     None => INITIAL_VERSION,
+                 },
+             ),

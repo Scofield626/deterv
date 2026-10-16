@@ -1,0 +1,12 @@
+diff --git a/framework/versioned_store.rs b/framework/versioned_store.rs
+--- a/framework/versioned_store.rs
++++ b/framework/versioned_store.rs
+@@ -129,7 +129,7 @@
+         let (value, version) = self.read(&object);
+         self.entries.insert(
+             object.id,
+-            Entry { value, version: Some(SeqNum { value: version + 1 }) },
++            Entry { value, version: Some(SeqNum { value: version }) },
+         );
+     }
+ }
