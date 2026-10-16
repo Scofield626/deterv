@@ -1,7 +1,8 @@
-//! Trusted runtime store abstraction for exec-level `commit_effects`.
+//! Store handles for exec-level `commit_effects` and versioned optimistic epochs.
 use std::vec::Vec;
 
 use super::permissions::PermitList;
+use super::spec::versions::head_version;
 use super::types::{ObjId, SeqNum};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -9,6 +10,7 @@ use vstd::prelude::*;
 use vstd::seq::Seq;
 
 pub use super::commit_store::CommitStore;
+pub use super::versioned_store::VersionedCommitStore;
 
 verus! {
 
@@ -52,6 +54,9 @@ impl<V> StoreWitness<V> {
 /// Typestate marker: the framework holds this — full access including `apply`.
 pub struct ReadWrite;
 
+/// Typestate marker for optimistic epochs: reads return versions; only the runtime writes.
+pub struct Versioned;
+
 #[verifier::external_trait_specification]
 pub trait ExCommitStore: Send + Sync {
     type ExternalTraitSpecificationFor: CommitStore;
@@ -65,10 +70,9 @@ pub trait ExCommitStore: Send + Sync {
 
 /// Runtime store owned by the framework. Tasks borrow an access-checked
 /// `TaskStore` facade; backend aliases must obey the no-bypass contract.
-#[verifier::external_body]
 #[verifier::reject_recursive_types(S)]
 #[verifier::reject_recursive_types(Mode)]
-pub struct StoreHandle<S: CommitStore, Mode> {
+pub struct StoreHandle<S, Mode> {
     inner: S,
     _mode: std::marker::PhantomData<Mode>,
 }
@@ -77,7 +81,6 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// Stable handle identity; this does not describe mutable store contents.
     pub uninterp spec fn id(&self) -> int;
 
-    #[verifier::external_body]
     pub fn new(store: S) -> (h: Self) {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
@@ -123,6 +126,60 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     #[verifier::external_body]
     pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {
         self.inner.store_read(obj)
+    }
+}
+
+impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
+    pub closed spec fn versions(&self) -> IMap<ObjId, SeqNum> {
+        self.inner.versions()
+    }
+
+    pub closed spec fn values(&self) -> IMap<ObjId, S::Value> {
+        self.inner.values()
+    }
+
+    pub fn new_versioned(store: S) -> (h: Self)
+        ensures
+            h.versions() == store.versions(),
+            h.values() == store.values(),
+    {
+        StoreHandle { inner: store, _mode: std::marker::PhantomData }
+    }
+
+    pub fn read(&self, object: &ObjId) -> (out: (Option<S::Value>, u64))
+        ensures
+            out.0 == self.values().get(*object),
+            out.1 == head_version(self.versions(), *object).value,
+    {
+        self.inner.read(object)
+    }
+
+    pub fn version(&self, object: &ObjId) -> (out: u64)
+        ensures
+            out == head_version(self.versions(), *object).value,
+    {
+        self.inner.version(object)
+    }
+
+    pub(crate) fn write(&mut self, object: ObjId, value: S::Value)
+        ensures
+            self.values() == old(self).values().insert(object, value),
+            self.versions() == old(self).versions(),
+    {
+        self.inner.write(object, value)
+    }
+
+    pub(crate) fn advance(&mut self, object: ObjId)
+        requires
+            head_version(old(self).versions(), object).can_advance(),
+        ensures
+            self.values() == old(self).values(),
+            self.versions() == old(self).versions().insert(
+                object,
+                head_version(old(self).versions(), object).next_spec(),
+            ),
+    {
+        self.inner.advance(object)
     }
 }
 

@@ -1,6 +1,8 @@
+use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::ObjId;
+use crate::framework::versioned_store::InMemoryVersionedStore;
 use crate::verified_optimistic_rt::{run_epoch, ReadView};
-use crate::verified_rt::{InMemoryStore, TrustedPool};
+use crate::verified_rt::TrustedPool;
 use std::sync::{Arc, Mutex};
 
 pub fn run() {
@@ -9,7 +11,7 @@ pub fn run() {
     let tasks: Vec<_> = (0..6)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<InMemoryStore<u64>>| {
+            move |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
                 calls.lock().unwrap()[index] += 1;
                 let x = ObjId { id: 0 };
                 let y = ObjId { id: 1 };
@@ -24,7 +26,7 @@ pub fn run() {
                     }
                     2 => (view.get(y).unwrap_or(0), vec![]),
                     3 => {
-                        // Repeated reads share one metadata entry, including absent reads.
+                        // Keep both observations, including when the object is absent.
                         let value = view.get(x);
                         assert_eq!(view.get(x), value);
                         (value.unwrap_or(0), vec![])
@@ -35,24 +37,161 @@ pub fn run() {
             }
         })
         .collect();
-    let output = run_epoch(InMemoryStore::new(), &pool, tasks).unwrap();
+    let output = run_epoch(versioned(), &pool, tasks).unwrap();
     let (store, results) = (output.store, output.results);
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
-    assert_eq!(store.read(&ObjId { id: 0 }), Some(9));
-    assert_eq!(store.read(&ObjId { id: 1 }), Some(10));
-    assert_eq!(store.read(&ObjId { id: 2 }), None);
+    assert_eq!(store.read(&ObjId { id: 0 }).0, Some(9));
+    assert_eq!(store.read(&ObjId { id: 1 }).0, Some(10));
+    assert_eq!(store.read(&ObjId { id: 2 }).0, None);
+    // Shared reads retry after read-only commits; a disjoint read stays valid.
+    let calls = Arc::new(Mutex::new([0; 4]));
     let tasks = (0..4)
-        .map(|_| |view: &mut ReadView<InMemoryStore<u64>>| (view.get(ObjId { id: 0 }), vec![]))
+        .map(|index| {
+            let calls = calls.clone();
+            move |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
+                calls.lock().unwrap()[index] += 1;
+                let id = if index == 3 { 1 } else { 0 };
+                (view.get(ObjId { id }), vec![])
+            }
+        })
         .collect();
-    let results = run_epoch(InMemoryStore::new(), &pool, tasks)
-        .unwrap()
-        .results;
+    let results = run_epoch(versioned(), &pool, tasks).unwrap().results;
     assert_eq!(results, [None; 4]);
-    type Task = fn(&mut ReadView<InMemoryStore<u64>>) -> ((), Vec<(ObjId, u64)>);
-    let empty = run_epoch(InMemoryStore::new(), &pool, Vec::<Task>::new())
+    assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 1]);
+    type Task = fn(&mut ReadView<InMemoryVersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
+    let empty = run_epoch(versioned(), &pool, Vec::<Task>::new())
         .unwrap()
         .results;
     assert!(empty.is_empty());
+    pool.shutdown();
+    storage_versions();
+    releases_storage();
+}
+
+fn versioned() -> StoreHandle<InMemoryVersionedStore<u64>, Versioned> {
+    StoreHandle::new_versioned(InMemoryVersionedStore::new())
+}
+
+fn storage_versions() {
+    use crate::framework::types::INITIAL_VERSION;
+    let x = ObjId { id: 0 };
+    let absent = ObjId { id: 1 };
+    let mut store = InMemoryVersionedStore::new();
+    store.write(x, 7);
+    assert_eq!(store.read(&x), (Some(7), INITIAL_VERSION));
+    store.write(x, 8);
+    store.advance(x);
+    store.advance(absent);
+    assert_eq!(store.read(&x), (Some(8), INITIAL_VERSION + 1));
+    assert_eq!(store.read(&absent), (None, INITIAL_VERSION + 1));
+    store.advance(absent);
+    assert_eq!(store.version(&absent), INITIAL_VERSION + 2);
+    assert_eq!(store.version(&x), INITIAL_VERSION + 1);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    None,
+    InitialCallback,
+    RetryCallback,
+    Read,
+    Commit,
+}
+
+struct DropStore {
+    inner: InMemoryVersionedStore<u64>,
+    drops: Arc<std::sync::atomic::AtomicUsize>,
+    failure: Failure,
+}
+
+impl Drop for DropStore {
+    fn drop(&mut self) {
+        self.drops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+// Failure injection is runtime-only; it is not a verified storage implementation.
+vstd::prelude::verus! {
+
+#[verifier::external]
+impl VersionedCommitStore for DropStore {
+    type Value = u64;
+
+    spec fn versions(&self) -> vstd::imap::IMap<ObjId, crate::framework::types::SeqNum> {
+        self.inner.versions()
+    }
+
+    spec fn values(&self) -> vstd::imap::IMap<ObjId, u64> {
+        self.inner.values()
+    }
+
+    fn read(&self, object: &ObjId) -> (Option<u64>, u64) {
+        assert!(self.failure != Failure::Read, "storage read failure");
+        self.inner.read(object)
+    }
+
+    fn version(&self, object: &ObjId) -> u64 {
+        self.inner.version(object)
+    }
+
+    fn write(&mut self, object: ObjId, value: u64) {
+        self.inner.write(object, value);
+        assert!(self.failure != Failure::Commit, "storage commit failure");
+    }
+
+    fn advance(&mut self, object: ObjId) {
+        self.inner.advance(object)
+    }
+}
+
+} // verus!
+fn releases_storage() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let pool = TrustedPool::new(2);
+    for failure in [
+        Failure::None,
+        Failure::InitialCallback,
+        Failure::RetryCallback,
+        Failure::Read,
+        Failure::Commit,
+    ] {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let store = DropStore {
+            inner: InMemoryVersionedStore::new(),
+            drops: drops.clone(),
+            failure,
+        };
+        let tasks = (0..2)
+            .map(|index| {
+                move |view: &mut ReadView<DropStore>| {
+                    let x = ObjId { id: 0 };
+                    if index == 0 {
+                        return (0, vec![(x, 1)]);
+                    }
+                    let value = view.get(x).unwrap_or(0);
+                    assert!(
+                        failure != Failure::InitialCallback,
+                        "initial callback failure"
+                    );
+                    assert!(
+                        failure != Failure::RetryCallback || value == 0,
+                        "retry callback failure"
+                    );
+                    (value, Vec::new())
+                }
+            })
+            .collect();
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            run_epoch(StoreHandle::new_versioned(store), &pool, tasks)
+        }));
+        match failure {
+            Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1]),
+            Failure::Commit => assert!(outcome.is_err()),
+            _ => assert!(outcome.unwrap().is_err()),
+        }
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
     pool.shutdown();
 }

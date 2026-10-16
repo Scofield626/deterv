@@ -22,12 +22,15 @@ Storage must return current values and apply writes in order.
 ## Optimistic runtimes
 
 [`run_epoch`](verified_optimistic_rt/mod.rs) speculates concurrently, then validates and commits transactions in input order.
-Speculation records reads and buffers writes.
-Validation checks that no earlier committed transaction wrote an object read during speculation.
-If validation fails, the runtime retries the transaction against the current store state.
+Speculation records each read and its version, and buffers writes.
+Validation compares every recorded version with the current storage version.
+Every access advances a version, so validation also retries readers after read-only accesses.
+If validation fails, the runtime retries the transaction once against the current store state; the retry must also pass validation.
 Commit applies the writes before the runtime proceeds to the next transaction.
-A successful `EpochOutput` proves callback completion, matching write application, and final-version equality with its committed transaction log, including tasks with no accesses.
-Physical storage remains trusted; final-value equality and eventual completion remain outside the verified guarantees.
+Storage implements the verified [`VersionedCommitStore`](framework/versioned_store.rs) trait; `InMemoryVersionedStore<V>` proves it over one map of values and versions.
+Callers pass storage to `run_epoch` as `StoreHandle<S, Versioned>`; only the runtime can write through this handle.
+A successful `EpochOutput` proves callback completion, final storage values from the committed writes, and final-version equality with its committed transaction log, including tasks with no accesses.
+Final-value equality with serial callback execution and eventual completion remain outside the verified guarantees.
 See the [optimistic task contract](docs/task-semantics.md#optimistic-epochs) and [verified tests](tests/verified_runtime/optimistic.rs).
 
 [`OptimisticRuntime`](unverified_rt/optimistic/mod.rs) tracks reads during execution and commits in batch order, retrying stale reads.

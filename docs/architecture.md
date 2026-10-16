@@ -15,7 +15,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
-| `framework/store.rs` | Store interface, checked task facade, and local application witness |
+| `framework/store.rs` | Store interfaces, `ReadWrite` and `Versioned` handle modes, checked task facade, and local application witness |
+| `framework/versioned_store.rs` | Verified per-object value and version storage for optimistic epochs |
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
@@ -25,9 +26,9 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
-| `verified_optimistic_rt/mod.rs` | Validate reads, commit in input order, and retain execution and write witnesses |
+| `verified_optimistic_rt/mod.rs` | Join speculation, recover storage ownership, and commit in input order with execution evidence |
 | `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
-| `verified_optimistic_rt/phase.rs` | Require worker joins before commits and record the committed prefix observed during speculation |
+| `verified_optimistic_rt/validation.rs` | Compare each recorded read version with current storage |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |

@@ -81,11 +81,9 @@ Equal final access counts alone are insufficient.
 `StoreWitness` records the store identity, task ID, exact ordered writes, and the permits borrowed during application.
 `CommittedEffects` binds that witness to the advanced permits; release requires a match with the caller's intended store, task, and writes.
 The pessimistic worker checks this match before publishing successors, then consumes the witness to create an opaque `TaskCompletion`.
-The optimistic coordinator checks it before restoring permits.
-Its completion evidence retains one application witness per committed task, matching that task's ordered writes and access set.
 Empty-access tasks also require application evidence.
 The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
-The optimistic coordinator uses the input index as the task ID and keeps application evidence local to one epoch.
+The optimistic coordinator uses the input index as the task ID and applies writes through verified versioned storage instead.
 Mutation checks reject omitted, substituted, or late application and reject callers that rely only on the version contract.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
@@ -95,24 +93,29 @@ The separate Tokio runtime has no machine-checked refinement to this verified ru
 The optimistic runtime records dynamic reads through `ReadView::get` instead of requiring a declared access set.
 Its callbacks must support repeated execution, both at epoch start and after earlier transactions commit.
 Verus checks callback preconditions, preserves the complete callback output in execution evidence, and checks validation before commit.
-A tracked read ticket identifies the committed prefix observed during each speculative execution.
-The coordinator cannot advance that prefix while speculative execution holds a ticket.
-A successful `EpochOutput` exposes task completion and final-version equality with its committed transaction log.
+Each read records its object and the version returned by storage, including repeated reads and absent objects.
+Storage implements the verified `VersionedCommitStore` trait, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
+The runtime joins all initial speculation before committing and finishes each retry before its commit.
+After each join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap`; failure returns an error.
+Validation requires every recorded version to equal the current storage version, which matches the coordinator's object permits.
+A mismatch discards the invocation before any of its writes are applied; a mismatched retry returns an error.
+Every access advances a version, so an earlier read-only transaction also causes a retry on a shared read object.
+A successful `EpochOutput` exposes task completion, final storage values, and final-version equality with its committed transaction log.
 These guarantees include empty-access tasks.
 
-The value argument additionally assumes deterministic callback control flow, faithful storage, stable values, and the same no-bypass restriction as above.
+The value argument additionally assumes deterministic callback control flow, stable values, and the same no-bypass restriction as above.
 Equal immutable inputs and equal responses to corresponding reads must produce the same next read, result, and ordered writes.
 This includes branch-dependent reads, absent objects, and duplicate write keys.
 The callback's Verus postcondition is not a proof of this determinism assumption.
 
 Induct on committed transactions in input order.
-All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the storage and no-bypass assumptions.
-When initial speculation passes validation, no earlier committed transaction wrote an object that it read.
-Faithful storage therefore preserves each recorded value through the preceding commits.
+All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
+When initial speculation passes validation, no earlier committed transaction accessed an object that it read.
+Verified storage therefore preserves each recorded value through the preceding commits.
 Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
 No commit overlaps the retry, so the same callback argument applies directly to that prefix.
-Faithful application of the validated writes extends the sequential prefix, including ordered duplicate writes.
+Verified application of the validated writes extends the sequential prefix, including ordered duplicate writes.
 This establishes final-value equality for successful epochs as a written argument, outside Verus.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

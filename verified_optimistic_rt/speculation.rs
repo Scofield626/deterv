@@ -2,39 +2,40 @@
 //! Speculative execution for one transaction.
 //! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
 //! The coordinator validates the reads before committing the writes and returning the result.
-//! Execution evidence binds a callback's complete output to its recorded reads and read ticket.
-use super::phase::EpochPhase;
-use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
+//! Execution evidence binds a callback's complete output to its recorded reads.
+use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::ObjId;
-use std::collections::HashSet;
 use std::sync::Arc;
 use vstd::prelude::*;
-use vstd::std_specs::hash::*;
-use vstd::tokens::InstanceId;
 
 verus! {
 
-broadcast use group_hash_axioms;
+broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties};
 
-/// Read access for one callback invocation, with a fresh set of accessed object IDs.
-/// The set includes absent objects and records repeated reads only once.
+/// Read access for one callback invocation, with a fresh read sequence.
+/// Each read records its object and version, including repeated reads and absent objects.
 #[verifier::reject_recursive_types(S)]
-pub struct ReadView<'a, S: CommitStore> {
-    store: &'a StoreHandle<S, ReadWrite>,
-    reads: HashSet<u64>,
+pub struct ReadView<'a, S: VersionedCommitStore> {
+    store: &'a StoreHandle<S, Versioned>,
+    reads: Vec<(ObjId, u64)>,
 }
 
-impl<'a, S: CommitStore> ReadView<'a, S> {
+impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     pub closed spec fn reads(&self) -> Set<u64> {
-        self.reads@
+        self.reads@.map_values(|read: (ObjId, u64)| read.0.id).to_set()
     }
 
     pub fn get(&mut self, object: ObjId) -> (value: Option<S::Value>)
         ensures
             self.reads() == old(self).reads().insert(object.id),
     {
-        self.reads.insert(object.id);
-        self.store.read(&object)
+        let (value, version) = self.store.read(&object);
+        let ghost before = self.reads@;
+        self.reads.push((object, version));
+        assert(self.reads@.map_values(|read: (ObjId, u64)| read.0.id) =~= before.map_values(
+            |read: (ObjId, u64)| read.0.id,
+        ).push(object.id));
+        value
     }
 }
 
@@ -43,10 +44,8 @@ impl<'a, S: CommitStore> ReadView<'a, S> {
 /// Private fields prevent the coordinator from relabeling or mixing initial and retry outputs.
 pub(super) tracked struct Execution<F, V, R> {
     ghost task: F,
-    ghost epoch: InstanceId,
     ghost task_id: nat,
-    ghost log_prefix_len: nat,
-    ghost reads: Set<u64>,
+    ghost reads: Seq<(ObjId, u64)>,
     ghost writes: Seq<(ObjId, V)>,
     ghost result: R,
 }
@@ -60,14 +59,13 @@ impl<F, V, R> Execution<F, V, R> {
     // `speculate` proves these facts from the verified callback invocation after its borrow ends.
     #[verifier::deprecated_postcondition_mut_ref_style(false)]
     #[verifier::prophetic]
-    pub(super) closed spec fn invoked<S: CommitStore<Value = V>>(
-        self,
-        store: StoreHandle<S, ReadWrite>,
-    ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
+    pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
+        F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>),
+     {
         exists|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)| #[trigger]
-            self.task.ensures((view,), output) && *view.store == store && view.reads@.is_empty()
-                && mut_ref_future(view).reads@ == self.reads && output.0 == self.result && output.1@
-                == self.writes
+            self.task.ensures((view,), output) && view.reads@.len() == 0 && mut_ref_future(
+                view,
+            ).reads@ == self.reads && output.0 == self.result && output.1@ == self.writes
     }
 
     // Open contracts expose these identity facts without exposing private fields.
@@ -75,20 +73,12 @@ impl<F, V, R> Execution<F, V, R> {
         self.task
     }
 
-    pub(super) closed spec fn epoch(self) -> InstanceId {
-        self.epoch
-    }
-
     pub(super) closed spec fn task_id(self) -> nat {
         self.task_id
     }
 
-    pub(super) closed spec fn log_prefix_len(self) -> nat {
-        self.log_prefix_len
-    }
-
     // The coordinator uses these values to prove its public completion contract.
-    pub(super) closed spec fn reads(self) -> Set<u64> {
+    pub(super) closed spec fn reads(self) -> Seq<(ObjId, u64)> {
         self.reads
     }
 
@@ -104,7 +94,7 @@ impl<F, V, R> Execution<F, V, R> {
 /// Output of one callback invocation; writes remain buffered until commit.
 /// A retry replaces this entire value, including its reads, writes, and result.
 pub(super) struct Speculation<F, V, R> {
-    pub(super) reads: HashSet<u64>,
+    pub(super) reads: Vec<(ObjId, u64)>,
     pub(super) writes: Vec<(ObjId, V)>,
     pub(super) result: R,
     pub(super) execution: Tracked<Execution<F, V, R>>,
@@ -118,68 +108,59 @@ impl<F, V, R> Speculation<F, V, R> {
     }
 
     #[verifier::prophetic]
-    pub(super) open spec fn from<S: CommitStore<Value = V>>(
+    pub(super) open spec fn from<S: VersionedCommitStore<Value = V>>(
         self,
         task: F,
-        epoch: InstanceId,
         task_id: nat,
-        log_prefix_len: nat,
-        store: StoreHandle<S, ReadWrite>,
     ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
         &&& self.wf()
-        &&& self.execution@.invoked(store)
+        &&& self.execution@.invoked::<S>()
         &&& self.execution@.task() == task
-        &&& self.execution@.epoch() == epoch
         &&& self.execution@.task_id() == task_id
-        &&& self.execution@.log_prefix_len() == log_prefix_len
     }
 }
 
-/// Speculate with a fresh read set, including on retry.
-/// Return the task for possible retry and the ticket for retirement after the coordinator joins.
+/// Speculate with a fresh read sequence, including on retry.
+/// Return the task for possible retry.
 #[verifier::deprecated_postcondition_mut_ref_style(false)]
 pub(super) async fn speculate<
-    S: CommitStore,
+    S: VersionedCommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(store: Arc<StoreHandle<S, ReadWrite>>, task: F, ticket: Tracked<EpochPhase::tickets>) -> (out: (
+>(store: Arc<StoreHandle<S, Versioned>>, task: F, task_id: Ghost<nat>) -> (out: (
     F,
     Speculation<F, S::Value, R>,
-    Tracked<EpochPhase::tickets>,
 ))
     requires
         forall|view: &mut ReadView<S>|
             view.reads().is_empty() ==> #[trigger] task.requires((view,)),
     ensures
         out.0 == task,
-        out.1.from(task, ticket@.instance_id(), ticket@.element().0, ticket@.element().1, *store),
-        out.2@ == ticket@,
+        out.1.from::<S>(task, task_id@),
 {
-    let mut view = ReadView { store: &store, reads: HashSet::new() };
+    let mut view = ReadView::<S> { store: &store, reads: Vec::new() };
     let output = task(&mut view);
-    // The callback's borrow has ended, so its final read set equals the current `view.reads`.
+    // The callback's borrow has ended, so its final reads equal the current `view.reads`.
     assert(exists|call: &mut ReadView<S>| #[trigger]
-        task.ensures((call,), output) && call.reads@.is_empty() && mut_ref_future(call).reads@
-            == view.reads@ && *call.store == *store);
+        task.ensures((call,), output) && call.reads@.len() == 0 && mut_ref_future(call).reads@
+            == view.reads@);
     let ghost returned = output;
     let (result, writes) = output;
     let tracked execution = Execution {
         task,
-        epoch: ticket@.instance_id(),
-        task_id: ticket@.element().0,
-        log_prefix_len: ticket@.element().1,
+        task_id: task_id@,
         reads: view.reads@,
         writes: writes@,
         result,
     };
     proof {
         let call = choose|call: &mut ReadView<S>| #[trigger]
-            task.ensures((call,), returned) && call.reads@.is_empty() && mut_ref_future(call).reads@
-                == view.reads@ && *call.store == *store;
+            task.ensures((call,), returned) && call.reads@.len() == 0 && mut_ref_future(call).reads@
+                == view.reads@;
         assert(execution.task.ensures((call,), returned));
-        assert(execution.invoked::<S>(*store));
+        assert(execution.invoked::<S>());
     }
-    (task, Speculation { reads: view.reads, writes, result, execution: Tracked(execution) }, ticket)
+    (task, Speculation { reads: view.reads, writes, result, execution: Tracked(execution) })
 }
 
 } // verus!

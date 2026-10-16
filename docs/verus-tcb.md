@@ -35,21 +35,6 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
 
 ### `framework/store.rs`
 
-- `StoreHandle<S, Mode>` (`external_body`)
-  Trusted predicate: the wrapper stores one concrete `CommitStore` value plus a
-  typestate marker, with no verified aliasing or ownership bugs introduced by
-  the wrapper itself.
-  Justification: the struct contains ordinary Rust fields and typestate
-  `PhantomData`, but Verus does not inspect the concrete layout of this runtime
-  wrapper.
-  Downstream callers: all verified-runtime task orchestration and commit paths.
-
-- `StoreHandle<S, ReadWrite>::new` (`external_body`)
-  Trusted predicate: wraps a concrete `CommitStore` value in a `ReadWrite`
-  handle.
-  Justification: constructor for an opaque runtime wrapper.
-  Downstream callers: runtime setup before `spawn_task`.
-
 - `StoreHandle<S, ReadWrite>::id` (`uninterp spec`)
   Identifies the immutable handle, without exposing a mutable view of store contents.
   Application witnesses preserve this identity until release checks the intended store.
@@ -78,7 +63,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   (`uninterp spec`)
   Trusted predicate: a ghost token attesting to store contents after a write;
   only minted by `apply`.
-  Downstream callers: `CommittedEffects::release`, pessimistic successor publication, and optimistic commit.
+  Downstream callers: `CommittedEffects::release` and pessimistic successor publication.
   These verified consumers require application evidence; a version-only contract is insufficient.
 
 - `StoreHandle<S, ReadWrite>::read` (`external_body`)
@@ -312,23 +297,25 @@ Use the repaired contracts and regression probes; the later fuel hint alone does
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
 
-### `verified_optimistic_rt/mod.rs`
+### `framework/versioned_store.rs` and `verified_optimistic_rt/mod.rs`
 
-`run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`, `StoreHandle`, and `commit_effects`.
-It introduces no new trusted annotations.
+`run_epoch` is a blocking, single-epoch example that reuses `TrustedPool` and `commit_effects_ghost`.
+It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
+Storage implements the verified `VersionedCommitStore` trait; other implementations must prove its contracts.
+`InMemoryVersionedStore<V>` proves them against vstd's `HashMap` specifications, using copyable values.
+`reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
+It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for each `ReadView` with an empty read set.
-The private execution evidence connects the callback's postcondition to its complete recorded read set, ordered writes, result, task identity, and read-ticket prefix.
+The private execution evidence connects the callback's postcondition to its complete recorded reads, ordered writes, result, and task identity.
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
-`EpochPhase` gives each worker a tracked read ticket for the current committed prefix.
-Successful joins return those tickets; the coordinator must retire every ticket before it advances the prefix.
+Workers share storage through `Arc` during speculation; the coordinator mutates it only after recovering exclusive ownership.
+Each committed execution's recorded versions must equal the versions left by the preceding log prefix.
 The success contract exposes committed task completion and final-version equality with the committed transaction log.
-Each committed transaction must have run at its input position, or at epoch start without reading objects written by earlier transactions.
+It also states that final storage values result from applying the committed writes in input order.
 Empty-access tasks have execution evidence even though they advance no object permits.
-Completion also retains application evidence for each committed task's exact ordered writes and access set.
 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning; retry errors leave the committed prefix, and storage panics have no rollback guarantee.
-Final-value equality and eventual completion remain outside the checked theorem.
+Final-value equality with serial callback execution and eventual completion remain outside the checked theorem.
 The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.
-As in the pessimistic runtime, the storage witness is local; the final-version theorem does not establish whole-store value equality.
