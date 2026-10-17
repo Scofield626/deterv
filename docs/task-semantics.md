@@ -95,12 +95,14 @@ Its callbacks must support repeated execution, both at epoch start and after ear
 Verus checks callback preconditions, preserves the complete callback output in execution evidence, and checks validation before commit.
 Each read records its object and the version returned by storage, including repeated reads and absent objects.
 Callbacks borrow the `ReadView` immutably, so Verus ties every recorded version to the storage that the callback read.
-Storage implements the verified `VersionedCommitStore` trait, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
+Storage implements the trusted `VersionedCommitStore` extension of `CommitStore`, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
+`new_versioned` clears versions, and `clear_versions` prepares storage returned by an earlier epoch while keeping its values.
 The runtime joins all initial speculation before committing and finishes each retry before its commit.
 After each join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap`; failure returns an error.
 Validation requires every recorded version to equal the current storage version.
 A mismatch discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes advance versions, so read-only transactions never cause a retry.
+Commit writes each object's first value and advances its version in one storage call; later writes to that object update only its value.
 A successful `EpochOutput` exposes task completion, final storage values, and final-version equality with its committed transaction log.
 It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.

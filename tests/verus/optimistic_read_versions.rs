@@ -11,23 +11,25 @@ use vstd::prelude::*;
 verus! {
 
 proof fn stale_read(x: ObjId) {
-    let current = imap![x => SeqNum { value: (INITIAL_VERSION + 1) as u64 }];
-    let stale = seq![(x, INITIAL_VERSION)];
-    assert(stale[0].1 != framework::spec::versions::head_version(current, stale[0].0).value);
+    let initial = SeqNum { value: INITIAL_VERSION };
+    let current = imap![x => initial.next_spec()];
+    let stale = seq![(x, initial)];
+    assert(stale[0].1 != framework::spec::versions::head_version(current, stale[0].0));
     assert(!reads_match(stale, current));
-    assert(reads_match(seq![(x, (INITIAL_VERSION + 1) as u64)], current));
+    assert(reads_match(seq![(x, initial.next_spec())], current));
 }
 
 // An absent object keeps its initial version until a commit accesses it.
 proof fn absent_read(x: ObjId) {
-    assert(reads_match(seq![(x, INITIAL_VERSION)], IMap::empty()));
+    assert(reads_match(seq![(x, SeqNum { value: INITIAL_VERSION })], IMap::empty()));
 }
 
 // A later current read must not hide an earlier stale read of the same object.
 proof fn repeated_read_keeps_earlier_version(x: ObjId) {
-    let current = imap![x => SeqNum { value: (INITIAL_VERSION + 1) as u64 }];
-    let reads = seq![(x, INITIAL_VERSION), (x, (INITIAL_VERSION + 1) as u64)];
-    assert(reads[0].1 != framework::spec::versions::head_version(current, reads[0].0).value);
+    let initial = SeqNum { value: INITIAL_VERSION };
+    let current = imap![x => initial.next_spec()];
+    let reads = seq![(x, initial), (x, initial.next_spec())];
+    assert(reads[0].1 != framework::spec::versions::head_version(current, reads[0].0));
     assert(!reads_match(reads, current));
 }
 

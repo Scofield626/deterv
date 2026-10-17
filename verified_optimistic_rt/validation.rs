@@ -8,16 +8,16 @@ verus! {
 
 /// Every recorded read, including repeated and absent reads, observed its version in `versions`.
 pub(super) open spec fn reads_match(
-    reads: Seq<(ObjId, u64)>,
+    reads: Seq<(ObjId, SeqNum)>,
     versions: IMap<ObjId, SeqNum>,
 ) -> bool {
     forall|i: int|
-        0 <= i < reads.len() ==> (#[trigger] reads[i]).1 == head_version(versions, reads[i].0).value
+        0 <= i < reads.len() ==> (#[trigger] reads[i]).1 == head_version(versions, reads[i].0)
 }
 
 pub(super) fn validate_reads<S: VersionedCommitStore>(
     store: &StoreHandle<S, Versioned>,
-    reads: &Vec<(ObjId, u64)>,
+    reads: &Vec<(ObjId, SeqNum)>,
 ) -> (valid: bool)
     ensures
         valid == reads_match(reads@, store.versions()),
@@ -28,9 +28,9 @@ pub(super) fn validate_reads<S: VersionedCommitStore>(
                 0 <= j < iter.index() ==> (#[trigger] reads@[j]).1 == head_version(
                     store.versions(),
                     reads@[j].0,
-                ).value,
+                ),
     {
-        if read.1 != store.version(&read.0) {
+        if read.1.value != store.version(&read.0).value {
             return false;
         }
     }

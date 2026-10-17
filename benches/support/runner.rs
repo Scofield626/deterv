@@ -99,7 +99,7 @@ pub fn run_round_verified(
     } else {
         lat_stride as usize
     };
-    let n_samples = requests.len() / stride + 1;
+    let n_samples = requests.len().div_ceil(stride);
     let latencies: Arc<Vec<CachePadded>> = Arc::new(
         (0..n_samples).map(|_| CachePadded::new()).collect(),
     );

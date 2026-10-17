@@ -27,15 +27,17 @@ Validation compares every recorded version with the current storage version.
 Only writes advance versions, so read-only transactions never cause a retry.
 If validation fails, the runtime retries the transaction once against the current store state; Verus proves that the retry's reads match that state.
 Commit applies the writes before the runtime proceeds to the next transaction.
-Storage implements the verified [`VersionedCommitStore`](framework/versioned_store.rs) trait; `InMemoryVersionedStore<V>` proves it over one map of values and versions.
+Storage implements [`VersionedCommitStore`](shared/commit_store.rs), which extends `CommitStore` with version operations under the same trust.
+Verus relies on the storage contracts without checking the implementation; [`InMemoryVersionedStore<V>`](verified_optimistic_rt/store.rs) keeps each object's value and version in one `DashMap` entry.
 Callers pass storage to `run_epoch` as `StoreHandle<S, Versioned>`; only the runtime can write through this handle.
+To run another epoch on the same storage, call `clear_versions` on the returned store; it keeps values and returns every object to the initial version.
 A successful `EpochOutput` proves callback completion, final storage values from the committed writes, and final-version equality with its committed transaction log, including tasks with no accesses.
 It also proves that each committed read observed the value left by earlier commits.
 Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the verified guarantees.
 See the [optimistic task contract](docs/task-semantics.md#optimistic-epochs) and [verified tests](tests/verified_runtime/optimistic.rs).
 
 [`OptimisticRuntime`](unverified_rt/optimistic/mod.rs) tracks reads during execution and commits in batch order, retrying stale reads.
-It accepts a user-supplied [`CommitStore`](shared/commit_store.rs); `ReadView::get` tracks reads and returns owned values.
+It accepts a user-supplied [`VersionedCommitStore`](shared/commit_store.rs); `ReadView::get` records each read with its storage version and returns owned values.
 It needs no declared access sets and has no Verus proof.
 See the [tests](tests/optimistic.rs) for usage and the module documentation for caller assumptions.
 
@@ -136,7 +138,7 @@ The mutation checks reject omitted, substituted, or late store application and c
 
 ```bash
 scripts/verus-bench.sh --help    # Verified runtime throughput
-scripts/verus-compare.sh --help  # Compare both runtimes on the same generated workload
+scripts/verus-compare.sh --help  # Compare pessimistic and optimistic runtimes
 ```
 
 Both scripts build optimized binaries and run the actual runtime implementations.
@@ -145,3 +147,28 @@ For example:
 ```bash
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
+
+The comparison retains the paper benchmark settings: 16 workers, a 10M keyspace, 50 µs calibrated work, and uniform/Zipf access distributions.
+It reuses the generated requests, Poisson arrival schedule, throughput calculation, and sampled latency percentiles across all four runtimes.
+`verified` and `unverified` select the existing pessimistic runners; `verified-optimistic` and `unverified-optimistic` select the optimistic runners.
+All four run by default.
+To compare only the optimistic implementations:
+
+```bash
+scripts/verus-compare.sh --runtimes verified-optimistic,unverified-optimistic
+scripts/verus-compare.sh --runtimes verified-optimistic,unverified-optimistic --epoch-sizes 1000
+```
+
+Use `--objs-per-req` to vary transaction width, as in the paper experiments.
+`--epoch-sizes` lists the maximum requests per optimistic epoch; the default sweeps 1,000, 10,000, and 100,000.
+Pessimistic runtimes run once per offered rate, because epoch size does not affect them.
+Set an epoch size equal to `--requests` to run one epoch per round.
+Epochs run in input order and reuse the worker pool and storage; the last epoch can be shorter.
+`run_epoch` takes a fixed batch, so each epoch starts after its last request arrives.
+Both optimistic runners use `InMemoryVersionedStore`, with capacity reserved for the workload's touched objects.
+Between epochs, the verified runner calls `clear_versions`, which keeps values and resets versions as `run_epoch` requires.
+Both runners make the same storage calls to validate and commit each transaction.
+Read/write markers represent the generated key accesses for validation and retries; the benchmark has no application payload.
+Throughput includes validation, retries, and commits.
+Latency runs from scheduled arrival until the request's epoch returns results.
+It includes waiting for the batch, speculation, validation, retries, and commit.

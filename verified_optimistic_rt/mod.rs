@@ -5,16 +5,19 @@ use crate::framework::spec::sequential::{
     Transaction,
 };
 use crate::framework::spec::versions::advance_head;
-use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
+use crate::framework::store::{
+    apply_writes, write_data_objs, StoreHandle, Versioned, VersionedCommitStore,
+};
 use crate::framework::types::*;
-use crate::framework::versioned_store::apply_writes;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 mod speculation;
+mod store;
 mod validation;
 pub use speculation::ReadView;
 use speculation::{speculate, Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
+pub use store::InMemoryVersionedStore;
 use validation::{reads_match, validate_reads};
 use vstd::prelude::*;
 use vstd::std_specs::hash::*;
@@ -243,6 +246,11 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         &&& committed_executions::<S, F, R>(executions, tasks, self.results@, self.log@, initial)
         &&& self.store.values() == apply_executions(initial, executions)
     }
+
+    /// Return storage; `clear_versions` prepares it for another epoch.
+    pub fn into_store(self) -> StoreHandle<S, Versioned> {
+        self.store
+    }
 }
 
 /// Speculate one epoch, then validate and commit transactions in input order.
@@ -331,7 +339,7 @@ pub fn run_epoch<
         let ghost prior_values = store.values();
         let ghost write_seq = writes@;
 
-        // Advance each written object once, then apply writes in order.
+        // Advance each written object once while applying writes in order.
         let mut access: HashSet<u64> = HashSet::new();
         for write in iter: writes.into_iter()
             invariant
@@ -348,16 +356,17 @@ pub fn run_epoch<
             let ghost k = iter.index() as int;
             let (object, value) = write;
             if access.insert(object.id) {
-                store.advance(object);
+                store.write_advance(i as TaskId, object, value);
+            } else {
+                store.write(i as TaskId, object, value);
             }
-            store.write(object, value);
             assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
         }
         proof {
             assert(objects(access@) =~= write_data_objs(write_seq));
             let ghost previous_log = log;
             let ghost previous_executions = executions;
-            log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
+            log = log.push(Transaction { task_id: i as TaskId, access_set: objects(access@) });
             executions.tracked_push(execution.get());
             assert(executions.drop_last() == previous_executions);
             assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(j)

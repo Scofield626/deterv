@@ -55,7 +55,6 @@ cp -R "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$baseline/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$baseline/probe.rs"
 run_verus --crate-type lib "$baseline/probe.rs"
 
-expect_rejections "$postcondition|$assertion" probe.rs storage/*.patch
 expect_rejections "invariant|$assertion" probe.rs signal/*.patch
 expect_rejections "$postcondition" probe.rs allocation/*.patch
 expect_rejections "$postcondition|$precondition|$assertion" probe.rs cells/*.patch

@@ -26,7 +26,12 @@ impl<V> CommittedEffects<V> {
         self.witness@
     }
 
-    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
+    pub open spec fn matches(
+        self,
+        store_id: int,
+        task_id: TaskId,
+        writes: Seq<(ObjId, V)>,
+    ) -> bool {
         &&& self.application().matches(store_id, task_id, writes)
         &&& self.permits().advanced_from(self.application().input_permits())
     }
@@ -35,7 +40,7 @@ impl<V> CommittedEffects<V> {
     pub fn release(
         self,
         Ghost(store_id): Ghost<int>,
-        Ghost(task_id): Ghost<u64>,
+        Ghost(task_id): Ghost<TaskId>,
         Ghost(writes): Ghost<Seq<(ObjId, V)>>,
     ) -> (out: (PermitList, Tracked<StoreWitness<V>>))
         requires
@@ -56,7 +61,7 @@ impl<V> CommittedEffects<V> {
 /// The storage implementation supplies trusted evidence for uniquely keyed writes.
 pub fn commit_effects<S: CommitStore>(
     store: &StoreHandle<S, ReadWrite>,
-    task_id: u64,
+    task_id: TaskId,
     writes: &Vec<(ObjId, S::Value)>,
     Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
     permits: PermitList,

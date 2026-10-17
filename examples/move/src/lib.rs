@@ -8,7 +8,7 @@ use bytes::Bytes;
 use deterv::unverified_rt::block_stm::{
     AttemptError, AttemptResult, BlockStmExecutor, BlockStmReadView, ReadError,
 };
-use deterv::unverified_rt::{CommitStore, ObjId};
+use deterv::unverified_rt::{CommitStore, ObjId, TaskID};
 use move_binary_format::errors::{Location, PartialVMError, PartialVMResult, VMResult};
 use move_core_types::{
     account_address::AccountAddress,
@@ -72,7 +72,7 @@ impl CommitStore for MoveStore {
         self.values.lock().unwrap().get(object).cloned().map(Some)
     }
 
-    fn store_apply(&self, _: u64, writes: &[(ObjId, Self::Value)]) {
+    fn store_apply(&self, _: TaskID, writes: &[(ObjId, Self::Value)]) {
         let mut values = self.values.lock().unwrap();
         for (object, value) in writes {
             if let Some(value) = value {

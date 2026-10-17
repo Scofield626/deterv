@@ -3,14 +3,13 @@ use std::vec::Vec;
 
 use super::permissions::PermitList;
 use super::spec::versions::head_version;
-use super::types::{ObjId, SeqNum};
+use super::types::{ObjId, SeqNum, TaskId};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
 
-pub use super::commit_store::CommitStore;
-pub use super::versioned_store::VersionedCommitStore;
+pub use super::commit_store::{CommitStore, VersionedCommitStore};
 
 verus! {
 
@@ -33,7 +32,7 @@ pub tracked struct StoreWitness<V> {
 impl<V> StoreWitness<V> {
     pub uninterp spec fn store_id(self) -> int;
 
-    pub uninterp spec fn task_id(self) -> u64;
+    pub uninterp spec fn task_id(self) -> TaskId;
 
     /// Exact ordered writes, including duplicate keys and empty batches.
     pub uninterp spec fn writes(self) -> Seq<(ObjId, V)>;
@@ -41,7 +40,12 @@ impl<V> StoreWitness<V> {
     /// A historical snapshot, not ownership of these permits.
     pub uninterp spec fn input_permits(self) -> PermitList;
 
-    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
+    pub open spec fn matches(
+        self,
+        store_id: int,
+        task_id: TaskId,
+        writes: Seq<(ObjId, V)>,
+    ) -> bool {
         &&& self.store_id() == store_id
         &&& self.task_id() == task_id
         &&& self.writes() == writes
@@ -63,9 +67,22 @@ pub trait ExCommitStore: Send + Sync {
 
     type Value: Send;
 
-    fn store_apply(&self, task_id: u64, writes: &[(ObjId, Self::Value)]);
+    fn store_apply(&self, task_id: TaskId, writes: &[(ObjId, Self::Value)]);
 
     fn store_read(&self, obj: &ObjId) -> Option<Self::Value>;
+}
+
+#[verifier::external_trait_specification]
+pub trait ExVersionedCommitStore: CommitStore {
+    type ExternalTraitSpecificationFor: VersionedCommitStore;
+
+    fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, SeqNum);
+
+    fn store_version(&self, obj: &ObjId) -> SeqNum;
+
+    fn store_write_advance(&self, task_id: TaskId, obj: &ObjId, value: Self::Value);
+
+    fn store_clear_versions(&self);
 }
 
 /// Runtime store owned by the framework. Tasks borrow an access-checked
@@ -101,7 +118,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     #[verifier::external_body]
     pub(crate) fn apply(
         &self,
-        task_id: u64,
+        task_id: TaskId,
         writes: &Vec<(ObjId, S::Value)>,
         permits: Tracked<&PermitList>,
     ) -> (witness: Tracked<StoreWitness<S::Value>>)
@@ -129,57 +146,83 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     }
 }
 
+/// Apply an ordered write sequence; the last write to an object wins.
+pub open spec fn apply_writes<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>) -> IMap<ObjId, V>
+    decreases writes.len(),
+{
+    if writes.len() == 0 {
+        values
+    } else {
+        let last = writes[writes.len() - 1];
+        apply_writes(values, writes.drop_last()).insert(last.0, last.1)
+    }
+}
+
+/// Trusted storage operations for optimistic epochs, with the same scope as `read` and `apply`.
+/// Mutation needs exclusive ownership of the handle, so its views change only through `&mut`.
 impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
-    pub closed spec fn versions(&self) -> IMap<ObjId, SeqNum> {
-        self.inner.versions()
-    }
+    pub uninterp spec fn versions(&self) -> IMap<ObjId, SeqNum>;
 
-    pub closed spec fn values(&self) -> IMap<ObjId, S::Value> {
-        self.inner.values()
-    }
+    pub uninterp spec fn values(&self) -> IMap<ObjId, S::Value>;
 
+    /// Take ownership of the store and clear its versions for the first epoch.
+    #[verifier::external_body]
     pub fn new_versioned(store: S) -> (h: Self)
         ensures
-            h.versions() == store.versions(),
-            h.values() == store.values(),
+            h.versions() == IMap::<ObjId, SeqNum>::empty(),
     {
+        store.store_clear_versions();
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
 
-    pub fn read(&self, object: &ObjId) -> (out: (Option<S::Value>, u64))
+    #[verifier::external_body]
+    pub fn read(&self, object: &ObjId) -> (out: (Option<S::Value>, SeqNum))
         ensures
             out.0 == self.values().get(*object),
-            out.1 == head_version(self.versions(), *object).value,
+            out.1 == head_version(self.versions(), *object),
     {
-        self.inner.read(object)
+        self.inner.store_read_versioned(object)
     }
 
-    pub fn version(&self, object: &ObjId) -> (out: u64)
+    #[verifier::external_body]
+    pub fn version(&self, object: &ObjId) -> (out: SeqNum)
         ensures
-            out == head_version(self.versions(), *object).value,
+            out == head_version(self.versions(), *object),
     {
-        self.inner.version(object)
+        self.inner.store_version(object)
     }
 
-    pub(crate) fn write(&mut self, object: ObjId, value: S::Value)
+    #[verifier::external_body]
+    pub(crate) fn write(&mut self, task_id: TaskId, object: ObjId, value: S::Value)
         ensures
             self.values() == old(self).values().insert(object, value),
             self.versions() == old(self).versions(),
     {
-        self.inner.write(object, value)
+        self.inner.store_apply(task_id, &[(object, value)])
     }
 
-    pub(crate) fn advance(&mut self, object: ObjId)
+    #[verifier::external_body]
+    pub(crate) fn write_advance(&mut self, task_id: TaskId, object: ObjId, value: S::Value)
         requires
             head_version(old(self).versions(), object).can_advance(),
         ensures
-            self.values() == old(self).values(),
+            self.values() == old(self).values().insert(object, value),
             self.versions() == old(self).versions().insert(
                 object,
                 head_version(old(self).versions(), object).next_spec(),
             ),
     {
-        self.inner.advance(object)
+        self.inner.store_write_advance(task_id, &object, value)
+    }
+
+    /// Prepare storage returned by `run_epoch` for the next epoch.
+    #[verifier::external_body]
+    pub fn clear_versions(&mut self)
+        ensures
+            self.values() == old(self).values(),
+            self.versions() == IMap::<ObjId, SeqNum>::empty(),
+    {
+        self.inner.store_clear_versions()
     }
 }
 

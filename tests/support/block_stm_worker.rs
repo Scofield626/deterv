@@ -7,7 +7,7 @@ impl CommitStore for Store {
     fn store_read(&self, _: &ObjId) -> Option<u64> {
         Some(10)
     }
-    fn store_apply(&self, _: u64, _: &[(ObjId, u64)]) {
+    fn store_apply(&self, _: TaskID, _: &[(ObjId, u64)]) {
         panic!("application belongs to the coordinator")
     }
 }

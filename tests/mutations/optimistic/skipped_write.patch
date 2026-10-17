@@ -1,12 +1,12 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -513,7 +513,7 @@
+@@ -358,7 +358,7 @@
              if access.insert(object.id) {
-                 store.advance(object);
-             }
--            store.write(object, value);
+                 store.write_advance(i as TaskId, object, value);
+             } else {
+-                store.write(i as TaskId, object, value);
 +
+             }
              assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
          }
-         proof {

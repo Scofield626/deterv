@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Build and run the verified-vs-unverified runtime comparison benchmark.
+# Build and run the pessimistic and optimistic runtime comparison benchmark.
 #
 # Usage:
 #   ./scripts/verus-compare.sh [--workers N] [--work-us N] [--dists ...] ...
+#   ./scripts/verus-compare.sh --epoch-sizes 10000  # Run one epoch size
 #   ./scripts/verus-compare.sh --help
 set -euo pipefail
 
