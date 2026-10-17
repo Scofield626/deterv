@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use super::{ObjId, VersionedCommitStore};
+use super::{ObjId, SeqNum, TaskID, VersionedCommitStore};
 
 mod pool;
 pub use pool::WorkerError;
@@ -23,7 +23,7 @@ use pool::WorkerPool;
 /// Buffered writes do not change reads within the same speculative transaction.
 pub struct ReadView<'a, S: VersionedCommitStore> {
     store: &'a S,
-    reads: Vec<(ObjId, u64)>,
+    reads: Vec<(ObjId, SeqNum)>,
 }
 
 impl<S: VersionedCommitStore> ReadView<'_, S> {
@@ -35,7 +35,7 @@ impl<S: VersionedCommitStore> ReadView<'_, S> {
 }
 
 struct SpeculativeTxn<V, R> {
-    reads: Vec<(ObjId, u64)>,
+    reads: Vec<(ObjId, SeqNum)>,
     result: R,
     writes: Vec<(ObjId, V)>,
 }
@@ -222,9 +222,10 @@ where
             let mut written = HashSet::new();
             for (object, value) in txn.writes {
                 if written.insert(object) {
-                    self.store.store_write_advance(index as u64, &object, value);
+                    self.store
+                        .store_write_advance(index as TaskID, &object, value);
                 } else {
-                    self.store.store_apply(index as u64, &[(object, value)]);
+                    self.store.store_apply(index as TaskID, &[(object, value)]);
                 }
             }
             epoch.results.push(txn.result);

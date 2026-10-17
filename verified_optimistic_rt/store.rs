@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use dashmap::DashMap;
 
 use crate::framework::store::{CommitStore, VersionedCommitStore};
-use crate::framework::types::{ObjId, INITIAL_VERSION};
+use crate::framework::types::{ObjId, SeqNum, TaskId, INITIAL_VERSION};
 use vstd::prelude::*;
 
 verus! {
@@ -19,10 +19,14 @@ pub struct InMemoryVersionedStore<V: Clone + Send + Sync> {
 }
 
 } // verus!
+const INITIAL: SeqNum = SeqNum {
+    value: INITIAL_VERSION,
+};
+
 /// One object's value and version; a version from an earlier epoch reads as initial.
 struct Entry<V> {
     value: Option<V>,
-    version: u64,
+    version: SeqNum,
     epoch: u64,
 }
 
@@ -39,18 +43,18 @@ impl<V: Clone + Send + Sync> InMemoryVersionedStore<V> {
     }
 
     // The epoch changes only between optimistic epochs, while the coordinator owns the store.
-    fn current_version(&self, entry: &Entry<V>) -> u64 {
+    fn current_version(&self, entry: &Entry<V>) -> SeqNum {
         if entry.epoch == self.epoch.load(Ordering::Relaxed) {
             entry.version
         } else {
-            INITIAL_VERSION
+            INITIAL
         }
     }
 
     fn new_entry(&self) -> Entry<V> {
         Entry {
             value: None,
-            version: INITIAL_VERSION,
+            version: INITIAL,
             epoch: self.epoch.load(Ordering::Relaxed),
         }
     }
@@ -74,23 +78,23 @@ impl<V: Clone + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
 }
 
 impl<V: Clone + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
-    fn store_read_versioned(&self, obj: &ObjId) -> (Option<V>, u64) {
+    fn store_read_versioned(&self, obj: &ObjId) -> (Option<V>, SeqNum) {
         match self.data.get(obj) {
             Some(entry) => (entry.value.clone(), self.current_version(&entry)),
-            None => (None, INITIAL_VERSION),
+            None => (None, INITIAL),
         }
     }
 
-    fn store_version(&self, obj: &ObjId) -> u64 {
+    fn store_version(&self, obj: &ObjId) -> SeqNum {
         self.data
             .get(obj)
-            .map_or(INITIAL_VERSION, |entry| self.current_version(&entry))
+            .map_or(INITIAL, |entry| self.current_version(&entry))
     }
 
-    fn store_write_advance(&self, _task_id: u64, obj: &ObjId, value: V) {
+    fn store_write_advance(&self, _task_id: TaskId, obj: &ObjId, value: V) {
         let mut entry = self.data.entry(*obj).or_insert_with(|| self.new_entry());
         entry.value = Some(value);
-        entry.version = self.current_version(&entry) + 1;
+        entry.version = self.current_version(&entry).next_exec();
         entry.epoch = self.epoch.load(Ordering::Relaxed);
     }
 

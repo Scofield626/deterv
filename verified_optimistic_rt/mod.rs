@@ -356,9 +356,9 @@ pub fn run_epoch<
             let ghost k = iter.index() as int;
             let (object, value) = write;
             if access.insert(object.id) {
-                store.write_advance(i as u64, object, value);
+                store.write_advance(i as TaskId, object, value);
             } else {
-                store.write(i as u64, object, value);
+                store.write(i as TaskId, object, value);
             }
             assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
         }

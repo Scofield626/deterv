@@ -5,8 +5,8 @@ diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
              let ghost k = iter.index() as int;
              let (object, value) = write;
              if access.insert(object.id) {
--                store.write_advance(i as u64, object, value);
-+                store.write(i as u64, object, value);
+-                store.write_advance(i as TaskId, object, value);
++                store.write(i as TaskId, object, value);
              } else {
-                 store.write(i as u64, object, value);
+                 store.write(i as TaskId, object, value);
              }

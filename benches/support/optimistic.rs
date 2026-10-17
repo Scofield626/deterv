@@ -129,18 +129,31 @@ impl unverified_rt::CommitStore for InMemoryVersionedStore<()> {
 }
 
 impl unverified_rt::VersionedCommitStore for InMemoryVersionedStore<()> {
-    fn store_read_versioned(&self, object: &unverified_rt::ObjId) -> (Option<()>, u64) {
-        crate::framework::store::VersionedCommitStore::store_read_versioned(
+    fn store_read_versioned(
+        &self,
+        object: &unverified_rt::ObjId,
+    ) -> (Option<()>, unverified_rt::SeqNum) {
+        let (value, version) = crate::framework::store::VersionedCommitStore::store_read_versioned(
             self,
             &ObjId { id: object.id },
-        )
+        );
+        (value, unverified_rt::SeqNum::new(version.value))
     }
 
-    fn store_version(&self, object: &unverified_rt::ObjId) -> u64 {
-        crate::framework::store::VersionedCommitStore::store_version(self, &ObjId { id: object.id })
+    fn store_version(&self, object: &unverified_rt::ObjId) -> unverified_rt::SeqNum {
+        let version = crate::framework::store::VersionedCommitStore::store_version(
+            self,
+            &ObjId { id: object.id },
+        );
+        unverified_rt::SeqNum::new(version.value)
     }
 
-    fn store_write_advance(&self, task_id: u64, object: &unverified_rt::ObjId, value: ()) {
+    fn store_write_advance(
+        &self,
+        task_id: unverified_rt::TaskID,
+        object: &unverified_rt::ObjId,
+        value: (),
+    ) {
         crate::framework::store::VersionedCommitStore::store_write_advance(
             self,
             task_id,

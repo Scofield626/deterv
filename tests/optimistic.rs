@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use deterv::unverified_rt::optimistic::{EpochError, OptimisticRuntime, ReadView};
-use deterv::unverified_rt::{CommitStore, ObjId, VersionedCommitStore, INITIAL_VERSION};
+use deterv::unverified_rt::{
+    CommitStore, ObjId, SeqNum, TaskID, VersionedCommitStore, INITIAL_VERSION,
+};
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
 
@@ -11,7 +13,7 @@ type Writes = Vec<(ObjId, u64)>;
 
 struct Store {
     values: Mutex<HashMap<ObjId, u64>>,
-    versions: Mutex<HashMap<ObjId, u64>>,
+    versions: Mutex<HashMap<ObjId, SeqNum>>,
     commits: Arc<Mutex<Vec<(u64, Writes)>>>,
 }
 
@@ -42,17 +44,20 @@ impl CommitStore for Store {
 }
 
 impl VersionedCommitStore for Store {
-    fn store_read_versioned(&self, object: &ObjId) -> (Option<u64>, u64) {
+    fn store_read_versioned(&self, object: &ObjId) -> (Option<u64>, SeqNum) {
         (self.store_read(object), self.store_version(object))
     }
 
-    fn store_version(&self, object: &ObjId) -> u64 {
+    fn store_version(&self, object: &ObjId) -> SeqNum {
         let versions = self.versions.lock().unwrap();
-        versions.get(object).copied().unwrap_or(INITIAL_VERSION)
+        versions
+            .get(object)
+            .copied()
+            .unwrap_or(SeqNum::new(INITIAL_VERSION))
     }
 
-    fn store_write_advance(&self, task_id: u64, object: &ObjId, value: u64) {
-        let version = self.store_version(object) + 1;
+    fn store_write_advance(&self, task_id: TaskID, object: &ObjId, value: u64) {
+        let version = self.store_version(object).next();
         self.versions.lock().unwrap().insert(*object, version);
         self.store_apply(task_id, &[(*object, value)]);
     }
@@ -202,15 +207,15 @@ async fn values_need_neither_clone_nor_sync() {
     }
 
     impl VersionedCommitStore for OwnedStore {
-        fn store_read_versioned(&self, object: &ObjId) -> (Option<Value>, u64) {
+        fn store_read_versioned(&self, object: &ObjId) -> (Option<Value>, SeqNum) {
             (self.store_read(object), self.0.store_version(object))
         }
 
-        fn store_version(&self, object: &ObjId) -> u64 {
+        fn store_version(&self, object: &ObjId) -> SeqNum {
             self.0.store_version(object)
         }
 
-        fn store_write_advance(&self, task_id: u64, object: &ObjId, value: Value) {
+        fn store_write_advance(&self, task_id: TaskID, object: &ObjId, value: Value) {
             self.0.store_write_advance(task_id, object, value.0.get());
         }
 
@@ -294,7 +299,7 @@ proptest! {
             runtime.store().commits.lock().unwrap().clear();
             let expected: Vec<_> = tasks.iter().enumerate().map(|(index, task)| {
                 let (result, writes) = task.execute(|key| sequential.get(&key).copied());
-                expected_commits.extend(writes.iter().map(|&write| (index as u64, vec![write])));
+                expected_commits.extend(writes.iter().map(|&write| (index as TaskID, vec![write])));
                 sequential.extend(writes);
                 result
             }).collect();
