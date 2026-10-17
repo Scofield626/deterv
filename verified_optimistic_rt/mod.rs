@@ -11,11 +11,13 @@ use crate::framework::store::{
 use crate::framework::types::*;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 mod speculation;
+mod store;
 mod validation;
 pub use speculation::ReadView;
 use speculation::{speculate, Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
+pub use store::InMemoryVersionedStore;
 use validation::{reads_match, validate_reads};
 use vstd::prelude::*;
 use vstd::std_specs::hash::*;

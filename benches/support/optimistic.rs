@@ -4,8 +4,8 @@ use super::workload::{calibrated_work, spin_until, summarize, RoundStats};
 use crate::framework::store::StoreHandle;
 use crate::framework::types::ObjId;
 use crate::unverified_rt;
-use crate::verified_optimistic_rt::{run_epoch, ReadView};
-use crate::verified_rt::{InMemoryStore, TrustedPool};
+use crate::verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
+use crate::verified_rt::TrustedPool;
 use std::time::Instant;
 
 // The existing workload declares every key as an access that advances its version.
@@ -69,9 +69,9 @@ pub fn run_round_verified_optimistic(
     arrivals_ns: &[u64],
 ) -> RoundStats {
     let pool = TrustedPool::new(workers);
-    let mut store = Some(StoreHandle::new_versioned(InMemoryStore::with_capacity(
-        objects,
-    )));
+    let mut store = Some(StoreHandle::new_versioned(
+        InMemoryVersionedStore::with_capacity(objects),
+    ));
     let stats = run_epochs(
         lat_stride,
         epoch_size,
@@ -82,7 +82,7 @@ pub fn run_round_verified_optimistic(
                 .iter()
                 .cloned()
                 .map(|request| {
-                    move |view: &ReadView<InMemoryStore<()>>| {
+                    move |view: &ReadView<InMemoryVersionedStore<()>>| {
                         let writes = execute(
                             &request,
                             spin_iters,
@@ -110,7 +110,7 @@ pub fn run_round_verified_optimistic(
 }
 
 // Reuse the existing store implementation across the two object-ID types.
-impl unverified_rt::CommitStore for InMemoryStore<()> {
+impl unverified_rt::CommitStore for InMemoryVersionedStore<()> {
     type Value = ();
 
     fn store_read(&self, object: &unverified_rt::ObjId) -> Option<()> {
@@ -144,7 +144,7 @@ pub fn run_round_unverified_optimistic(
         .build()
         .unwrap();
     let mut runtime = OptimisticRuntime::new(
-        InMemoryStore::with_capacity(objects),
+        InMemoryVersionedStore::with_capacity(objects),
         workers.try_into().unwrap(),
     );
     run_epochs(
@@ -157,7 +157,7 @@ pub fn run_round_unverified_optimistic(
                 .iter()
                 .cloned()
                 .map(|request| {
-                    move |view: &mut ReadView<'_, InMemoryStore<()>>| {
+                    move |view: &mut ReadView<'_, InMemoryVersionedStore<()>>| {
                         let writes = execute(&request, spin_iters, ObjId::new, |object| {
                             view.get(*object);
                         });

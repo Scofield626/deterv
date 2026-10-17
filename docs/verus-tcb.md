@@ -266,11 +266,10 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 
 ### `verified_rt/store.rs`
 
-- `InMemoryStore<V>` (`external_body` struct) and its `CommitStore` and `VersionedCommitStore` impls
+- `InMemoryStore<V>` (`external_body` struct) and its `CommitStore` impl
   (plain Rust outside the `verus!` block)
   Trusted predicate: a DashMap-backed key/value store implementing the
   external `CommitStore` trait faithfully.
-  Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
   Justification: concrete store implementations are user-provided runtime
   code by design; the framework's trust in them is centralized in
   `StoreHandle` (above).
@@ -311,6 +310,8 @@ Value claims remain conditional on the assumptions and induction in [task semant
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
 Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry above lists the trusted storage operations.
+`InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted `DashMap` implementation in `verified_optimistic_rt/store.rs`.
+Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
 `reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.

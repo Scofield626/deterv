@@ -9,22 +9,25 @@ pub mod verified_rt;
 use framework::spec::sequential::sequential_execution;
 use framework::store::StoreHandle;
 use framework::types::*;
-use verified_optimistic_rt::{run_epoch, ReadView};
-use verified_rt::{InMemoryStore, TrustedPool};
+use verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
+use verified_rt::TrustedPool;
 use vstd::prelude::*;
 
 verus! {
 
 pub fn completion_contract(
     pool: &TrustedPool,
-    storage: InMemoryStore<u64>,
+    storage: InMemoryVersionedStore<u64>,
     count: usize,
     reads_object: bool,
 )
     requires
         count < MAX_VERSION - INITIAL_VERSION,
 {
-    let task = move |view: &ReadView<InMemoryStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
+    let task = move |view: &ReadView<InMemoryVersionedStore<u64>>| -> (
+        Option<u64>,
+        Vec<(ObjId, u64)>,
+    )
         {
             let result = if reads_object {
                 view.get(ObjId { id: 0 })
@@ -63,8 +66,8 @@ pub fn completion_contract(
 }
 
 /// Verified callers can reuse storage after clearing its versions.
-pub fn chained_epochs(pool: &TrustedPool, storage: InMemoryStore<u64>) {
-    let task = |view: &ReadView<InMemoryStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
+pub fn chained_epochs(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) {
+    let task = |view: &ReadView<InMemoryVersionedStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
         { (view.get(ObjId { id: 0 }), Vec::new()) };
     let mut tasks = Vec::new();
     tasks.push(task);
@@ -80,10 +83,10 @@ pub fn chained_epochs(pool: &TrustedPool, storage: InMemoryStore<u64>) {
 }
 
 #[cfg(reject_optimistic_precondition)]
-pub fn rejected_callback(pool: &TrustedPool, storage: InMemoryStore<u64>) {
+pub fn rejected_callback(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) {
     let mut tasks = Vec::new();
     tasks.push(
-        |_view: &ReadView<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>)
+        |_view: &ReadView<InMemoryVersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
             requires
                 false,
             { ((), Vec::new()) },
