@@ -2,7 +2,7 @@
 pub mod framework;
 
 use framework::commit::CommittedEffects;
-use framework::types::ObjId;
+use framework::types::{ObjId, TaskId};
 use vstd::prelude::*;
 
 verus! {
@@ -11,7 +11,7 @@ verus! {
 pub fn release_duplicate_writes(
     committed: CommittedEffects<u64>,
     Ghost(store_id): Ghost<int>,
-    Ghost(task_id): Ghost<u64>,
+    Ghost(task_id): Ghost<TaskId>,
     obj: ObjId,
 )
     requires
@@ -41,7 +41,7 @@ pub fn release_duplicate_writes(
 pub fn release_empty_application(
     committed: CommittedEffects<u64>,
     Ghost(store_id): Ghost<int>,
-    Ghost(task_id): Ghost<u64>,
+    Ghost(task_id): Ghost<TaskId>,
 )
     requires
         committed.matches(store_id, task_id, Seq::empty()),

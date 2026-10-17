@@ -4,7 +4,7 @@ diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 @@ -356,7 +356,7 @@
              let ghost previous_log = log;
              let ghost previous_executions = executions;
-             log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
+             log = log.push(Transaction { task_id: i as TaskId, access_set: objects(access@) });
 -            executions.tracked_push(execution.get());
 +
              assert(executions.drop_last() == previous_executions);

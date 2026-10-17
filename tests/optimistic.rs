@@ -14,7 +14,7 @@ type Writes = Vec<(ObjId, u64)>;
 struct Store {
     values: Mutex<HashMap<ObjId, u64>>,
     versions: Mutex<HashMap<ObjId, SeqNum>>,
-    commits: Arc<Mutex<Vec<(u64, Writes)>>>,
+    commits: Arc<Mutex<Vec<(TaskID, Writes)>>>,
 }
 
 impl Store {
@@ -34,7 +34,7 @@ impl CommitStore for Store {
         self.values.lock().unwrap().get(object).copied()
     }
 
-    fn store_apply(&self, task_id: u64, writes: &[(ObjId, u64)]) {
+    fn store_apply(&self, task_id: TaskID, writes: &[(ObjId, u64)]) {
         self.values.lock().unwrap().extend(writes.iter().copied());
         self.commits
             .lock()
@@ -197,7 +197,7 @@ async fn values_need_neither_clone_nor_sync() {
             self.0.store_read(object).map(|value| Value(value.into()))
         }
 
-        fn store_apply(&self, task_id: u64, writes: &[(ObjId, Value)]) {
+        fn store_apply(&self, task_id: TaskID, writes: &[(ObjId, Value)]) {
             let writes: Vec<_> = writes
                 .iter()
                 .map(|(id, value)| (*id, value.0.get()))

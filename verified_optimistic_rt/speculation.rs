@@ -17,8 +17,8 @@ struct ReadsMatch {
     versions: IMap<ObjId, SeqNum>,
 }
 
-impl Predicate<Vec<(ObjId, u64)>> for ReadsMatch {
-    closed spec fn predicate(&self, reads: Vec<(ObjId, u64)>) -> bool {
+impl Predicate<Vec<(ObjId, SeqNum)>> for ReadsMatch {
+    closed spec fn predicate(&self, reads: Vec<(ObjId, SeqNum)>) -> bool {
         reads_match(reads@, self.versions)
     }
 }
@@ -29,7 +29,7 @@ impl Predicate<Vec<(ObjId, u64)>> for ReadsMatch {
 #[verifier::reject_recursive_types(S)]
 pub struct ReadView<'a, S: VersionedCommitStore> {
     store: &'a StoreHandle<S, Versioned>,
-    reads: InvCell<Vec<(ObjId, u64)>, ReadsMatch>,
+    reads: InvCell<Vec<(ObjId, SeqNum)>, ReadsMatch>,
 }
 
 impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
@@ -67,7 +67,7 @@ pub(super) tracked struct Execution<F, V, R> {
     // This proof-only map binds the callback's input view to its output; it is not copied at runtime.
     ghost input_state: IMap<ObjId, V>,
     // Recorded (object, version) pairs; each read value is input_state.get(object).
-    ghost reads: Seq<(ObjId, u64)>,
+    ghost reads: Seq<(ObjId, SeqNum)>,
     // Buffered (object, value) pairs returned by the callback.
     ghost writes: Seq<(ObjId, V)>,
     ghost result: R,
@@ -101,7 +101,7 @@ impl<F, V, R> Execution<F, V, R> {
         self.input_state
     }
 
-    pub(super) closed spec fn reads(self) -> Seq<(ObjId, u64)> {
+    pub(super) closed spec fn reads(self) -> Seq<(ObjId, SeqNum)> {
         self.reads
     }
 
@@ -117,7 +117,7 @@ impl<F, V, R> Execution<F, V, R> {
 /// Output of one callback invocation; writes remain buffered until commit.
 /// A retry replaces this entire value, including its reads, writes, and result.
 pub(super) struct Speculation<F, V, R> {
-    pub(super) reads: Vec<(ObjId, u64)>,
+    pub(super) reads: Vec<(ObjId, SeqNum)>,
     pub(super) writes: Vec<(ObjId, V)>,
     pub(super) result: R,
     pub(super) execution: Tracked<Execution<F, V, R>>,

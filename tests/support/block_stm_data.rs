@@ -1,4 +1,5 @@
 use super::super::aptos::scheduler::{ExecutionTaskType, SchedulerTask};
+use super::super::TaskID;
 use super::*;
 
 struct Store;
@@ -7,7 +8,7 @@ impl CommitStore for Store {
     fn store_read(&self, _: &ObjId) -> Option<Self::Value> {
         Some(Some(7))
     }
-    fn store_apply(&self, _: u64, _: &[(ObjId, Self::Value)]) {
+    fn store_apply(&self, _: TaskID, _: &[(ObjId, Self::Value)]) {
         panic!("speculation must not apply writes")
     }
 }

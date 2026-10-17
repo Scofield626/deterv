@@ -9,7 +9,7 @@ diff --git a/framework/commit.rs b/framework/commit.rs
 +verus! {
 +pub fn version_only_commit<S: CommitStore>(
 +    store: &StoreHandle<S, ReadWrite>,
-+    task_id: u64,
++    task_id: TaskId,
 +    writes: &Vec<(ObjId, S::Value)>,
 +    Tracked(invariants): Tracked<&Seq<Arc<ObjInvariant>>>,
 +    permits: PermitList,

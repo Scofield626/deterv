@@ -32,7 +32,7 @@ pub tracked struct StoreWitness<V> {
 impl<V> StoreWitness<V> {
     pub uninterp spec fn store_id(self) -> int;
 
-    pub uninterp spec fn task_id(self) -> u64;
+    pub uninterp spec fn task_id(self) -> TaskId;
 
     /// Exact ordered writes, including duplicate keys and empty batches.
     pub uninterp spec fn writes(self) -> Seq<(ObjId, V)>;
@@ -40,7 +40,12 @@ impl<V> StoreWitness<V> {
     /// A historical snapshot, not ownership of these permits.
     pub uninterp spec fn input_permits(self) -> PermitList;
 
-    pub open spec fn matches(self, store_id: int, task_id: u64, writes: Seq<(ObjId, V)>) -> bool {
+    pub open spec fn matches(
+        self,
+        store_id: int,
+        task_id: TaskId,
+        writes: Seq<(ObjId, V)>,
+    ) -> bool {
         &&& self.store_id() == store_id
         &&& self.task_id() == task_id
         &&& self.writes() == writes
@@ -62,7 +67,7 @@ pub trait ExCommitStore: Send + Sync {
 
     type Value: Send;
 
-    fn store_apply(&self, task_id: u64, writes: &[(ObjId, Self::Value)]);
+    fn store_apply(&self, task_id: TaskId, writes: &[(ObjId, Self::Value)]);
 
     fn store_read(&self, obj: &ObjId) -> Option<Self::Value>;
 }
@@ -75,7 +80,7 @@ pub trait ExVersionedCommitStore: CommitStore {
 
     fn store_version(&self, obj: &ObjId) -> SeqNum;
 
-    fn store_write_advance(&self, task_id: u64, obj: &ObjId, value: Self::Value);
+    fn store_write_advance(&self, task_id: TaskId, obj: &ObjId, value: Self::Value);
 
     fn store_clear_versions(&self);
 }
@@ -113,7 +118,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     #[verifier::external_body]
     pub(crate) fn apply(
         &self,
-        task_id: u64,
+        task_id: TaskId,
         writes: &Vec<(ObjId, S::Value)>,
         permits: Tracked<&PermitList>,
     ) -> (witness: Tracked<StoreWitness<S::Value>>)
@@ -171,25 +176,24 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
     }
 
     #[verifier::external_body]
-    pub fn read(&self, object: &ObjId) -> (out: (Option<S::Value>, u64))
+    pub fn read(&self, object: &ObjId) -> (out: (Option<S::Value>, SeqNum))
         ensures
             out.0 == self.values().get(*object),
-            out.1 == head_version(self.versions(), *object).value,
+            out.1 == head_version(self.versions(), *object),
     {
-        let (value, version) = self.inner.store_read_versioned(object);
-        (value, version.value)
+        self.inner.store_read_versioned(object)
     }
 
     #[verifier::external_body]
-    pub fn version(&self, object: &ObjId) -> (out: u64)
+    pub fn version(&self, object: &ObjId) -> (out: SeqNum)
         ensures
-            out == head_version(self.versions(), *object).value,
+            out == head_version(self.versions(), *object),
     {
-        self.inner.store_version(object).value
+        self.inner.store_version(object)
     }
 
     #[verifier::external_body]
-    pub(crate) fn write(&mut self, task_id: u64, object: ObjId, value: S::Value)
+    pub(crate) fn write(&mut self, task_id: TaskId, object: ObjId, value: S::Value)
         ensures
             self.values() == old(self).values().insert(object, value),
             self.versions() == old(self).versions(),
