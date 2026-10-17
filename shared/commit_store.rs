@@ -1,4 +1,4 @@
-use super::types::ObjId;
+use super::types::{ObjId, SeqNum};
 
 /// User-implemented storage operations.
 ///
@@ -20,13 +20,13 @@ pub trait CommitStore: Send + Sync {
 /// an object that has not advanced has the initial version.
 pub trait VersionedCommitStore: CommitStore {
     /// Read an object's current value and version from one entry.
-    fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, u64);
+    fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, SeqNum);
 
     /// Read an object's current version.
-    fn store_version(&self, obj: &ObjId) -> u64;
+    fn store_version(&self, obj: &ObjId) -> SeqNum;
 
-    /// Advance an object's version by one.
-    fn store_advance(&self, obj: &ObjId);
+    /// Apply one write and advance the object's version by one.
+    fn store_write_advance(&self, task_id: u64, obj: &ObjId, value: Self::Value);
 
     /// Return every object to the initial version and keep its value.
     fn store_clear_versions(&self);

@@ -1,5 +1,5 @@
 use crate::framework::store::{CommitStore, StoreHandle, Versioned, VersionedCommitStore};
-use crate::framework::types::{ObjId, INITIAL_VERSION};
+use crate::framework::types::{ObjId, SeqNum, TaskId, INITIAL_VERSION};
 use crate::verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
 use crate::verified_rt::TrustedPool;
 use std::sync::{Arc, Mutex};
@@ -92,33 +92,25 @@ fn versioned() -> StoreHandle<InMemoryVersionedStore<u64>, Versioned> {
 fn storage_versions() {
     let x = ObjId { id: 0 };
     let absent = ObjId { id: 1 };
-    let store = InMemoryVersionedStore::new();
+    let store = InMemoryVersionedStore::<u64>::new();
+    let read = |object| {
+        let (value, version) = store.store_read_versioned(&object);
+        (value, version.value)
+    };
     store.store_apply(0, &[(x, 7)]);
-    assert_eq!(store.store_read_versioned(&x), (Some(7), INITIAL_VERSION));
-    store.store_apply(1, &[(x, 8)]);
-    store.store_advance(&x);
-    store.store_advance(&absent);
-    assert_eq!(
-        store.store_read_versioned(&x),
-        (Some(8), INITIAL_VERSION + 1)
-    );
-    assert_eq!(
-        store.store_read_versioned(&absent),
-        (None, INITIAL_VERSION + 1)
-    );
-    store.store_advance(&absent);
-    assert_eq!(store.store_version(&absent), INITIAL_VERSION + 2);
-    assert_eq!(store.store_version(&x), INITIAL_VERSION + 1);
+    assert_eq!(read(x), (Some(7), INITIAL_VERSION));
+    store.store_write_advance(1, &x, 8);
+    assert_eq!(read(x), (Some(8), INITIAL_VERSION + 1));
+    store.store_write_advance(2, &x, 9);
+    assert_eq!(store.store_version(&x).value, INITIAL_VERSION + 2);
+    assert_eq!(read(absent), (None, INITIAL_VERSION));
     // Clearing keeps values, and later writes keep the cleared version.
     store.store_clear_versions();
-    assert_eq!(store.store_read_versioned(&x), (Some(8), INITIAL_VERSION));
-    store.store_apply(2, &[(absent, 3)]);
-    assert_eq!(
-        store.store_read_versioned(&absent),
-        (Some(3), INITIAL_VERSION)
-    );
-    store.store_advance(&x);
-    assert_eq!(store.store_version(&x), INITIAL_VERSION + 1);
+    assert_eq!(read(x), (Some(9), INITIAL_VERSION));
+    store.store_apply(3, &[(absent, 3)]);
+    assert_eq!(read(absent), (Some(3), INITIAL_VERSION));
+    store.store_write_advance(4, &x, 10);
+    assert_eq!(store.store_version(&x).value, INITIAL_VERSION + 1);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -157,17 +149,18 @@ impl CommitStore for DropStore {
 }
 
 impl VersionedCommitStore for DropStore {
-    fn store_read_versioned(&self, obj: &ObjId) -> (Option<u64>, u64) {
+    fn store_read_versioned(&self, obj: &ObjId) -> (Option<u64>, SeqNum) {
         assert!(self.failure != Failure::Read, "storage read failure");
         self.inner.store_read_versioned(obj)
     }
 
-    fn store_version(&self, obj: &ObjId) -> u64 {
+    fn store_version(&self, obj: &ObjId) -> SeqNum {
         self.inner.store_version(obj)
     }
 
-    fn store_advance(&self, obj: &ObjId) {
-        self.inner.store_advance(obj)
+    fn store_write_advance(&self, task_id: TaskId, obj: &ObjId, value: u64) {
+        self.inner.store_write_advance(task_id, obj, value);
+        assert!(self.failure != Failure::Commit, "storage commit failure");
     }
 
     fn store_clear_versions(&self) {

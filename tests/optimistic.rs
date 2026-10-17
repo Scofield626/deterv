@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use deterv::unverified_rt::optimistic::{EpochError, OptimisticRuntime, ReadView};
-use deterv::unverified_rt::{CommitStore, ObjId};
+use deterv::unverified_rt::{
+    CommitStore, ObjId, SeqNum, TaskID, VersionedCommitStore, INITIAL_VERSION,
+};
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
 
@@ -11,6 +13,7 @@ type Writes = Vec<(ObjId, u64)>;
 
 struct Store {
     values: Mutex<HashMap<ObjId, u64>>,
+    versions: Mutex<HashMap<ObjId, SeqNum>>,
     commits: Arc<Mutex<Vec<(u64, Writes)>>>,
 }
 
@@ -18,6 +21,7 @@ impl Store {
     fn new(values: impl IntoIterator<Item = (ObjId, u64)>) -> Self {
         Self {
             values: Mutex::new(values.into_iter().collect()),
+            versions: Mutex::default(),
             commits: Arc::default(),
         }
     }
@@ -36,6 +40,30 @@ impl CommitStore for Store {
             .lock()
             .unwrap()
             .push((task_id, writes.to_vec()));
+    }
+}
+
+impl VersionedCommitStore for Store {
+    fn store_read_versioned(&self, object: &ObjId) -> (Option<u64>, SeqNum) {
+        (self.store_read(object), self.store_version(object))
+    }
+
+    fn store_version(&self, object: &ObjId) -> SeqNum {
+        let versions = self.versions.lock().unwrap();
+        versions
+            .get(object)
+            .copied()
+            .unwrap_or(SeqNum::new(INITIAL_VERSION))
+    }
+
+    fn store_write_advance(&self, task_id: TaskID, object: &ObjId, value: u64) {
+        let version = self.store_version(object).next();
+        self.versions.lock().unwrap().insert(*object, version);
+        self.store_apply(task_id, &[(*object, value)]);
+    }
+
+    fn store_clear_versions(&self) {
+        self.versions.lock().unwrap().clear();
     }
 }
 
@@ -86,7 +114,10 @@ async fn shared_readers_and_blind_writers_do_not_retry() {
     assert_eq!(
         *runtime.store().commits.lock().unwrap(),
         (0..8)
-            .map(|index| (index, vec![(object(1), index), (object(1), index + 1)]))
+            .flat_map(|index| [
+                (index, vec![(object(1), index)]),
+                (index, vec![(object(1), index + 1)]),
+            ])
             .collect::<Vec<_>>()
     );
 }
@@ -123,7 +154,7 @@ async fn retry_failure_reports_committed_prefix_and_prevents_reuse() {
 }
 
 #[tokio::test]
-async fn storage_receives_empty_writes_and_epoch_local_task_ids() {
+async fn storage_receives_epoch_local_task_ids() {
     let mut runtime = OptimisticRuntime::new(Store::new([]), 1.try_into().unwrap());
     for expected in 0..2 {
         let epoch = runtime
@@ -132,7 +163,10 @@ async fn storage_receives_empty_writes_and_epoch_local_task_ids() {
                     let old = view.get(object(0)).unwrap_or(0);
                     (old, vec![(object(0), old + 1)])
                 },
-                |view: &mut ReadView<'_, Store>| (view.get(object(0)).unwrap_or(0), vec![]),
+                |view: &mut ReadView<'_, Store>| {
+                    let old = view.get(object(0)).unwrap_or(0);
+                    (old, vec![(object(1), old)])
+                },
             ])
             .await
             .unwrap();
@@ -143,9 +177,9 @@ async fn storage_receives_empty_writes_and_epoch_local_task_ids() {
         *runtime.store().commits.lock().unwrap(),
         vec![
             (0, vec![(object(0), 1)]),
-            (1, vec![]),
+            (1, vec![(object(1), 1)]),
             (0, vec![(object(0), 2)]),
-            (1, vec![]),
+            (1, vec![(object(1), 2)]),
         ]
     );
 }
@@ -169,6 +203,24 @@ async fn values_need_neither_clone_nor_sync() {
                 .map(|(id, value)| (*id, value.0.get()))
                 .collect();
             self.0.store_apply(task_id, &writes);
+        }
+    }
+
+    impl VersionedCommitStore for OwnedStore {
+        fn store_read_versioned(&self, object: &ObjId) -> (Option<Value>, SeqNum) {
+            (self.store_read(object), self.0.store_version(object))
+        }
+
+        fn store_version(&self, object: &ObjId) -> SeqNum {
+            self.0.store_version(object)
+        }
+
+        fn store_write_advance(&self, task_id: TaskID, object: &ObjId, value: Value) {
+            self.0.store_write_advance(task_id, object, value.0.get());
+        }
+
+        fn store_clear_versions(&self) {
+            self.0.store_clear_versions();
         }
     }
 
@@ -247,7 +299,7 @@ proptest! {
             runtime.store().commits.lock().unwrap().clear();
             let expected: Vec<_> = tasks.iter().enumerate().map(|(index, task)| {
                 let (result, writes) = task.execute(|key| sequential.get(&key).copied());
-                expected_commits.push((index as u64, writes.clone()));
+                expected_commits.extend(writes.iter().map(|&write| (index as TaskID, vec![write])));
                 sequential.extend(writes);
                 result
             }).collect();
@@ -309,10 +361,7 @@ async fn speculation_finishes_before_any_write_is_applied() {
     let output = run.await.unwrap();
     assert_eq!(output.results, [0, 1]);
     assert_eq!(output.retries, 1);
-    assert_eq!(
-        *commits.lock().unwrap(),
-        vec![(0, vec![(key, 1)]), (1, vec![])]
-    );
+    assert_eq!(*commits.lock().unwrap(), vec![(0, vec![(key, 1)])]);
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@ use std::vec::Vec;
 
 use super::permissions::PermitList;
 use super::spec::versions::head_version;
-use super::types::{ObjId, SeqNum};
+use super::types::{ObjId, SeqNum, TaskId};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
@@ -71,11 +71,11 @@ pub trait ExCommitStore: Send + Sync {
 pub trait ExVersionedCommitStore: CommitStore {
     type ExternalTraitSpecificationFor: VersionedCommitStore;
 
-    fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, u64);
+    fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, SeqNum);
 
-    fn store_version(&self, obj: &ObjId) -> u64;
+    fn store_version(&self, obj: &ObjId) -> SeqNum;
 
-    fn store_advance(&self, obj: &ObjId);
+    fn store_write_advance(&self, task_id: u64, obj: &ObjId, value: Self::Value);
 
     fn store_clear_versions(&self);
 }
@@ -176,7 +176,8 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
             out.0 == self.values().get(*object),
             out.1 == head_version(self.versions(), *object).value,
     {
-        self.inner.store_read_versioned(object)
+        let (value, version) = self.inner.store_read_versioned(object);
+        (value, version.value)
     }
 
     #[verifier::external_body]
@@ -184,7 +185,7 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         ensures
             out == head_version(self.versions(), *object).value,
     {
-        self.inner.store_version(object)
+        self.inner.store_version(object).value
     }
 
     #[verifier::external_body]
@@ -197,17 +198,17 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
     }
 
     #[verifier::external_body]
-    pub(crate) fn advance(&mut self, object: ObjId)
+    pub(crate) fn write_advance(&mut self, task_id: TaskId, object: ObjId, value: S::Value)
         requires
             head_version(old(self).versions(), object).can_advance(),
         ensures
-            self.values() == old(self).values(),
+            self.values() == old(self).values().insert(object, value),
             self.versions() == old(self).versions().insert(
                 object,
                 head_version(old(self).versions(), object).next_spec(),
             ),
     {
-        self.inner.store_advance(&object)
+        self.inner.store_write_advance(task_id, &object, value)
     }
 
     /// Prepare storage returned by `run_epoch` for the next epoch.

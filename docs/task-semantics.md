@@ -102,6 +102,7 @@ After each join, the coordinator recovers exclusive storage ownership through `A
 Validation requires every recorded version to equal the current storage version.
 A mismatch discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes advance versions, so read-only transactions never cause a retry.
+Commit writes each object's first value and advances its version in one storage call; later writes to that object update only its value.
 A successful `EpochOutput` exposes task completion, final storage values, and final-version equality with its committed transaction log.
 It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.

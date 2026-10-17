@@ -2,8 +2,8 @@
 //!
 //! Callbacks must be deterministic functions of tracked reads and immutable
 //! parameters, without external effects or store aliases. Values must remain
-//! stable through shared references. Storage must return current values and apply
-//! writes in order. No external code may change the store during an unfinished
+//! stable through shared references. Storage must return current values and versions,
+//! and apply writes in order. No external code may change the store during an unfinished
 //! epoch, including after cancellation. These are caller assumptions, not proofs.
 use std::collections::HashSet;
 use std::error::Error;
@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use super::{CommitStore, ObjId};
+use super::{ObjId, SeqNum, TaskID, VersionedCommitStore};
 
 mod pool;
 pub use pool::WorkerError;
@@ -21,32 +21,36 @@ use pool::WorkerPool;
 
 /// Read-only task access. Even an absent object becomes a read dependency.
 /// Buffered writes do not change reads within the same speculative transaction.
-pub struct ReadView<'a, S: CommitStore> {
+pub struct ReadView<'a, S: VersionedCommitStore> {
     store: &'a S,
-    reads: HashSet<ObjId>,
+    reads: Vec<(ObjId, SeqNum)>,
 }
 
-impl<S: CommitStore> ReadView<'_, S> {
+impl<S: VersionedCommitStore> ReadView<'_, S> {
     pub fn get(&mut self, object: ObjId) -> Option<S::Value> {
-        self.reads.insert(object);
-        self.store.store_read(&object)
+        let (value, version) = self.store.store_read_versioned(&object);
+        self.reads.push((object, version));
+        value
     }
 }
 
 struct SpeculativeTxn<V, R> {
-    reads: HashSet<ObjId>,
+    reads: Vec<(ObjId, SeqNum)>,
     result: R,
     writes: Vec<(ObjId, V)>,
 }
 
-fn execute<S: CommitStore, R, F>(store: Arc<S>, task: F) -> (F, SpeculativeTxn<S::Value, R>)
+fn execute<S: VersionedCommitStore, R, F>(
+    store: Arc<S>,
+    task: F,
+) -> (F, SpeculativeTxn<S::Value, R>)
 where
     F: Fn(&mut ReadView<'_, S>) -> (R, Vec<(ObjId, S::Value)>),
 {
     let mut view = ReadView {
         store: store.as_ref(),
         // Each get records a dependency as the task runs, including missing objects.
-        reads: HashSet::new(),
+        reads: Vec::new(),
     };
     let (result, writes) = task(&mut view);
     let txn = SpeculativeTxn {
@@ -103,13 +107,13 @@ impl Error for EpochError {
 /// Owns the shared store and allows only one epoch at a time.
 /// A fixed worker pool and its task queue persist across epochs.
 /// Dropping the runtime waits for submitted work and joins its workers.
-pub struct OptimisticRuntime<S: CommitStore> {
+pub struct OptimisticRuntime<S: VersionedCommitStore> {
     store: Arc<S>,
     workers: WorkerPool,
     usable: bool,
 }
 
-impl<S: CommitStore + 'static> OptimisticRuntime<S>
+impl<S: VersionedCommitStore + 'static> OptimisticRuntime<S>
 where
     S::Value: 'static,
 {
@@ -189,14 +193,16 @@ where
         }
 
         // Every speculative job has completed. Only accepted writes affect validation.
-        let mut changed = HashSet::new();
         let mut epoch = EpochOutput {
             results: Vec::with_capacity(txns.len()),
             retries: 0,
         };
         for (index, txn) in txns.into_iter().enumerate() {
             let (task, mut txn) = txn.unwrap();
-            let stale = !txn.reads.is_disjoint(&changed);
+            let stale = txn
+                .reads
+                .iter()
+                .any(|(object, version)| self.store.store_version(object) != *version);
             if stale {
                 // Drop the stale output before retrying, including its writes.
                 drop(txn);
@@ -212,9 +218,15 @@ where
                 txn = replacement;
                 epoch.retries += 1;
             }
-            self.store.store_apply(index as u64, &txn.writes);
-            for (object, _) in &txn.writes {
-                changed.insert(*object);
+            // Advance each written object once while applying writes in order.
+            let mut written = HashSet::new();
+            for (object, value) in txn.writes {
+                if written.insert(object) {
+                    self.store
+                        .store_write_advance(index as TaskID, &object, value);
+                } else {
+                    self.store.store_apply(index as TaskID, &[(object, value)]);
+                }
             }
             epoch.results.push(txn.result);
         }
