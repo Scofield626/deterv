@@ -49,7 +49,8 @@ impl WorkerPool {
                                     // A cancelled caller may leave a panicking output
                                     // destructor for this worker to run.
                                     let _ = catch_unwind(AssertUnwindSafe(job));
-                                    tokio::task::consume_budget().await;
+                                    // Run ready local futures before taking another job.
+                                    tokio::task::yield_now().await;
                                 }
                                 Err(crossbeam_channel::TryRecvError::Empty) => notified.await,
                                 Err(crossbeam_channel::TryRecvError::Disconnected) => break,
@@ -97,5 +98,29 @@ impl Drop for WorkerPool {
     fn drop(&mut self) {
         // Preserve detached-task behavior. Owners that need to join call shutdown.
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn local_future_runs_before_next_job() {
+        let mut pool = WorkerPool::new(1, None);
+        let (open, gate) = mpsc::channel();
+        let (log, order) = mpsc::channel();
+        // Queue both jobs while the only worker is blocked.
+        pool.execute(move || gate.recv().unwrap());
+        let spawned = log.clone();
+        pool.execute(move || {
+            tokio::task::spawn_local(async move { spawned.send("local future").unwrap() });
+        });
+        pool.execute(move || log.send("next job").unwrap());
+        open.send(()).unwrap();
+        let order: Vec<_> = order.iter().take(2).collect();
+        assert_eq!(order, ["local future", "next job"]);
+        pool.shutdown();
     }
 }
