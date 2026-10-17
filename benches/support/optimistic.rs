@@ -117,7 +117,7 @@ impl unverified_rt::CommitStore for InMemoryVersionedStore<()> {
         crate::framework::store::CommitStore::store_read(self, &ObjId { id: object.id })
     }
 
-    fn store_apply(&self, task_id: u64, writes: &[(unverified_rt::ObjId, ())]) {
+    fn store_apply(&self, task_id: unverified_rt::TaskID, writes: &[(unverified_rt::ObjId, ())]) {
         for (object, ()) in writes {
             crate::framework::store::CommitStore::store_apply(
                 self,

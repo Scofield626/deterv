@@ -17,7 +17,7 @@ impl CommitStore for Store {
         self.0.get(key).map(|entry| *entry)
     }
 
-    fn store_apply(&self, _: u64, writes: &[(ObjId, u64)]) {
+    fn store_apply(&self, _: TaskID, writes: &[(ObjId, u64)]) {
         for &(key, value) in writes {
             self.0.insert(key, value);
         }

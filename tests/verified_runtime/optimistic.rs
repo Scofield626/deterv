@@ -56,10 +56,8 @@ pub fn run() {
         .collect();
     let output = run_epoch(store, &pool, tasks).unwrap();
     assert_eq!(output.results, [9, 10]);
-    assert_eq!(
-        output.store.read(&ObjId { id: 0 }),
-        (Some(11), INITIAL_VERSION + 2)
-    );
+    let (value, version) = output.store.read(&ObjId { id: 0 });
+    assert_eq!((value, version.value), (Some(11), INITIAL_VERSION + 2));
     // Read-only commits leave versions unchanged, so shared reads stay valid.
     let calls = Arc::new(Mutex::new([0; 4]));
     let tasks = (0..4)
@@ -138,7 +136,7 @@ impl Drop for DropStore {
 impl CommitStore for DropStore {
     type Value = u64;
 
-    fn store_apply(&self, task_id: u64, writes: &[(ObjId, u64)]) {
+    fn store_apply(&self, task_id: TaskId, writes: &[(ObjId, u64)]) {
         self.inner.store_apply(task_id, writes);
         assert!(self.failure != Failure::Commit, "storage commit failure");
     }

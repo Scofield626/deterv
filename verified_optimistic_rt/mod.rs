@@ -366,7 +366,7 @@ pub fn run_epoch<
             assert(objects(access@) =~= write_data_objs(write_seq));
             let ghost previous_log = log;
             let ghost previous_executions = executions;
-            log = log.push(Transaction { task_id: i as u64, access_set: objects(access@) });
+            log = log.push(Transaction { task_id: i as TaskId, access_set: objects(access@) });
             executions.tracked_push(execution.get());
             assert(executions.drop_last() == previous_executions);
             assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(j)

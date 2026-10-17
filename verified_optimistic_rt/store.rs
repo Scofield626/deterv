@@ -63,7 +63,7 @@ impl<V: Clone + Send + Sync> InMemoryVersionedStore<V> {
 impl<V: Clone + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
     type Value = V;
 
-    fn store_apply(&self, _task_id: u64, writes: &[(ObjId, V)]) {
+    fn store_apply(&self, _task_id: TaskId, writes: &[(ObjId, V)]) {
         for (obj, value) in writes {
             self.data
                 .entry(*obj)

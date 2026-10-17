@@ -7,7 +7,7 @@ diff --git a/framework/commit.rs b/framework/commit.rs
  pub fn commit_effects<S: CommitStore>(
 +    unrelated: Tracked<StoreWitness<S::Value>>,
      store: &StoreHandle<S, ReadWrite>,
-     task_id: u64,
+     task_id: TaskId,
      writes: &Vec<(ObjId, S::Value)>,
 @@ -62,6 +63,14 @@
      permits: PermitList,
