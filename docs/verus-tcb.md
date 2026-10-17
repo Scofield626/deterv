@@ -75,7 +75,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
 
 - `StoreHandle<S, Versioned>` operations (`external_body`) and `versions`/`values` (`uninterp spec`)
   Trusted predicate: `read` and `version` return an object's current value and version.
-  `write` and `advance` change only the stated object's value or version.
+  `write` changes only the stated object's value; `write_advance` also advances its version by one.
   `new_versioned` and `clear_versions` return every object to the initial version and keep values.
   Justification: `VersionedCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
   Mutating operations take `&mut self`, so these views change only while the coordinator owns the handle.

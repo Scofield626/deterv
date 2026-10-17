@@ -37,7 +37,7 @@ Equality with serial callback results also requires deterministic callbacks; eve
 See the [optimistic task contract](docs/task-semantics.md#optimistic-epochs) and [verified tests](tests/verified_runtime/optimistic.rs).
 
 [`OptimisticRuntime`](unverified_rt/optimistic/mod.rs) tracks reads during execution and commits in batch order, retrying stale reads.
-It accepts a user-supplied [`CommitStore`](shared/commit_store.rs); `ReadView::get` tracks reads and returns owned values.
+It accepts a user-supplied [`VersionedCommitStore`](shared/commit_store.rs); `ReadView::get` records each read with its storage version and returns owned values.
 It needs no declared access sets and has no Verus proof.
 See the [tests](tests/optimistic.rs) for usage and the module documentation for caller assumptions.
 
@@ -167,6 +167,7 @@ Epochs run in input order and reuse the worker pool and storage; the last epoch 
 `run_epoch` takes a fixed batch, so each epoch starts after its last request arrives.
 Both optimistic runners use `InMemoryVersionedStore`, with capacity reserved for the workload's touched objects.
 Between epochs, the verified runner calls `clear_versions`, which keeps values and resets versions as `run_epoch` requires.
+Both runners make the same storage calls to validate and commit each transaction.
 Read/write markers represent the generated key accesses for validation and retries; the benchmark has no application payload.
 Throughput includes validation, retries, and commits.
 Latency runs from scheduled arrival until the request's epoch returns results.

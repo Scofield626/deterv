@@ -87,8 +87,9 @@ impl<V: Clone + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> 
             .map_or(INITIAL_VERSION, |entry| self.current_version(&entry))
     }
 
-    fn store_advance(&self, obj: &ObjId) {
+    fn store_write_advance(&self, _task_id: u64, obj: &ObjId, value: V) {
         let mut entry = self.data.entry(*obj).or_insert_with(|| self.new_entry());
+        entry.value = Some(value);
         entry.version = self.current_version(&entry) + 1;
         entry.epoch = self.epoch.load(Ordering::Relaxed);
     }

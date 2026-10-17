@@ -75,7 +75,7 @@ pub trait ExVersionedCommitStore: CommitStore {
 
     fn store_version(&self, obj: &ObjId) -> u64;
 
-    fn store_advance(&self, obj: &ObjId);
+    fn store_write_advance(&self, task_id: u64, obj: &ObjId, value: Self::Value);
 
     fn store_clear_versions(&self);
 }
@@ -197,17 +197,17 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
     }
 
     #[verifier::external_body]
-    pub(crate) fn advance(&mut self, object: ObjId)
+    pub(crate) fn write_advance(&mut self, task_id: u64, object: ObjId, value: S::Value)
         requires
             head_version(old(self).versions(), object).can_advance(),
         ensures
-            self.values() == old(self).values(),
+            self.values() == old(self).values().insert(object, value),
             self.versions() == old(self).versions().insert(
                 object,
                 head_version(old(self).versions(), object).next_spec(),
             ),
     {
-        self.inner.store_advance(&object)
+        self.inner.store_write_advance(task_id, &object, value)
     }
 
     /// Prepare storage returned by `run_epoch` for the next epoch.

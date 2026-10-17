@@ -1,12 +1,12 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -511,7 +511,7 @@
+@@ -356,7 +356,7 @@
              let ghost k = iter.index() as int;
              let (object, value) = write;
              if access.insert(object.id) {
--                store.advance(object);
-+
+-                store.write_advance(i as u64, object, value);
++                store.write(i as u64, object, value);
+             } else {
+                 store.write(i as u64, object, value);
              }
-             store.write(i as u64, object, value);
-             assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));

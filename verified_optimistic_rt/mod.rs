@@ -339,7 +339,7 @@ pub fn run_epoch<
         let ghost prior_values = store.values();
         let ghost write_seq = writes@;
 
-        // Advance each written object once, then apply writes in order.
+        // Advance each written object once while applying writes in order.
         let mut access: HashSet<u64> = HashSet::new();
         for write in iter: writes.into_iter()
             invariant
@@ -356,9 +356,10 @@ pub fn run_epoch<
             let ghost k = iter.index() as int;
             let (object, value) = write;
             if access.insert(object.id) {
-                store.advance(object);
+                store.write_advance(i as u64, object, value);
+            } else {
+                store.write(i as u64, object, value);
             }
-            store.write(i as u64, object, value);
             assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
         }
         proof {

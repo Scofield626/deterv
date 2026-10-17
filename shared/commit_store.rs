@@ -25,8 +25,8 @@ pub trait VersionedCommitStore: CommitStore {
     /// Read an object's current version.
     fn store_version(&self, obj: &ObjId) -> u64;
 
-    /// Advance an object's version by one.
-    fn store_advance(&self, obj: &ObjId);
+    /// Apply one write and advance the object's version by one.
+    fn store_write_advance(&self, task_id: u64, obj: &ObjId, value: Self::Value);
 
     /// Return every object to the initial version and keep its value.
     fn store_clear_versions(&self);

@@ -84,6 +84,7 @@ The optimistic adapters record the same accessed keys as reads and buffered writ
 Each epoch starts after its last request arrives, and its sampled latencies end when `run_epoch` returns.
 Both optimistic runners use `InMemoryVersionedStore`, with capacity reserved for the workload's touched objects.
 The verified runner clears its versions between epochs.
+Both runners make the same storage calls to validate and commit each transaction.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.
