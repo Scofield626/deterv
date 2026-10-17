@@ -73,6 +73,14 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Downstream callers: framework helpers and runtime tests that read through a
   `ReadWrite` handle.
 
+- `StoreHandle<S, Versioned>` operations (`external_body`) and `versions`/`values` (`uninterp spec`)
+  Trusted predicate: `read` and `version` return an object's current value and version.
+  `write` and `advance` change only the stated object's value or version.
+  `new_versioned` and `clear_versions` return every object to the initial version and keep values.
+  Justification: `VersionedCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
+  Mutating operations take `&mut self`, so these views change only while the coordinator owns the handle.
+  Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
+
 `TaskStore::read` is verified and checks declared access before using the trusted read above.
 `reject_access` is a trusted, unconditionally panicking failure shell.
 See [task semantics](task-semantics.md) for assumptions about access to shared store state, including through captured references.
@@ -297,12 +305,13 @@ Use the repaired contracts and regression probes; the later fuel hint alone does
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
 
-### `framework/versioned_store.rs` and `verified_optimistic_rt/mod.rs`
+### `verified_optimistic_rt/mod.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
-Storage implements the verified `VersionedCommitStore` trait; other implementations must prove its contracts.
-`InMemoryVersionedStore<V>` proves them against vstd's `HashMap` specifications, using copyable values.
+Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry above lists the trusted storage operations.
+`InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted `DashMap` implementation in `verified_optimistic_rt/store.rs`.
+Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
 `reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.

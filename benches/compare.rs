@@ -58,6 +58,10 @@ impl Runtime {
             Self::UnverifiedOptimistic => "unverified-optimistic",
         }
     }
+
+    fn optimistic(self) -> bool {
+        matches!(self, Self::VerifiedOptimistic | Self::UnverifiedOptimistic)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -67,7 +71,7 @@ impl Runtime {
 struct Config {
     workers: usize,
     request_num: usize,
-    epoch_size: Option<usize>,
+    epoch_sizes: Vec<usize>,
     obj_per_req: usize,
     obj_store_size: u64,
     work_us: u64,
@@ -87,7 +91,7 @@ impl Config {
         Self {
             workers: 16,
             request_num: 1_000_000,
-            epoch_size: None,
+            epoch_sizes: vec![1_000, 10_000, 100_000],
             obj_per_req: 10,
             obj_store_size: 10_000_000,
             work_us: 50,
@@ -147,8 +151,11 @@ fn parse_config() -> Config {
             }
             "--workers" => c.workers = val().parse().unwrap_or_else(|_| die("bad --workers")),
             "--requests" => c.request_num = val().parse().unwrap_or_else(|_| die("bad --requests")),
-            "--epoch-size" => {
-                c.epoch_size = Some(val().parse().unwrap_or_else(|_| die("bad --epoch-size")))
+            "--epoch-sizes" => {
+                c.epoch_sizes = val()
+                    .split(',')
+                    .map(|n| n.parse().unwrap_or_else(|_| die("bad --epoch-sizes")))
+                    .collect();
             }
             "--objs-per-req" => {
                 c.obj_per_req = val().parse().unwrap_or_else(|_| die("bad --objs-per-req"))
@@ -200,8 +207,8 @@ fn parse_config() -> Config {
     if c.rounds == 0 {
         die("--rounds must be > 0");
     }
-    if c.epoch_size == Some(0) {
-        die("--epoch-size must be > 0");
+    if c.epoch_sizes.contains(&0) {
+        die("--epoch-sizes must be > 0");
     }
     if c.rates.iter().any(|rate| !rate.is_finite() || *rate <= 0.0) {
         die("--rates must contain positive finite rates");
@@ -215,7 +222,9 @@ fn print_help() {
     println!("Flags (defaults match the agreed methodology):");
     println!("  --workers <n>         Worker threads          (default 16)");
     println!("  --requests <n>        Requests per round      (default 1000000)");
-    println!("  --epoch-size <n>      Max requests per optimistic epoch (default --requests)");
+    println!(
+        "  --epoch-sizes <list>  Max requests per optimistic epoch (default 1000,10000,100000)"
+    );
     println!("  --objs-per-req <n>    Objects per request     (default 10)");
     println!("  --obj-store-size <n>  Object id namespace     (default 10000000)");
     println!("  --work-us <n>         Per-task work, µs       (default 50)");
@@ -308,19 +317,20 @@ fn run_round_unverified(
 
 fn print_table_header() {
     println!(
-        "  {:<22} {:>12} {:>9} {:>9} {:>9} {:>9} {:>10} {:>10}",
-        "runtime", "thrpt/s", "mean", "p50", "p90", "p99", "p99.9", "max"
+        "  {:<22} {:>7} {:>12} {:>9} {:>9} {:>9} {:>9} {:>10} {:>10}",
+        "runtime", "epoch", "thrpt/s", "mean", "p50", "p90", "p99", "p99.9", "max"
     );
     println!(
-        "  {:<22} {:>12} {:>9} {:>9} {:>9} {:>9} {:>10} {:>10}",
-        "", "(req/s)", "(µs)", "(µs)", "(µs)", "(µs)", "(µs)", "(µs)"
+        "  {:<22} {:>7} {:>12} {:>9} {:>9} {:>9} {:>9} {:>10} {:>10}",
+        "", "(req)", "(req/s)", "(µs)", "(µs)", "(µs)", "(µs)", "(µs)", "(µs)"
     );
 }
 
-fn print_row(label: &str, s: &RoundStats) {
+fn print_row(label: &str, epoch_size: Option<usize>, s: &RoundStats) {
+    let epoch = epoch_size.map_or("-".to_string(), |n| n.to_string());
     println!(
-        "  {:<22} {:>12.0} {:>9.1} {:>9.1} {:>9.1} {:>9.1} {:>10.1} {:>10.1}",
-        label, s.throughput, s.mean_us, s.p50_us, s.p90_us, s.p99_us, s.p999_us, s.max_us
+        "  {:<22} {:>7} {:>12.0} {:>9.1} {:>9.1} {:>9.1} {:>9.1} {:>10.1} {:>10.1}",
+        label, epoch, s.throughput, s.mean_us, s.p50_us, s.p90_us, s.p99_us, s.p999_us, s.max_us
     );
 }
 
@@ -330,14 +340,28 @@ fn print_row(label: &str, s: &RoundStats) {
 
 fn main() {
     let cfg = parse_config();
-    let epoch_size = cfg.epoch_size.unwrap_or(cfg.request_num);
+    // Epoch size does not affect pessimistic runtimes, so they run once.
+    let mut runs: Vec<(Runtime, Option<usize>)> = cfg
+        .runtimes
+        .iter()
+        .filter(|runtime| !runtime.optimistic())
+        .map(|&runtime| (runtime, None))
+        .collect();
+    for &epoch_size in &cfg.epoch_sizes {
+        runs.extend(
+            cfg.runtimes
+                .iter()
+                .filter(|runtime| runtime.optimistic())
+                .map(|&runtime| (runtime, Some(epoch_size))),
+        );
+    }
 
     println!("=== Verified vs Unverified runtime comparison ===");
     println!(
-        "workers={} requests={} epoch-size={} objs/req={} obj-pool={} work={}µs rounds={} seed={}",
+        "workers={} requests={} epoch-sizes={:?} objs/req={} obj-pool={} work={}µs rounds={} seed={}",
         cfg.workers,
         cfg.request_num,
-        epoch_size,
+        cfg.epoch_sizes,
         cfg.obj_per_req,
         cfg.obj_store_size,
         cfg.work_us,
@@ -383,7 +407,7 @@ fn main() {
             );
             print_table_header();
 
-            for &runtime in &cfg.runtimes {
+            for &(runtime, epoch_size) in &runs {
                 let mut rounds = Vec::with_capacity(cfg.rounds);
                 for _ in 0..cfg.rounds {
                     let stats = match runtime {
@@ -410,25 +434,27 @@ fn main() {
                             &arrivals,
                         ),
                         Runtime::VerifiedOptimistic => run_round_verified_optimistic(
+                            workload.touched_objs.len(),
                             cfg.workers,
                             spin_iters,
                             cfg.lat_stride,
-                            epoch_size,
+                            epoch_size.unwrap(),
                             &workload.requests,
                             &arrivals,
                         ),
                         Runtime::UnverifiedOptimistic => run_round_unverified_optimistic(
+                            workload.touched_objs.len(),
                             cfg.workers,
                             spin_iters,
                             cfg.lat_stride,
-                            epoch_size,
+                            epoch_size.unwrap(),
                             &workload.requests,
                             &arrivals,
                         ),
                     };
                     rounds.push(stats);
                 }
-                print_row(runtime.label(), &median_stats(&rounds));
+                print_row(runtime.label(), epoch_size, &median_stats(&rounds));
             }
             println!();
         }

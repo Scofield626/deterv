@@ -13,3 +13,21 @@ pub trait CommitStore: Send + Sync {
     /// Read an object's current runtime value.
     fn store_read(&self, obj: &ObjId) -> Option<Self::Value>;
 }
+
+/// Version operations for optimistic epochs, under the same trust as `CommitStore`.
+///
+/// A version counts advances since the last `store_clear_versions`;
+/// an object that has not advanced has the initial version.
+pub trait VersionedCommitStore: CommitStore {
+    /// Read an object's current value and version from one entry.
+    fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, u64);
+
+    /// Read an object's current version.
+    fn store_version(&self, obj: &ObjId) -> u64;
+
+    /// Advance an object's version by one.
+    fn store_advance(&self, obj: &ObjId);
+
+    /// Return every object to the initial version and keep its value.
+    fn store_clear_versions(&self);
+}

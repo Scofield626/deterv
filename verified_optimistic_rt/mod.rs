@@ -5,16 +5,19 @@ use crate::framework::spec::sequential::{
     Transaction,
 };
 use crate::framework::spec::versions::advance_head;
-use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
+use crate::framework::store::{
+    apply_writes, write_data_objs, StoreHandle, Versioned, VersionedCommitStore,
+};
 use crate::framework::types::*;
-use crate::framework::versioned_store::apply_writes;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 mod speculation;
+mod store;
 mod validation;
 pub use speculation::ReadView;
 use speculation::{speculate, Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
+pub use store::InMemoryVersionedStore;
 use validation::{reads_match, validate_reads};
 use vstd::prelude::*;
 use vstd::std_specs::hash::*;
@@ -243,6 +246,11 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         &&& committed_executions::<S, F, R>(executions, tasks, self.results@, self.log@, initial)
         &&& self.store.values() == apply_executions(initial, executions)
     }
+
+    /// Return storage; `clear_versions` prepares it for another epoch.
+    pub fn into_store(self) -> StoreHandle<S, Versioned> {
+        self.store
+    }
 }
 
 /// Speculate one epoch, then validate and commit transactions in input order.
@@ -350,7 +358,7 @@ pub fn run_epoch<
             if access.insert(object.id) {
                 store.advance(object);
             }
-            store.write(object, value);
+            store.write(i as u64, object, value);
             assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
         }
         proof {

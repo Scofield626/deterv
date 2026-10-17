@@ -16,7 +16,6 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Versioned` handle modes, checked task facade, and local application witness |
-| `framework/versioned_store.rs` | Verified per-object value and version storage for optimistic epochs |
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
@@ -29,6 +28,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/mod.rs` | Join speculation, recover storage ownership, and commit in input order with execution evidence |
 | `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
 | `verified_optimistic_rt/validation.rs` | Compare each recorded read version with current storage |
+| `verified_optimistic_rt/store.rs` | Trusted `DashMap` storage with one value and version entry per object |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
@@ -80,10 +80,10 @@ Run `scripts/verus-mutation-tests.sh` to check the controls and all mutation cas
 
 Pessimistic benchmark task bodies perform calibrated work and return no store updates; those runners do not measure access-check scanning overhead.
 The optimistic adapters record the same accessed keys as reads and buffered writes with unit values, so validation detects conflicts without an application payload.
-`--epoch-size` bounds optimistic epochs, which execute in input order on a reused worker pool with the existing arrival schedule.
-The comparison script sweeps 1,000, 10,000, and 100,000 requests per epoch unless `--epoch-size` selects one setting.
-Verified epochs start with fresh version metadata for their payload-free access markers.
-Latency samples come from accepted callback results; a retry replaces the discarded execution's sample.
+`--epoch-sizes` bounds optimistic epochs, which execute in input order on a reused worker pool and store with the existing arrival schedule.
+Each epoch starts after its last request arrives, and its sampled latencies end when `run_epoch` returns.
+Both optimistic runners use `InMemoryVersionedStore`, with capacity reserved for the workload's touched objects.
+The verified runner clears its versions between epochs.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.

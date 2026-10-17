@@ -9,8 +9,7 @@ use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
 
-pub use super::commit_store::CommitStore;
-pub use super::versioned_store::VersionedCommitStore;
+pub use super::commit_store::{CommitStore, VersionedCommitStore};
 
 verus! {
 
@@ -66,6 +65,19 @@ pub trait ExCommitStore: Send + Sync {
     fn store_apply(&self, task_id: u64, writes: &[(ObjId, Self::Value)]);
 
     fn store_read(&self, obj: &ObjId) -> Option<Self::Value>;
+}
+
+#[verifier::external_trait_specification]
+pub trait ExVersionedCommitStore: CommitStore {
+    type ExternalTraitSpecificationFor: VersionedCommitStore;
+
+    fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, u64);
+
+    fn store_version(&self, obj: &ObjId) -> u64;
+
+    fn store_advance(&self, obj: &ObjId);
+
+    fn store_clear_versions(&self);
 }
 
 /// Runtime store owned by the framework. Tasks borrow an access-checked
@@ -129,46 +141,62 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     }
 }
 
+/// Apply an ordered write sequence; the last write to an object wins.
+pub open spec fn apply_writes<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>) -> IMap<ObjId, V>
+    decreases writes.len(),
+{
+    if writes.len() == 0 {
+        values
+    } else {
+        let last = writes[writes.len() - 1];
+        apply_writes(values, writes.drop_last()).insert(last.0, last.1)
+    }
+}
+
+/// Trusted storage operations for optimistic epochs, with the same scope as `read` and `apply`.
+/// Mutation needs exclusive ownership of the handle, so its views change only through `&mut`.
 impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
-    pub closed spec fn versions(&self) -> IMap<ObjId, SeqNum> {
-        self.inner.versions()
-    }
+    pub uninterp spec fn versions(&self) -> IMap<ObjId, SeqNum>;
 
-    pub closed spec fn values(&self) -> IMap<ObjId, S::Value> {
-        self.inner.values()
-    }
+    pub uninterp spec fn values(&self) -> IMap<ObjId, S::Value>;
 
+    /// Take ownership of the store and clear its versions for the first epoch.
+    #[verifier::external_body]
     pub fn new_versioned(store: S) -> (h: Self)
         ensures
-            h.versions() == store.versions(),
-            h.values() == store.values(),
+            h.versions() == IMap::<ObjId, SeqNum>::empty(),
     {
+        store.store_clear_versions();
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
 
+    #[verifier::external_body]
     pub fn read(&self, object: &ObjId) -> (out: (Option<S::Value>, u64))
         ensures
             out.0 == self.values().get(*object),
             out.1 == head_version(self.versions(), *object).value,
     {
-        self.inner.read(object)
+        self.inner.store_read_versioned(object)
     }
 
+    #[verifier::external_body]
     pub fn version(&self, object: &ObjId) -> (out: u64)
         ensures
             out == head_version(self.versions(), *object).value,
     {
-        self.inner.version(object)
+        self.inner.store_version(object)
     }
 
-    pub(crate) fn write(&mut self, object: ObjId, value: S::Value)
+    #[verifier::external_body]
+    pub(crate) fn write(&mut self, task_id: u64, object: ObjId, value: S::Value)
         ensures
             self.values() == old(self).values().insert(object, value),
             self.versions() == old(self).versions(),
     {
-        self.inner.write(object, value)
+        self.inner.store_apply(task_id, &[(object, value)])
     }
 
+    #[verifier::external_body]
     pub(crate) fn advance(&mut self, object: ObjId)
         requires
             head_version(old(self).versions(), object).can_advance(),
@@ -179,7 +207,17 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
                 head_version(old(self).versions(), object).next_spec(),
             ),
     {
-        self.inner.advance(object)
+        self.inner.store_advance(&object)
+    }
+
+    /// Prepare storage returned by `run_epoch` for the next epoch.
+    #[verifier::external_body]
+    pub fn clear_versions(&mut self)
+        ensures
+            self.values() == old(self).values(),
+            self.versions() == IMap::<ObjId, SeqNum>::empty(),
+    {
+        self.inner.store_clear_versions()
     }
 }
 

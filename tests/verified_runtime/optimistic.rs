@@ -1,7 +1,6 @@
-use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
-use crate::framework::types::ObjId;
-use crate::framework::versioned_store::InMemoryVersionedStore;
-use crate::verified_optimistic_rt::{run_epoch, ReadView};
+use crate::framework::store::{CommitStore, StoreHandle, Versioned, VersionedCommitStore};
+use crate::framework::types::{ObjId, INITIAL_VERSION};
+use crate::verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
 use crate::verified_rt::TrustedPool;
 use std::sync::{Arc, Mutex};
 
@@ -38,12 +37,29 @@ pub fn run() {
         })
         .collect();
     let output = run_epoch(versioned(), &pool, tasks).unwrap();
-    let (store, results) = (output.store, output.results);
+    let (mut store, results) = (output.store, output.results);
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
     assert_eq!(store.read(&ObjId { id: 0 }).0, Some(9));
     assert_eq!(store.read(&ObjId { id: 1 }).0, Some(10));
     assert_eq!(store.read(&ObjId { id: 2 }).0, None);
+    // A reused store keeps committed values, and validation restarts from initial versions.
+    store.clear_versions();
+    let tasks = (0..2)
+        .map(|_| {
+            |view: &ReadView<InMemoryVersionedStore<u64>>| {
+                let x = ObjId { id: 0 };
+                let value = view.get(x).unwrap();
+                (value, vec![(x, value + 1)])
+            }
+        })
+        .collect();
+    let output = run_epoch(store, &pool, tasks).unwrap();
+    assert_eq!(output.results, [9, 10]);
+    assert_eq!(
+        output.store.read(&ObjId { id: 0 }),
+        (Some(11), INITIAL_VERSION + 2)
+    );
     // Read-only commits leave versions unchanged, so shared reads stay valid.
     let calls = Arc::new(Mutex::new([0; 4]));
     let tasks = (0..4)
@@ -74,20 +90,35 @@ fn versioned() -> StoreHandle<InMemoryVersionedStore<u64>, Versioned> {
 }
 
 fn storage_versions() {
-    use crate::framework::types::INITIAL_VERSION;
     let x = ObjId { id: 0 };
     let absent = ObjId { id: 1 };
-    let mut store = InMemoryVersionedStore::new();
-    store.write(x, 7);
-    assert_eq!(store.read(&x), (Some(7), INITIAL_VERSION));
-    store.write(x, 8);
-    store.advance(x);
-    store.advance(absent);
-    assert_eq!(store.read(&x), (Some(8), INITIAL_VERSION + 1));
-    assert_eq!(store.read(&absent), (None, INITIAL_VERSION + 1));
-    store.advance(absent);
-    assert_eq!(store.version(&absent), INITIAL_VERSION + 2);
-    assert_eq!(store.version(&x), INITIAL_VERSION + 1);
+    let store = InMemoryVersionedStore::new();
+    store.store_apply(0, &[(x, 7)]);
+    assert_eq!(store.store_read_versioned(&x), (Some(7), INITIAL_VERSION));
+    store.store_apply(1, &[(x, 8)]);
+    store.store_advance(&x);
+    store.store_advance(&absent);
+    assert_eq!(
+        store.store_read_versioned(&x),
+        (Some(8), INITIAL_VERSION + 1)
+    );
+    assert_eq!(
+        store.store_read_versioned(&absent),
+        (None, INITIAL_VERSION + 1)
+    );
+    store.store_advance(&absent);
+    assert_eq!(store.store_version(&absent), INITIAL_VERSION + 2);
+    assert_eq!(store.store_version(&x), INITIAL_VERSION + 1);
+    // Clearing keeps values, and later writes keep the cleared version.
+    store.store_clear_versions();
+    assert_eq!(store.store_read_versioned(&x), (Some(8), INITIAL_VERSION));
+    store.store_apply(2, &[(absent, 3)]);
+    assert_eq!(
+        store.store_read_versioned(&absent),
+        (Some(3), INITIAL_VERSION)
+    );
+    store.store_advance(&x);
+    assert_eq!(store.store_version(&x), INITIAL_VERSION + 1);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,40 +143,38 @@ impl Drop for DropStore {
 }
 
 // Failure injection is runtime-only; it is not a verified storage implementation.
-vstd::prelude::verus! {
-
-#[verifier::external]
-impl VersionedCommitStore for DropStore {
+impl CommitStore for DropStore {
     type Value = u64;
 
-    spec fn versions(&self) -> vstd::imap::IMap<ObjId, crate::framework::types::SeqNum> {
-        self.inner.versions()
-    }
-
-    spec fn values(&self) -> vstd::imap::IMap<ObjId, u64> {
-        self.inner.values()
-    }
-
-    fn read(&self, object: &ObjId) -> (Option<u64>, u64) {
-        assert!(self.failure != Failure::Read, "storage read failure");
-        self.inner.read(object)
-    }
-
-    fn version(&self, object: &ObjId) -> u64 {
-        self.inner.version(object)
-    }
-
-    fn write(&mut self, object: ObjId, value: u64) {
-        self.inner.write(object, value);
+    fn store_apply(&self, task_id: u64, writes: &[(ObjId, u64)]) {
+        self.inner.store_apply(task_id, writes);
         assert!(self.failure != Failure::Commit, "storage commit failure");
     }
 
-    fn advance(&mut self, object: ObjId) {
-        self.inner.advance(object)
+    fn store_read(&self, obj: &ObjId) -> Option<u64> {
+        self.inner.store_read(obj)
     }
 }
 
-} // verus!
+impl VersionedCommitStore for DropStore {
+    fn store_read_versioned(&self, obj: &ObjId) -> (Option<u64>, u64) {
+        assert!(self.failure != Failure::Read, "storage read failure");
+        self.inner.store_read_versioned(obj)
+    }
+
+    fn store_version(&self, obj: &ObjId) -> u64 {
+        self.inner.store_version(obj)
+    }
+
+    fn store_advance(&self, obj: &ObjId) {
+        self.inner.store_advance(obj)
+    }
+
+    fn store_clear_versions(&self) {
+        self.inner.store_clear_versions()
+    }
+}
+
 fn releases_storage() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::sync::atomic::{AtomicUsize, Ordering};
