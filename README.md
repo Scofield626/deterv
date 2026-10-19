@@ -150,6 +150,9 @@ scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,
 
 The comparison retains the paper benchmark settings: 16 workers, a 10M keyspace, 50 µs calibrated work, and uniform/Zipf access distributions.
 It reuses the generated requests, Poisson arrival schedule, throughput calculation, and sampled latency percentiles across all four runtimes.
+Pessimistic dependency tables reserve capacity before timing starts.
+The verified controller reserves one entry per touched object; the unverified controller reserves one per generated access to allow pending versions.
+Initial table allocation is excluded from throughput and latency; task submission, execution, and dependency operations remain timed.
 `verified` and `unverified` select the existing pessimistic runners; `verified-optimistic` and `unverified-optimistic` select the optimistic runners.
 All four run by default.
 To compare only the optimistic implementations:

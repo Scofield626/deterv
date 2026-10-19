@@ -37,7 +37,7 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
 {
     let pool = TrustedPool::new(workers);
     let store = Arc::new(StoreHandle::new(InMemoryStore::new()));
-    let (mut vdc, Tracked(mut vdc_state)) = Vdc::new();
+    let (mut vdc, Tracked(mut vdc_state)) = Vdc::with_capacity(init_objs.len());
     let ghost init_head = IMap::new(
         |obj: ObjId| exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
         |_obj: ObjId| SeqNum { value: INITIAL_VERSION },

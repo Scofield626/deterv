@@ -216,7 +216,7 @@ This assumes deterministic hashing, agreement between runtime and logical equali
 `ObjId` contains one `u64` field and derives `Hash`, `Eq`, and `Clone`.
 The pinned Verus release does not prove this key-model property for custom types.
 
-`Vdc::new` constructs empty tracked history explicitly and verifies its invariants.
+`Vdc::with_capacity` constructs empty tracked history explicitly and verifies its invariants; `Vdc::new` delegates with zero capacity.
 `next_task_id_with_state` uses a checked sequential counter and updates the allocated-ID set in verified code.
 Its allocation invariant places every issued ID below the next unused ID.
 Exhaustion returns `None` without changing the counter or history.

@@ -47,8 +47,13 @@ impl Default for VersionedDependencyController {
 
 impl VersionedDependencyController {
     pub fn new() -> Self {
+        Self::with_capacity(0)
+    }
+
+    /// Reserve space for versioned dependency slots, including pending versions of one object.
+    pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            obj_task_map: DashMap::with_hasher(FxBuildHasher),
+            obj_task_map: DashMap::with_capacity_and_hasher(capacity, FxBuildHasher),
             initial_version: SeqNum::new(INITIAL_VERSION),
             next_id: AtomicU64::new(0),
             #[cfg(debug_assertions)]

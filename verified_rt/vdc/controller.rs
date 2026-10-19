@@ -151,7 +151,25 @@ impl Vdc {
             result.1@.allocated_task_ids() == ISet::<TaskId>::empty(),
             result.1@.auth_ids() == IMap::<ObjId, AuthorityId>::empty(),
     {
-        let controller = Vdc { map: HashMap::new(), next_id: 0 };
+        Self::with_capacity(0)
+    }
+
+    /// Reserve dependency entries for the expected number of distinct objects.
+    pub fn with_capacity(capacity: usize) -> (result: (Self, Tracked<VdcState>))
+        ensures
+            result.1@.wf(),
+            result.0.pending() == Map::<ObjId, Arc<AuthorityCell>>::empty(),
+            result.0.allocations_wf(result.1@),
+            result.0.cells_match(result.1@),
+            !result.1@.is_closed(),
+            result.1@.claimed_terminal_objects() == ISet::<ObjId>::empty(),
+            result.1@.registered() == IMap::<ObjId, SeqNum>::empty(),
+            result.1@.log() == Seq::<Transaction>::empty(),
+            result.1@.completed() == ISet::<TaskId>::empty(),
+            result.1@.allocated_task_ids() == ISet::<TaskId>::empty(),
+            result.1@.auth_ids() == IMap::<ObjId, AuthorityId>::empty(),
+    {
+        let controller = Vdc { map: HashMap::with_capacity(capacity), next_id: 0 };
         assert(controller.pending() =~= Map::empty());
         (controller, Tracked(VdcState::empty()))
     }
