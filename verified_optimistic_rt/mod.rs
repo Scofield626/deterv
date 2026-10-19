@@ -51,7 +51,7 @@ spec fn unwritten<S: VersionedCommitStore>(
 }
 
 /// Join every initial speculation before committing, even when a worker fails.
-/// Return outputs in reverse order so the coordinator can pop them in input order.
+/// Joining in input order overlaps the joins with the remaining speculation.
 fn speculate_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
@@ -68,9 +68,8 @@ fn speculate_epoch<
         out is Ok ==> forall|j: int|
             #![trigger out->Ok_0@[j]]
             0 <= j < out->Ok_0.len() ==> {
-                let index = tasks.len() - 1 - j;
-                &&& out->Ok_0@[j].0 == tasks@[index]
-                &&& out->Ok_0@[j].1.from::<S>(tasks@[index], index as nat, **store)
+                &&& out->Ok_0@[j].0 == tasks@[j]
+                &&& out->Ok_0@[j].1.from::<S>(tasks@[j], j as nat, **store)
             },
 {
     let n = tasks.len();
@@ -91,24 +90,22 @@ fn speculate_epoch<
     }
     let mut speculations: Vec<(F, Speculation<F, S::Value, R>)> = Vec::new();
     let mut failure = None;
-    while jobs.len() > 0
+    let ghost handles = jobs@;
+    for job in join: jobs.into_iter()
         invariant
-            n == input.len(),
-            jobs.len() + speculations.len() <= n,
-            failure is None ==> jobs.len() + speculations.len() == n,
+            join.seq() == handles,
+            n == input.len() == handles.len(),
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
-                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
+                0 <= j < handles.len() && #[trigger] handles[j].predicate(out) ==> out.0 == input[j]
                     && out.1.from::<S>(input[j], j as nat, **store),
+            failure is None ==> speculations.len() == join.index(),
             failure is None ==> forall|j: int|
                 #![trigger speculations@[j]]
                 0 <= j < speculations.len() ==> {
-                    let index = n - 1 - j;
-                    &&& speculations@[j].0 == input[index]
-                    &&& speculations@[j].1.from::<S>(input[index], index as nat, **store)
+                    &&& speculations@[j].0 == input[j]
+                    &&& speculations@[j].1.from::<S>(input[j], j as nat, **store)
                 },
-        decreases jobs.len(),
     {
-        let job = jobs.pop().unwrap();
         match job.join() {
             Ok(output) => speculations.push(output),
             Err(error) => failure = Some(error),
@@ -281,7 +278,7 @@ pub fn run_epoch<
     let n = tasks.len();
     let ghost input = tasks@;
     let store = Arc::new(store);
-    let mut speculations = match speculate_epoch(&store, pool, tasks) {
+    let speculations = match speculate_epoch(&store, pool, tasks) {
         Ok(speculations) => speculations,
         Err(error) => return Err(error),
     };
@@ -291,24 +288,27 @@ pub fn run_epoch<
         Err(error) => return Err(error),
     };
     let mut results = Vec::new();
+    // Reuse one set so commits do not allocate per transaction.
+    let mut access: HashSet<u64> = HashSet::new();
     let ghost mut log: Seq<Transaction> = Seq::empty();
     let tracked mut executions: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
-    let mut i = 0;
-    while i < n
+    let ghost outputs = speculations@;
+    let mut i: usize = 0;
+    for output in commit: speculations.into_iter()
         invariant
+            commit.seq() == outputs,
+            i == commit.index(),
             i <= n,
-            n == input.len(),
+            n == input.len() == outputs.len(),
             n < MAX_VERSION - INITIAL_VERSION,
             results.len() == i,
-            speculations.len() == n - i,
             forall|j: int, view: &ReadView<S>|
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
             forall|j: int|
-                #![trigger speculations@[j]]
-                0 <= j < speculations.len() ==> {
-                    let index = n - 1 - j;
-                    &&& speculations@[j].0 == input[index]
-                    &&& speculations@[j].1.from::<S>(input[index], index as nat, initial)
+                #![trigger outputs[j]]
+                0 <= j < n ==> {
+                    &&& outputs[j].0 == input[j]
+                    &&& outputs[j].1.from::<S>(input[j], j as nat, initial)
                 },
             bounded(store.versions(), i as int),
             initial.versions() == IMap::<ObjId, SeqNum>::empty(),
@@ -317,10 +317,9 @@ pub fn run_epoch<
             committed_executions::<S, F, R>(executions, input, results@, log, initial.values()),
             log.len() == i,
             store.versions() == sequential_execution(log).object_versions,
-        decreases n - i,
     {
-        let (task, mut speculation) = speculations.pop().unwrap();
-        if !validate_reads(&store, &speculation.reads) {
+        let (task, mut speculation) = output;
+        if !validate_reads(&mut store, &speculation.reads) {
             let shared = Arc::new(store);
             let retried = submit_speculation(&shared, pool, task, Ghost(i as nat)).join();
             store =
@@ -340,7 +339,7 @@ pub fn run_epoch<
         let ghost write_seq = writes@;
 
         // Advance each written object once while applying writes in order.
-        let mut access: HashSet<u64> = HashSet::new();
+        access.clear();
         for write in iter: writes.into_iter()
             invariant
                 iter.seq() == write_seq,

@@ -28,7 +28,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/mod.rs` | Join speculation, recover storage ownership, and commit in input order with execution evidence |
 | `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
 | `verified_optimistic_rt/validation.rs` | Compare each recorded read version with current storage |
-| `verified_optimistic_rt/store.rs` | Trusted `DashMap` storage with one value and version entry per object |
+| `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value and version entry per object |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |

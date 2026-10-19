@@ -1,3 +1,4 @@
+#![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Compare every read observation with the current storage versions.
 use crate::framework::spec::versions::head_version;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
@@ -16,14 +17,18 @@ pub(super) open spec fn reads_match(
 }
 
 pub(super) fn validate_reads<S: VersionedCommitStore>(
-    store: &StoreHandle<S, Versioned>,
+    store: &mut StoreHandle<S, Versioned>,
     reads: &Vec<(ObjId, SeqNum)>,
 ) -> (valid: bool)
     ensures
         valid == reads_match(reads@, store.versions()),
+        store.versions() == old(store).versions(),
+        store.values() == old(store).values(),
 {
     for read in iter: reads.iter()
         invariant
+            store.versions() == old(store).versions(),
+            store.values() == old(store).values(),
             forall|j: int|
                 0 <= j < iter.index() ==> (#[trigger] reads@[j]).1 == head_version(
                     store.versions(),

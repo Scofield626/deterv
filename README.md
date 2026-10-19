@@ -28,7 +28,8 @@ Only writes advance versions, so read-only transactions never cause a retry.
 If validation fails, the runtime retries the transaction once against the current store state; Verus proves that the retry's reads match that state.
 Commit applies the writes before the runtime proceeds to the next transaction.
 Storage implements [`VersionedCommitStore`](shared/commit_store.rs), which extends `CommitStore` with version operations under the same trust.
-Verus relies on the storage contracts without checking the implementation; [`InMemoryVersionedStore<V>`](verified_optimistic_rt/store.rs) keeps each object's value and version in one `DashMap` entry.
+Verus relies on the storage contracts without checking the implementation; [`InMemoryVersionedStore<V>`](verified_optimistic_rt/store.rs) keeps each object's value and version in one entry of a sharded `HashMap`.
+Version reads and writes during commit take `&mut self`, so the store skips its shard locks while the coordinator owns it.
 Callers pass storage to `run_epoch` as `StoreHandle<S, Versioned>`; only the runtime can write through this handle.
 To run another epoch on the same storage, call `clear_versions` on the returned store; it keeps values and returns every object to the initial version.
 A successful `EpochOutput` proves callback completion, final storage values from the committed writes, and final-version equality with its committed transaction log, including tasks with no accesses.
