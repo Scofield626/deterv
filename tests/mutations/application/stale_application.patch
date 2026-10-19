@@ -1,3 +1,4 @@
+# expect: framework/commit.rs: postcondition not satisfied
 diff --git a/framework/commit.rs b/framework/commit.rs
 --- a/framework/commit.rs
 +++ b/framework/commit.rs

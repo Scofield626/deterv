@@ -1,3 +1,4 @@
+# expect: verified_rt/task.rs: disallowed: constructor for an opaque datatype
 diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 --- a/verified_rt/task.rs
 +++ b/verified_rt/task.rs

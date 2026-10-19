@@ -1,3 +1,4 @@
+# expect: verified_optimistic_rt/mod.rs: invariant not satisfied at end of loop body
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
