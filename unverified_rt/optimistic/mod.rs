@@ -61,6 +61,12 @@ where
     (task, txn)
 }
 
+/// Each job drops its store reference before reporting completion,
+/// so the coordinator owns the store once every outstanding job has reported.
+fn exclusive<S>(store: &mut Arc<S>) -> &mut S {
+    Arc::get_mut(store).expect("a finished job still shares the store")
+}
+
 /// Accepted results in input order, with the number of discarded speculative transactions.
 #[derive(Debug)]
 pub struct EpochOutput<R> {
@@ -197,18 +203,21 @@ where
             results: Vec::with_capacity(txns.len()),
             retries: 0,
         };
+        // Reuse one set so commits do not allocate per transaction.
+        let mut written = HashSet::new();
+        let mut store = exclusive(&mut self.store);
         for (index, txn) in txns.into_iter().enumerate() {
             let (task, mut txn) = txn.unwrap();
             let stale = txn
                 .reads
                 .iter()
-                .any(|(object, version)| self.store.store_version(object) != *version);
+                .any(|(object, version)| store.store_version(object) != *version);
             if stale {
                 // Drop the stale output before retrying, including its writes.
                 drop(txn);
-                let store = Arc::clone(&self.store);
+                let shared = Arc::clone(&self.store);
                 self.workers
-                    .submit(index, &complete, move || execute(store, task));
+                    .submit(index, &complete, move || execute(shared, task));
                 let (_, result) = completed.recv().await.unwrap();
                 let (_, replacement) = result.map_err(|source| EpochError::Worker {
                     task: index,
@@ -217,15 +226,15 @@ where
                 })?;
                 txn = replacement;
                 epoch.retries += 1;
+                store = exclusive(&mut self.store);
             }
             // Advance each written object once while applying writes in order.
-            let mut written = HashSet::new();
+            written.clear();
             for (object, value) in txn.writes {
                 if written.insert(object) {
-                    self.store
-                        .store_write_advance(index as TaskID, &object, value);
+                    store.store_write_advance(index as TaskID, &object, value);
                 } else {
-                    self.store.store_apply(index as TaskID, &[(object, value)]);
+                    store.store_apply(index as TaskID, &[(object, value)]);
                 }
             }
             epoch.results.push(txn.result);

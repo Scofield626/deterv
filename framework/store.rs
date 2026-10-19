@@ -78,11 +78,11 @@ pub trait ExVersionedCommitStore: CommitStore {
 
     fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, SeqNum);
 
-    fn store_version(&self, obj: &ObjId) -> SeqNum;
+    fn store_version(&mut self, obj: &ObjId) -> SeqNum;
 
-    fn store_write_advance(&self, task_id: TaskId, obj: &ObjId, value: Self::Value);
+    fn store_write_advance(&mut self, task_id: TaskId, obj: &ObjId, value: Self::Value);
 
-    fn store_clear_versions(&self);
+    fn store_clear_versions(&mut self);
 }
 
 /// Runtime store owned by the framework. Tasks borrow an access-checked
@@ -171,6 +171,7 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         ensures
             h.versions() == IMap::<ObjId, SeqNum>::empty(),
     {
+        let mut store = store;
         store.store_clear_versions();
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
@@ -184,10 +185,13 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         self.inner.store_read_versioned(object)
     }
 
+    /// Exclusive access lets storage skip locks while the coordinator validates.
     #[verifier::external_body]
-    pub fn version(&self, object: &ObjId) -> (out: SeqNum)
+    pub fn version(&mut self, object: &ObjId) -> (out: SeqNum)
         ensures
             out == head_version(self.versions(), *object),
+            self.versions() == old(self).versions(),
+            self.values() == old(self).values(),
     {
         self.inner.store_version(object)
     }

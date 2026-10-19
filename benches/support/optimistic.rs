@@ -140,7 +140,7 @@ impl unverified_rt::VersionedCommitStore for InMemoryVersionedStore<()> {
         (value, unverified_rt::SeqNum::new(version.value))
     }
 
-    fn store_version(&self, object: &unverified_rt::ObjId) -> unverified_rt::SeqNum {
+    fn store_version(&mut self, object: &unverified_rt::ObjId) -> unverified_rt::SeqNum {
         let version = crate::framework::store::VersionedCommitStore::store_version(
             self,
             &ObjId { id: object.id },
@@ -149,7 +149,7 @@ impl unverified_rt::VersionedCommitStore for InMemoryVersionedStore<()> {
     }
 
     fn store_write_advance(
-        &self,
+        &mut self,
         task_id: unverified_rt::TaskID,
         object: &unverified_rt::ObjId,
         value: (),
@@ -162,7 +162,7 @@ impl unverified_rt::VersionedCommitStore for InMemoryVersionedStore<()> {
         )
     }
 
-    fn store_clear_versions(&self) {
+    fn store_clear_versions(&mut self) {
         crate::framework::store::VersionedCommitStore::store_clear_versions(self)
     }
 }

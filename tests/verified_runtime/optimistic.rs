@@ -90,23 +90,23 @@ fn versioned() -> StoreHandle<InMemoryVersionedStore<u64>, Versioned> {
 fn storage_versions() {
     let x = ObjId { id: 0 };
     let absent = ObjId { id: 1 };
-    let store = InMemoryVersionedStore::<u64>::new();
-    let read = |object| {
+    let mut store = InMemoryVersionedStore::<u64>::new();
+    let read = |store: &InMemoryVersionedStore<u64>, object| {
         let (value, version) = store.store_read_versioned(&object);
         (value, version.value)
     };
     store.store_apply(0, &[(x, 7)]);
-    assert_eq!(read(x), (Some(7), INITIAL_VERSION));
+    assert_eq!(read(&store, x), (Some(7), INITIAL_VERSION));
     store.store_write_advance(1, &x, 8);
-    assert_eq!(read(x), (Some(8), INITIAL_VERSION + 1));
+    assert_eq!(read(&store, x), (Some(8), INITIAL_VERSION + 1));
     store.store_write_advance(2, &x, 9);
     assert_eq!(store.store_version(&x).value, INITIAL_VERSION + 2);
-    assert_eq!(read(absent), (None, INITIAL_VERSION));
+    assert_eq!(read(&store, absent), (None, INITIAL_VERSION));
     // Clearing keeps values, and later writes keep the cleared version.
     store.store_clear_versions();
-    assert_eq!(read(x), (Some(9), INITIAL_VERSION));
+    assert_eq!(read(&store, x), (Some(9), INITIAL_VERSION));
     store.store_apply(3, &[(absent, 3)]);
-    assert_eq!(read(absent), (Some(3), INITIAL_VERSION));
+    assert_eq!(read(&store, absent), (Some(3), INITIAL_VERSION));
     store.store_write_advance(4, &x, 10);
     assert_eq!(store.store_version(&x).value, INITIAL_VERSION + 1);
 }
@@ -152,16 +152,16 @@ impl VersionedCommitStore for DropStore {
         self.inner.store_read_versioned(obj)
     }
 
-    fn store_version(&self, obj: &ObjId) -> SeqNum {
+    fn store_version(&mut self, obj: &ObjId) -> SeqNum {
         self.inner.store_version(obj)
     }
 
-    fn store_write_advance(&self, task_id: TaskId, obj: &ObjId, value: u64) {
+    fn store_write_advance(&mut self, task_id: TaskId, obj: &ObjId, value: u64) {
         self.inner.store_write_advance(task_id, obj, value);
         assert!(self.failure != Failure::Commit, "storage commit failure");
     }
 
-    fn store_clear_versions(&self) {
+    fn store_clear_versions(&mut self) {
         self.inner.store_clear_versions()
     }
 }

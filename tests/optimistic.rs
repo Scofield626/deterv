@@ -25,6 +25,14 @@ impl Store {
             commits: Arc::default(),
         }
     }
+
+    fn version(&self, object: &ObjId) -> SeqNum {
+        let versions = self.versions.lock().unwrap();
+        versions
+            .get(object)
+            .copied()
+            .unwrap_or(SeqNum::new(INITIAL_VERSION))
+    }
 }
 
 impl CommitStore for Store {
@@ -45,24 +53,20 @@ impl CommitStore for Store {
 
 impl VersionedCommitStore for Store {
     fn store_read_versioned(&self, object: &ObjId) -> (Option<u64>, SeqNum) {
-        (self.store_read(object), self.store_version(object))
+        (self.store_read(object), self.version(object))
     }
 
-    fn store_version(&self, object: &ObjId) -> SeqNum {
-        let versions = self.versions.lock().unwrap();
-        versions
-            .get(object)
-            .copied()
-            .unwrap_or(SeqNum::new(INITIAL_VERSION))
+    fn store_version(&mut self, object: &ObjId) -> SeqNum {
+        self.version(object)
     }
 
-    fn store_write_advance(&self, task_id: TaskID, object: &ObjId, value: u64) {
-        let version = self.store_version(object).next();
+    fn store_write_advance(&mut self, task_id: TaskID, object: &ObjId, value: u64) {
+        let version = self.version(object).next();
         self.versions.lock().unwrap().insert(*object, version);
         self.store_apply(task_id, &[(*object, value)]);
     }
 
-    fn store_clear_versions(&self) {
+    fn store_clear_versions(&mut self) {
         self.versions.lock().unwrap().clear();
     }
 }
@@ -208,18 +212,18 @@ async fn values_need_neither_clone_nor_sync() {
 
     impl VersionedCommitStore for OwnedStore {
         fn store_read_versioned(&self, object: &ObjId) -> (Option<Value>, SeqNum) {
-            (self.store_read(object), self.0.store_version(object))
+            (self.store_read(object), self.0.version(object))
         }
 
-        fn store_version(&self, object: &ObjId) -> SeqNum {
+        fn store_version(&mut self, object: &ObjId) -> SeqNum {
             self.0.store_version(object)
         }
 
-        fn store_write_advance(&self, task_id: TaskID, object: &ObjId, value: Value) {
+        fn store_write_advance(&mut self, task_id: TaskID, object: &ObjId, value: Value) {
             self.0.store_write_advance(task_id, object, value.0.get());
         }
 
-        fn store_clear_versions(&self) {
+        fn store_clear_versions(&mut self) {
             self.0.store_clear_versions();
         }
     }
