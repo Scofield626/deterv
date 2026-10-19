@@ -36,7 +36,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let y = ObjId { id: 2 };
     let initial = SeqNum { value: INITIAL_VERSION };
     let (pool, store) = e2e_pool_store(2);
-    let (mut vdc, Tracked(mut state)) = Vdc::new();
+    let (mut vdc, Tracked(mut state)) = Vdc::with_capacity(2);
     let ghost head = IMap::<ObjId, SeqNum>::empty().insert(x, initial).insert(y, initial);
     let tracked (authorities, permits) = Authorities::new(head);
     let mut objects = Vec::new();

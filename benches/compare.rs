@@ -259,7 +259,9 @@ fn run_round_unverified(
         .unwrap();
 
     rt.block_on(async {
-        let controller = Arc::new(VersionedDependencyController::new());
+        // Each generated access can create one successor slot, including pending versions.
+        let capacity = requests.iter().map(Vec::len).sum();
+        let controller = Arc::new(VersionedDependencyController::with_capacity(capacity));
         let n = requests.len();
         let stride = if lat_stride == 0 {
             1
