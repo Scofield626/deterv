@@ -18,16 +18,17 @@ pub trait CommitStore: Send + Sync {
 ///
 /// A version counts advances since the last `store_clear_versions`;
 /// an object that has not advanced has the initial version.
+/// Methods taking `&mut self` run while the caller owns the store, so they need no locks.
 pub trait VersionedCommitStore: CommitStore {
     /// Read an object's current value and version from one entry.
     fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, SeqNum);
 
     /// Read an object's current version.
-    fn store_version(&self, obj: &ObjId) -> SeqNum;
+    fn store_version(&mut self, obj: &ObjId) -> SeqNum;
 
     /// Apply one write and advance the object's version by one.
-    fn store_write_advance(&self, task_id: u64, obj: &ObjId, value: Self::Value);
+    fn store_write_advance(&mut self, task_id: u64, obj: &ObjId, value: Self::Value);
 
     /// Return every object to the initial version and keep its value.
-    fn store_clear_versions(&self);
+    fn store_clear_versions(&mut self);
 }

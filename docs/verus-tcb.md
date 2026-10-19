@@ -78,7 +78,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   `write` changes only the stated object's value; `write_advance` also advances its version by one.
   `new_versioned` and `clear_versions` return every object to the initial version and keep values.
   Justification: `VersionedCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
-  Mutating operations take `&mut self`, so these views change only while the coordinator owns the handle.
+  `version` and mutating operations take `&mut self`, so these views change only while the coordinator owns the handle.
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
 
 `TaskStore::read` is verified and checks declared access before using the trusted read above.
@@ -310,7 +310,8 @@ Value claims remain conditional on the assumptions and induction in [task semant
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
 Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry above lists the trusted storage operations.
-`InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted `DashMap` implementation in `verified_optimistic_rt/store.rs`.
+`InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
+Shared reads lock one shard; operations through `&mut self` use the shards without locking.
 Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
 `reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.

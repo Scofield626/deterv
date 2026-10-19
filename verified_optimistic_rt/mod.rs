@@ -319,7 +319,7 @@ pub fn run_epoch<
             store.versions() == sequential_execution(log).object_versions,
     {
         let (task, mut speculation) = output;
-        if !validate_reads(&store, &speculation.reads) {
+        if !validate_reads(&mut store, &speculation.reads) {
             let shared = Arc::new(store);
             let retried = submit_speculation(&shared, pool, task, Ghost(i as nat)).join();
             store =
