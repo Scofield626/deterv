@@ -288,6 +288,8 @@ pub fn run_epoch<
         Err(error) => return Err(error),
     };
     let mut results = Vec::new();
+    // Reuse one set so commits do not allocate per transaction.
+    let mut access: HashSet<u64> = HashSet::new();
     let ghost mut log: Seq<Transaction> = Seq::empty();
     let tracked mut executions: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
     let ghost outputs = speculations@;
@@ -337,7 +339,7 @@ pub fn run_epoch<
         let ghost write_seq = writes@;
 
         // Advance each written object once while applying writes in order.
-        let mut access: HashSet<u64> = HashSet::new();
+        access.clear();
         for write in iter: writes.into_iter()
             invariant
                 iter.seq() == write_seq,

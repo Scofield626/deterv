@@ -197,6 +197,8 @@ where
             results: Vec::with_capacity(txns.len()),
             retries: 0,
         };
+        // Reuse one set so commits do not allocate per transaction.
+        let mut written = HashSet::new();
         for (index, txn) in txns.into_iter().enumerate() {
             let (task, mut txn) = txn.unwrap();
             let stale = txn
@@ -219,7 +221,7 @@ where
                 epoch.retries += 1;
             }
             // Advance each written object once while applying writes in order.
-            let mut written = HashSet::new();
+            written.clear();
             for (object, value) in txn.writes {
                 if written.insert(object) {
                     self.store
