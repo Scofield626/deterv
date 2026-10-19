@@ -1,0 +1,13 @@
+# expect: tests/verified_runtime/copy_task.rs: postcondition not satisfied
+diff --git a/tests/verified_runtime/copy_task.rs b/tests/verified_runtime/copy_task.rs
+--- a/tests/verified_runtime/copy_task.rs
++++ b/tests/verified_runtime/copy_task.rs
+@@ -30,7 +30,7 @@
+     };
+     let mut writes = Vec::new();
+     writes.push((destination, value));
+-    (value, writes)
++    (99, writes)
+ }
+ 
+ /// Success preserves other keys and returns the value written to the destination.

@@ -1,0 +1,12 @@
+# expect: tests/verified_runtime/copy_task.rs: precondition not satisfied
+diff --git a/tests/verified_runtime/copy_task.rs b/tests/verified_runtime/copy_task.rs
+--- a/tests/verified_runtime/copy_task.rs
++++ b/tests/verified_runtime/copy_task.rs
+@@ -58,6 +58,7 @@
+         { copy(view, source, destination) };
+     let mut tasks = Vec::new();
+     tasks.push(task);
++    tasks.push(task);
+     let ghost initial = store.values();
+     let output = match run_epoch(store, pool, tasks) {
+         Ok(output) => output,

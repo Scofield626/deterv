@@ -7,6 +7,7 @@ mod runtime;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+mod copy_task;
 mod optimistic;
 mod refinement;
 mod smoke;

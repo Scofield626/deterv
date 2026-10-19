@@ -122,4 +122,11 @@ No commit overlaps the retry, so the same callback argument applies directly to 
 Verified application of the validated writes extends the sequential prefix, including ordered duplicate writes.
 Only the callback induction, which uses the determinism assumption, remains a written argument outside Verus.
 
+The [copy-task example](../tests/verified_runtime/copy_task.rs) verifies one concrete callback against a fixed specification.
+For a one-task epoch, `EpochOutput::single_task_output` connects its callback postcondition to the initial values, returned result, and applied writes.
+The example proves that the result equals the source value, or zero when absent, and that only the destination changes.
+It uses the existing storage and no-bypass assumptions and introduces no new trusted boundary.
+This proof does not establish determinism for multi-task epochs or retries.
+Mutation checks reject an incorrect result, an incorrect write, and use of the one-task theorem with two tasks.
+
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

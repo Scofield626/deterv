@@ -206,6 +206,7 @@ spec fn committed_executions<
             &&& e.task() == tasks[j]
             &&& e.task_id() == j
             &&& e.result() == results[j]
+            &&& (j == 0 ==> e.input_state() == initial)
             &&& log[j].task_id == j
             &&& log[j].access_set == write_data_objs(e.writes())
             &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
@@ -231,6 +232,10 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         self.store.versions()
     }
 
+    pub closed spec fn storage_values(&self) -> IMap<ObjId, S::Value> {
+        self.store.values()
+    }
+
     pub closed spec fn final_state(&self) -> ExecutionState {
         self.state@
     }
@@ -242,6 +247,35 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         &&& self.results.len() == tasks.len()
         &&& committed_executions::<S, F, R>(executions, tasks, self.results@, self.log@, initial)
         &&& self.store.values() == apply_executions(initial, executions)
+    }
+
+    /// A one-task epoch applies the callback's exact output from the initial values.
+    pub proof fn single_task_output(&self, task: F, initial: IMap<ObjId, S::Value>)
+        requires
+            self.completed(seq![task], initial),
+        ensures
+            exists|view: &ReadView<S>, output: (R, Vec<(ObjId, S::Value)>)|
+                {
+                    &&& #[trigger] task.ensures((view,), output)
+                    &&& view.values() == initial
+                    &&& self.result_values() == seq![output.0]
+                    &&& self.storage_values() == apply_writes(initial, output.1@)
+                },
+    {
+        let executions = self.executions@;
+        assert(executions[0].invoked::<S>());
+        assert(self.result_values() =~= seq![executions[0].result()]);
+        assert(executions.drop_last() =~= Seq::empty());
+        reveal_with_fuel(apply_executions, 2);
+    }
+
+    /// Return storage and results while preserving their verified values.
+    pub fn into_parts(self) -> (out: (StoreHandle<S, Versioned>, Vec<R>))
+        ensures
+            out.0.values() == self.storage_values(),
+            out.1@ == self.result_values(),
+    {
+        (self.store, self.results)
     }
 
     /// Return storage; `clear_versions` prepares it for another epoch.

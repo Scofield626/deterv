@@ -75,15 +75,15 @@ pub(super) tracked struct Execution<F, V, R> {
 
 impl<F, V, R> Execution<F, V, R> {
     // The callback returned this result and these writes from a view of `input_state`.
-    pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
+    pub(super) open spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
         F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, V)>),
      {
         exists|view: &ReadView<S>, output: (R, Vec<(ObjId, V)>)|
             {
-                &&& #[trigger] self.task.ensures((view,), output)
-                &&& view.values() == self.input_state
-                &&& output.0 == self.result
-                &&& output.1@ == self.writes
+                &&& #[trigger] self.task().ensures((view,), output)
+                &&& view.values() == self.input_state()
+                &&& output.0 == self.result()
+                &&& output.1@ == self.writes()
             }
     }
 
@@ -176,7 +176,7 @@ pub(super) async fn speculate<
         writes: writes@,
         result,
     };
-    assert(execution.task.ensures((&view,), returned));
+    assert(execution.task().ensures((&view,), returned));
     (task, Speculation { reads, writes, result, execution: Tracked(execution) })
 }
 

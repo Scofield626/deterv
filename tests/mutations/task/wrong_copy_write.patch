@@ -1,0 +1,13 @@
+# expect: tests/verified_runtime/copy_task.rs: postcondition not satisfied
+diff --git a/tests/verified_runtime/copy_task.rs b/tests/verified_runtime/copy_task.rs
+--- a/tests/verified_runtime/copy_task.rs
++++ b/tests/verified_runtime/copy_task.rs
+@@ -29,7 +29,7 @@
+         None => 0,
+     };
+     let mut writes = Vec::new();
+-    writes.push((destination, value));
++    writes.push((destination, 99));
+     (value, writes)
+ }
+ 
