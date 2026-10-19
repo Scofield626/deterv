@@ -68,12 +68,13 @@ Keeping harnesses outside `verified_rt/` makes this distinction visible and avoi
 
 The mutation runner verifies each unchanged entry point before applying its mutation patches.
 Each mutation starts from a fresh copy of that verified source.
-The runner requires both verification failure and the diagnostic listed beside its patch group in `scripts/verus-mutation-tests.sh`.
+The runner requires verification failure and the error named in the patch's first line, reported in the named file.
 The `controls/` patch adds a helper that applies writes but guarantees only version advancement; the runner verifies this helper before testing its callers.
 
-To add a mutation, put a unified `.patch` file in the group with the required entry point and expected diagnostic.
+To add a mutation, put a unified `.patch` file in the group with the required entry point.
+Start the patch with `# expect: <file>: <message>`, for example `# expect: framework/commit.rs: postcondition not satisfied`.
 The runner discovers every patch in each listed group.
-Create another group when those requirements differ.
+Create another group when the entry point differs.
 Use paths relative to the repository root, with `a/` and `b/` prefixes, and include unchanged context around each edit.
 Patches must match all context lines; update a patch when changes to nearby source prevent it from applying.
 Run `scripts/verus-mutation-tests.sh` to check the controls and all mutation cases.

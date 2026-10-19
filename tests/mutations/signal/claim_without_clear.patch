@@ -1,3 +1,4 @@
+# expect: verified_rt/signal.rs: Cannot show invariant holds at end of block
 diff --git a/verified_rt/signal.rs b/verified_rt/signal.rs
 --- a/verified_rt/signal.rs
 +++ b/verified_rt/signal.rs
