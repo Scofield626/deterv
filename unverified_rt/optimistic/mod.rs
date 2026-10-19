@@ -159,7 +159,7 @@ where
         let mut active = 0;
         let mut failure = None;
         loop {
-            while failure.is_none() && active < self.workers.len() {
+            while failure.is_none() && active < self.workers.capacity() {
                 let Some((index, task)) = pending.next() else {
                     break;
                 };
