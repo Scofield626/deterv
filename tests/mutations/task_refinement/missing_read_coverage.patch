@@ -1,0 +1,13 @@
+# expect: framework/refinement.rs: assertion failed
+diff --git a/framework/spec/task.rs b/framework/spec/task.rs
+--- a/framework/spec/task.rs
++++ b/framework/spec/task.rs
+@@ -86,7 +86,7 @@
+         0 <= i < executions.len() ==> {
+             let execution = #[trigger] executions[i];
+             &&& execution.output == tasks[i](execution.inputs)
+-            &&& reads_determine_output(tasks[i], execution.inputs, execution.reads)
++            &&& true
+             &&& agrees_on(
+                 execution.inputs,
+                 apply_outputs(initial, execution_outputs(executions.take(i))),

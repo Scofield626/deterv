@@ -1,13 +1,13 @@
-# expect: tests/verified_runtime/copy_task.rs: postcondition not satisfied
-diff --git a/tests/verified_runtime/copy_task.rs b/tests/verified_runtime/copy_task.rs
---- a/tests/verified_runtime/copy_task.rs
-+++ b/tests/verified_runtime/copy_task.rs
-@@ -30,7 +30,7 @@
+# expect: tests/verus/task_semantics.rs: postcondition not satisfied
+diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
+--- a/tests/verus/task_semantics.rs
++++ b/tests/verus/task_semantics.rs
+@@ -55,7 +55,7 @@
      };
      let mut writes = Vec::new();
-     writes.push((destination, value));
--    (value, writes)
+     writes.push((destination, result));
+-    (result, writes)
 +    (99, writes)
  }
  
- /// Success preserves other keys and returns the value written to the destination.
+ /// The existing store boundary ties the specified writes to actual application.

@@ -6,10 +6,11 @@
 //! - store              — store handles in ReadWrite and Versioned modes
 //! - spec::versions     — advance_head, head_version
 //! - spec::sequential   — Transaction, ExecutionState, local model lemmas
+//! - spec::task         — task value contracts and sequential outputs
 //! - permissions        — per-object Permit, ObjInvariant
 //! - gsm                — object-version protocol and global projection
 //! - commit             — commit_one, commit_effects
-//! - refinement         — final version equality from counts and completion
+//! - refinement         — final versions and conditional task-value equality
 pub mod commit;
 #[verifier::external]
 #[path = "../shared/commit_store.rs"]

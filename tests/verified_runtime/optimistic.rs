@@ -78,40 +78,9 @@ pub fn run() {
         .unwrap()
         .results;
     assert!(empty.is_empty());
-    copy_task_values(&pool);
     pool.shutdown();
     storage_versions();
     releases_storage();
-}
-
-fn copy_task_values(pool: &TrustedPool) {
-    let source = ObjId { id: 0 };
-    let other = ObjId { id: 2 };
-    for destination in [source, ObjId { id: 1 }] {
-        for initial in [None, Some(0), Some(7)] {
-            let storage = InMemoryVersionedStore::new();
-            storage.store_apply(0, &[(other, 17)]);
-            if destination != source {
-                storage.store_apply(0, &[(destination, 99)]);
-            }
-            if let Some(value) = initial {
-                storage.store_apply(0, &[(source, value)]);
-            }
-            let (store, result) = super::copy_task::copy_epoch(
-                StoreHandle::new_versioned(storage),
-                pool,
-                source,
-                destination,
-            )
-            .unwrap();
-            assert_eq!(result, initial.unwrap_or(0));
-            assert_eq!(store.read(&destination).0, Some(result));
-            assert_eq!(store.read(&other).0, Some(17));
-            if destination != source {
-                assert_eq!(store.read(&source).0, initial);
-            }
-        }
-    }
 }
 
 fn versioned() -> StoreHandle<InMemoryVersionedStore<u64>, Versioned> {

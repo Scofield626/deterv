@@ -96,6 +96,7 @@ for case in reject_async_token_identity reject_async_token_reuse reject_async_pr
 done
 
 run_verus --crate-type lib tests/verus/application.rs
+run_verus --crate-type lib tests/verus/task_semantics.rs
 for case in reject_foreign_store reject_wrong_empty_task reject_reordered_writes reject_reused_application; do
     if run_verus --crate-type lib tests/verus/application.rs \
         --cfg "$case" >"$output" 2>&1; then

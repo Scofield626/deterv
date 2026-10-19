@@ -1,0 +1,13 @@
+# expect: tests/verus/task_semantics.rs: postcondition not satisfied
+diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
+--- a/tests/verus/task_semantics.rs
++++ b/tests/verus/task_semantics.rs
+@@ -96,7 +96,7 @@
+         reads: ISet::empty().insert(source),
+         output: (result, writes@),
+     };
+-    let witness = store.apply(task_id, &writes, permits);
++    let witness = store.apply(task_id, &Vec::new(), permits);
+     proof {
+         lemma_copy_reads(inputs, source, destination);
+         assert(writes@[0] == (destination, result));

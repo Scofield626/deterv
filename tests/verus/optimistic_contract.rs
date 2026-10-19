@@ -1,6 +1,4 @@
 //! The public epoch theorem is available to verified callers, including empty footprints and reused storage.
-#[path = "../verified_runtime/copy_task.rs"]
-mod copy_task;
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 #[path = "../../verified_optimistic_rt/mod.rs"]

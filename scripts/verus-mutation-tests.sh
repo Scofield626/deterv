@@ -45,7 +45,13 @@ expect_rejections() {
 cp -R "$ROOT/framework" "$ROOT/shared" "$baseline/"
 printf 'pub mod framework;\n' >"$baseline/probe.rs"
 run_verus --crate-type lib "$baseline/probe.rs"
-expect_rejections probe.rs application/*.patch
+expect_rejections probe.rs {application,task_refinement}/*.patch
+
+# Task contracts must reject incorrect outputs and substituted storage application.
+mkdir -p "$baseline/tests/verus"
+cp "$ROOT/tests/verus/task_semantics.rs" "$baseline/tests/verus/"
+run_verus --crate-type lib "$baseline/tests/verus/task_semantics.rs"
+expect_rejections tests/verus/task_semantics.rs task/*.patch
 
 # Verify both runtimes before changing their storage or scheduling operations.
 cp -R "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$baseline/"
@@ -58,13 +64,6 @@ mkdir -p "$baseline/tests/verus"
 cp "$ROOT/tests/verus/optimistic_read_versions.rs" "$baseline/tests/verus/"
 run_verus --crate-type lib "$baseline/tests/verus/optimistic_read_versions.rs"
 expect_rejections tests/verus/optimistic_read_versions.rs validation/*.patch
-
-# A copy task's specified result and writes must reach the epoch output.
-mkdir -p "$baseline/tests/verified_runtime"
-cp "$ROOT/tests/verified_runtime/copy_task.rs" "$baseline/tests/verified_runtime/"
-printf '#[path = "tests/verified_runtime/copy_task.rs"] mod copy_task;\n' >>"$baseline/probe.rs"
-run_verus --crate-type lib "$baseline/probe.rs"
-expect_rejections probe.rs task/*.patch
 
 # The helper applies writes, but its contract guarantees only version advancement.
 # Verify the helper before checking that callers require its application guarantees.
