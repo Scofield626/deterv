@@ -2,6 +2,7 @@
 //!
 //! Each sharded `HashMap` entry holds an object's value, version, and epoch.
 //! Clearing versions advances the store epoch; older entries keep their values and read as initial versions.
+//! Values are `Copy`, so reads and writes return exactly the stored value.
 //! These plain Rust operations are trusted through the contracts on `StoreHandle<S, Versioned>`.
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
@@ -16,7 +17,7 @@ verus! {
 /// Shared callers lock one shard; callers holding `&mut self` skip the locks.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(V)]
-pub struct InMemoryVersionedStore<V: Clone + Send + Sync> {
+pub struct InMemoryVersionedStore<V: Copy + Send + Sync> {
     shards: Vec<RwLock<Shard<V>>>,
     // Incrementing the epoch clears all versions without visiting entries.
     epoch: u64,
@@ -60,7 +61,7 @@ impl<V> Entry<V> {
     }
 }
 
-impl<V: Clone + Send + Sync> InMemoryVersionedStore<V> {
+impl<V: Copy + Send + Sync> InMemoryVersionedStore<V> {
     /// Create empty storage with initial object versions.
     pub fn new() -> Self {
         Self::with_capacity(0)
@@ -88,7 +89,7 @@ impl<V: Clone + Send + Sync> InMemoryVersionedStore<V> {
     }
 }
 
-impl<V: Clone + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
+impl<V: Copy + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
     type Value = V;
 
     // Replace values without advancing versions.
@@ -101,7 +102,7 @@ impl<V: Clone + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
             shard
                 .entry(*obj)
                 .or_insert_with(|| Entry::new(self.epoch))
-                .value = Some(value.clone());
+                .value = Some(*value);
         }
     }
 
@@ -110,11 +111,11 @@ impl<V: Clone + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
             .shard(obj)
             .read()
             .unwrap_or_else(PoisonError::into_inner);
-        shard.get(obj).and_then(|entry| entry.value.clone())
+        shard.get(obj).and_then(|entry| entry.value)
     }
 }
 
-impl<V: Clone + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
+impl<V: Copy + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
     // Hold one shard guard so the value and version describe the same write.
     fn store_read_versioned(&self, obj: &ObjId) -> (Option<V>, SeqNum) {
         let shard = self
@@ -122,7 +123,7 @@ impl<V: Clone + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> 
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         match shard.get(obj) {
-            Some(entry) => (entry.value.clone(), entry.version(self.epoch)),
+            Some(entry) => (entry.value, entry.version(self.epoch)),
             None => (None, INITIAL),
         }
     }
@@ -147,7 +148,8 @@ impl<V: Clone + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> 
     }
 
     // Keep values and reset versions lazily, without visiting stored entries.
+    // A reused epoch would revive old versions, so exhaustion stops the store.
     fn store_clear_versions(&mut self) {
-        self.epoch += 1;
+        self.epoch = self.epoch.checked_add(1).expect("store epochs exhausted");
     }
 }
