@@ -42,7 +42,7 @@ The optimistic runtime validates recorded reads and commits transactions in inpu
 Only writes advance object versions.
 Verus proves callback completion, final values from committed writes, and final-version equality with the committed transaction log.
 It also proves that each committed read observed the value left by preceding commits.
-For callbacks whose output depends only on the values they read, it proves that every serial run returns the same results and final values.
+For callbacks proved `read_deterministic`, it proves that every serial run returns the same results and final values.
 
 These guarantees apply to successful completed runs; neither proof establishes eventual completion.
 

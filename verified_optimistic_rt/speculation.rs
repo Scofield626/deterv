@@ -189,8 +189,8 @@ impl<F, V, R> Execution<F, V, R> {
             &&& o.1@ == output.1
         };
         assert(agrees_on_reads(v1, v2.values())) by {
-            assert forall|k: int| 0 <= k < self.reads().len() implies #[trigger] final(v1).reads()[k]
-                == self.reads()[k] by {}
+            assert forall|k: int| 0 <= k < self.reads().len()
+                implies #[trigger] final(v1).reads()[k] == self.reads()[k] by {}
         }
         assert(self.task.ensures((v1,), o1) && self.task.ensures((v2,), o2));
     }

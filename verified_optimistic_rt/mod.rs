@@ -165,8 +165,19 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
                 0 <= j < outputs.len() ==> #[trigger] outputs[j].0 == self.result_values()[j]
     }
 
+    pub fn results(&self) -> (results: &Vec<R>)
+        ensures
+            results@ == self.result_values(),
+    {
+        &self.results
+    }
+
     /// Return storage; `clear_versions` prepares it for another epoch.
-    pub fn into_store(self) -> StoreHandle<S, Versioned> {
+    pub fn into_store(self) -> (store: StoreHandle<S, Versioned>)
+        ensures
+            store.values() == self.storage_values(),
+            store.versions() == self.storage_versions(),
+    {
         self.store
     }
 }
@@ -208,7 +219,7 @@ proof fn lemma_serial_prefix<
 }
 
 /// Speculate one epoch, then validate and commit transactions in input order.
-/// Task determinism and no bypass access remain application assumptions.
+/// Serial results assume `read_deterministic` callbacks; no bypass access remains an assumption.
 pub fn run_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
@@ -327,11 +338,10 @@ pub fn run_epoch<
         ExecutionState { object_versions: store.versions(), executed_tasks: log_task_ids(log) };
         // Read determinism lets each serial invocation repeat its committed execution.
         assert forall|outputs: Seq<(R, Seq<(ObjId, S::Value)>)>|
-            (forall|j: int| 0 <= j < input.len() ==> read_deterministic::<S, F, R>(#[trigger] input[j]))
-                && #[trigger] serial_run::<S, F, R>(input, initial.values(), outputs) implies serial_values(
-            initial.values(),
-            outputs,
-        ) == store.values() && forall|j: int|
+            (forall|j: int|
+                0 <= j < input.len() ==> read_deterministic::<S, F, R>(#[trigger] input[j]))
+                && #[trigger] serial_run::<S, F, R>(input, initial.values(), outputs)
+                implies serial_values(initial.values(), outputs) == store.values() && forall|j: int|
             0 <= j < outputs.len() ==> #[trigger] outputs[j].0 == results@[j] by {
             let n = input.len() as int;
             lemma_serial_prefix(executions, input, results@, log, initial.values(), outputs, n);

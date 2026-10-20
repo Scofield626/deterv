@@ -114,6 +114,8 @@ Equality with serial execution additionally assumes `read_deterministic` for eac
 It follows from deterministic control flow, because equal responses to corresponding reads produce the same next read, result, and writes.
 This includes branch-dependent reads, absent objects, and duplicate write keys.
 A callback discharges the assumption through its Verus postcondition, as `serial_results` in `tests/verus/optimistic_contract.rs` shows.
+Results and values are compared with spec equality, so their types need structural equality; `Vec` and `String` results cannot discharge it.
+`EpochOutput::results` and `into_store` expose the values the theorem describes.
 
 Under that assumption, `run_epoch` proves `serializes`: every serial run returns the committed results and leaves the final storage values.
 A serial run invokes each task from a fresh view of the values its predecessors left (`serial_run`).

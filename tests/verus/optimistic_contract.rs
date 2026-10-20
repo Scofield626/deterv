@@ -10,7 +10,8 @@ use framework::spec::sequential::sequential_execution;
 use framework::store::StoreHandle;
 use framework::types::*;
 use verified_optimistic_rt::{
-    agrees_on_reads, read_deterministic, run_epoch, InMemoryVersionedStore, ReadView,
+    agrees_on_reads, fresh_invocation, read_deterministic, run_epoch, serial_run, InMemoryVersionedStore,
+    ReadView,
 };
 use verified_rt::TrustedPool;
 use vstd::prelude::*;
@@ -84,7 +85,9 @@ pub fn chained_epochs(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
     }
 }
 
-type Reader<'a> = ReadView<'a, InMemoryVersionedStore<u64>>;
+type St = InMemoryVersionedStore<u64>;
+
+type Reader<'a> = ReadView<'a, St>;
 
 type Output = (Option<u64>, Vec<(ObjId, u64)>);
 
@@ -103,7 +106,7 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
             && agrees_on_reads(v1, v2.values()) implies o1.0 == o2.0 && o1.1@ == o2.1@ by {
         assert(final(v1).reads()[0].0 == x);
     }
-    assert(read_deterministic::<InMemoryVersionedStore<u64>, _, _>(task));
+    assert(read_deterministic::<St, _, _>(task));
     let mut tasks = Vec::new();
     tasks.push(task);
     tasks.push(task);
@@ -111,7 +114,16 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
     let store = StoreHandle::new_versioned(storage);
     let ghost initial = store.values();
     if let Ok(output) = run_epoch(store, pool, tasks) {
-        assert(output.serializes(input, initial));
+        let results = output.results();
+        // Any serial run pins the first result to the epoch-start value of x.
+        assert forall|outputs: Seq<(Option<u64>, Seq<(ObjId, u64)>)>|
+            #[trigger] serial_run::<St, _, _>(input, initial, outputs) implies results@[0]
+            == initial.get(x) by {
+            assert(outputs.take(0) =~= Seq::<(Option<u64>, Seq<(ObjId, u64)>)>::empty());
+            assert(fresh_invocation::<St, _, _>(task, initial, outputs[0]));
+            let (v, o) = choose|v: &mut Reader, o: Output|
+                #[trigger] task.ensures((v,), o) && v.values() == initial && o.0 == outputs[0].0;
+        }
     }
 }
 

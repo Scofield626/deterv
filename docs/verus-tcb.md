@@ -339,4 +339,4 @@ Callbacks must support execution at epoch start and during retries, read only th
 Worker failures drain initial speculation before returning.
 Every error drops storage, including the committed prefix; storage panics have no rollback guarantee.
 Equality with serial callback results is proved for callbacks satisfying `read_deterministic`; eventual completion remains outside the checked theorem.
-The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.
+The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked serial theorem.
