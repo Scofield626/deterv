@@ -3,7 +3,6 @@
 pub mod framework;
 
 use framework::permissions::PermitList;
-use framework::refinement::lemma_task_value_refinement;
 use framework::spec::task::*;
 use framework::store::{CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use framework::types::{ObjId, TaskId};

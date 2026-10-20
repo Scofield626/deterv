@@ -12,6 +12,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/types.rs` | Object, version, task, and authority-identity types |
 | `framework/spec/versions.rs` | Current object version and version advancement |
 | `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
+| `framework/spec/task.rs` | Task value contracts, sequential outputs, and conditional value refinement |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |

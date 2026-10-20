@@ -1,4 +1,4 @@
-# expect: framework/refinement.rs: assertion failed
+# expect: framework/spec/task.rs: postcondition not satisfied
 diff --git a/framework/spec/task.rs b/framework/spec/task.rs
 --- a/framework/spec/task.rs
 +++ b/framework/spec/task.rs

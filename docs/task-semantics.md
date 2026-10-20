@@ -55,13 +55,15 @@ It maps input values to a result and an ordered write vector, independently of e
 `reads_determine_output` requires the recorded reads to cover every input dependency, including branch-dependent reads.
 `valid_executions` also requires each invocation to follow its specification and its observed values to agree with preceding writes on those reads.
 Given these premises, `lemma_task_value_refinement` proves exact result and write-vector equality with sequential execution for an arbitrary task sequence.
-Applying those batches in order therefore gives the reference final map, including duplicate-key writes.
+`apply_outputs` over those batches therefore equals the reference final map, including duplicate-key writes.
+The optimistic runtime defines its committed storage values with the same `apply_outputs`.
 
 The [framework-only example](../tests/verus/task_semantics.rs) verifies a copy computation and connects its output to the existing storage application witness.
 It also checks dependent tasks, absent sources, empty batches, duplicate writes, and branch-dependent reads.
 The execution records are mathematical data, not evidence that a worker ran or storage applied a batch.
 Each runtime must separately connect its callbacks, input observations, and application evidence to the shared theorem.
-Neither runtime currently discharges all these premises; their end-to-end value arguments retain the assumptions below.
+Neither runtime currently discharges all these premises; their end-to-end value arguments retain the assumptions above.
+`StoreHandle<S, ReadWrite>::read` has no value postcondition, so the pessimistic runtime cannot yet establish input agreement.
 No trusted storage contract is added or strengthened.
 
 ## Conditional value determinism

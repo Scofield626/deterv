@@ -4,6 +4,7 @@ use crate::framework::spec::sequential::{
     lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
     Transaction,
 };
+use crate::framework::spec::task::apply_outputs;
 use crate::framework::spec::versions::advance_head;
 use crate::framework::store::{
     apply_writes, write_data_objs, StoreHandle, Versioned, VersionedCommitStore,
@@ -172,17 +173,8 @@ pub struct EpochOutput<S: VersionedCommitStore, R, F> {
 spec fn apply_executions<F, V, R>(
     values: IMap<ObjId, V>,
     executions: Seq<Execution<F, V, R>>,
-) -> IMap<ObjId, V>
-    decreases executions.len(),
-{
-    if executions.len() == 0 {
-        values
-    } else {
-        apply_writes(
-            apply_executions(values, executions.drop_last()),
-            executions[executions.len() - 1].writes(),
-        )
-    }
+) -> IMap<ObjId, V> {
+    apply_outputs(values, executions.map_values(|e: Execution<F, V, R>| (e.result(), e.writes())))
 }
 
 /// Each committed execution read the versions and values left by the preceding log prefix.
@@ -367,7 +359,10 @@ pub fn run_epoch<
             let ghost previous_executions = executions;
             log = log.push(Transaction { task_id: i as TaskId, access_set: objects(access@) });
             executions.tracked_push(execution.get());
-            assert(executions.drop_last() == previous_executions);
+            let output = |e: Execution<F, S::Value, R>| (e.result(), e.writes());
+            assert(executions.map_values(output).drop_last() =~= previous_executions.map_values(
+                output,
+            ));
             assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(j)
                 && executions.take(j) == previous_executions.take(j) by {}
         }
