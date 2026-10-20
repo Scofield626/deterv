@@ -97,9 +97,12 @@ Each read records its object and the version returned by storage, including repe
 Callbacks borrow the `ReadView` immutably, so Verus ties every recorded version to the storage that the callback read.
 Storage implements the trusted `VersionedCommitStore` extension of `CommitStore`, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
 `new_versioned` clears versions, and `clear_versions` prepares storage returned by an earlier epoch while keeping its values.
-The runtime joins all initial speculation before committing and finishes each retry before its commit.
-After each join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap`; failure returns an error.
-Validation requires every recorded version to equal the current storage version.
+`run_epoch` also takes an overlay store with no recorded versions; a successful epoch leaves it without versions.
+The coordinator joins speculations in input order and commits each one while later speculations still run.
+Commits go to the overlay, so speculation keeps reading the unchanged epoch-start store.
+A retry runs on the coordinator, reads the overlay before the store, and finishes before its commit.
+After the last join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the overlay; failure returns an error.
+Validation requires every recorded version to equal the overlay's current version.
 A mismatch discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes advance versions, so read-only transactions never cause a retry.
 Commit writes each object's first value and advances its version in one storage call; later writes to that object update only its value.
@@ -113,9 +116,9 @@ This includes branch-dependent reads, absent objects, and duplicate write keys.
 The callback's Verus postcondition is not a proof of this determinism assumption.
 
 Induct on committed transactions in input order.
-All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
+Commits do not change the store before the epoch ends, so initial speculative reads observe epoch-start values under the no-bypass assumption.
 When initial speculation passes validation, no earlier committed transaction wrote an object that it read.
-Verus checks that storage therefore still holds each recorded value.
+Verus checks that the overlay over the store therefore still holds each recorded value.
 Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
 No commit overlaps the retry, so the same callback argument applies directly to that prefix.

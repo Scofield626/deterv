@@ -1,0 +1,13 @@
+# expect: verified_optimistic_rt/workers.rs: unable to prove post-condition of closure
+diff --git a/verified_optimistic_rt/workers.rs b/verified_optimistic_rt/workers.rs
+--- a/verified_optimistic_rt/workers.rs
++++ b/verified_optimistic_rt/workers.rs
+@@ -117,7 +117,7 @@
+                 layered(*store, *overlay),
+             ensures
+                 out.1.from::<S>(task, task_id, store.layered_values(*overlay), overlay.versions()),
+-            { speculate(store, Some(overlay), task, Ghost(task_id)) },
++            { speculate(store, None, task, Ghost(task_id)) },
+     )
+ }
+ 

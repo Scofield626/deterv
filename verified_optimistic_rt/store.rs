@@ -150,4 +150,30 @@ impl<V: Clone + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> 
     fn store_clear_versions(&mut self) {
         self.epoch += 1;
     }
+
+    // Both stores use one shard function, so each overlay shard drains into one store shard.
+    fn store_merge(&mut self, overlay: &mut Self) {
+        let (epoch, overlay_epoch) = (self.epoch, overlay.epoch);
+        for (shard, writes) in self.shards.iter_mut().zip(&mut overlay.shards) {
+            let shard = shard.get_mut().unwrap_or_else(PoisonError::into_inner);
+            let writes = writes.get_mut().unwrap_or_else(PoisonError::into_inner);
+            for (obj, write) in writes.drain() {
+                let version = write.version(overlay_epoch);
+                if version != INITIAL {
+                    let entry = shard.entry(obj).or_insert_with(|| Entry::new(epoch));
+                    if write.value.is_some() {
+                        entry.value = write.value;
+                    }
+                    entry.version = version;
+                    entry.epoch = epoch;
+                }
+            }
+        }
+    }
+}
+
+impl<V: Clone + Send + Sync> Default for InMemoryVersionedStore<V> {
+    fn default() -> Self {
+        Self::new()
+    }
 }

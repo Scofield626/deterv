@@ -18,6 +18,7 @@ verus! {
 pub fn completion_contract(
     pool: &TrustedPool,
     storage: InMemoryVersionedStore<u64>,
+    overlay: InMemoryVersionedStore<u64>,
     count: usize,
     reads_object: bool,
 )
@@ -50,14 +51,16 @@ pub fn completion_contract(
     }
     let ghost input = tasks@;
     let store = StoreHandle::new_versioned(storage);
+    let mut overlay = StoreHandle::new_versioned(overlay);
     let ghost initial = store.values();
-    match run_epoch(store, pool, tasks) {
+    match run_epoch(store, &mut overlay, pool, tasks) {
         Ok(output) => {
             assert(output.completed(input, initial));
             assert(output.result_values().len() == count);
             assert(output.log().len() == count);
             assert(output.final_state() == sequential_execution(output.log()));
             assert(output.storage_versions() == output.final_state().object_versions);
+            assert(overlay.versions() == IMap::<ObjId, SeqNum>::empty());
             assert forall|j: int| 0 <= j < count implies #[trigger] output.log()[j].task_id
                 == j by {};
         },
@@ -65,25 +68,34 @@ pub fn completion_contract(
     }
 }
 
-/// Verified callers can reuse storage after clearing its versions.
-pub fn chained_epochs(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) {
+/// Verified callers can reuse storage after clearing its versions, and reuse the overlay as is.
+pub fn chained_epochs(
+    pool: &TrustedPool,
+    storage: InMemoryVersionedStore<u64>,
+    overlay: InMemoryVersionedStore<u64>,
+) {
     let task = |view: &ReadView<InMemoryVersionedStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
         { (view.get(ObjId { id: 0 }), Vec::new()) };
     let mut tasks = Vec::new();
     tasks.push(task);
-    if let Ok(output) = run_epoch(StoreHandle::new_versioned(storage), pool, tasks) {
+    let mut overlay = StoreHandle::new_versioned(overlay);
+    if let Ok(output) = run_epoch(StoreHandle::new_versioned(storage), &mut overlay, pool, tasks) {
         let mut store = output.into_store();
         if !cfg!(reject_uncleared_versions) {
             store.clear_versions();
         }
         let mut tasks = Vec::new();
         tasks.push(task);
-        let _ = run_epoch(store, pool, tasks);
+        let _ = run_epoch(store, &mut overlay, pool, tasks);
     }
 }
 
 #[cfg(reject_optimistic_precondition)]
-pub fn rejected_callback(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) {
+pub fn rejected_callback(
+    pool: &TrustedPool,
+    storage: InMemoryVersionedStore<u64>,
+    overlay: InMemoryVersionedStore<u64>,
+) {
     let mut tasks = Vec::new();
     tasks.push(
         |_view: &ReadView<InMemoryVersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
@@ -91,7 +103,8 @@ pub fn rejected_callback(pool: &TrustedPool, storage: InMemoryVersionedStore<u64
                 false,
             { ((), Vec::new()) },
     );
-    let _ = run_epoch(StoreHandle::new_versioned(storage), pool, tasks);
+    let mut overlay = StoreHandle::new_versioned(overlay);
+    let _ = run_epoch(StoreHandle::new_versioned(storage), &mut overlay, pool, tasks);
 }
 
 } // verus!

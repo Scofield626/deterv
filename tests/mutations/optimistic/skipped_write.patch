@@ -2,11 +2,11 @@
 diff --git a/verified_optimistic_rt/commit.rs b/verified_optimistic_rt/commit.rs
 --- a/verified_optimistic_rt/commit.rs
 +++ b/verified_optimistic_rt/commit.rs
-@@ -74,7 +74,7 @@
+@@ -73,7 +73,7 @@
          if access.insert(object.id) {
-             store.write_advance(task_id, object, value);
+             overlay.write_advance(task_id, object, value);
          } else {
--            store.write(task_id, object, value);
+-            overlay.write(task_id, object, value);
 +
          }
  

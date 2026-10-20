@@ -11,6 +11,7 @@ use proptest::test_runner::FileFailurePersistence;
 
 type Writes = Vec<(ObjId, u64)>;
 
+#[derive(Default)]
 struct Store {
     values: Mutex<HashMap<ObjId, u64>>,
     versions: Mutex<HashMap<ObjId, SeqNum>>,
@@ -68,6 +69,19 @@ impl VersionedCommitStore for Store {
 
     fn store_clear_versions(&mut self) {
         self.versions.lock().unwrap().clear();
+    }
+
+    // Only advanced objects move, together with their commit-log entries.
+    fn store_merge(&mut self, overlay: &mut Self) {
+        let written = std::mem::take(&mut *overlay.values.lock().unwrap());
+        let advanced = std::mem::take(&mut *overlay.versions.lock().unwrap());
+        let mut commits = std::mem::take(&mut *overlay.commits.lock().unwrap());
+        commits.retain(|(_, writes)| writes.iter().all(|(id, _)| advanced.contains_key(id)));
+        self.commits.lock().unwrap().append(&mut commits);
+        for (object, version) in advanced {
+            self.values.lock().unwrap().insert(object, written[&object]);
+            self.versions.lock().unwrap().insert(object, version);
+        }
     }
 }
 
@@ -129,11 +143,16 @@ async fn shared_readers_and_blind_writers_do_not_retry() {
 #[tokio::test]
 async fn retry_failure_reports_committed_prefix_and_prevents_reuse() {
     let mut runtime = OptimisticRuntime::new(Store::new([]), 2.try_into().unwrap());
-    let tasks: Vec<_> = (0..2)
+    let tasks: Vec<_> = (0..3)
         .map(|index| {
             move |view: &mut ReadView<'_, Store>| {
                 if index == 1 {
                     assert!(view.get(object(0)).is_none(), "retry failed");
+                }
+                if index == 2 {
+                    // Still speculating when the retry fails.
+                    std::thread::sleep(Duration::from_millis(30));
+                    return ((), vec![]);
                 }
                 ((), vec![(object(0), index)])
             }
@@ -192,6 +211,7 @@ async fn storage_receives_epoch_local_task_ids() {
 async fn values_need_neither_clone_nor_sync() {
     // Cell makes this owned value Send but not Sync; Value has no Clone impl.
     struct Value(std::cell::Cell<u64>);
+    #[derive(Default)]
     struct OwnedStore(Store);
 
     impl CommitStore for OwnedStore {
@@ -225,6 +245,10 @@ async fn values_need_neither_clone_nor_sync() {
 
         fn store_clear_versions(&mut self) {
             self.0.store_clear_versions();
+        }
+
+        fn store_merge(&mut self, overlay: &mut Self) {
+            self.0.store_merge(&mut overlay.0);
         }
     }
 
@@ -369,40 +393,64 @@ async fn speculation_finishes_before_any_write_is_applied() {
 }
 
 #[tokio::test]
-async fn cancellation_during_retry_preserves_only_the_committed_prefix() {
+async fn speculative_failure_discards_the_accepted_prefix() {
+    let mut runtime = OptimisticRuntime::new(Store::new([]), 2.try_into().unwrap());
+    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> ((), Vec<(ObjId, u64)>) + Send>;
+    let tasks: Vec<Task> = vec![
+        Box::new(move |_| ((), vec![(object(0), 1)])),
+        Box::new(move |_| {
+            // Fail only after task 0 has had time to commit.
+            std::thread::sleep(Duration::from_millis(30));
+            panic!("speculation failed");
+        }),
+    ];
+    let error = runtime.run_epoch(tasks).await.unwrap_err();
+    assert!(matches!(
+        error,
+        EpochError::Worker {
+            task: 1,
+            committed: 0,
+            ..
+        }
+    ));
+    assert_eq!(runtime.store().store_read(&object(0)), None);
+    assert!(runtime.store().commits.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cancellation_leaves_the_store_unchanged() {
     let object = ObjId::new(0);
     let mut runtime = OptimisticRuntime::new(Store::new([(object, 0)]), 2.try_into().unwrap());
-    let (retry_tx, retry_rx) = tokio::sync::oneshot::channel();
-    let retry_tx = Mutex::new(Some(retry_tx));
+    let (blocked_tx, blocked_rx) = tokio::sync::oneshot::channel();
+    let blocked_tx = Mutex::new(Some(blocked_tx));
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Vec<(ObjId, u64)>) + Send>;
     let tasks: Vec<Task> = vec![
         Box::new(move |_| (0, vec![(object, 1)])),
         Box::new(move |view| {
             let value = view.get(object).unwrap();
-            if value == 1 {
-                retry_tx.lock().unwrap().take().unwrap().send(()).unwrap();
-                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            }
+            blocked_tx.lock().unwrap().take().unwrap().send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
             (value, vec![(object, value + 1)])
         }),
-        Box::new(move |_| (3, vec![(object, 99)])),
     ];
     {
         let run = runtime.run_epoch(tasks);
         tokio::pin!(run);
         tokio::select! {
-            result = &mut run => panic!("completed before retry release: {result:?}"),
-            ready = tokio::time::timeout(Duration::from_secs(5), retry_rx) => {
+            result = &mut run => panic!("completed while speculation was blocked: {result:?}"),
+            ready = tokio::time::timeout(Duration::from_secs(5), blocked_rx) => {
                 ready.unwrap().unwrap();
             },
         }
+        // Let the coordinator commit task 0 to the overlay before cancelling.
+        tokio::select! {
+            result = &mut run => panic!("completed while speculation was blocked: {result:?}"),
+            _ = tokio::time::sleep(Duration::from_millis(30)) => {},
+        }
     }
-    assert_eq!(runtime.store().store_read(&object), Some(1));
-    assert_eq!(
-        *runtime.store().commits.lock().unwrap(),
-        vec![(0, vec![(object, 1)])]
-    );
+    assert_eq!(runtime.store().store_read(&object), Some(0));
+    assert!(runtime.store().commits.lock().unwrap().is_empty());
     assert!(matches!(
         runtime
             .run_epoch(vec![|_: &mut ReadView<'_, Store>| ((), vec![])])
@@ -413,5 +461,5 @@ async fn cancellation_during_retry_preserves_only_the_committed_prefix() {
     // Retain the commit log, then join workers before checking for late writes.
     let commits = runtime.store().commits.clone();
     drop(runtime);
-    assert_eq!(*commits.lock().unwrap(), vec![(0, vec![(object, 1)])]);
+    assert!(commits.lock().unwrap().is_empty());
 }

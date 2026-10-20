@@ -77,6 +77,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Trusted predicate: `read` and `version` return an object's current value and version.
   `write` changes only the stated object's value; `write_advance` also advances its version by one.
   `new_versioned` and `clear_versions` return every object to the initial version and keep values.
+  `merge` moves each object that the overlay advanced into the store, with its value and version, and leaves the overlay without versions.
   Justification: `VersionedCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
   `version` and mutating operations take `&mut self`, so these views change only while the coordinator owns the handle.
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
@@ -321,14 +322,17 @@ Verus checks that every recorded version matches that storage.
 It does not check that `ReadView::get` records every read, because the `InvCell` log hides its contents from specifications.
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
-Workers share storage through `Arc` during speculation; the coordinator mutates it only after recovering exclusive ownership.
+Workers share the epoch-start store through `Arc`, and no commit changes it during speculation.
+The coordinator commits into a caller-owned overlay store and merges the overlay after recovering exclusive ownership of the store.
+A retry runs on the coordinator and reads the overlay before the store.
+`catch_panic` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `catch_unwind`; it promises only that a successful result is the closure's return value.
 Each committed execution's recorded versions and their values must equal those left by the preceding log prefix.
 The success contract exposes committed task completion and final-version equality with the committed transaction log.
 It also states that final storage values result from applying the committed writes in input order.
 Read-only and empty-access tasks have execution evidence even though they advance no versions.
 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
-Worker failures drain initial speculation before returning.
-Every error drops storage, including the committed prefix; storage panics have no rollback guarantee.
+Worker and retry failures join every speculation before returning.
+Every error drops storage and leaves the committed prefix in the overlay; storage panics have no rollback guarantee.
 Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the checked theorem.
 The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.

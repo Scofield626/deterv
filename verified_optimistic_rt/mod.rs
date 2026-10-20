@@ -1,7 +1,7 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! Speculate concurrently, then validate and commit transactions in input order.
+//! Speculate concurrently while validating and committing transactions in input order.
 //!
-//! All initial invocations read the epoch-start state before any commit.
+//! All initial invocations read the epoch-start store; commits go to an overlay until the epoch ends.
 //! The coordinator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
 use crate::framework::spec::sequential::{
@@ -18,15 +18,15 @@ mod speculation;
 mod store;
 mod validation;
 mod workers;
-use commit::{commit_writes, unwritten, versions_bounded};
+use commit::{commit_writes, versions_bounded};
 pub use speculation::ReadView;
-use speculation::{Execution, Speculation};
+use speculation::{layered, Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
 pub use store::InMemoryVersionedStore;
 use validation::{reads_match, validate_reads};
 use vstd::prelude::*;
-use workers::{reclaim_store, speculate_epoch, submit_speculation};
+use workers::{reclaim_store, retry_speculation, submit_epoch};
 
 verus! {
 
@@ -124,18 +124,22 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
     }
 }
 
-/// Speculate one epoch, then validate and commit transactions in input order.
+/// Speculate one epoch while validating and committing transactions in input order.
+/// Commits stay in `overlay` until every speculation has joined, then move into the store.
 /// Task determinism and no bypass access remain application assumptions.
 pub fn run_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
     F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(store: StoreHandle<S, Versioned>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
-    EpochOutput<S, R, F>,
-    String,
->) where S::Value: 'static
+>(
+    store: StoreHandle<S, Versioned>,
+    overlay: &mut StoreHandle<S, Versioned>,
+    pool: &TrustedPool,
+    tasks: Vec<F>,
+) -> (out: Result<EpochOutput<S, R, F>, String>) where S::Value: 'static
     requires
         store.versions() == IMap::<ObjId, SeqNum>::empty(),
+        old(overlay).versions() == IMap::<ObjId, SeqNum>::empty(),
         tasks.len() < MAX_VERSION - INITIAL_VERSION,
         forall|j: int, view: &ReadView<S>|
             0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
@@ -147,93 +151,104 @@ pub fn run_epoch<
             0 <= j < tasks.len() ==> #[trigger] out->Ok_0.log()[j].task_id == j,
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
+        out is Ok ==> overlay.versions() == IMap::<ObjId, SeqNum>::empty(),
 {
     let ghost initial = store;
     let ghost input = tasks@;
 
-    // Finish all initial speculation before recovering exclusive storage ownership.
+    // Submit all tasks before committing, so workers speculate while the coordinator commits.
     let n = tasks.len();
-    let store = Arc::new(store);
-    let speculations = match speculate_epoch(&store, pool, tasks) {
-        Ok(speculations) => speculations,
-        Err(error) => return Err(error),
-    };
-
-    let mut store = match reclaim_store(store) {
-        Ok(store) => store,
-        Err(error) => return Err(error),
-    };
+    let shared = Arc::new(store);
+    let jobs = submit_epoch(&shared, pool, tasks);
     let mut results = Vec::new();
     let mut i: usize = 0;
+    let mut failure = None;
     // Reuse one set so commits do not allocate per transaction.
     let mut access: HashSet<u64> = HashSet::new();
 
-    let ghost outputs = speculations@;
+    let ghost handles = jobs@;
     let ghost mut log: Seq<Transaction> = Seq::empty();
     let tracked mut executions: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
 
-    // Validate, retry if needed, and commit each task in input order.
-    for output in commit: speculations.into_iter()
+    // Join, validate, retry if needed, and commit each task in input order.
+    // Join every speculation even after a failure, so no worker still reads storage.
+    for job in commit: jobs.into_iter()
         invariant
-            commit.seq() == outputs,
-            i == commit.index(),
-            i <= n,
-            n == input.len() == outputs.len(),
+            commit.seq() == handles,
+            i <= commit.index(),
+            failure is None ==> i == commit.index(),
+            n == input.len() == handles.len(),
             n < MAX_VERSION - INITIAL_VERSION,
+            *shared == initial,
             results.len() == i,
             forall|j: int, view: &ReadView<S>|
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
-            forall|j: int|
-                #![trigger outputs[j]]
-                0 <= j < n ==> {
-                    &&& outputs[j].0 == input[j]
-                    &&& outputs[j].1.from::<S>(input[j], j as nat, initial)
-                },
-            versions_bounded(store.versions(), i as int),
-            initial.versions() == IMap::<ObjId, SeqNum>::empty(),
-            unwritten(store, initial),
-            store.values() == apply_executions(initial.values(), executions),
+            forall|j: int, out: (F, Speculation<F, S::Value, R>)|
+                0 <= j < n && #[trigger] handles[j].predicate(out) ==> out.0 == input[j]
+                    && out.1.from::<S>(input[j], j as nat, initial.values(), initial.versions()),
+            versions_bounded(overlay.versions(), i as int),
+            layered(initial, *overlay),
+            initial.layered_values(*overlay) == apply_executions(initial.values(), executions),
             committed_executions::<S, F, R>(executions, input, results@, log, initial.values()),
             log.len() == i,
-            store.versions() == sequential_execution(log).object_versions,
+            overlay.versions() == sequential_execution(log).object_versions,
     {
-        let (task, mut speculation) = output;
-        if !validate_reads(&mut store, &speculation.reads) {
-            // No commit can race with this retry, so its reads need no second validation.
-            let shared = Arc::new(store);
-            let retried = submit_speculation(&shared, pool, task, Ghost(i as nat)).join();
-            store =
-            match reclaim_store(shared) {
-                Ok(store) => store,
-                Err(error) => return Err(error),
-            };
-            speculation =
-            match retried {
-                Ok((_, replacement)) => replacement,
-                Err(error) => return Err(error),
-            };
+        let joined = job.join();
+        let mut next = None;
+        if failure.is_none() {
+            match joined {
+                Ok((task, speculation)) => {
+                    if validate_reads(overlay, &speculation.reads) {
+                        next = Some(speculation);
+                    } else {
+                        // No commit can race with this retry, so its reads need no second validation.
+                        match retry_speculation(&shared, overlay, task, Ghost(i as nat)) {
+                            Ok((_, replacement)) => next = Some(replacement),
+                            Err(error) => failure = Some(error),
+                        }
+                    }
+                },
+                Err(error) => failure = Some(error),
+            }
         }
-        let Speculation { writes, result, execution, .. } = speculation;
-        let ghost write_seq = writes@;
-        commit_writes(&mut store, i as TaskId, writes, &mut access);
+        if let Some(speculation) = next {
+            let Speculation { writes, result, execution, .. } = speculation;
+            let ghost write_seq = writes@;
+            commit_writes(Ghost(initial), overlay, i as TaskId, writes, &mut access);
 
-        proof {
-            let ghost previous_log = log;
-            let ghost previous_executions = executions;
-            log =
-            log.push(Transaction { task_id: i as TaskId, access_set: write_data_objs(write_seq) });
-            executions.tracked_push(execution.get());
-            assert(executions.drop_last() == previous_executions);
-            assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(j)
-                && executions.take(j) == previous_executions.take(j) by {}
+            proof {
+                let ghost previous_log = log;
+                let ghost previous_executions = executions;
+                log =
+                log.push(
+                    Transaction { task_id: i as TaskId, access_set: write_data_objs(write_seq) },
+                );
+                executions.tracked_push(execution.get());
+                assert(executions.drop_last() == previous_executions);
+                assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j)
+                    == previous_log.take(j) && executions.take(j) == previous_executions.take(
+                    j,
+                ) by {}
+            }
+            results.push(result);
+            i += 1;
         }
-        results.push(result);
-        i += 1;
     }
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    // Every worker has joined, so the coordinator owns the store and can merge the overlay.
+
+    let mut store = match reclaim_store(shared) {
+        Ok(store) => store,
+        Err(error) => return Err(error),
+    };
+    store.merge(overlay);
 
     let ghost state;
     proof {
         lemma_sequential_execution_executed_tasks(log);
+        assert(store.versions() =~= sequential_execution(log).object_versions);
         assert forall|j: int| 0 <= j < input.len() implies #[trigger] log[j].task_id == j by {
             assert(executions[j].task_id() == j);
         }

@@ -36,7 +36,9 @@ pub fn run() {
             }
         })
         .collect();
-    let output = run_epoch(versioned(), &pool, tasks).unwrap();
+    // One overlay serves every epoch; a successful epoch leaves it without versions.
+    let mut overlay = versioned();
+    let output = run_epoch(versioned(), &mut overlay, &pool, tasks).unwrap();
     let (mut store, results) = (output.store, output.results);
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
@@ -54,7 +56,7 @@ pub fn run() {
             }
         })
         .collect();
-    let output = run_epoch(store, &pool, tasks).unwrap();
+    let output = run_epoch(store, &mut overlay, &pool, tasks).unwrap();
     assert_eq!(output.results, [9, 10]);
     let (value, version) = output.store.read(&ObjId { id: 0 });
     assert_eq!((value, version.value), (Some(11), INITIAL_VERSION + 2));
@@ -70,11 +72,13 @@ pub fn run() {
             }
         })
         .collect();
-    let results = run_epoch(versioned(), &pool, tasks).unwrap().results;
+    let results = run_epoch(versioned(), &mut overlay, &pool, tasks)
+        .unwrap()
+        .results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1; 4]);
     type Task = fn(&ReadView<InMemoryVersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
-    let empty = run_epoch(versioned(), &pool, Vec::<Task>::new())
+    let empty = run_epoch(versioned(), &mut overlay, &pool, Vec::<Task>::new())
         .unwrap()
         .results;
     assert!(empty.is_empty());
@@ -164,6 +168,12 @@ impl VersionedCommitStore for DropStore {
     fn store_clear_versions(&mut self) {
         self.inner.store_clear_versions()
     }
+
+    // Commits reach this store when the overlay merges.
+    fn store_merge(&mut self, overlay: &mut Self) {
+        self.inner.store_merge(&mut overlay.inner);
+        assert!(self.failure != Failure::Commit, "storage commit failure");
+    }
 }
 
 fn releases_storage() {
@@ -204,7 +214,17 @@ fn releases_storage() {
             })
             .collect();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            run_epoch(StoreHandle::new_versioned(store), &pool, tasks)
+            let mut overlay = StoreHandle::new_versioned(DropStore {
+                inner: InMemoryVersionedStore::new(),
+                drops: Arc::new(AtomicUsize::new(0)),
+                failure: Failure::None,
+            });
+            run_epoch(
+                StoreHandle::new_versioned(store),
+                &mut overlay,
+                &pool,
+                tasks,
+            )
         }));
         match failure {
             Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1]),

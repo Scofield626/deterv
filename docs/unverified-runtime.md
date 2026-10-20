@@ -31,7 +31,8 @@ Tasks keep transaction-local state themselves; returned writes do not change rea
 Both read views record dependencies, but their storage sources and read outcomes differ.
 The epoch runtime's `optimistic::ReadView` reads the unchanged `CommitStore` during speculative execution; it does not copy a snapshot.
 Each task buffers writes privately, and `get` returns `Option<Value>`.
-After all speculative tasks finish, the epoch runtime processes them in order, reruns conflicting tasks against updated storage, and applies accepted writes.
+As speculative tasks finish, the epoch runtime processes them in order and applies accepted writes to an overlay store.
+It reruns conflicting tasks on the calling thread, reading the overlay before the store, and moves the overlay into the store when the epoch ends.
 
 `BlockStmReadView` lets the concurrent driver read published speculative versions while other transactions execute.
 The driver selects the highest writer position before the reader, or the initial store value if no earlier version exists.

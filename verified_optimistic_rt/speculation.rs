@@ -4,7 +4,7 @@
 //! Execution evidence binds a callback's complete output to the storage it read.
 use super::validation::reads_match;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
-use crate::framework::types::{ObjId, SeqNum};
+use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
 use std::sync::Arc;
 use vstd::cell::invcell::InvCell;
 use vstd::predicate::Predicate;
@@ -23,23 +23,61 @@ impl Predicate<Vec<(ObjId, SeqNum)>> for ReadsMatch {
     }
 }
 
+/// During an epoch, `store` holds no versions; each object `overlay` advanced has a value and a later version.
+pub(super) open spec fn layered<S: VersionedCommitStore>(
+    store: StoreHandle<S, Versioned>,
+    overlay: StoreHandle<S, Versioned>,
+) -> bool {
+    &&& store.versions() == IMap::<ObjId, SeqNum>::empty()
+    &&& overlay.versions().dom().subset_of(overlay.values().dom())
+    &&& forall|o: ObjId| #[trigger]
+        overlay.versions().contains_key(o) ==> overlay.versions()[o].value != INITIAL_VERSION
+}
+
+/// Values a view reads; a retry also sees the objects this epoch advanced in `overlay`.
+pub(super) open spec fn view_values<S: VersionedCommitStore>(
+    store: StoreHandle<S, Versioned>,
+    overlay: Option<&StoreHandle<S, Versioned>>,
+) -> IMap<ObjId, S::Value> {
+    match overlay {
+        Some(overlay) => store.layered_values(*overlay),
+        None => store.values(),
+    }
+}
+
+/// Versions a view records.
+pub(super) open spec fn view_versions<S: VersionedCommitStore>(
+    store: StoreHandle<S, Versioned>,
+    overlay: Option<&StoreHandle<S, Versioned>>,
+) -> IMap<ObjId, SeqNum> {
+    match overlay {
+        Some(overlay) => overlay.versions(),
+        None => store.versions(),
+    }
+}
+
 /// Read access for one callback invocation, with a fresh read sequence.
 /// Each read records its object and version, including repeated reads and absent objects.
 /// The callback only borrows the view, so its reads stay tied to this storage.
 #[verifier::reject_recursive_types(S)]
 pub struct ReadView<'a, S: VersionedCommitStore> {
     store: &'a StoreHandle<S, Versioned>,
+    // A retry reads the objects this epoch advanced from the overlay.
+    overlay: Option<&'a StoreHandle<S, Versioned>>,
     reads: InvCell<Vec<(ObjId, SeqNum)>, ReadsMatch>,
 }
 
 impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
-        self.reads.predicate() == (ReadsMatch { versions: self.store.versions() })
+        &&& self.reads.predicate() == (ReadsMatch {
+            versions: view_versions(*self.store, self.overlay),
+        })
+        &&& self.overlay matches Some(overlay) ==> layered(*self.store, *overlay)
     }
 
     pub closed spec fn values(&self) -> IMap<ObjId, S::Value> {
-        self.store.values()
+        view_values(*self.store, self.overlay)
     }
 
     /// Return the current value and record its version, even when the object is absent.
@@ -50,7 +88,17 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
         proof {
             use_type_invariant(self);
         }
-        let (value, version) = self.store.read(&object);
+        let (value, version) = match self.overlay {
+            Some(overlay) => {
+                let (value, version) = overlay.read(&object);
+                if version.value != INITIAL_VERSION {
+                    (value, version)
+                } else {
+                    self.store.read(&object)
+                }
+            },
+            None => self.store.read(&object),
+        };
         let mut reads = self.reads.replace(Vec::new());
         reads.push((object, version));
         self.reads.set(reads);
@@ -131,25 +179,25 @@ impl<F, V, R> Speculation<F, V, R> {
         &&& self.result == self.execution@.result()
     }
 
-    /// One invocation of `task` that read `store`.
+    /// One invocation of `task` that read `values` and recorded `versions`.
     pub(super) open spec fn from<S: VersionedCommitStore<Value = V>>(
         self,
         task: F,
         task_id: nat,
-        store: StoreHandle<S, Versioned>,
+        values: IMap<ObjId, V>,
+        versions: IMap<ObjId, SeqNum>,
     ) -> bool where F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, V)>) {
         &&& self.wf()
         &&& self.execution@.invoked::<S>()
         &&& self.execution@.task() == task
         &&& self.execution@.task_id() == task_id
-        &&& self.execution@.input_state() == store.values()
-        &&& reads_match(self.reads@, store.versions())
+        &&& self.execution@.input_state() == values
+        &&& reads_match(self.reads@, versions)
     }
 }
 
-/// Speculate with a fresh read sequence, including on retry.
-/// Return the task for possible retry.
-pub(super) async fn speculate<
+/// A pool job speculates against the shared epoch-start store.
+pub(super) async fn speculate_shared<
     S: VersionedCommitStore,
     R,
     F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
@@ -161,10 +209,37 @@ pub(super) async fn speculate<
         forall|view: &ReadView<S>| #[trigger] task.requires((view,)),
     ensures
         out.0 == task,
-        out.1.from::<S>(task, task_id@, *store),
+        out.1.from::<S>(task, task_id@, (*store).values(), (*store).versions()),
 {
-    let ghost observed = ReadsMatch { versions: store.versions() };
-    let view = ReadView::<S> { store: &store, reads: InvCell::new(Vec::new(), Ghost(observed)) };
+    speculate(&store, None, task, task_id)
+}
+
+/// Speculate with a fresh read sequence, including on retry.
+/// Return the task for possible retry.
+pub(super) fn speculate<
+    S: VersionedCommitStore,
+    R,
+    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+>(
+    store: &StoreHandle<S, Versioned>,
+    overlay: Option<&StoreHandle<S, Versioned>>,
+    task: F,
+    task_id: Ghost<nat>,
+) -> (out: (F, Speculation<F, S::Value, R>))
+    requires
+        forall|view: &ReadView<S>| #[trigger] task.requires((view,)),
+        overlay matches Some(overlay) ==> layered(*store, *overlay),
+    ensures
+        out.0 == task,
+        out.1.from::<S>(
+            task,
+            task_id@,
+            view_values(*store, overlay),
+            view_versions(*store, overlay),
+        ),
+{
+    let ghost observed = ReadsMatch { versions: view_versions(*store, overlay) };
+    let view = ReadView::<S> { store, overlay, reads: InvCell::new(Vec::new(), Ghost(observed)) };
     let output = task(&view);
     let reads = view.reads.into_inner();
     let ghost returned = output;
@@ -172,7 +247,7 @@ pub(super) async fn speculate<
     let tracked execution = Execution {
         task,
         task_id: task_id@,
-        input_state: store.values(),
+        input_state: view_values(*store, overlay),
         reads: reads@,
         writes: writes@,
         result,

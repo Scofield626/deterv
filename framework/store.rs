@@ -83,6 +83,8 @@ pub trait ExVersionedCommitStore: CommitStore {
     fn store_write_advance(&mut self, task_id: TaskId, obj: &ObjId, value: Self::Value);
 
     fn store_clear_versions(&mut self);
+
+    fn store_merge(&mut self, overlay: &mut Self);
 }
 
 /// Runtime store owned by the framework. Tasks borrow an access-checked
@@ -227,6 +229,22 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
             self.versions() == IMap::<ObjId, SeqNum>::empty(),
     {
         self.inner.store_clear_versions()
+    }
+
+    /// Values seen through `overlay`: objects it advanced, then this store.
+    pub open spec fn layered_values(&self, overlay: Self) -> IMap<ObjId, S::Value> {
+        self.values().union_prefer_right(overlay.values().restrict(overlay.versions().dom()))
+    }
+
+    /// Move the objects `overlay` advanced into this store; `overlay` keeps no versions.
+    #[verifier::external_body]
+    pub fn merge(&mut self, overlay: &mut Self)
+        ensures
+            self.values() == old(self).layered_values(*old(overlay)),
+            self.versions() == old(self).versions().union_prefer_right(old(overlay).versions()),
+            overlay.versions() == IMap::<ObjId, SeqNum>::empty(),
+    {
+        self.inner.store_merge(&mut overlay.inner)
     }
 }
 
