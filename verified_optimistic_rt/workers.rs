@@ -17,13 +17,13 @@ verus! {
 pub(super) fn speculate_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(store: &Arc<StoreHandle<S, Versioned>>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
     Vec<(F, Speculation<F, S::Value, R>)>,
     String,
 >) where S::Value: 'static
     requires
-        forall|j: int, view: &ReadView<S>|
+        forall|j: int, view: &mut ReadView<S>|
             0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
     ensures
         out is Ok ==> out->Ok_0.len() == tasks.len(),
@@ -44,7 +44,7 @@ pub(super) fn speculate_epoch<
             jobs.len() == submit.index(),
             submit.seq() == input,
             n == input.len(),
-            forall|j: int, view: &ReadView<S>|
+            forall|j: int, view: &mut ReadView<S>|
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
@@ -89,7 +89,7 @@ pub(super) fn speculate_epoch<
 pub(super) fn submit_speculation<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(
     store: &Arc<StoreHandle<S, Versioned>>,
     pool: &TrustedPool,
@@ -97,7 +97,7 @@ pub(super) fn submit_speculation<
     Ghost(task_id): Ghost<nat>,
 ) -> (job: PoolHandle<(F, Speculation<F, S::Value, R>)>) where S::Value: 'static
     requires
-        forall|view: &ReadView<S>| #[trigger] task.requires((view,)),
+        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
         forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
             job.predicate(out) ==> out.0 == task && out.1.from::<S>(task, task_id, **store),

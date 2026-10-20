@@ -1,0 +1,12 @@
+# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -51,7 +51,6 @@
+         // Pushing through a field borrow could unwind with the invariant broken.
+         let mut reads = Vec::new();
+         std::mem::swap(&mut reads, &mut self.reads);
+-        reads.push((object, version));
+         self.reads = reads;
+         proof {
+             assert(self.reads@.drop_last() =~= old(self).reads@);

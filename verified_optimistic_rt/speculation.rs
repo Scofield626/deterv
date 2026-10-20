@@ -1,61 +1,76 @@
+#![verifier::deprecated_postcondition_mut_ref_style(false)]
 //! Speculative execution for one transaction.
 //! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
 //! The coordinator validates the reads before committing the writes and returning the result.
-//! Execution evidence binds a callback's complete output to the storage it read.
+//! Execution evidence binds a callback's complete output and read sequence to the storage it read.
 use super::validation::reads_match;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::{ObjId, SeqNum};
 use std::sync::Arc;
-use vstd::cell::invcell::InvCell;
-use vstd::predicate::Predicate;
 use vstd::prelude::*;
 
 verus! {
 
-/// Every recorded read observed its version in `versions`.
-struct ReadsMatch {
-    versions: IMap<ObjId, SeqNum>,
-}
-
-impl Predicate<Vec<(ObjId, SeqNum)>> for ReadsMatch {
-    closed spec fn predicate(&self, reads: Vec<(ObjId, SeqNum)>) -> bool {
-        reads_match(reads@, self.versions)
-    }
-}
-
 /// Read access for one callback invocation, with a fresh read sequence.
 /// Each read records its object and version, including repeated reads and absent objects.
-/// The callback only borrows the view, so its reads stay tied to this storage.
+/// `get` is the only way to read storage through the view, and it always records the read.
 #[verifier::reject_recursive_types(S)]
 pub struct ReadView<'a, S: VersionedCommitStore> {
     store: &'a StoreHandle<S, Versioned>,
-    reads: InvCell<Vec<(ObjId, SeqNum)>, ReadsMatch>,
+    reads: Vec<(ObjId, SeqNum)>,
 }
 
 impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
-        self.reads.predicate() == (ReadsMatch { versions: self.store.versions() })
+        reads_match(self.reads@, self.store.versions())
     }
 
     pub closed spec fn values(&self) -> IMap<ObjId, S::Value> {
         self.store.values()
     }
 
+    /// Objects read so far, in order, with the versions they had.
+    pub closed spec fn reads(&self) -> Seq<(ObjId, SeqNum)> {
+        self.reads@
+    }
+
     /// Return the current value and record its version, even when the object is absent.
-    pub fn get(&self, object: ObjId) -> (value: Option<S::Value>)
+    pub fn get(&mut self, object: ObjId) -> (value: Option<S::Value>)
         ensures
-            value == self.values().get(object),
+            value == old(self).values().get(object),
+            final(self).values() == old(self).values(),
+            final(self).reads().drop_last() == old(self).reads(),
+            final(self).reads().last().0 == object,
+            final(self).reads().len() == old(self).reads().len() + 1,
     {
         proof {
-            use_type_invariant(self);
+            use_type_invariant(&*self);
         }
         let (value, version) = self.store.read(&object);
-        let mut reads = self.reads.replace(Vec::new());
+        // Pushing through a field borrow could unwind with the invariant broken.
+        let mut reads = Vec::new();
+        std::mem::swap(&mut reads, &mut self.reads);
         reads.push((object, version));
-        self.reads.set(reads);
+        self.reads = reads;
+        proof {
+            assert(self.reads@.drop_last() =~= old(self).reads@);
+        }
         value
     }
+}
+
+/// Trusted address check: a sized handle has one address while borrowed.
+/// Callbacks cannot construct a `ReadView`, so this check cannot fail.
+#[verifier::external_body]
+fn assert_same_store<S: VersionedCommitStore>(
+    a: &StoreHandle<S, Versioned>,
+    b: &StoreHandle<S, Versioned>,
+)
+    ensures
+        a == b,
+{
+    assert!(std::mem::size_of_val(a) != 0 && std::ptr::eq(a, b), "callback replaced its read view");
 }
 
 /// A retry can change reads, writes, and result without changing the transaction identity.
@@ -75,14 +90,17 @@ pub(super) tracked struct Execution<F, V, R> {
 }
 
 impl<F, V, R> Execution<F, V, R> {
-    // The callback returned this result and these writes from a view of `input_state`.
+    // From a fresh view of `input_state`, the callback made these reads and returned this output.
+    #[verifier::prophetic]
     pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
-        F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, V)>),
+        F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>),
      {
-        exists|view: &ReadView<S>, output: (R, Vec<(ObjId, V)>)|
+        exists|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|
             {
                 &&& #[trigger] self.task.ensures((view,), output)
                 &&& view.values() == self.input_state
+                &&& view.reads() == Seq::<(ObjId, SeqNum)>::empty()
+                &&& final(view).reads() == self.reads
                 &&& output.0 == self.result
                 &&& output.1@ == self.writes
             }
@@ -132,12 +150,13 @@ impl<F, V, R> Speculation<F, V, R> {
     }
 
     /// One invocation of `task` that read `store`.
+    #[verifier::prophetic]
     pub(super) open spec fn from<S: VersionedCommitStore<Value = V>>(
         self,
         task: F,
         task_id: nat,
         store: StoreHandle<S, Versioned>,
-    ) -> bool where F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, V)>) {
+    ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
         &&& self.wf()
         &&& self.execution@.invoked::<S>()
         &&& self.execution@.task() == task
@@ -152,22 +171,27 @@ impl<F, V, R> Speculation<F, V, R> {
 pub(super) async fn speculate<
     S: VersionedCommitStore,
     R,
-    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(store: Arc<StoreHandle<S, Versioned>>, task: F, task_id: Ghost<nat>) -> (out: (
     F,
     Speculation<F, S::Value, R>,
 ))
     requires
-        forall|view: &ReadView<S>| #[trigger] task.requires((view,)),
+        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
         out.0 == task,
         out.1.from::<S>(task, task_id@, *store),
 {
-    let ghost observed = ReadsMatch { versions: store.versions() };
-    let view = ReadView::<S> { store: &store, reads: InvCell::new(Vec::new(), Ghost(observed)) };
-    let output = task(&view);
-    let reads = view.reads.into_inner();
-    let ghost returned = output;
+    let mut view = ReadView::<S> { store: &store, reads: Vec::new() };
+    let ghost fresh = view;
+    let output = task(&mut view);
+    proof {
+        use_type_invariant(&view);
+        assert(exists|v: &mut ReadView<S>| #[trigger] task.ensures((v,), output) && *v == fresh
+            && *final(v) == view);
+    }
+    assert_same_store(view.store, &store);
+    let reads = view.reads;
     let (result, writes) = output;
     let tracked execution = Execution {
         task,
@@ -177,7 +201,11 @@ pub(super) async fn speculate<
         writes: writes@,
         result,
     };
-    assert(execution.task.ensures((&view,), returned));
+    proof {
+        let v = choose|v: &mut ReadView<S>| #[trigger] task.ensures((v,), output) && *v == fresh
+            && *final(v) == view;
+        assert(execution.task.ensures((v,), output));
+    }
     (task, Speculation { reads, writes, result, execution: Tracked(execution) })
 }
 

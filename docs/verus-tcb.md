@@ -317,8 +317,11 @@ Each entry holds an object's value and version; a store epoch counter clears ver
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
-Verus checks that every recorded version matches that storage.
-It does not check that `ReadView::get` records every read, because the `InvCell` log hides its contents from specifications.
+Verus checks that every recorded version matches that storage, and `ReadView::get` proves that it appends each read.
+The evidence takes the read sequence from the view the callback left behind, so no read can be omitted.
+`assert_same_store` in `verified_optimistic_rt/speculation.rs` is a trusted address check that this view still reads the epoch's storage.
+Callbacks cannot construct a `ReadView`, so replacing the view is impossible and the check never fails.
+Zero-sized handles fail the check, because distinct zero-sized values can share an address.
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
 Workers share storage through `Arc` during speculation; the coordinator mutates it only after recovering exclusive ownership.
