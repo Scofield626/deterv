@@ -27,6 +27,10 @@ mod workload;
 #[path = "../unverified_rt/mod.rs"]
 pub mod unverified_rt;
 
+// glibc malloc serializes cross-thread frees on the dispatcher's arena, which skews runtime ranking.
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 use std::env;
 use std::process;
 use std::sync::Arc;
