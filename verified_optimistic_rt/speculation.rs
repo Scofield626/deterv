@@ -60,6 +60,56 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     }
 }
 
+/// Some invocation of `task` from a fresh view of `values` returns `output`.
+#[verifier::prophetic]
+pub open spec fn fresh_invocation<S: VersionedCommitStore, F, R>(
+    task: F,
+    values: IMap<ObjId, S::Value>,
+    output: (R, Seq<(ObjId, S::Value)>),
+) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
+    exists|view: &mut ReadView<S>, out: (R, Vec<(ObjId, S::Value)>)|
+        {
+            &&& #[trigger] task.ensures((view,), out)
+            &&& view.values() == values
+            &&& view.reads() == Seq::<(ObjId, SeqNum)>::empty()
+            &&& out.0 == output.0
+            &&& out.1@ == output.1
+        }
+}
+
+/// `values` agrees with the view's input on every object the callback read through it.
+#[verifier::prophetic]
+pub open spec fn agrees_on_reads<S: VersionedCommitStore>(
+    view: &mut ReadView<S>,
+    values: IMap<ObjId, S::Value>,
+) -> bool {
+    forall|k: int|
+        0 <= k < final(view).reads().len() ==> values.get(#[trigger] final(view).reads()[k].0)
+            == view.values().get(final(view).reads()[k].0)
+}
+
+/// Application assumption: a callback's output depends only on the values of objects it reads.
+/// A second invocation returns the same output when its view agrees on every object the first read.
+#[verifier::prophetic]
+pub open spec fn read_deterministic<S: VersionedCommitStore, F, R>(task: F) -> bool where
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+ {
+    forall|
+        v1: &mut ReadView<S>,
+        o1: (R, Vec<(ObjId, S::Value)>),
+        v2: &mut ReadView<S>,
+        o2: (R, Vec<(ObjId, S::Value)>),
+    |
+        #![trigger task.ensures((v1,), o1), task.ensures((v2,), o2)]
+        {
+            &&& task.ensures((v1,), o1)
+            &&& task.ensures((v2,), o2)
+            &&& v1.reads().len() == 0
+            &&& v2.reads().len() == 0
+            &&& agrees_on_reads(v1, v2.values())
+        } ==> o1.0 == o2.0 && o1.1@ == o2.1@
+}
+
 /// Trusted address check: a sized handle has one address while borrowed.
 /// Callbacks cannot construct a `ReadView`, so this check cannot fail.
 #[verifier::external_body]
@@ -105,6 +155,44 @@ impl<F, V, R> Execution<F, V, R> {
                 &&& output.0 == self.result
                 &&& output.1@ == self.writes
             }
+    }
+
+    /// A read-deterministic callback returns this output from any fresh view agreeing on its reads.
+    pub(super) proof fn lemma_deterministic<S: VersionedCommitStore<Value = V>>(
+        self,
+        values: IMap<ObjId, V>,
+        output: (R, Seq<(ObjId, V)>),
+    ) where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>)
+        requires
+            self.invoked::<S>(),
+            read_deterministic::<S, F, R>(self.task()),
+            fresh_invocation::<S, F, R>(self.task(), values, output),
+            forall|k: int|
+                0 <= k < self.reads().len() ==> values.get(#[trigger] self.reads()[k].0)
+                    == self.input_state().get(self.reads()[k].0),
+        ensures
+            output == (self.result(), self.writes()),
+    {
+        let (v1, o1) = choose|v: &mut ReadView<S>, o: (R, Vec<(ObjId, V)>)| {
+            &&& #[trigger] self.task.ensures((v,), o)
+            &&& v.values() == self.input_state
+            &&& v.reads() == Seq::<(ObjId, SeqNum)>::empty()
+            &&& final(v).reads() == self.reads
+            &&& o.0 == self.result
+            &&& o.1@ == self.writes
+        };
+        let (v2, o2) = choose|v: &mut ReadView<S>, o: (R, Vec<(ObjId, V)>)| {
+            &&& #[trigger] self.task.ensures((v,), o)
+            &&& v.values() == values
+            &&& v.reads() == Seq::<(ObjId, SeqNum)>::empty()
+            &&& o.0 == output.0
+            &&& o.1@ == output.1
+        };
+        assert(agrees_on_reads(v1, v2.values())) by {
+            assert forall|k: int| 0 <= k < self.reads().len() implies #[trigger] final(v1).reads()[k]
+                == self.reads()[k] by {}
+        }
+        assert(self.task.ensures((v1,), o1) && self.task.ensures((v2,), o2));
     }
 
     // Open contracts expose these identity facts without exposing private fields.

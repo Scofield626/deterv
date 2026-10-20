@@ -109,19 +109,18 @@ A successful `EpochOutput` exposes task completion, final storage values, and fi
 It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.
 
-The value argument additionally assumes deterministic callback control flow, stable values, and the same no-bypass restriction as above.
-Equal immutable inputs and equal responses to corresponding reads must produce the same next read, result, and ordered writes.
+Equality with serial execution additionally assumes `read_deterministic` for each callback, stable values, and the same no-bypass restriction as above.
+`read_deterministic` states the assumption in Verus: two invocations from fresh views return equal results and ordered writes when the second view agrees with the first on every object the first read.
+It follows from deterministic control flow, because equal responses to corresponding reads produce the same next read, result, and writes.
 This includes branch-dependent reads, absent objects, and duplicate write keys.
-The callback's Verus postcondition is not a proof of this determinism assumption.
+A callback discharges the assumption through its Verus postcondition, as `serial_results` in `tests/verus/optimistic_contract.rs` shows.
 
-Induct on committed transactions in input order.
-All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
-When initial speculation passes validation, no earlier committed transaction wrote an object that it read.
-Verus checks that storage therefore still holds each recorded value.
-Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
-When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
-No commit overlaps the retry, so the same callback argument applies directly to that prefix.
-Verified application of the validated writes extends the sequential prefix, including ordered duplicate writes.
-Only the callback induction, which uses the determinism assumption, remains a written argument outside Verus.
+Under that assumption, `run_epoch` proves `serializes`: every serial run returns the committed results and leaves the final storage values.
+A serial run invokes each task from a fresh view of the values its predecessors left (`serial_run`).
+The proof inducts on committed transactions in input order.
+Each committed execution read, for every recorded object, the value left by the preceding commits.
+A serial invocation from those values therefore agrees with the committed execution on everything it read, so read determinism gives the same output.
+Applying equal writes then extends both runs to equal values, including ordered duplicate writes.
+Eventual completion and the existence of a serial run remain outside the theorem.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

@@ -19,7 +19,7 @@ mod store;
 mod validation;
 mod workers;
 use commit::{commit_writes, unwritten, versions_bounded};
-pub use speculation::ReadView;
+pub use speculation::{agrees_on_reads, fresh_invocation, read_deterministic, ReadView};
 use speculation::{Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -47,6 +47,36 @@ spec fn apply_executions<F, V, R>(
             executions[executions.len() - 1].writes(),
         )
     }
+}
+
+/// Values after applying each output's writes in order.
+pub open spec fn serial_values<V, R>(
+    values: IMap<ObjId, V>,
+    outputs: Seq<(R, Seq<(ObjId, V)>)>,
+) -> IMap<ObjId, V>
+    decreases outputs.len(),
+{
+    if outputs.len() == 0 {
+        values
+    } else {
+        apply_writes(serial_values(values, outputs.drop_last()), outputs.last().1)
+    }
+}
+
+/// Each task, run alone on the values its predecessors left, returns its output.
+#[verifier::prophetic]
+pub open spec fn serial_run<S: VersionedCommitStore, F, R>(
+    tasks: Seq<F>,
+    initial: IMap<ObjId, S::Value>,
+    outputs: Seq<(R, Seq<(ObjId, S::Value)>)>,
+) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
+    &&& outputs.len() == tasks.len()
+    &&& forall|j: int|
+        0 <= j < tasks.len() ==> fresh_invocation::<S, F, R>(
+            tasks[j],
+            serial_values(initial, outputs.take(j)),
+            #[trigger] outputs[j],
+        )
 }
 
 /// Each committed execution read the versions and values left by the preceding log prefix.
@@ -106,6 +136,10 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         self.store.versions()
     }
 
+    pub closed spec fn storage_values(&self) -> IMap<ObjId, S::Value> {
+        self.store.values()
+    }
+
     pub closed spec fn final_state(&self) -> ExecutionState {
         self.state@
     }
@@ -120,9 +154,56 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         &&& self.store.values() == apply_executions(initial, executions)
     }
 
+    /// Every serial run of the tasks returns these results and leaves these storage values.
+    #[verifier::prophetic]
+    pub open spec fn serializes(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
+        forall|outputs: Seq<(R, Seq<(ObjId, S::Value)>)>|
+            #[trigger] serial_run::<S, F, R>(tasks, initial, outputs) ==> serial_values(
+                initial,
+                outputs,
+            ) == self.storage_values() && forall|j: int|
+                0 <= j < outputs.len() ==> #[trigger] outputs[j].0 == self.result_values()[j]
+    }
+
     /// Return storage; `clear_versions` prepares it for another epoch.
     pub fn into_store(self) -> StoreHandle<S, Versioned> {
         self.store
+    }
+}
+
+/// A serial run of read-deterministic tasks repeats the committed executions.
+proof fn lemma_serial_prefix<
+    S: VersionedCommitStore,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+    R,
+>(
+    executions: Seq<Execution<F, S::Value, R>>,
+    tasks: Seq<F>,
+    results: Seq<R>,
+    log: Seq<Transaction>,
+    initial: IMap<ObjId, S::Value>,
+    outputs: Seq<(R, Seq<(ObjId, S::Value)>)>,
+    j: int,
+)
+    requires
+        committed_executions::<S, F, R>(executions, tasks, results, log, initial),
+        executions.len() == tasks.len(),
+        forall|i: int| 0 <= i < tasks.len() ==> read_deterministic::<S, F, R>(#[trigger] tasks[i]),
+        serial_run::<S, F, R>(tasks, initial, outputs),
+        0 <= j <= tasks.len(),
+    ensures
+        serial_values(initial, outputs.take(j)) == apply_executions(initial, executions.take(j)),
+        forall|i: int|
+            0 <= i < j ==> #[trigger] outputs[i] == (results[i], executions[i].writes()),
+    decreases j,
+{
+    if j > 0 {
+        let k = j - 1;
+        lemma_serial_prefix(executions, tasks, results, log, initial, outputs, k);
+        let e = executions[k];
+        e.lemma_deterministic::<S>(serial_values(initial, outputs.take(k)), outputs[k]);
+        assert(outputs.take(j).drop_last() == outputs.take(k));
+        assert(executions.take(j).drop_last() == executions.take(k));
     }
 }
 
@@ -149,6 +230,9 @@ pub fn run_epoch<
             0 <= j < tasks.len() ==> #[trigger] out->Ok_0.log()[j].task_id == j,
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
+        out is Ok && (forall|j: int|
+            0 <= j < tasks.len() ==> read_deterministic::<S, F, R>(#[trigger] tasks@[j]))
+            ==> out->Ok_0.serializes(tasks@, store.values()),
 {
     let ghost initial = store;
     let ghost input = tasks@;
@@ -241,6 +325,19 @@ pub fn run_epoch<
         }
         state =
         ExecutionState { object_versions: store.versions(), executed_tasks: log_task_ids(log) };
+        // Read determinism lets each serial invocation repeat its committed execution.
+        assert forall|outputs: Seq<(R, Seq<(ObjId, S::Value)>)>|
+            (forall|j: int| 0 <= j < input.len() ==> read_deterministic::<S, F, R>(#[trigger] input[j]))
+                && #[trigger] serial_run::<S, F, R>(input, initial.values(), outputs) implies serial_values(
+            initial.values(),
+            outputs,
+        ) == store.values() && forall|j: int|
+            0 <= j < outputs.len() ==> #[trigger] outputs[j].0 == results@[j] by {
+            let n = input.len() as int;
+            lemma_serial_prefix(executions, input, results@, log, initial.values(), outputs, n);
+            assert(outputs.take(n) == outputs);
+            assert(executions.take(n) == executions);
+        }
     }
 
     Ok(

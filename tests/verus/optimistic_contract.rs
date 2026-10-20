@@ -9,7 +9,9 @@ pub mod verified_rt;
 use framework::spec::sequential::sequential_execution;
 use framework::store::StoreHandle;
 use framework::types::*;
-use verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
+use verified_optimistic_rt::{
+    agrees_on_reads, read_deterministic, run_epoch, InMemoryVersionedStore, ReadView,
+};
 use verified_rt::TrustedPool;
 use vstd::prelude::*;
 
@@ -79,6 +81,37 @@ pub fn chained_epochs(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
         let mut tasks = Vec::new();
         tasks.push(task);
         let _ = run_epoch(store, pool, tasks);
+    }
+}
+
+type Reader<'a> = ReadView<'a, InMemoryVersionedStore<u64>>;
+
+type Output = (Option<u64>, Vec<(ObjId, u64)>);
+
+/// A callback whose output depends only on its reads gets the serial-results theorem.
+pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) {
+    let x = ObjId { id: 0 };
+    let task = move |view: &mut Reader| -> (out: Output)
+        ensures
+            final(view).reads().len() == old(view).reads().len() + 1,
+            final(view).reads().last().0 == x,
+            out.0 == old(view).values().get(x),
+            out.1@ == Seq::<(ObjId, u64)>::empty(),
+        { (view.get(x), Vec::new()) };
+    assert forall|v1: &mut Reader, o1: Output, v2: &mut Reader, o2: Output|
+        task.ensures((v1,), o1) && task.ensures((v2,), o2) && v1.reads().len() == 0
+            && agrees_on_reads(v1, v2.values()) implies o1.0 == o2.0 && o1.1@ == o2.1@ by {
+        assert(final(v1).reads()[0].0 == x);
+    }
+    assert(read_deterministic::<InMemoryVersionedStore<u64>, _, _>(task));
+    let mut tasks = Vec::new();
+    tasks.push(task);
+    tasks.push(task);
+    let ghost input = tasks@;
+    let store = StoreHandle::new_versioned(storage);
+    let ghost initial = store.values();
+    if let Ok(output) = run_epoch(store, pool, tasks) {
+        assert(output.serializes(input, initial));
     }
 }
 

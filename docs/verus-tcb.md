@@ -338,5 +338,5 @@ Read-only and empty-access tasks have execution evidence even though they advanc
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning.
 Every error drops storage, including the committed prefix; storage panics have no rollback guarantee.
-Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the checked theorem.
+Equality with serial callback results is proved for callbacks satisfying `read_deterministic`; eventual completion remains outside the checked theorem.
 The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.
