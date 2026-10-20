@@ -31,6 +31,11 @@ pub mod unverified_rt;
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+// Keep freed pages resident; refaulting purged pages adds millisecond tails at moderate load.
+#[allow(non_upper_case_globals)]
+#[export_name = "_rjem_malloc_conf"]
+pub static malloc_conf: &[u8] = b"dirty_decay_ms:-1,muzzy_decay_ms:-1\0";
+
 use std::env;
 use std::process;
 use std::sync::Arc;
