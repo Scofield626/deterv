@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/commit.rs b/verified_optimistic_rt/commit.rs
 --- a/verified_optimistic_rt/commit.rs
 +++ b/verified_optimistic_rt/commit.rs
-@@ -77,7 +77,7 @@
+@@ -74,7 +74,7 @@
          if access.insert(object.id) {
              store.write_advance(task_id, object, value);
          } else {

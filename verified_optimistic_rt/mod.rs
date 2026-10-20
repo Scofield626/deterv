@@ -4,11 +4,6 @@
 //! All initial invocations read the epoch-start state before any commit.
 //! The coordinator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
-//! Task determinism and access only through `ReadView` remain application assumptions.
-//!
-//! `workers` manages submission and storage ownership; `speculation` records callback outputs.
-//! `validation` checks read versions; `commit` applies writes and advances versions.
-//! `store` provides the trusted in-memory storage implementation.
 use crate::framework::spec::sequential::{
     lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
     Transaction,
@@ -129,9 +124,8 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
     }
 }
 
-/// Run one epoch to completion, returning results in input order.
-/// Join initial speculation before committing, and retry each stale invocation against the committed prefix.
-/// Task determinism and access only through `ReadView` remain application assumptions.
+/// Speculate one epoch, then validate and commit transactions in input order.
+/// Task determinism and no bypass access remain application assumptions.
 pub fn run_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
@@ -154,7 +148,6 @@ pub fn run_epoch<
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
 {
-    // Remember the inputs for the completion proof before moving them into workers.
     let ghost initial = store;
     let ghost input = tasks@;
 
@@ -175,13 +168,11 @@ pub fn run_epoch<
     // Reuse one set so commits do not allocate per transaction.
     let mut access: HashSet<u64> = HashSet::new();
 
-    // Proof-only history connects each committed invocation to its result and writes.
     let ghost outputs = speculations@;
     let ghost mut log: Seq<Transaction> = Seq::empty();
     let tracked mut executions: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
 
-    // Validate, retry if needed, and commit the next task in input order.
-    // Results cover the committed task prefix; the iterator supplies initial outputs.
+    // Validate, retry if needed, and commit each task in input order.
     for output in commit: speculations.into_iter()
         invariant
             commit.seq() == outputs,
@@ -190,7 +181,6 @@ pub fn run_epoch<
             n == input.len() == outputs.len(),
             n < MAX_VERSION - INITIAL_VERSION,
             results.len() == i,
-            // Initial outputs belong to their original tasks and epoch-start storage.
             forall|j: int, view: &ReadView<S>|
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
             forall|j: int|
@@ -199,7 +189,6 @@ pub fn run_epoch<
                     &&& outputs[j].0 == input[j]
                     &&& outputs[j].1.from::<S>(input[j], j as nat, initial)
                 },
-            // Storage and execution evidence describe exactly the committed prefix.
             versions_bounded(store.versions(), i as int),
             initial.versions() == IMap::<ObjId, SeqNum>::empty(),
             unwritten(store, initial),
@@ -226,11 +215,9 @@ pub fn run_epoch<
         }
         let Speculation { writes, result, execution, .. } = speculation;
         let ghost write_seq = writes@;
-        // Apply the accepted invocation's writes before recording its completion.
         commit_writes(&mut store, i as TaskId, writes, &mut access);
 
         proof {
-            // Extend both histories while preserving every earlier prefix.
             let ghost previous_log = log;
             let ghost previous_executions = executions;
             log =
@@ -244,7 +231,6 @@ pub fn run_epoch<
         i += 1;
     }
 
-    // Derive the public completion facts from the complete commit history.
     let ghost state;
     proof {
         lemma_sequential_execution_executed_tasks(log);

@@ -305,7 +305,7 @@ Use the repaired contracts and regression probes; the later fuel hint alone does
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
 
-### `verified_optimistic_rt/mod.rs`
+### `verified_optimistic_rt/mod.rs` and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
@@ -328,6 +328,7 @@ It also states that final storage values result from applying the committed writ
 Read-only and empty-access tasks have execution evidence even though they advance no versions.
 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
-Worker failures drain initial speculation before returning; retry errors leave the committed prefix, and storage panics have no rollback guarantee.
+Worker failures drain initial speculation before returning.
+Every error drops storage, including the committed prefix; storage panics have no rollback guarantee.
 Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the checked theorem.
 The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.

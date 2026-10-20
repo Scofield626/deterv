@@ -1,7 +1,6 @@
 //! Reference in-memory storage for optimistic epochs.
 //!
 //! Each sharded `HashMap` entry holds an object's value, version, and epoch.
-//! Shared reads lock one shard; exclusive access lets the coordinator skip locks.
 //! Clearing versions advances the store epoch; older entries keep their values and read as initial versions.
 //! These plain Rust operations are trusted through the contracts on `StoreHandle<S, Versioned>`.
 use std::collections::HashMap;
@@ -92,7 +91,7 @@ impl<V: Clone + Send + Sync> InMemoryVersionedStore<V> {
 impl<V: Clone + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
     type Value = V;
 
-    // Repeated writes within one commit replace values without another version advance.
+    // Replace values without advancing versions.
     fn store_apply(&self, _task_id: TaskId, writes: &[(ObjId, V)]) {
         for (obj, value) in writes {
             let mut shard = self

@@ -1,4 +1,3 @@
-#![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Apply one transaction's writes while the coordinator owns storage exclusively.
 //!
 //! Writes keep their callback order, so the last write to an object wins.
@@ -41,7 +40,6 @@ pub(super) open spec fn unwritten<S: VersionedCommitStore>(
 
 /// Apply writes in order and advance each written object's version once.
 /// `task_id` counts preceding commits and bounds versions to prevent overflow.
-/// Clear and reuse the caller's object set to avoid allocating one for every transaction.
 pub(super) fn commit_writes<S: VersionedCommitStore>(
     store: &mut StoreHandle<S, Versioned>,
     task_id: TaskId,
@@ -57,7 +55,6 @@ pub(super) fn commit_writes<S: VersionedCommitStore>(
         versions_bounded(store.versions(), task_id as int + 1),
         unwritten(*store, *old(store)),
 {
-    // Snapshot the input for the proof of each applied prefix.
     let ghost before = *store;
     let ghost write_seq = writes@;
 

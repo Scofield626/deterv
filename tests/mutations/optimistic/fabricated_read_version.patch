@@ -2,9 +2,9 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -65,7 +65,7 @@
- 
-         // Temporarily take the sequence out of the cell, then restore it with this observation.
+@@ -52,7 +52,7 @@
+         }
+         let (value, version) = self.store.read(&object);
          let mut reads = self.reads.replace(Vec::new());
 -        reads.push((object, version));
 +        reads.push((object, SeqNum { value: 0 }));

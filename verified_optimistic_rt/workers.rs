@@ -12,8 +12,6 @@ use vstd::prelude::*;
 
 verus! {
 
-broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties};
-
 /// Join every initial speculation before committing, even when a worker fails.
 /// Joining in input order overlaps the joins with the remaining speculation.
 pub(super) fn speculate_epoch<
@@ -55,7 +53,6 @@ pub(super) fn speculate_epoch<
         jobs.push(submit_speculation(store, pool, task, Ghost(jobs.len() as nat)));
     }
 
-    // Join in input order and keep draining after a failure.
     // Every worker must release storage before the coordinator can reclaim it.
     let mut speculations: Vec<(F, Speculation<F, S::Value, R>)> = Vec::new();
     let mut failure = None;
