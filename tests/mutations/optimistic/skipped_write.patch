@@ -1,13 +1,13 @@
-# expect: verified_optimistic_rt/mod.rs: invariant not satisfied at end of loop body
-diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
---- a/verified_optimistic_rt/mod.rs
-+++ b/verified_optimistic_rt/mod.rs
-@@ -358,7 +358,7 @@
-             if access.insert(object.id) {
-                 store.write_advance(i as TaskId, object, value);
-             } else {
--                store.write(i as TaskId, object, value);
+# expect: verified_optimistic_rt/commit.rs: invariant not satisfied at end of loop body
+diff --git a/verified_optimistic_rt/commit.rs b/verified_optimistic_rt/commit.rs
+--- a/verified_optimistic_rt/commit.rs
++++ b/verified_optimistic_rt/commit.rs
+@@ -77,7 +77,7 @@
+         if access.insert(object.id) {
+             store.write_advance(task_id, object, value);
+         } else {
+-            store.write(task_id, object, value);
 +
-             }
-             assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
          }
+ 
+         proof {

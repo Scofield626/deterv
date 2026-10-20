@@ -1,7 +1,9 @@
 //! Speculative execution for one transaction.
-//! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
-//! The coordinator validates the reads before committing the writes and returning the result.
-//! Execution evidence binds a callback's complete output to the storage it read.
+//!
+//! `ReadView` supplies values and records the version of each read.
+//! `Speculation` holds those reads and the callback's buffered writes and result.
+//! Its private `Execution` evidence binds them to one invocation and is erased at runtime.
+//! A retry creates a fresh view and replaces the complete speculative output.
 use super::validation::reads_match;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::{ObjId, SeqNum};
@@ -38,10 +40,20 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
         self.reads.predicate() == (ReadsMatch { versions: self.store.versions() })
     }
 
+    /// Start an empty read sequence tied to this storage's versions.
+    fn new(store: &'a StoreHandle<S, Versioned>) -> (view: Self)
+        ensures
+            view.store == store,
+    {
+        let ghost observed = ReadsMatch { versions: store.versions() };
+        ReadView { store, reads: InvCell::new(Vec::new(), Ghost(observed)) }
+    }
+
     pub closed spec fn values(&self) -> IMap<ObjId, S::Value> {
         self.store.values()
     }
 
+    /// Return the current value and record its version, even when the object is absent.
     pub fn get(&self, object: ObjId) -> (value: Option<S::Value>)
         ensures
             value == self.values().get(object),
@@ -50,10 +62,23 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
             use_type_invariant(self);
         }
         let (value, version) = self.store.read(&object);
+
+        // Temporarily take the sequence out of the cell, then restore it with this observation.
         let mut reads = self.reads.replace(Vec::new());
         reads.push((object, version));
         self.reads.set(reads);
         value
+    }
+
+    /// Finish the invocation's read sequence, preserving its link to storage versions.
+    fn into_reads(self) -> (reads: Vec<(ObjId, SeqNum)>)
+        ensures
+            reads_match(reads@, self.store.versions()),
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        self.reads.into_inner()
     }
 }
 
@@ -162,21 +187,27 @@ pub(super) async fn speculate<
         out.0 == task,
         out.1.from::<S>(task, task_id@, *store),
 {
-    let ghost observed = ReadsMatch { versions: store.versions() };
-    let view = ReadView::<S> { store: &store, reads: InvCell::new(Vec::new(), Ghost(observed)) };
+    // Run the callback against unchanged storage and collect its observations.
+    let view = ReadView::new(&store);
     let output = task(&view);
-    let reads = view.reads.into_inner();
-    let ghost returned = output;
+    let reads = view.into_reads();
+
+    // Bind the complete callback output before moving its result and writes.
+    let tracked execution;
+    proof {
+        execution =
+        Execution {
+            task,
+            task_id: task_id@,
+            input_state: store.values(),
+            reads: reads@,
+            writes: output.1@,
+            result: output.0,
+        };
+        assert(execution.task.ensures((&view,), output));
+    }
+
     let (result, writes) = output;
-    let tracked execution = Execution {
-        task,
-        task_id: task_id@,
-        input_state: store.values(),
-        reads: reads@,
-        writes: writes@,
-        result,
-    };
-    assert(execution.task.ensures((&view,), returned));
     (task, Speculation { reads, writes, result, execution: Tracked(execution) })
 }
 

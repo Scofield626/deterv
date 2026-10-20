@@ -313,7 +313,7 @@ Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry
 `InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
 Shared reads lock one shard; operations through `&mut self` use the shards without locking.
 Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
-`reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
+`reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.

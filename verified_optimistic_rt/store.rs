@@ -1,4 +1,9 @@
 //! Reference in-memory storage for optimistic epochs.
+//!
+//! Each sharded `HashMap` entry holds an object's value, version, and epoch.
+//! Shared reads lock one shard; exclusive access lets the coordinator skip locks.
+//! Clearing versions advances the store epoch; older entries keep their values and read as initial versions.
+//! These plain Rust operations are trusted through the contracts on `StoreHandle<S, Versioned>`.
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
 
@@ -57,10 +62,12 @@ impl<V> Entry<V> {
 }
 
 impl<V: Clone + Send + Sync> InMemoryVersionedStore<V> {
+    /// Create empty storage with initial object versions.
     pub fn new() -> Self {
         Self::with_capacity(0)
     }
 
+    /// Create empty storage with space reserved for object entries.
     pub fn with_capacity(capacity: usize) -> Self {
         let shards = 1 << SHARD_BITS;
         Self {
@@ -85,6 +92,7 @@ impl<V: Clone + Send + Sync> InMemoryVersionedStore<V> {
 impl<V: Clone + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
     type Value = V;
 
+    // Repeated writes within one commit replace values without another version advance.
     fn store_apply(&self, _task_id: TaskId, writes: &[(ObjId, V)]) {
         for (obj, value) in writes {
             let mut shard = self
@@ -108,6 +116,7 @@ impl<V: Clone + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
 }
 
 impl<V: Clone + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
+    // Hold one shard guard so the value and version describe the same write.
     fn store_read_versioned(&self, obj: &ObjId) -> (Option<V>, SeqNum) {
         let shard = self
             .shard(obj)
@@ -126,6 +135,7 @@ impl<V: Clone + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> 
             .map_or(INITIAL, |entry| entry.version(epoch))
     }
 
+    // The coordinator calls this only for the first write to an object in a transaction.
     fn store_write_advance(&mut self, _task_id: TaskId, obj: &ObjId, value: V) {
         let epoch = self.epoch;
         let entry = self
@@ -137,6 +147,7 @@ impl<V: Clone + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> 
         entry.epoch = epoch;
     }
 
+    // Keep values and reset versions lazily, without visiting stored entries.
     fn store_clear_versions(&mut self) {
         self.epoch += 1;
     }
