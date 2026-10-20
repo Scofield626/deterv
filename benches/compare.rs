@@ -27,6 +27,22 @@ mod workload;
 #[path = "../unverified_rt/mod.rs"]
 pub mod unverified_rt;
 
+// Every runtime in this binary uses jemalloc.
+// The dispatcher allocates task state, and worker threads free it.
+// glibc malloc takes the dispatcher's arena lock for each such free.
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+// jemalloc reads its startup options from this C string when it initializes.
+// tikv-jemalloc-sys prefixes jemalloc symbols with `_rjem_`; jemalloc ignores a misnamed symbol.
+// jemalloc reads the slice's data pointer as `const char *`, so the string ends with NUL.
+// Dirty pages are freed but resident; muzzy pages are freed and lazily reclaimable by the kernel.
+// A decay time of -1 never returns either kind to the OS, so memory stays at its peak until exit.
+// Default decay made reused pages fault back in.
+#[allow(non_upper_case_globals)]
+#[export_name = "_rjem_malloc_conf"]
+pub static malloc_conf: &[u8] = b"dirty_decay_ms:-1,muzzy_decay_ms:-1\0";
+
 use std::env;
 use std::process;
 use std::sync::Arc;
