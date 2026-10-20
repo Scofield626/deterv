@@ -3,6 +3,7 @@
 //! Each shared invariant stores an authority token.
 //! The matching permit moves between tasks and must accompany each version advance.
 use super::gsm::ObjectVersion;
+use super::store::{StoreGenesis, StoreObject};
 use super::types::*;
 use vstd::imap::IMap;
 use vstd::invariant::{AtomicInvariant, InvariantPredicate};
@@ -35,10 +36,12 @@ impl InvariantPredicate<(ObjId, AuthorityId), ObjVersionInner> for ObjVersionPre
 pub type ObjInvariant = AtomicInvariant<(ObjId, AuthorityId), ObjVersionInner, ObjVersionPred>;
 
 /// Exclusive permit, covering reads and writes for one version.
+/// It carries the stored object, so its holder knows the object's value.
 pub tracked struct Permit {
     pub ghost obj: ObjId,
     pub ghost auth_id: AuthorityId,
     pub tracked token: ObjectVersion::permit,
+    pub tracked object: StoreObject,
 }
 
 impl Permit {
@@ -51,6 +54,8 @@ impl Permit {
     pub open spec fn wf(self) -> bool {
         &&& self.token.instance_id() == self.auth_id
         &&& self.version().value >= INITIAL_VERSION
+        &&& self.object.obj() == self.obj
+        &&& self.object.auth_id() == self.auth_id
     }
 
     /// Model state represented by this permit and its matching authority.
@@ -61,21 +66,30 @@ impl Permit {
 }
 
 /// Create an object's shared invariant and its matching permit at the supplied version.
+/// The permit owns the object's stored value, minted once from the store.
 ///
 /// The namespace controls which invariants a proof may open together.
 /// `commit_one` opens one invariant at a time, so objects may share a namespace.
-pub proof fn init_obj_invariant(obj: ObjId, version: SeqNum, namespace: int) -> (tracked result: (
-    ObjInvariant,
-    Permit,
-))
+pub proof fn init_obj_invariant<V>(
+    tracked genesis: &mut StoreGenesis<V>,
+    obj: ObjId,
+    version: SeqNum,
+    namespace: int,
+) -> (tracked result: (ObjInvariant, Permit))
     requires
         version.value >= INITIAL_VERSION,
+        old(genesis).unminted().contains(obj),
     ensures
+        genesis.store_id() == old(genesis).store_id(),
+        genesis.initial() == old(genesis).initial(),
+        genesis.unminted() == old(genesis).unminted().remove(obj),
         result.0.constant().0 == obj,
         result.0.constant().1 == result.1.auth_id,
         result.1.obj == obj,
         result.1.version() == version,
         result.1.wf(),
+        result.1.object.value::<V>() == genesis.initial().get(obj),
+        crate::framework::store::authority_store(result.1.auth_id) == genesis.store_id(),
         ObjectVersion::State::new(result.1.state(), obj, version),
 {
     let tracked (Tracked(instance), Tracked(auth), Tracked(token)) = ObjectVersion::Instance::new(
@@ -88,7 +102,8 @@ pub proof fn init_obj_invariant(obj: ObjId, version: SeqNum, namespace: int) -> 
         ObjVersionInner { instance, auth },
         namespace,
     );
-    let tracked permit = Permit { obj, auth_id, token };
+    let tracked object = genesis.mint(obj, auth_id);
+    let tracked permit = Permit { obj, auth_id, token, object };
     (inv, permit)
 }
 
@@ -112,6 +127,26 @@ impl PermitList {
     /// The per-object versions represented by this list.
     pub open spec fn versions(self) -> IMap<ObjId, SeqNum> {
         permit_versions(self.view())
+    }
+
+    /// The stored values owned by this list; absent objects have no entry.
+    pub open spec fn values<V>(self) -> IMap<ObjId, V> {
+        permit_values(self.view())
+    }
+
+    /// Only the owned values may differ.
+    pub open spec fn same_except_values(self, prior: Self) -> bool {
+        &&& self.len == prior.len
+        &&& self.view().len() == prior.view().len()
+        &&& forall|i: int|
+            #![trigger self.view()[i]]
+            0 <= i < self.view().len() ==> {
+                &&& self.view()[i].obj == prior.view()[i].obj
+                &&& self.view()[i].auth_id == prior.view()[i].auth_id
+                &&& self.view()[i].token == prior.view()[i].token
+                &&& self.view()[i].object.obj() == prior.view()[i].object.obj()
+                &&& self.view()[i].object.auth_id() == prior.view()[i].object.auth_id()
+            }
     }
 
     /// Every permit is well-formed and each object appears at most once.
@@ -171,6 +206,100 @@ pub open spec fn permit_versions(permits: Seq<Permit>) -> IMap<ObjId, SeqNum>
         let prefix = permits.take(permits.len() - 1);
         let last = permits[permits.len() - 1];
         permit_versions(prefix).insert(last.obj, last.version())
+    }
+}
+
+/// The owned values in permit order; `PermitList::wf` rules out repeated objects.
+pub open spec fn permit_values<V>(permits: Seq<Permit>) -> IMap<ObjId, V>
+    decreases permits.len(),
+{
+    if permits.len() == 0 {
+        IMap::empty()
+    } else {
+        let last = permits.last();
+        let prefix = permit_values(permits.drop_last());
+        match last.object.value::<V>() {
+            Some(value) => prefix.insert(last.obj, value),
+            None => prefix.remove(last.obj),
+        }
+    }
+}
+
+/// With unique objects, each permit's owned value is its entry.
+pub proof fn lemma_permit_value<V>(permits: Seq<Permit>, i: int)
+    requires
+        0 <= i < permits.len(),
+        forall|j: int, k: int|
+            #![auto]
+            0 <= j < k < permits.len() ==> permits[j].obj != permits[k].obj,
+    ensures
+        permit_values::<V>(permits).get(permits[i].obj) == permits[i].object.value::<V>(),
+    decreases permits.len(),
+{
+    if i < permits.len() - 1 {
+        lemma_permit_value::<V>(permits.drop_last(), i);
+    }
+}
+
+/// Lists that differ only in owned values keep their objects, versions, and well-formedness.
+pub proof fn lemma_same_except_values(after: PermitList, before: PermitList)
+    requires
+        after.same_except_values(before),
+    ensures
+        before.wf() ==> after.wf(),
+        before.no_overflow() ==> after.no_overflow(),
+        after.objs() == before.objs(),
+        after.versions() == before.versions(),
+{
+    assert(after.objs() =~= before.objs()) by {
+        assert forall|obj: ObjId| after.objs().contains(obj) == before.objs().contains(obj) by {
+            if after.objs().contains(obj) {
+                let i = choose|i: int|
+                    0 <= i < after.view().len() && #[trigger] after.view()[i].obj == obj;
+                assert(before.view()[i].obj == obj);
+            }
+            if before.objs().contains(obj) {
+                let i = choose|i: int|
+                    0 <= i < before.view().len() && #[trigger] before.view()[i].obj == obj;
+                assert(after.view()[i].obj == obj);
+            }
+        }
+    }
+    lemma_same_versions(after.view(), before.view());
+    assert forall|i: int| 0 <= i < after.view().len() implies #[trigger] after.view()[i].wf()
+        == before.view()[i].wf() && after.view()[i].version() == before.view()[i].version() by {}
+}
+
+/// Owned values depend only on each permit's object identity and stored object.
+pub proof fn lemma_same_values<V>(after: Seq<Permit>, before: Seq<Permit>)
+    requires
+        after.len() == before.len(),
+        forall|i: int|
+            #![auto]
+            0 <= i < after.len() ==> after[i].obj == before[i].obj && after[i].object
+                == before[i].object,
+    ensures
+        permit_values::<V>(after) == permit_values::<V>(before),
+    decreases after.len(),
+{
+    if after.len() > 0 {
+        lemma_same_values::<V>(after.drop_last(), before.drop_last());
+    }
+}
+
+proof fn lemma_same_versions(after: Seq<Permit>, before: Seq<Permit>)
+    requires
+        after.len() == before.len(),
+        forall|i: int|
+            #![auto]
+            0 <= i < after.len() ==> after[i].obj == before[i].obj && after[i].token
+                == before[i].token,
+    ensures
+        permit_versions(after) == permit_versions(before),
+    decreases after.len(),
+{
+    if after.len() > 0 {
+        lemma_same_versions(after.take(after.len() - 1), before.take(before.len() - 1));
     }
 }
 

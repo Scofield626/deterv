@@ -1,7 +1,7 @@
 diff --git a/framework/commit.rs b/framework/commit.rs
 --- a/framework/commit.rs
 +++ b/framework/commit.rs
-@@ -189,3 +189,23 @@
+@@ -214,3 +214,24 @@
  }
  
  } // verus!
@@ -16,6 +16,7 @@ diff --git a/framework/commit.rs b/framework/commit.rs
 +) -> (result: CommittedEffects<S::Value>)
 +    requires
 +        permits.wf(),
++        store.owns(permits),
 +        write_data_objs(writes@).subset_of(permits.objs()),
 +        permits.no_overflow(),
 +        permits_match_invariants(*invariants, permits),

@@ -5,17 +5,21 @@ use framework::commit::commit_one;
 use framework::gsm;
 use framework::permissions::init_obj_invariant;
 use framework::spec::versions::advance_head;
+use framework::store::StoreGenesis;
 use framework::types::*;
 use vstd::prelude::*;
 
 verus! {
 
 /// Runtime token transitions compose without opening both invariants together.
-pub fn two_object_projection() {
+pub fn two_object_projection(Tracked(genesis): Tracked<&mut StoreGenesis<u64>>)
+    requires
+        old(genesis).unminted() == ISet::<ObjId>::full(),
+{
     let x = ObjId { id: 1 };
     let y = ObjId { id: 2 };
-    let tracked (ix, px) = init_obj_invariant(x, SeqNum { value: INITIAL_VERSION }, 1);
-    let tracked (iy, py) = init_obj_invariant(y, SeqNum { value: INITIAL_VERSION }, 2);
+    let tracked (ix, px) = init_obj_invariant(genesis, x, SeqNum { value: INITIAL_VERSION }, 1);
+    let tracked (iy, py) = init_obj_invariant(genesis, y, SeqNum { value: INITIAL_VERSION }, 2);
     let ghost initial = IMap::empty().insert(x, px.state()).insert(y, py.state());
     proof {
         assert(gsm::init(initial));
@@ -45,12 +49,26 @@ pub fn two_object_projection() {
     }
 }
 
-pub fn authority_and_version_contract() {
+/// A second store can mint the same object under a different authority.
+pub fn authority_and_version_contract(
+    Tracked(genesis): Tracked<&mut StoreGenesis<u64>>,
+    Tracked(other_store): Tracked<&mut StoreGenesis<u64>>,
+)
+    requires
+        old(genesis).unminted() == ISet::<ObjId>::full(),
+        old(other_store).unminted() == ISet::<ObjId>::full(),
+{
     let obj = ObjId { id: 1 };
-    let tracked (inv, permit) = init_obj_invariant(obj, SeqNum { value: INITIAL_VERSION }, 1);
+    let tracked (inv, permit) = init_obj_invariant(
+        genesis,
+        obj,
+        SeqNum { value: INITIAL_VERSION },
+        1,
+    );
     #[cfg(reject_foreign_authority)]
     {
         let tracked (other, foreign) = init_obj_invariant(
+            other_store,
             obj,
             SeqNum { value: INITIAL_VERSION },
             2,
@@ -67,8 +85,12 @@ pub fn authority_and_version_contract() {
 }
 
 #[cfg(reject_overflow)]
-pub fn overflow() {
+pub fn overflow(Tracked(genesis): Tracked<&mut StoreGenesis<u64>>)
+    requires
+        old(genesis).unminted() == ISet::<ObjId>::full(),
+{
     let tracked (inv, permit) = init_obj_invariant(
+        genesis,
         ObjId { id: 1 },
         SeqNum { value: MAX_VERSION },
         1,

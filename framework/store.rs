@@ -1,9 +1,10 @@
 //! Store handles for exec-level `commit_effects` and versioned optimistic epochs.
 use std::vec::Vec;
 
-use super::permissions::PermitList;
+use super::permissions::{lemma_permit_value, PermitList};
+use super::spec::task::apply_writes;
 use super::spec::versions::head_version;
-use super::types::{ObjId, SeqNum, TaskId};
+use super::types::{AuthorityId, ObjId, SeqNum, TaskId};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
@@ -55,6 +56,63 @@ impl<V> StoreWitness<V> {
     pub uninterp spec fn store_map(self) -> IMap<ObjId, V>;
 }
 
+/// Trusted ownership of one stored object, carried by the permit chain that owns it.
+///
+/// A store mints at most one per object, bound to a fresh authority chain.
+/// Only `StoreHandle::apply` changes its value, together with the physical store.
+#[verifier::external_body]
+pub tracked struct StoreObject {
+    _marker: std::marker::PhantomData<()>,
+}
+
+impl StoreObject {
+    pub uninterp spec fn obj(self) -> ObjId;
+
+    pub uninterp spec fn auth_id(self) -> AuthorityId;
+
+    /// The stored value while this token's permit is held; `None` when absent.
+    pub uninterp spec fn value<V>(self) -> Option<V>;
+}
+
+/// The store whose objects an authority chain owns, fixed when the chain mints its object.
+pub uninterp spec fn authority_store(auth_id: AuthorityId) -> int;
+
+/// Unminted objects of one store handle and their contents when the handle was created.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(V)]
+pub tracked struct StoreGenesis<V> {
+    _marker: std::marker::PhantomData<V>,
+}
+
+impl<V> StoreGenesis<V> {
+    pub uninterp spec fn store_id(self) -> int;
+
+    pub uninterp spec fn unminted(self) -> ISet<ObjId>;
+
+    pub uninterp spec fn initial(self) -> IMap<ObjId, V>;
+
+    /// Only `init_obj_invariant` mints, once per fresh authority chain.
+    #[verifier::external_body]
+    pub(in crate::framework) proof fn mint(
+        tracked &mut self,
+        obj: ObjId,
+        auth_id: AuthorityId,
+    ) -> (tracked object: StoreObject)
+        requires
+            old(self).unminted().contains(obj),
+        ensures
+            self.store_id() == old(self).store_id(),
+            self.initial() == old(self).initial(),
+            self.unminted() == old(self).unminted().remove(obj),
+            object.obj() == obj,
+            object.auth_id() == auth_id,
+            object.value::<V>() == self.initial().get(obj),
+            authority_store(auth_id) == self.store_id(),
+    {
+        unimplemented!()
+    }
+}
+
 /// Typestate marker: the framework holds this — full access including `apply`.
 pub struct ReadWrite;
 
@@ -98,8 +156,22 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// Stable handle identity; this does not describe mutable store contents.
     pub uninterp spec fn id(&self) -> int;
 
-    pub fn new(store: S) -> (h: Self) {
-        StoreHandle { inner: store, _mode: std::marker::PhantomData }
+    /// Every object starts unminted, with the store's current contents.
+    #[verifier::external_body]
+    pub fn new(store: S) -> (out: (Self, Tracked<StoreGenesis<S::Value>>))
+        ensures
+            out.1@.store_id() == out.0.id(),
+            out.1@.unminted() == ISet::<ObjId>::full(),
+    {
+        (StoreHandle { inner: store, _mode: std::marker::PhantomData }, Tracked::assume_new())
+    }
+
+    /// Objects held by these permits belong to this store.
+    pub open spec fn owns(&self, permits: PermitList) -> bool {
+        forall|i: int|
+            #![trigger permits.view()[i]]
+            0 <= i < permits.view().len() ==> authority_store(permits.view()[i].object.auth_id())
+                == self.id()
     }
 
     /// Trusted runtime apply call.  Only available on `ReadWrite` handles.
@@ -115,19 +187,27 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// `store_map[x] == 1 && store_map[x] == 2` — and `writes` comes from an
     /// arbitrary user task body, so uniqueness cannot be a `requires` here.
     /// Duplicated keys have no stored-value guarantee.
+    ///
+    /// Faithful storage: the permits' objects take the values left by these writes.
     #[verifier::external_body]
     pub(crate) fn apply(
         &self,
         task_id: TaskId,
         writes: &Vec<(ObjId, S::Value)>,
-        permits: Tracked<&PermitList>,
+        permits: &mut PermitList,
     ) -> (witness: Tracked<StoreWitness<S::Value>>)
         requires
-            permits@.wf(),
-            write_data_objs(writes@).subset_of(permits@.objs()),
+            old(permits).wf(),
+            self.owns(*old(permits)),
+            write_data_objs(writes@).subset_of(old(permits).objs()),
         ensures
             witness@.matches(self.id(), task_id, writes@),
-            witness@.input_permits() == *permits@,
+            witness@.input_permits() == *old(permits),
+            permits.same_except_values(*old(permits)),
+            permits.values::<S::Value>() == apply_writes(
+                old(permits).values::<S::Value>(),
+                writes@,
+            ),
             forall|i: int|
                 #![trigger writes@[i]]
                 0 <= i < writes.len() && (forall|j: int|
@@ -142,6 +222,19 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// Trusted runtime read call.
     #[verifier::external_body]
     pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {
+        self.inner.store_read(obj)
+    }
+
+    /// Faithful storage: the store holds the owned object's value.
+    #[verifier::external_body]
+    pub(crate) fn read_owned(&self, obj: &ObjId, Tracked(object): Tracked<&StoreObject>) -> (result:
+        Option<S::Value>)
+        requires
+            object.obj() == *obj,
+            authority_store(object.auth_id()) == self.id(),
+        ensures
+            result == object.value::<S::Value>(),
+    {
         self.inner.store_read(obj)
     }
 }
@@ -225,25 +318,82 @@ pub(crate) fn reject_access() -> ! {
 }
 
 /// Borrowed task facade. Every read checks the declared access set.
+/// It holds the task's permits, so each read returns the value its permit owns.
 #[verifier::reject_recursive_types(S)]
 pub struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
     access: &'a Vec<(ObjId, SeqNum)>,
+    permits: PermitList,
 }
 
 impl<'a, S: CommitStore> TaskStore<'a, S> {
+    #[verifier::type_invariant]
+    closed spec fn wf(&self) -> bool {
+        &&& self.permits.wf()
+        &&& self.store.owns(self.permits)
+        &&& self.permits.view().len() == self.access.len()
+        &&& forall|i: int|
+            #![trigger self.permits.view()[i]]
+            0 <= i < self.access.len() ==> self.permits.view()[i].obj == self.access@[i].0
+    }
+
+    /// Values of the declared objects; absent objects have no entry.
+    pub closed spec fn inputs(&self) -> IMap<ObjId, S::Value> {
+        self.permits.values::<S::Value>()
+    }
+
+    pub closed spec fn permits(&self) -> PermitList {
+        self.permits
+    }
+
     pub(crate) fn new(
         store: &'a StoreHandle<S, ReadWrite>,
         access: &'a Vec<(ObjId, SeqNum)>,
-    ) -> Self {
-        Self { store, access }
+        permits: PermitList,
+    ) -> (view: Self)
+        requires
+            permits.wf(),
+            store.owns(permits),
+            permits.view().len() == access.len(),
+            forall|i: int|
+                #![trigger permits.view()[i]]
+                0 <= i < access.len() ==> permits.view()[i].obj == access@[i].0,
+        ensures
+            view.permits() == permits,
+    {
+        Self { store, access, permits }
     }
 
-    pub fn read(&self, obj: &ObjId) -> Option<S::Value> {
-        if !access_contains(self.access, obj) {
-            reject_access();
+    pub(crate) fn into_permits(self) -> (permits: PermitList)
+        ensures
+            permits == self.permits(),
+    {
+        let TaskStore { permits, .. } = self;
+        permits
+    }
+
+    pub fn read(&self, obj: &ObjId) -> (value: Option<S::Value>)
+        ensures
+            value == self.inputs().get(*obj),
+    {
+        let mut i = 0;
+        while i < self.access.len()
+            invariant
+                i <= self.access.len(),
+                forall|j: int| 0 <= j < i ==> #[trigger] self.access@[j].0 != *obj,
+            decreases self.access.len() - i,
+        {
+            if self.access[i].0.id == obj.id {
+                proof {
+                    use_type_invariant(self);
+                    lemma_permit_value::<S::Value>(self.permits.view(), i as int);
+                }
+                let tracked permit = self.permits.permits.borrow().tracked_borrow(i as int);
+                return self.store.read_owned(obj, Tracked(&permit.object));
+            }
+            i += 1;
         }
-        self.store.read(obj)
+        reject_access()
     }
 }
 

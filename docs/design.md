@@ -118,7 +118,7 @@ There is no additional `DepState` representation or identity abstraction.
 Versions count every declared access, including read-only accesses.
 They do not establish stored-value equality.
 The [conditional value argument](task-semantics.md#conditional-value-determinism) uses induction over log positions under explicit task and storage assumptions.
-`lemma_task_value_refinement` checks that induction; establishing its premises from runtime evidence remains a written argument outside Verus.
+`lemma_task_value_refinement` checks that induction, and the pessimistic runtime checks each task's contract and read coverage; input agreement across tasks remains a written argument outside Verus.
 Cross-object dependencies enter through each task's complete declared input map.
 
 ## Store-Integrated Exec API

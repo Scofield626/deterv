@@ -2,9 +2,9 @@
 diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 --- a/verified_rt/task.rs
 +++ b/verified_rt/task.rs
-@@ -768,7 +768,7 @@
-             0 <= i < obj_versions.len() implies permits.view()[i].obj == obj_versions@[i].0 by {}
-         assert(permits.objs() =~= write_data_objs(obj_versions@));
+@@ -889,7 +889,7 @@
+     if !writes_within_access(&write_data, &obj_versions) {
+         reject_access();
      }
 -    let committed = commit_effects(
 +    let committed = crate::framework::commit::version_only_commit(

@@ -2,12 +2,12 @@
 diff --git a/framework/commit.rs b/framework/commit.rs
 --- a/framework/commit.rs
 +++ b/framework/commit.rs
-@@ -79,7 +79,7 @@
-                 ==> result.application().store_map().contains_key(writes@[i].0)
-                 && result.application().store_map()[writes@[i].0] == writes@[i].1,
+@@ -93,7 +93,7 @@
  {
--    let witness = store.apply(task_id, writes, Tracked(&permits));
-+    let witness = store.apply(task_id, &Vec::new(), Tracked(&permits));
-     let advanced = commit_effects_ghost(Tracked(invariants), permits);
-     CommittedEffects { permits: advanced, witness }
- }
+     let ghost prior = permits;
+     let mut permits = permits;
+-    let witness = store.apply(task_id, writes, &mut permits);
++    let witness = store.apply(task_id, &Vec::new(), &mut permits);
+     proof {
+         lemma_same_except_values(permits, prior);
+     }

@@ -140,9 +140,9 @@ impl VdcState {
     }
 
     /// Consume evidence produced after the worker applies effects and publishes.
-    pub(crate) proof fn record_completion(
+    pub(crate) proof fn record_completion<V, R>(
         tracked &mut self,
-        tracked done: crate::verified_rt::task::TaskCompletion,
+        tracked done: crate::verified_rt::task::TaskCompletion<V, R>,
     )
         requires
             old(self).wf(),
@@ -274,6 +274,8 @@ impl Vdc {
     }
 
     /// Register the task, record its access set, and return the cells its worker uses.
+    // The pending-phase postcondition is unstable in the module's shared solver context.
+    #[verifier::spinoff_prover]
     pub(crate) fn register_task_bundle_with_state(
         &mut self,
         task: VTaskId,

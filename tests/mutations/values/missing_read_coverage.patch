@@ -1,0 +1,13 @@
+# expect: verified_rt/task.rs: postcondition not satisfied
+diff --git a/verified_rt/task.rs b/verified_rt/task.rs
+--- a/verified_rt/task.rs
++++ b/verified_rt/task.rs
+@@ -147,8 +147,6 @@
+     &&& forall|view: &TaskStore<S>| body.requires((view,))
+     &&& forall|view: &TaskStore<S>, out: (T, Vec<(ObjId, S::Value)>)| #[trigger]
+         body.ensures((view,), out) ==> (out.0, out.1@) == semantics(view.inputs())
+-    &&& forall|inputs: IMap<ObjId, S::Value>| #[trigger]
+-        reads_determine_output(semantics, inputs, reads)
+ }
+ 
+ /// The task completed by running its body on the values its permits owned.

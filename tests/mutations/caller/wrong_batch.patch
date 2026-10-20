@@ -2,7 +2,7 @@
 diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 --- a/verified_rt/task.rs
 +++ b/verified_rt/task.rs
-@@ -771,7 +771,7 @@
+@@ -892,7 +892,7 @@
      let committed = commit_effects(
          &*store,
          task_id,

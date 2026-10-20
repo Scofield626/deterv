@@ -1,0 +1,13 @@
+# expect: verified_rt/task.rs: postcondition not satisfied
+diff --git a/verified_rt/task.rs b/verified_rt/task.rs
+--- a/verified_rt/task.rs
++++ b/verified_rt/task.rs
+@@ -881,7 +881,7 @@
+     let view = TaskStore::new(&*store, &obj_versions, permits);
+     let (value, write_data) = body(&view);
+     let ghost execution = TaskExecution {
+-        inputs: view.inputs(),
++        inputs: IMap::empty(),
+         reads: obj_versions_access_set(obj_versions@),
+         output: (value, write_data@),
+     };

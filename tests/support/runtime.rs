@@ -36,13 +36,14 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
         workers > 0,
 {
     let pool = TrustedPool::new(workers);
-    let store = Arc::new(StoreHandle::new(InMemoryStore::new()));
+    let (store, Tracked(mut genesis)) = StoreHandle::new(InMemoryStore::new());
+    let store = Arc::new(store);
     let (mut vdc, Tracked(mut vdc_state)) = Vdc::with_capacity(init_objs.len());
     let ghost init_head = IMap::new(
         |obj: ObjId| exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
         |_obj: ObjId| SeqNum { value: INITIAL_VERSION },
     );
-    let tracked (authorities, initial_permits) = Authorities::new(init_head);
+    let tracked (authorities, initial_permits) = Authorities::new(init_head, &mut genesis);
     vdc.register_initial_permissions(init_objs, Tracked(initial_permits), Tracked(&mut vdc_state));
     (pool, store, vdc, Tracked(vdc_state), Tracked(authorities))
 }
@@ -58,7 +59,7 @@ pub(crate) fn spawn_task<T, F>(
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
     body: F,
-) -> (handle: TaskHandle<T>) where
+) -> (handle: TaskHandle<u64, T>) where
     F: FnOnce(&TaskStore<InMemoryStore<u64>>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
     T: Send + 'static,
  {
@@ -72,6 +73,7 @@ pub(crate) fn spawn_task<T, F>(
         task,
         Tracked(vdc_state),
         Tracked(authorities),
+        Ghost(arbitrary()),
         body,
     )
 }

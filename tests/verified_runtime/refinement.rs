@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use super::runtime::DirectStore;
 use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
-use crate::framework::store::{StoreHandle, TaskStore};
+use crate::framework::spec::task::{agrees_on, reads_determine_output, TaskSemantics};
+use crate::framework::store::{StoreGenesis, StoreHandle, TaskStore};
 use crate::framework::types::*;
 use crate::verified_rt::task::{collect_terminal_permit, spawn_task};
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
@@ -16,8 +17,24 @@ verus! {
 
 /// Construction only; carries no history, execution, or completion claims.
 #[verifier::external_body]
-fn e2e_pool_store(workers: usize) -> (TrustedPool, Arc<DirectStore>) {
-    (TrustedPool::new(workers), Arc::new(StoreHandle::new(InMemoryStore::new())))
+fn e2e_pool_store(workers: usize) -> (out: (
+    TrustedPool,
+    Arc<DirectStore>,
+    Tracked<StoreGenesis<u64>>,
+))
+    ensures
+        out.2@.store_id() == out.1.id(),
+        out.2@.unminted() == ISet::<ObjId>::full(),
+{
+    let (store, genesis) = StoreHandle::new(InMemoryStore::new());
+    (TrustedPool::new(workers), Arc::new(store), genesis)
+}
+
+pub open spec fn value_or_zero(value: Option<u64>) -> u64 {
+    match value {
+        Some(value) => value,
+        None => 0,
+    }
 }
 
 pub fn run_refinement_e2e() -> bool {
@@ -35,10 +52,10 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let x = ObjId { id: 1 };
     let y = ObjId { id: 2 };
     let initial = SeqNum { value: INITIAL_VERSION };
-    let (pool, store) = e2e_pool_store(2);
+    let (pool, store, Tracked(mut genesis)) = e2e_pool_store(2);
     let (mut vdc, Tracked(mut state)) = Vdc::with_capacity(2);
     let ghost head = IMap::<ObjId, SeqNum>::empty().insert(x, initial).insert(y, initial);
-    let tracked (authorities, permits) = Authorities::new(head);
+    let tracked (authorities, permits) = Authorities::new(head, &mut genesis);
     let mut objects = Vec::new();
     objects.push(x);
     objects.push(y);
@@ -65,7 +82,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         assert(authorities.handles[y].constant().1 == authority_y);
     }
     let ghost auth_ids = state.auth_ids();
-    let mut handles: Vec<TaskHandle<()>> = Vec::new();
+    let mut handles: Vec<TaskHandle<u64, ()>> = Vec::new();
     let mut i = 0u64;
     while i < count
         invariant
@@ -75,6 +92,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             vdc.cells_match(state),
             vdc.allocations_wf(state),
             authorities.wf(),
+            authorities.store_id == store.id(),
             state.auth_ids() == auth_ids,
             forall|obj: ObjId| #[trigger]
                 auth_ids.contains_key(obj) ==> authorities.handles.contains_key(obj)
@@ -146,6 +164,21 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             Some(task) => task,
             None => return false,
         };
+        // Each task copies `x` into `y`, then writes its index to `x`.
+        let ghost semantics: TaskSemantics<u64, ()> = |inputs: IMap<ObjId, u64>|
+            ((), seq![(x, i), (y, value_or_zero(inputs.get(x)))]);
+        proof {
+            let reads = obj_versions_access_set(spec.view());
+            assert forall|inputs: IMap<ObjId, u64>| #[trigger]
+                reads_determine_output(semantics, inputs, reads) by {
+                assert forall|other: IMap<ObjId, u64>| #[trigger]
+                    agrees_on(inputs, other, reads) implies semantics(inputs) == semantics(
+                    other,
+                ) by {
+                    assert(reads.contains(x));
+                }
+            }
+        }
         let handle = spawn_task(
             &pool,
             store.clone(),
@@ -154,11 +187,19 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             task,
             Tracked(&mut state),
             Tracked(&authorities),
-            move |_view: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>)
+            Ghost(semantics),
+            move |view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
+                ensures
+                    out.1@ == seq![(x, i), (y, value_or_zero(view.inputs().get(x)))],
                 {
+                    let seen = match view.read(&x) {
+                        Some(value) => value,
+                        None => 0,
+                    };
                     let mut writes = Vec::new();
                     writes.push((x, i));
-                    writes.push((y, i));
+                    writes.push((y, seen));
+                    assert(writes@ =~= seq![(x, i), (y, seen)]);
                     ((), writes)
                 },
         );
@@ -181,6 +222,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         Some(task) => task,
         None => return false,
     };
+    let ghost nothing: TaskSemantics<u64, ()> = |inputs| ((), Seq::empty());
     let empty_handle = spawn_task(
         &pool,
         store,
@@ -189,7 +231,11 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         task,
         Tracked(&mut state),
         Tracked(&authorities),
-        |_view: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>) { ((), Vec::new()) },
+        Ghost(nothing),
+        |_view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
+            ensures
+                out.1@ == Seq::<(ObjId, u64)>::empty(),
+            { ((), Vec::new()) },
     );
     handles.push(empty_handle);
     let ghost log = state.log();

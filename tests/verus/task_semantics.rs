@@ -70,6 +70,7 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
 ) -> (out: (u64, Tracked<StoreWitness<u64>>, Ghost<TaskExecution<u64, u64>>))
     requires
         permits.wf(),
+        store.owns(permits),
         permits.objs().contains(destination),
         permits.no_overflow(),
         permits_match_invariants(*invariants@, permits),

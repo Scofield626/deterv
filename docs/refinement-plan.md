@@ -5,7 +5,7 @@ Task determinism remains an explicit assumption: equal declared input values and
 Versions identify predecessor accesses; versions alone do not establish equality of values.
 
 `lemma_task_value_refinement` checks the induction over task positions in the reference log.
-A written argument establishes its per-task premises for each runtime.
+The pessimistic runtime checks the per-task contract and read-coverage premises; a written argument establishes input agreement.
 It does not reorder runtime traces or require each intermediate store to equal a sequential prefix.
 For example, independent tasks `T0: x = 1` and `T1: y = 1` may finish in either order.
 Each task still produces its reference writes.

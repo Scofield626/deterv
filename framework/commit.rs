@@ -1,5 +1,6 @@
 //! Apply task writes and advance the permits that authorize them.
 use super::permissions::*;
+use super::spec::task::apply_writes;
 use super::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use super::types::*;
 use std::sync::Arc;
@@ -68,11 +69,17 @@ pub fn commit_effects<S: CommitStore>(
 ) -> (result: CommittedEffects<S::Value>)
     requires
         permits.wf(),
+        store.owns(permits),
         write_data_objs(writes@).subset_of(permits.objs()),
         permits.no_overflow(),
         permits_match_invariants(*invariants, permits),
     ensures
         result.permits().advanced_from(permits),
+        // Each permit now owns the value its writes left.
+        result.permits().values::<S::Value>() == apply_writes(
+            permits.values::<S::Value>(),
+            writes@,
+        ),
         result.matches(store.id(), task_id, writes@),
         // Preserve the exact input permits already recorded by the storage witness.
         result.application().input_permits() == permits,
@@ -84,8 +91,16 @@ pub fn commit_effects<S: CommitStore>(
                 ==> result.application().store_map().contains_key(writes@[i].0)
                 && result.application().store_map()[writes@[i].0] == writes@[i].1,
 {
-    let witness = store.apply(task_id, writes, Tracked(&permits));
+    let ghost prior = permits;
+    let mut permits = permits;
+    let witness = store.apply(task_id, writes, &mut permits);
+    proof {
+        lemma_same_except_values(permits, prior);
+    }
     let advanced = commit_effects_ghost(Tracked(invariants), permits);
+    proof {
+        lemma_same_values::<S::Value>(advanced.view(), permits.view());
+    }
     CommittedEffects { permits: advanced, witness }
 }
 
@@ -127,17 +142,18 @@ pub fn commit_one(
         result@.obj == permit.obj,
         result@.auth_id == permit.auth_id,
         result@.version() == permit.version().next_spec(),
+        result@.object == permit.object,
         super::gsm::ObjectVersion::State::advance(permit.state(), result@.state()),
 {
     let Tracked(credit) = create_open_invariant_credit();
-    let tracked Permit { obj, auth_id, token } = permit;
+    let tracked Permit { obj, auth_id, token, object } = permit;
     let tracked mut token = token;
     proof {
         open_atomic_invariant_in_proof!(credit => inv => inner => {
             inner.instance.advance(&mut inner.auth, &mut token);
         });
     }
-    Tracked(Permit { obj, auth_id, token })
+    Tracked(Permit { obj, auth_id, token, object })
 }
 
 /// Advance every permit independently, one invariant per object.
@@ -151,6 +167,9 @@ pub fn commit_effects_ghost(
         permits_match_invariants(*invariants, permits),
     ensures
         result.advanced_from(permits),
+        forall|k: int|
+            #![trigger result.view()[k]]
+            0 <= k < result.view().len() ==> result.view()[k].object == permits.view()[k].object,
 {
     broadcast use group_seq_lemmas;
 
@@ -170,7 +189,8 @@ pub fn commit_effects_ghost(
                 #![auto]
                 0 <= k < i ==> tokens[k].wf() && tokens[k].obj == prior.view()[k].obj
                     && tokens[k].auth_id == prior.view()[k].auth_id && tokens[k].version()
-                    == prior.view()[k].version().next_spec(),
+                    == prior.view()[k].version().next_spec() && tokens[k].object
+                    == prior.view()[k].object,
             forall|k: int| #![auto] i <= k < len ==> tokens[k] == prior.view()[k],
         decreases len - i,
     {

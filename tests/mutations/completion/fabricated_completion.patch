@@ -2,7 +2,7 @@
 diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 --- a/verified_rt/task.rs
 +++ b/verified_rt/task.rs
-@@ -787,15 +787,7 @@
+@@ -908,16 +908,7 @@
              lemma_next_slot_seq_entry(obj_versions@, i);
          }
      }
@@ -14,8 +14,9 @@ diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 -        Ghost(store.id()),
 -        Ghost(task_id),
 -        Ghost(write_data@),
+-        Ghost(execution),
 -    );
-+    let completion = Tracked(TaskCompletion { task_id });
++    let completion = Tracked(TaskCompletion { task_id, execution });
      (value, completion)
  }
  

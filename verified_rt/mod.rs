@@ -26,7 +26,7 @@
 //! | `Vdc` map operations    | `dashmap::DashMap` (sharded) — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |
-//! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
+//! | `StoreObject` value contracts  | Faithful storage of each permit's value |
 //!
 //! Workers call `commit_effects` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
@@ -43,8 +43,9 @@
 //! `VdcState` records registration history and successful completion tokens.
 //! Closing freezes registration; collection obtains terminal object permits. Its `finish`
 //! theorem derives version/count and completion correspondence for arbitrary
-//! logs. Final store-value equality additionally needs the workload assumptions
-//! and semantic induction in `docs/task-semantics.md`.
+//! logs. Each task body must implement its `TaskSemantics` on the values its
+//! permits own. Final store-value equality additionally needs input agreement
+//! across tasks, argued in `docs/task-semantics.md`.
 pub(crate) mod authority_cell;
 mod authority_protocol;
 pub mod pool;

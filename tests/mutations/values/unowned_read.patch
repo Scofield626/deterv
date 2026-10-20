@@ -1,0 +1,13 @@
+# expect: framework/store.rs: postcondition not satisfied
+diff --git a/framework/store.rs b/framework/store.rs
+--- a/framework/store.rs
++++ b/framework/store.rs
+@@ -389,7 +389,7 @@
+                     lemma_permit_value::<S::Value>(self.permits.view(), i as int);
+                 }
+                 let tracked permit = self.permits.permits.borrow().tracked_borrow(i as int);
+-                return self.store.read_owned(obj, Tracked(&permit.object));
++                return self.store.read(obj);
+             }
+             i += 1;
+         }

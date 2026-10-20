@@ -10,6 +10,7 @@ use crate::framework::spec::sequential::{
     sequential_execution, ExecutionState, Transaction,
 };
 use crate::framework::spec::versions::head_version;
+use crate::framework::store::{authority_store, StoreGenesis};
 use crate::framework::types::*;
 use vstd::imap::{group_imap_lemmas, IMap};
 use vstd::iset::{group_iset_lemmas, ISet};
@@ -19,14 +20,17 @@ use vstd::seq::Seq;
 verus! {
 
 /// Shared authority handles selected during task registration.
+/// Each authority chain owns its object in one store.
 pub tracked struct Authorities {
     pub tracked handles: IMap<ObjId, Arc<ObjInvariant>>,
+    pub ghost store_id: int,
 }
 
 impl Authorities {
     pub open spec fn wf(self) -> bool {
         forall|obj: ObjId| #[trigger]
             self.handles.contains_key(obj) ==> self.handles[obj].constant().0 == obj
+                && authority_store(self.handles[obj].constant().1) == self.store_id
     }
 }
 
@@ -179,16 +183,22 @@ pub(crate) proof fn lemma_terminal_permits_refine_sequential(
 
 impl Authorities {
     /// Create shared authority handles and the initial permits for controller registration.
-    pub proof fn new(init_head: IMap<ObjId, SeqNum>) -> (tracked result: (
-        Self,
-        IMap<ObjId, Permit>,
-    ))
+    /// Each initial permit owns its object's value from the store's genesis.
+    pub proof fn new<V>(
+        init_head: IMap<ObjId, SeqNum>,
+        tracked genesis: &mut StoreGenesis<V>,
+    ) -> (tracked result: (Self, IMap<ObjId, Permit>))
         requires
             init_head.dom().finite(),
+            init_head.dom().subset_of(old(genesis).unminted()),
             forall|obj: ObjId|
                 #![auto]
                 init_head.contains_key(obj) ==> init_head[obj].value == INITIAL_VERSION,
         ensures
+            genesis.store_id() == old(genesis).store_id(),
+            genesis.initial() == old(genesis).initial(),
+            genesis.unminted() == old(genesis).unminted().difference(init_head.dom()),
+            result.0.store_id == genesis.store_id(),
             result.0.wf(),
             result.0.handles.dom() == init_head.dom(),
             result.1.dom() == init_head.dom(),
@@ -198,21 +208,26 @@ impl Authorities {
                     && result.1.contains_key(obj) && result.0.handles[obj].constant().0 == obj
                     && result.0.handles[obj].constant().1 == result.1[obj].auth_id
                     && result.1[obj].obj == obj && result.1[obj].version() == init_head[obj]
-                    && result.1[obj].wf(),
+                    && result.1[obj].wf() && result.1[obj].object.value::<V>()
+                    == genesis.initial().get(obj),
         decreases init_head.len(),
     {
         broadcast use group_imap_lemmas;
         broadcast use group_iset_lemmas;
 
         if init_head.len() == 0 {
-            (Self { handles: IMap::tracked_empty() }, IMap::tracked_empty())
+            assert(genesis.unminted() =~= genesis.unminted().difference(init_head.dom()));
+            (
+                Self { handles: IMap::tracked_empty(), store_id: genesis.store_id() },
+                IMap::tracked_empty(),
+            )
         } else {
             let obj = init_head.dom().choose();
             let version = init_head[obj];
             let rest = init_head.remove(obj);
             init_head.lemma_remove_key_len(obj);
-            let tracked (mut authorities, mut permits) = Self::new(rest);
-            let tracked (inv, permit) = init_obj_invariant(obj, version, obj.id as int);
+            let tracked (mut authorities, mut permits) = Self::new(rest, genesis);
+            let tracked (inv, permit) = init_obj_invariant(genesis, obj, version, obj.id as int);
             let tracked handle = Arc::new(inv);
             authorities.handles.tracked_insert(obj, handle);
             permits.tracked_insert(obj, permit);
@@ -221,12 +236,14 @@ impl Authorities {
                 init_head.contains_key(o) implies authorities.handles.contains_key(o)
                 && permits.contains_key(o) && authorities.handles[o].constant().0 == o
                 && authorities.handles[o].constant().1 == permits[o].auth_id && permits[o].obj == o
-                && permits[o].version() == init_head[o] && permits[o].wf() by {
+                && permits[o].version() == init_head[o] && permits[o].wf()
+                && permits[o].object.value::<V>() == genesis.initial().get(o) by {
                 if o != obj {
                     assert(rest.contains_key(o));
                     assert(rest[o] == init_head[o]);
                 }
             }
+            assert(genesis.unminted() =~= old(genesis).unminted().difference(init_head.dom()));
             (authorities, permits)
         }
     }

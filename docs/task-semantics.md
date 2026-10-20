@@ -64,16 +64,30 @@ It also applies the theorem to dependent tasks, absent sources, empty batches, d
 A mutation check confirms that omitting the branch read fails the theorem's read-coverage premise.
 The execution records are mathematical data, not evidence that a worker ran or storage applied a batch.
 Each runtime must separately connect its callbacks, input observations, and application evidence to the shared theorem.
-Neither runtime currently discharges all these premises; their end-to-end value arguments retain the assumptions above.
-`StoreHandle<S, ReadWrite>::read` has no value postcondition, so the pessimistic runtime cannot yet establish input agreement.
-No trusted storage contract is added or strengthened.
+
+## Per-task values in the pessimistic runtime
+
+Each permit carries a trusted `StoreObject` token that owns its object's stored value.
+A store mints each object's token once, with its initial value, and binds it to one authority chain.
+`TaskStore::read` returns the value owned by the task's permit, and `apply` advances those values by `apply_writes`.
+These contracts state the faithful-storage assumption; see the [trust inventory](verus-tcb.md).
+
+`spawn_task` takes the task's `TaskSemantics` with its body.
+The body must return `semantics(view.inputs())`, and the declared accesses must cover every dependency.
+Each completion records a `TaskExecution` whose inputs are the values the task's permits owned.
+Its handle proves that this execution meets the contract and read-coverage premises of `lemma_task_value_refinement`.
+`commit_effects` proves that the advanced permits own `apply_writes(inputs, writes)`.
+
+Input agreement across tasks is not yet checked.
+It needs each input value to equal the value its predecessor's commit left, recorded per object version.
+Until then, the end-to-end value argument for both runtimes retains the assumptions above.
 
 ## Conditional value determinism
 
 `VdcState::finish` proves that final versions and completed-task IDs match
 `sequential_execution` for the controller's registration log. Store values are
 outside that checked theorem. Under the assumptions above, the following
-argument, outside Verus, establishes the premises of `lemma_task_value_refinement`.
+argument, outside Verus, establishes input agreement for `lemma_task_value_refinement`.
 
 For each task and each declared object, its permit comes from the last earlier
 accessor, after that accessor applies its effects, or protects the initial value
@@ -82,11 +96,11 @@ applied in log order; intervening tasks do not access the object. The task holds
 all its permits through its body and application. Earlier-acquired objects
 remain stable while it waits for the rest, and the footprint/no-bypass
 assumptions exclude other accesses. Its reads therefore agree with those earlier
-writes, which is the input-agreement premise. Deterministic bodies supply the
-contract and read-coverage premises. The theorem then gives reference results
-and write vectors; faithful, ordered application gives reference values,
-including last-write-wins for duplicate keys. Read-only accesses preserve values
-while advancing versions.
+writes, which is the input-agreement premise. `spawn_task` checks the contract
+and read-coverage premises. The theorem then gives reference results and write
+vectors; faithful, ordered application gives reference values, including
+last-write-wins for duplicate keys. Read-only accesses preserve values while
+advancing versions.
 
 After successful completion of every task, each object's last accessor leaves
 its reference final value. Untouched objects retain their initial values by the

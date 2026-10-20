@@ -17,9 +17,10 @@ Scope notes:
 
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
-Establishing those premises from runtime evidence is a written argument, outside Verus.
+The pessimistic runtime checks the contract and read-coverage premises for each task, with inputs equal to the values its permits own.
+Faithful storage is stated by the `StoreObject` contracts below.
+Input agreement across the log remains a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
-For the pessimistic runtime, these assumptions introduce no new trusted annotations or verified task-body contracts.
 
 ## Summary of TSM-refactor trust changes
 
@@ -40,6 +41,25 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Identifies the immutable handle, without exposing a mutable view of store contents.
   Application witnesses preserve this identity until release checks the intended store.
 
+- `StoreObject` (`external_body` tracked struct) with `obj`, `auth_id`, and `value` (`uninterp spec`), and `authority_store` (`uninterp spec`)
+  Trusted predicate: the token owns one stored object, and `value` is that object's current stored value.
+  Each permit carries its object's token, so values move with permits through cells.
+  `authority_store` names the store whose objects an authority chain owns.
+  Justification: storage contents are external runtime state.
+
+- `StoreHandle<S, ReadWrite>::new` (`external_body`) and `StoreGenesis<V>` (`external_body` tracked struct with `uninterp spec` accessors)
+  Trusted predicate: a new handle starts with every object unminted, and `initial` is the store's contents at creation.
+  `StoreGenesis::mint` (`external_body proof fn`) issues each object's token once, with that initial value, and binds `authority_store` for the given authority.
+  Only `init_obj_invariant` mints, once for each fresh authority chain; minting is private to the framework so an authority cannot be bound to two stores.
+  Justification: the store's initial contents and object ownership are external runtime facts.
+  Downstream callers: `Authorities::new` and initial permits.
+
+- `StoreHandle<S, ReadWrite>::read_owned` (`external_body`)
+  Trusted predicate: reading an object whose token belongs to this store returns the token's value.
+  This is the faithful-storage assumption for reads, together with no bypass of declared accesses.
+  Justification: `CommitStore::store_read` is an external runtime effect.
+  Downstream callers: `TaskStore::read`.
+
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
   Trusted predicate: applies concrete writes to the runtime store **and mints a
   `Tracked<StoreWitness<S::Value>>` (via `Tracked::assume_new` inside this
@@ -57,6 +77,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   The witness also records the handle identity, task ID, exact ordered write vector, and a historical snapshot of the borrowed input permits.
   This snapshot does not duplicate permit ownership.
   Application requires ownership of the declared permits and write authorization; the underlying `CommitStore` interface is unchanged.
+  Faithful storage: the permits' tokens take the values left by applying the writes in order (`apply_writes`), and nothing else about the permits changes.
   Justification: `CommitStore::store_apply` is an external runtime effect.
   Downstream callers: `framework/commit.rs::commit_effects`.
 
@@ -82,7 +103,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   `version` and mutating operations take `&mut self`, so these views change only while the coordinator owns the handle.
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
 
-`TaskStore::read` is verified and checks declared access before using the trusted read above.
+`TaskStore::read` is verified: it checks declared access, then reads through the permit's token with `read_owned`.
 `reject_access` is a trusted, unconditionally panicking failure shell.
 See [task semantics](task-semantics.md) for assumptions about access to shared store state, including through captured references.
 
