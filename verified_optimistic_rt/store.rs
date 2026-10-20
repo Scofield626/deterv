@@ -2,7 +2,6 @@
 //!
 //! Each sharded `HashMap` entry holds an object's value, version, and epoch.
 //! Clearing versions advances the store epoch; older entries keep their values and read as initial versions.
-//! Values are `Copy`, so reads and writes return exactly the stored value.
 //! These plain Rust operations are trusted through the contracts on `StoreHandle<S, Versioned>`.
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};

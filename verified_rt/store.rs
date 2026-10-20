@@ -8,7 +8,6 @@ use vstd::prelude::*;
 verus! {
 
 /// Concurrent in-memory store backed by `DashMap`.
-/// `Copy` values make reads and writes preserve each stored value exactly.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(V)]
 pub struct InMemoryStore<V: Copy + Send + Sync> {
