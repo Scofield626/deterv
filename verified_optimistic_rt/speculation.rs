@@ -42,6 +42,7 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
         self.store.values()
     }
 
+    /// Return the current value and record its version, even when the object is absent.
     pub fn get(&self, object: ObjId) -> (value: Option<S::Value>)
         ensures
             value == self.values().get(object),

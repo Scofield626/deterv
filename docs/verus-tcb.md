@@ -305,7 +305,7 @@ Use the repaired contracts and regression probes; the later fuel hint alone does
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
 
-### `verified_optimistic_rt/mod.rs`
+### `verified_optimistic_rt/mod.rs` and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
@@ -313,7 +313,7 @@ Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry
 `InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
 Shared reads lock one shard; operations through `&mut self` use the shards without locking.
 Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
-`reclaim_store` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
+`reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
@@ -328,6 +328,7 @@ It also states that final storage values result from applying the committed writ
 Read-only and empty-access tasks have execution evidence even though they advance no versions.
 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
-Worker failures drain initial speculation before returning; retry errors leave the committed prefix, and storage panics have no rollback guarantee.
+Worker failures drain initial speculation before returning.
+Every error drops storage, including the committed prefix; storage panics have no rollback guarantee.
 Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the checked theorem.
 The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.

@@ -1,13 +1,13 @@
-# expect: verified_optimistic_rt/mod.rs: invariant not satisfied at end of loop body
-diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
---- a/verified_optimistic_rt/mod.rs
-+++ b/verified_optimistic_rt/mod.rs
-@@ -356,7 +356,7 @@
-             let ghost k = iter.index() as int;
-             let (object, value) = write;
-             if access.insert(object.id) {
--                store.write_advance(i as TaskId, object, value);
-+                store.write(i as TaskId, object, value);
-             } else {
-                 store.write(i as TaskId, object, value);
-             }
+# expect: verified_optimistic_rt/commit.rs: invariant not satisfied at end of loop body
+diff --git a/verified_optimistic_rt/commit.rs b/verified_optimistic_rt/commit.rs
+--- a/verified_optimistic_rt/commit.rs
++++ b/verified_optimistic_rt/commit.rs
+@@ -72,7 +72,7 @@
+     {
+         let (object, value) = write;
+         if access.insert(object.id) {
+-            store.write_advance(task_id, object, value);
++            store.write(task_id, object, value);
+         } else {
+             store.write(task_id, object, value);
+         }

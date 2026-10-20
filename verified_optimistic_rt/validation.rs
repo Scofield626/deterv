@@ -1,5 +1,9 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Compare every read observation with the current storage versions.
+//!
+//! Validation succeeds only if each recorded version still matches.
+//! Repeated observations are checked separately; absent objects use the initial version.
+//! The coordinator retries a stale invocation before applying its writes.
 use crate::framework::spec::versions::head_version;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
@@ -16,6 +20,7 @@ pub(super) open spec fn reads_match(
         0 <= i < reads.len() ==> (#[trigger] reads[i]).1 == head_version(versions, reads[i].0)
 }
 
+/// Check the full read sequence, stopping at the first stale observation.
 pub(super) fn validate_reads<S: VersionedCommitStore>(
     store: &mut StoreHandle<S, Versioned>,
     reads: &Vec<(ObjId, SeqNum)>,
