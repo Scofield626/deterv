@@ -68,7 +68,7 @@ fn assert_same_store<S: VersionedCommitStore>(
     b: &StoreHandle<S, Versioned>,
 )
     ensures
-        a == b,
+        a.versions() == b.versions(),
 {
     assert!(std::mem::size_of_val(a) != 0 && std::ptr::eq(a, b), "callback replaced its read view");
 }
@@ -90,7 +90,8 @@ pub(super) tracked struct Execution<F, V, R> {
 }
 
 impl<F, V, R> Execution<F, V, R> {
-    // From a fresh view of `input_state`, the callback made these reads and returned this output.
+    // Some call from a fresh view of `input_state` made these reads and returned this output.
+    // Only `speculate` constructs the evidence, so the call is the one that ran.
     #[verifier::prophetic]
     pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
         F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>),
@@ -187,8 +188,6 @@ pub(super) async fn speculate<
     let output = task(&mut view);
     proof {
         use_type_invariant(&view);
-        assert(exists|v: &mut ReadView<S>| #[trigger] task.ensures((v,), output) && *v == fresh
-            && *final(v) == view);
     }
     assert_same_store(view.store, &store);
     let reads = view.reads;

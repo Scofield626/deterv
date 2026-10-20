@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -206,7 +206,7 @@
+@@ -205,7 +205,7 @@
              && *final(v) == view;
          assert(execution.task.ensures((v,), output));
      }

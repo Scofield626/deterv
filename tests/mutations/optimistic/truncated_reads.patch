@@ -1,0 +1,13 @@
+# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -190,7 +190,7 @@
+         use_type_invariant(&view);
+     }
+     assert_same_store(view.store, &store);
+-    let reads = view.reads;
++    let reads: Vec<(ObjId, SeqNum)> = Vec::new();
+     let (result, writes) = output;
+     let tracked execution = Execution {
+         task,
