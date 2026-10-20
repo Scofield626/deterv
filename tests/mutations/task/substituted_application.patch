@@ -1,4 +1,4 @@
-# expect: tests/verus/task_semantics.rs: postcondition not satisfied
+# expect: tests/verus/task_semantics.rs: precondition not satisfied
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
@@ -6,8 +6,8 @@ diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
          reads: ISet::empty().insert(source),
          output: (result, writes@),
      };
--    let witness = store.apply(task_id, &writes, permits);
-+    let witness = store.apply(task_id, &Vec::new(), permits);
+-    let committed = commit_effects(store, task_id, &writes, invariants, permits);
++    let committed = commit_effects(store, task_id, &Vec::new(), invariants, permits);
+     let (_, witness) = committed.release(Ghost(store.id()), Ghost(task_id), Ghost(writes@));
      proof {
          lemma_copy_reads(inputs, source, destination);
-         assert(writes@[0] == (destination, result));

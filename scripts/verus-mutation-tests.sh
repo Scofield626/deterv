@@ -47,7 +47,7 @@ printf 'pub mod framework;\n' >"$baseline/probe.rs"
 run_verus --crate-type lib "$baseline/probe.rs"
 expect_rejections probe.rs {application,task_refinement}/*.patch
 
-# Task contracts must reject incorrect outputs and substituted storage application.
+# Task contracts must reject incorrect outputs, substituted application, and missing branch reads.
 mkdir -p "$baseline/tests/verus"
 cp "$ROOT/tests/verus/task_semantics.rs" "$baseline/tests/verus/"
 run_verus --crate-type lib "$baseline/tests/verus/task_semantics.rs"
@@ -60,7 +60,6 @@ run_verus --crate-type lib "$baseline/probe.rs"
 expect_rejections probe.rs {signal,allocation,cells,registration,optimistic}/*.patch
 
 # The read-version property must reject a predicate that ignores observed versions.
-mkdir -p "$baseline/tests/verus"
 cp "$ROOT/tests/verus/optimistic_read_versions.rs" "$baseline/tests/verus/"
 run_verus --crate-type lib "$baseline/tests/verus/optimistic_read_versions.rs"
 expect_rejections tests/verus/optimistic_read_versions.rs validation/*.patch

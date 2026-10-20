@@ -2,10 +2,12 @@
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 
-use framework::permissions::PermitList;
+use framework::commit::{commit_effects, permits_match_invariants};
+use framework::permissions::{ObjInvariant, PermitList};
 use framework::spec::task::*;
 use framework::store::{CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use framework::types::{ObjId, TaskId};
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -56,19 +58,21 @@ fn copy(value: Option<u64>, destination: ObjId) -> (output: (u64, Vec<(ObjId, u6
     (result, writes)
 }
 
-/// The existing store boundary ties the specified writes to actual application.
+/// Commit and release tie the specified writes to the evidence a worker holds.
 /// Input agreement with earlier tasks is a separate runtime obligation.
-pub fn copy_and_apply<S: CommitStore<Value = u64>>(
+pub fn copy_and_commit<S: CommitStore<Value = u64>>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: TaskId,
     source: ObjId,
     destination: ObjId,
-    permits: Tracked<&PermitList>,
+    invariants: Tracked<&Seq<Arc<ObjInvariant>>>,
+    permits: PermitList,
 ) -> (out: (u64, Tracked<StoreWitness<u64>>, Ghost<TaskExecution<u64, u64>>))
     requires
-        permits@.wf(),
-        permits@.objs().contains(source),
-        permits@.objs().contains(destination),
+        permits.wf(),
+        permits.objs().contains(destination),
+        permits.no_overflow(),
+        permits_match_invariants(*invariants@, permits),
     ensures
         out.2@.output == copy_spec(out.2@.inputs, source, destination),
         reads_determine_output(
@@ -92,7 +96,8 @@ pub fn copy_and_apply<S: CommitStore<Value = u64>>(
         reads: ISet::empty().insert(source),
         output: (result, writes@),
     };
-    let witness = store.apply(task_id, &writes, permits);
+    let committed = commit_effects(store, task_id, &writes, invariants, permits);
+    let (_, witness) = committed.release(Ghost(store.id()), Ghost(task_id), Ghost(writes@));
     proof {
         lemma_copy_reads(inputs, source, destination);
         assert(writes@[0] == (destination, result));
@@ -103,7 +108,7 @@ pub fn copy_and_apply<S: CommitStore<Value = u64>>(
 /// Two dependent tasks use the same theorem, including absent sources and aliased objects.
 proof fn copy_chain(initial: IMap<ObjId, u64>, source: ObjId, middle: ObjId, destination: ObjId) {
     reveal_with_fuel(apply_outputs, 3);
-    reveal_with_fuel(framework::store::apply_writes, 2);
+    reveal_with_fuel(apply_writes, 2);
     let first = |values| copy_spec(values, source, middle);
     let second = |values| copy_spec(values, middle, destination);
     let value = copied_value(initial.get(source));
@@ -140,43 +145,49 @@ proof fn duplicate_and_empty(initial: IMap<ObjId, u64>, object: ObjId) {
     ];
     lemma_task_value_refinement(initial, seq![write, empty], executions);
     reveal_with_fuel(apply_outputs, 3);
-    reveal_with_fuel(framework::store::apply_writes, 3);
+    reveal_with_fuel(apply_writes, 3);
     assert(apply_outputs(initial, execution_outputs(executions)) == initial.insert(object, 2u64));
     assert(execution_outputs(executions)[1].0 == 9);
     lemma_task_value_refinement(initial, Seq::<TaskSemantics<u64, u64>>::empty(), Seq::empty());
     assert(apply_outputs(initial, Seq::<TaskOutput<u64, u64>>::empty()) == initial);
 }
 
+pub open spec fn branch_source(
+    values: IMap<ObjId, u64>,
+    flag: ObjId,
+    left: ObjId,
+    right: ObjId,
+) -> ObjId {
+    if values.get(flag) == Some(0) {
+        left
+    } else {
+        right
+    }
+}
+
 /// A task's read set can depend on its input; unused branches need no matching values.
 proof fn branch_reads(
+    initial: IMap<ObjId, u64>,
     inputs: IMap<ObjId, u64>,
     flag: ObjId,
     left: ObjId,
     right: ObjId,
     destination: ObjId,
-) {
-    let task = |values: IMap<ObjId, u64>|
-        copy_spec(
-            values,
-            if values.get(flag) == Some(0) {
-                left
-            } else {
-                right
-            },
-            destination,
-        );
-    let source = if inputs.get(flag) == Some(0) {
-        left
-    } else {
-        right
-    };
+)
+    requires
+        agrees_on(inputs, initial, iset![flag, branch_source(inputs, flag, left, right)]),
+{
+    let task = |values| copy_spec(values, branch_source(values, flag, left, right), destination);
+    let source = branch_source(inputs, flag, left, right);
     let reads = iset![flag, source];
     assert forall|other: IMap<ObjId, u64>| #[trigger] agrees_on(inputs, other, reads) implies task(
         inputs,
     ) == task(other) by {
         assert(reads.contains(flag) && reads.contains(source));
     }
-    assert(reads_determine_output(task, inputs, reads));
+    let executions = seq![TaskExecution { inputs, reads, output: task(inputs) }];
+    lemma_task_value_refinement(initial, seq![task], executions);
+    assert(execution_outputs(executions)[0] == task(initial));
 }
 
 } // verus!

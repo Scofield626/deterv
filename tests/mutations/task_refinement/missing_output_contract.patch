@@ -2,7 +2,7 @@
 diff --git a/framework/spec/task.rs b/framework/spec/task.rs
 --- a/framework/spec/task.rs
 +++ b/framework/spec/task.rs
-@@ -85,7 +85,7 @@
+@@ -95,7 +95,7 @@
      &&& forall|i: int|
          0 <= i < executions.len() ==> {
              let execution = #[trigger] executions[i];

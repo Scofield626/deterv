@@ -2,7 +2,7 @@
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -112,7 +112,7 @@
+@@ -113,7 +113,7 @@
      let second = |values| copy_spec(values, middle, destination);
      let value = copied_value(initial.get(source));
      // Only the observed object matters; other input-map entries need not match the prefix.

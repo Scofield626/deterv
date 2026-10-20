@@ -1,5 +1,4 @@
 //! Task value semantics, independent of a scheduler or storage implementation.
-use crate::framework::store::apply_writes;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
@@ -42,6 +41,18 @@ pub open spec fn execution_outputs<V, R>(executions: Seq<TaskExecution<V, R>>) -
     TaskOutput<V, R>,
 > {
     executions.map(|i: int, execution: TaskExecution<V, R>| execution.output)
+}
+
+/// Apply an ordered write sequence; the last write to an object wins.
+pub open spec fn apply_writes<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>) -> IMap<ObjId, V>
+    decreases writes.len(),
+{
+    if writes.len() == 0 {
+        values
+    } else {
+        let last = writes[writes.len() - 1];
+        apply_writes(values, writes.drop_last()).insert(last.0, last.1)
+    }
 }
 
 /// Apply the returned batches in task order, retaining duplicate-key write order.

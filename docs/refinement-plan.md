@@ -4,7 +4,8 @@ The value argument targets final-store equality with sequential execution of the
 Task determinism remains an explicit assumption: equal declared input values and immutable inputs produce equal results and writes.
 Versions identify predecessor accesses; versions alone do not establish equality of values.
 
-The written argument uses induction over task positions in the reference log.
+`lemma_task_value_refinement` checks the induction over task positions in the reference log.
+A written argument establishes its per-task premises for each runtime.
 It does not reorder runtime traces or require each intermediate store to equal a sequential prefix.
 For example, independent tasks `T0: x = 1` and `T1: y = 1` may finish in either order.
 Each task still produces its reference writes.

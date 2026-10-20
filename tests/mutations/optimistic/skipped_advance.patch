@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/commit.rs b/verified_optimistic_rt/commit.rs
 --- a/verified_optimistic_rt/commit.rs
 +++ b/verified_optimistic_rt/commit.rs
-@@ -72,7 +72,7 @@
+@@ -71,7 +71,7 @@
      {
          let (object, value) = write;
          if access.insert(object.id) {

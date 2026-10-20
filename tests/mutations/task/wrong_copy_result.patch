@@ -10,4 +10,4 @@ diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 +    (99, writes)
  }
  
- /// The existing store boundary ties the specified writes to actual application.
+ /// Commit and release tie the specified writes to the evidence a worker holds.

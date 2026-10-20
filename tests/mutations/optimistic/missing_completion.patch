@@ -2,12 +2,12 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -214,7 +214,7 @@
+@@ -218,7 +218,7 @@
              let ghost previous_executions = executions;
              log =
              log.push(Transaction { task_id: i as TaskId, access_set: write_data_objs(write_seq) });
 -            executions.tracked_push(execution.get());
 +
-             let output = |e: Execution<F, S::Value, R>| (e.result(), e.writes());
-             assert(executions.map_values(output).drop_last() =~= previous_executions.map_values(
-                 output,
+             assert(committed_outputs(executions).drop_last() =~= committed_outputs(
+                 previous_executions,
+             ));

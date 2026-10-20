@@ -2,7 +2,9 @@
 diff --git a/framework/spec/task.rs b/framework/spec/task.rs
 --- a/framework/spec/task.rs
 +++ b/framework/spec/task.rs
-@@ -89,7 +89,3 @@
+@@ -97,11 +97,7 @@
+             let execution = #[trigger] executions[i];
+             &&& execution.output == tasks[i](execution.inputs)
              &&& reads_determine_output(tasks[i], execution.inputs, execution.reads)
 -            &&& agrees_on(
 -                execution.inputs,
@@ -11,3 +13,5 @@ diff --git a/framework/spec/task.rs b/framework/spec/task.rs
 -            )
 +            &&& true
          }
+ }
+ 
