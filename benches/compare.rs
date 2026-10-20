@@ -30,7 +30,6 @@ pub mod unverified_rt;
 // Every runtime in this binary uses jemalloc.
 // The dispatcher allocates task state, and worker threads free it.
 // glibc malloc takes the dispatcher's arena lock for each such free.
-// That lock capped unverified pessimistic submission near 200k requests/s and skewed the ranking.
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
@@ -40,7 +39,6 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 // Dirty pages are freed but resident; muzzy pages are freed and lazily reclaimable by the kernel.
 // A decay time of -1 never returns either kind to the OS, so memory stays at its peak until exit.
 // Default decay made reused pages fault back in.
-// That raised pessimistic p99 at 100k requests/s from about 85 µs to 3–13 ms.
 #[allow(non_upper_case_globals)]
 #[export_name = "_rjem_malloc_conf"]
 pub static malloc_conf: &[u8] = b"dirty_decay_ms:-1,muzzy_decay_ms:-1\0";
