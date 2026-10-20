@@ -79,6 +79,9 @@ Use paths relative to the repository root, with `a/` and `b/` prefixes, and incl
 Patches must match all context lines; update a patch when changes to nearby source prevent it from applying.
 Run `scripts/verus-mutation-tests.sh` to check the controls and all mutation cases.
 
+The comparison benchmark uses jemalloc for every runtime.
+Under glibc malloc, worker threads free dispatcher allocations through the dispatcher's arena lock, which limited unverified pessimistic submission to about 200k requests/s.
+jemalloc keeps freed pages resident, because faulting purged pages back in added millisecond tail latency at moderate load.
 Pessimistic benchmark task bodies perform calibrated work and return no store updates; those runners do not measure access-check scanning overhead.
 The optimistic adapters record the same accessed keys as reads and buffered writes with unit values, so validation detects conflicts without an application payload.
 `--epoch-sizes` bounds optimistic epochs, which execute in input order on a reused worker pool and store with the existing arrival schedule.

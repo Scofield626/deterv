@@ -21,9 +21,10 @@ prepare_verus_deps() {
     DASHMAP_RLIB="$(find "$rel" -name 'libdashmap-*.rlib' | head -1)"
     TOKIO_RLIB="$(find "$rel" -name 'libtokio-*.rlib' | head -1)"
     CROSSBEAM_RLIB="$(find "$rel" -name 'libcrossbeam_channel-*.rlib' | head -1)"
+    JEMALLOC_RLIB="$(find "$rel" -name 'libtikv_jemallocator-*.rlib' | head -1)"
     DEPS_DIR="$(dirname "$DASHMAP_RLIB")"
 
-    if [[ -z "$DASHMAP_RLIB" || -z "$TOKIO_RLIB" || -z "$CROSSBEAM_RLIB" ]]; then
+    if [[ -z "$DASHMAP_RLIB" || -z "$TOKIO_RLIB" || -z "$CROSSBEAM_RLIB" || -z "$JEMALLOC_RLIB" ]]; then
         echo "error: could not find rlibs in $VERUS_DEPS_TARGET_DIR" >&2
         exit 1
     fi
@@ -41,6 +42,7 @@ run_verus() {
             --extern dashmap="$DASHMAP_RLIB" \
             --extern tokio="$TOKIO_RLIB" \
             --extern crossbeam_channel="$CROSSBEAM_RLIB" \
+            --extern tikv_jemallocator="$JEMALLOC_RLIB" \
             -L dependency="$DEPS_DIR" \
             "$@"
     )
