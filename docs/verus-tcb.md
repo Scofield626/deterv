@@ -19,7 +19,8 @@ Final-value equality uses the [deterministic-task assumption](task-semantics.md#
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
 Establishing those premises from runtime evidence is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
-For the pessimistic runtime, these assumptions introduce no new trusted annotations or verified task-body contracts.
+Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `spawn_task` precondition.
+Verus checks it for verified bodies; the unchecked harness adapters assume it.
 
 ## Summary of TSM-refactor trust changes
 
@@ -73,6 +74,14 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Justification: `CommitStore::store_read` is an external runtime effect.
   Downstream callers: framework helpers and runtime tests that read through a
   `ReadWrite` handle.
+
+- `StoreHandle<S, ReadWrite>::value_at` (`uninterp spec`) and `read_held` (`external_body`)
+  Trusted predicate: under a held permit, `read_held` returns the object's value at that permit's authority and version.
+  The exclusive permit fixes the version while it is held, so repeated reads agree.
+  The authority distinguishes runs on one store, whose versions restart.
+  Nothing yet relates `value_at` across versions, so it describes reads but not application.
+  Justification: `CommitStore::store_read` is an external runtime effect.
+  Downstream callers: `TaskStore::read`, whose value is the task's `inputs()` entry.
 
 - `StoreHandle<S, Versioned>` operations (`external_body`) and `versions`/`values` (`uninterp spec`)
   Trusted predicate: `read` and `version` return an object's current value and version.

@@ -45,7 +45,13 @@ For any two successful invocations of task `t`, `I1 = I2` implies `E_t(I1) = E_t
 Equality of `writes` means equality of the ordered vectors, including duplicate keys.
 Defaults for absent objects are part of the fixed task behavior.
 
-This is an assumption about task behavior; Verus checks invocation of the task body but does not prove this equation for arbitrary closures.
+In the pessimistic runtime, `spawn_task` takes the task specification and requires `deterministic_body`.
+The body's postcondition must equal the specification applied to `TaskStore::inputs()`, the values at the task's held versions.
+The specification must also depend only on the declared objects.
+Verus checks this contract for verified bodies; the unchecked harness adapters assume it.
+A successful join returns the specification's result on those inputs.
+`TaskStore::read` returns the corresponding input through the trusted `read_held` contract.
+For other closures, this remains an assumption about task behavior.
 It does not assert that concurrent execution supplies the reference input values.
 The argument below derives that correspondence from predecessor ordering under the separate no-bypass and faithful-storage assumptions.
 Faithful storage applies equal write vectors in the same order and preserves objects outside those writes.
@@ -65,8 +71,8 @@ A mutation check confirms that omitting the branch read fails the theorem's read
 The execution records are mathematical data, not evidence that a worker ran or storage applied a batch.
 Each runtime must separately connect its callbacks, input observations, and application evidence to the shared theorem.
 Neither runtime currently discharges all these premises; their end-to-end value arguments retain the assumptions above.
-`StoreHandle<S, ReadWrite>::read` has no value postcondition, so the pessimistic runtime cannot yet establish input agreement.
-No trusted storage contract is added or strengthened.
+The pessimistic runtime now ties each task's result to the values at its input versions.
+Nothing yet relates a version's value to the preceding task's writes, so input agreement remains a written argument.
 
 ## Conditional value determinism
 

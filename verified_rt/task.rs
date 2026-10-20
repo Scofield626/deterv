@@ -8,17 +8,19 @@ use super::authority_protocol::AuthorityProtocol;
 use super::pool::{LocalFuture, PoolHandle, TrustedPool};
 use super::state::{Authorities, TerminalPermits};
 use super::vdc::{
-    lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
-    next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
+    first_occurrence_map, lemma_first_occurrence_entry, lemma_next_slot_seq_entry,
+    lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj, next_slot_seq,
+    obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
     registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, VTaskId, Vdc,
     VdcState, VerifiedRtExecHandleBundle,
 };
 use crate::framework::commit::{commit_effects, CommittedEffects};
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
+use crate::framework::spec::task::TaskSemantics;
 use crate::framework::store::{
-    reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
-    TaskStore,
+    deterministic_body, reject_access, write_data_objs, writes_within_access, CommitStore,
+    ReadWrite, StoreHandle, TaskStore,
 };
 use crate::framework::types::*;
 use vstd::imap::IMap;
@@ -130,6 +132,7 @@ verus! {
 pub struct TaskHandle<T> {
     handle: PoolHandle<(T, Tracked<TaskCompletion>)>,
     task_id: Ghost<TaskId>,
+    result: Ghost<T>,
 }
 
 impl<T> TaskHandle<T> {
@@ -137,9 +140,15 @@ impl<T> TaskHandle<T> {
         self.task_id@
     }
 
+    /// The task specification's result on the task's inputs.
+    pub closed spec fn result(&self) -> T {
+        self.result@
+    }
+
     pub closed spec fn wf(&self) -> bool {
         forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
-            self.handle.predicate(out) ==> out.1@.task_id() == self.task_id()
+            self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.0
+                == self.result()
     }
 
     pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
@@ -147,7 +156,7 @@ impl<T> TaskHandle<T> {
             self.wf(),
         ensures
             match result {
-                Ok(out) => out.1@.task_id() == self.task_id(),
+                Ok(out) => out.1@.task_id() == self.task_id() && out.0 == self.result(),
                 Err(_) => true,
             },
     {
@@ -175,6 +184,7 @@ impl<T> TaskHandle<T> {
                 Ok(_) => old(state).completed().insert(self.task_id()),
                 Err(_) => old(state).completed(),
             },
+            result is Ok ==> result->Ok_0 == self.result(),
     {
         match self.join_with_completion() {
             Ok((value, completion)) => {
@@ -192,6 +202,8 @@ impl<T> TaskHandle<T> {
     pub fn join(self) -> (result: Result<T, String>)
         requires
             self.wf(),
+        ensures
+            result is Ok ==> result->Ok_0 == self.result(),
     {
         match self.join_with_completion() {
             Ok((value, _)) => Ok(value),
@@ -213,11 +225,13 @@ pub fn spawn_task<
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
+    Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
     body: F,
 ) -> (result: TaskHandle<T>)
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
+        deterministic_body(body, semantics, obj_versions_access_set(task_spec.view())),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
@@ -240,6 +254,7 @@ pub fn spawn_task<
         vdc.next_id() == old(vdc).next_id(),
         result.wf(),
         result.task_id() == task.id(),
+        result.result() == semantics(task_inputs(*store, authorities.handles, task_spec.view())).0,
         vdc_state.wf(),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
@@ -265,6 +280,7 @@ pub fn spawn_task<
         task,
         Tracked(vdc_state),
         Tracked(authorities),
+        Ghost(semantics),
         body,
         false,
     ).unwrap()
@@ -287,11 +303,13 @@ pub fn spawn_task_detached<
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
+    Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
     body: F,
 )
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
+        deterministic_body(body, semantics, obj_versions_access_set(task_spec.view())),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
@@ -337,6 +355,7 @@ pub fn spawn_task_detached<
         task,
         Tracked(vdc_state),
         Tracked(authorities),
+        Ghost(semantics),
         body,
         true,
     );
@@ -467,6 +486,15 @@ pub open spec fn authority_ids(authority_handles: IMap<ObjId, Arc<ObjInvariant>>
     )
 }
 
+/// Each declared object's value at its input version, from the object's authority.
+pub open spec fn task_inputs<S: CommitStore>(
+    store: StoreHandle<S, ReadWrite>,
+    authority_handles: IMap<ObjId, Arc<ObjInvariant>>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+) -> IMap<ObjId, S::Value> {
+    store.values_at(authority_ids(authority_handles), first_occurrence_map(obj_versions))
+}
+
 /// Each accessed object uses the authority recorded when the controller was initialized.
 /// Registration requires this agreement before using the controller's stored cells.
 pub open spec fn genesis_auth_ids_agree(
@@ -565,12 +593,14 @@ fn spawn_task_impl<
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
+    Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
     body: F,
     detached: bool,
 ) -> (result: Option<TaskHandle<T>>)
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
+        deterministic_body(body, semantics, obj_versions_access_set(task_spec.view())),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
@@ -608,7 +638,10 @@ fn spawn_task_impl<
             task_spec.view(),
         ),
         match result {
-            Some(handle) => !detached && handle.wf() && handle.task_id() == task.id(),
+            Some(handle) => !detached && handle.wf() && handle.task_id() == task.id()
+                && handle.result() == semantics(
+                task_inputs(*store, authorities.handles, task_spec.view()),
+            ).0,
             None => detached,
         },
 {
@@ -648,18 +681,31 @@ fn spawn_task_impl<
             lemma_next_slot_seq_entry(task_spec.view(), i);
         }
     }
+    let ghost result = semantics(task_inputs(*store, authorities.handles, task_spec.view())).0;
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
         ensures
             forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
-                future.predicate(out) ==> out.1@.task_id() == task_id,
-        { LocalFuture::new(run_registered_task(store, task_id, obj_versions, registration, body)) };
+                future.predicate(out) ==> out.1@.task_id() == task_id && out.0 == result,
+        {
+            LocalFuture::new(
+                run_registered_task(
+                    store,
+                    task_id,
+                    obj_versions,
+                    registration,
+                    Ghost(auth_ids),
+                    Ghost(semantics),
+                    body,
+                ),
+            )
+        };
     if detached {
         pool.submit_detached(worker);
         None
     } else {
         let handle = pool.submit(worker);
-        Some(TaskHandle { handle, task_id: Ghost(task_id) })
+        Some(TaskHandle { handle, task_id: Ghost(task_id), result: Ghost(result) })
     }
 }
 
@@ -672,13 +718,21 @@ async fn run_registered_task<
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
     registration: TaskRegistration,
+    auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
+    semantics: Ghost<TaskSemantics<S::Value, T>>,
     body: F,
 ) -> (result: (T, Tracked<TaskCompletion>))
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
+        deterministic_body(body, semantics@, obj_versions_access_set(obj_versions@)),
         registration.wf(obj_versions@),
+        forall|i: int|
+            #![trigger obj_versions@[i]]
+            0 <= i < obj_versions.len() ==> auth_ids@.contains_key(obj_versions@[i].0)
+                && auth_ids@[obj_versions@[i].0] == registration.authority_handles@[i].constant().1,
     ensures
         result.1@.task_id() == task_id,
+        result.0 == semantics@(store.values_at(auth_ids@, first_occurrence_map(obj_versions@))).0,
 {
     let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
         registration;
@@ -755,7 +809,21 @@ async fn run_registered_task<
 
     // Hold all permits while the body reads and returns its writes.
 
-    let view = TaskStore::new(&*store, &obj_versions);
+    let ghost versions = first_occurrence_map(obj_versions@);
+    proof {
+        assert forall|i: int| 0 <= i < obj_versions.len() implies #[trigger] obj_versions@[i]
+            == obj_versions@[i] && versions.contains_key(obj_versions@[i].0)
+            && versions[obj_versions@[i].0] == obj_versions@[i].1 by {
+            lemma_first_occurrence_entry(obj_versions@, i);
+        }
+    }
+    let view = TaskStore::new(
+        &*store,
+        &obj_versions,
+        Tracked(&prior_permits),
+        auth_ids,
+        Ghost(versions),
+    );
     let (value, write_data) = body(&view);
     if !writes_within_access(&write_data, &obj_versions) {
         reject_access();

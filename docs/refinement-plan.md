@@ -27,7 +27,7 @@ Each task still produces its reference writes.
 1. **Final state.**
    State the written final-value conclusion separately from the existing verified version-and-completion theorem.
 
-The runtime integrations still state the deterministic-task assumption while preserving the task and storage APIs.
+The pessimistic runtime states the deterministic-task assumption as the `deterministic_body` precondition of `spawn_task`.
 Equal declared input values and fixed immutable inputs must produce equal results and ordered write vectors.
 The shared task value model and `lemma_task_value_refinement` now check the conditional induction independently of either runtime.
 Runtime callers must establish the callback contract, read coverage, and input agreement with prior writes before using that theorem.
