@@ -47,6 +47,7 @@ spec fn apply_executions<F, V, R>(
 }
 
 /// Each committed execution read the versions and values left by the preceding log prefix.
+/// Its `values_agree_on` clause is the input-agreement invariant: read objects hold prefix values.
 #[verifier::prophetic]
 spec fn committed_executions<
     S: VersionedCommitStore,
