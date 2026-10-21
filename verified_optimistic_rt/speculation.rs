@@ -1,9 +1,11 @@
+// Postconditions name a `&mut` argument's entry value with `old` and its exit value with `final`.
 #![verifier::deprecated_postcondition_mut_ref_style(false)]
 //! Speculative execution for one transaction.
 //! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
 //! The coordinator validates the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output and read sequence to the storage it read.
 use super::validation::reads_match;
+use crate::framework::spec::versions::head_version;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::{ObjId, SeqNum};
 use std::sync::Arc;
@@ -40,27 +42,41 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
         ensures
             value == old(self).values().get(object),
             final(self).values() == old(self).values(),
+            // Exactly one read is appended, and it names `object`.
             final(self).reads().drop_last() == old(self).reads(),
             final(self).reads().last().0 == object,
             final(self).reads().len() == old(self).reads().len() + 1,
     {
-        proof {
-            use_type_invariant(&*self);
-        }
         let (value, version) = self.store.read(&object);
-        // Pushing through a field borrow could unwind with the invariant broken.
-        let mut reads = Vec::new();
-        std::mem::swap(&mut reads, &mut self.reads);
-        reads.push((object, version));
-        self.reads = reads;
+        self.record((object, version));
         proof {
             assert(self.reads@.drop_last() =~= old(self).reads@);
         }
         value
     }
+
+    /// Append one read whose version matches storage, keeping the type invariant.
+    fn record(&mut self, read: (ObjId, SeqNum))
+        requires
+            read.1 == head_version(self.store.versions(), read.0),
+        ensures
+            final(self).store == old(self).store,
+            final(self).reads() == old(self).reads().push(read),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        // Verus rejects `self.reads.push(read)`: `push` may unwind while it borrows a field
+        // of a type with an invariant. `swap` cannot unwind, so move the Vec out and back.
+        let mut reads = Vec::new();
+        std::mem::swap(&mut reads, &mut self.reads);
+        reads.push(read);
+        self.reads = reads;
+    }
 }
 
-/// Trusted address check: a sized handle has one address while borrowed.
+/// Check that a callback left its `&mut ReadView` on the original store.
+/// Trusted premise: two live borrows of one non-zero-sized address denote one handle.
 /// Callbacks cannot construct a `ReadView`, so this check cannot fail.
 #[verifier::external_body]
 fn assert_same_store<S: VersionedCommitStore>(
@@ -70,6 +86,7 @@ fn assert_same_store<S: VersionedCommitStore>(
     ensures
         a.versions() == b.versions(),
 {
+    // Distinct zero-sized values can share an address, so reject them.
     assert!(std::mem::size_of_val(a) != 0 && std::ptr::eq(a, b), "callback replaced its read view");
 }
 
@@ -92,6 +109,8 @@ pub(super) tracked struct Execution<F, V, R> {
 impl<F, V, R> Execution<F, V, R> {
     // Some call from a fresh view of `input_state` made these reads and returned this output.
     // Only `speculate` constructs the evidence, so the call is the one that ran.
+    // `view` is the view at entry; `final(view)` is the view when the callback's borrow ends.
+    // `final` refers to a future value, so this spec and its callers are prophetic.
     #[verifier::prophetic]
     pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
         F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>),
@@ -183,13 +202,19 @@ pub(super) async fn speculate<
         out.0 == task,
         out.1.from::<S>(task, task_id@, *store),
 {
+    // Run the callback on a fresh view; `fresh` keeps the entry state for the proof below.
     let mut view = ReadView::<S> { store: &store, reads: Vec::new() };
     let ghost fresh = view;
     let output = task(&mut view);
+
+    // The type invariant matches the reads to `view.store`'s versions.
+    // The trusted check shows that those equal `store`'s versions.
     proof {
         use_type_invariant(&view);
     }
     assert_same_store(view.store, &store);
+
+    // Package the reads and output as execution evidence.
     let reads = view.reads;
     let (result, writes) = output;
     let tracked execution = Execution {
@@ -200,9 +225,11 @@ pub(super) async fn speculate<
         writes: writes@,
         result,
     };
+
+    // Witness `invoked` with the call's `&mut` argument: it started as `fresh` and ended as `view`.
     proof {
-        let v = choose|v: &mut ReadView<S>| #[trigger] task.ensures((v,), output) && *v == fresh
-            && *final(v) == view;
+        let v = choose|v: &mut ReadView<S>| #[trigger]
+            task.ensures((v,), output) && *v == fresh && *final(v) == view;
         assert(execution.task.ensures((v,), output));
     }
     (task, Speculation { reads, writes, result, execution: Tracked(execution) })

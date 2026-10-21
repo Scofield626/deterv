@@ -1,13 +1,13 @@
-# expect: verified_optimistic_rt/speculation.rs: value may fail to meet its declared type invariant
+# expect: verified_optimistic_rt/speculation.rs: precondition not satisfied
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -51,7 +51,7 @@
-         // Pushing through a field borrow could unwind with the invariant broken.
-         let mut reads = Vec::new();
-         std::mem::swap(&mut reads, &mut self.reads);
--        reads.push((object, version));
-+        reads.push((object, SeqNum { value: 0 }));
-         self.reads = reads;
+@@ -48,7 +48,7 @@
+             final(self).reads().len() == old(self).reads().len() + 1,
+     {
+         let (value, version) = self.store.read(&object);
+-        self.record((object, version));
++        self.record((object, SeqNum { value: 0 }));
          proof {
              assert(self.reads@.drop_last() =~= old(self).reads@);
+         }
