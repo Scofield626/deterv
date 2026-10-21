@@ -1,4 +1,3 @@
-#![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Experimental async runtime with verified permit and commit orchestration.
 //!
 //! Worker threads host Tokio local executors. Dependency waits suspend futures;
@@ -45,6 +44,7 @@
 //! theorem derives version/count and completion correspondence for arbitrary
 //! logs. Final store-value equality additionally needs the workload assumptions
 //! and semantic induction in `docs/task-semantics.md`.
+#![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 mod authority_protocol;
 pub mod pool;

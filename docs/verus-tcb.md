@@ -16,7 +16,8 @@ Scope notes:
   runtime code but are not part of this annotation inventory.
 
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
-The induction from these assumptions to final-value equality is a written argument, outside Verus.
+Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
+Establishing those premises from runtime evidence is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
 For the pessimistic runtime, these assumptions introduce no new trusted annotations or verified task-body contracts.
 
@@ -270,6 +271,7 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
   (plain Rust outside the `verus!` block)
   Trusted predicate: a DashMap-backed key/value store implementing the
   external `CommitStore` trait faithfully.
+  Values are `Copy`, so reads and writes cannot run a user `Clone` that changes them.
   Justification: concrete store implementations are user-provided runtime
   code by design; the framework's trust in them is centralized in
   `StoreHandle` (above).
@@ -296,7 +298,7 @@ Benchmark drivers that use the same spawn implementation still need to establish
 
 Controller routing and token transfer are verified against vstd collection and atomic specifications.
 Those foundational specifications, the `ObjId` key model, runtime scheduling, notification delivery, and reads and writes to shared store state remain trusted.
-The value induction remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
+Establishing the premises of `lemma_task_value_refinement` from runtime evidence remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
 
 ## Verification evidence
 
@@ -313,6 +315,8 @@ Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry
 `InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
 Shared reads lock one shard; operations through `&mut self` use the shards without locking.
 Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
+The counter panics on exhaustion rather than reuse an epoch, which would revive versions from that epoch.
+Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
 `reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.

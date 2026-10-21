@@ -2,11 +2,11 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -189,7 +189,6 @@
+@@ -213,7 +213,6 @@
      proof {
          use_type_invariant(&view);
      }
 -    assert_same_store(view.store, &store);
+ 
+     // Package the reads and output as execution evidence.
      let reads = view.reads;
-     let (result, writes) = output;
-     let tracked execution = Execution {
