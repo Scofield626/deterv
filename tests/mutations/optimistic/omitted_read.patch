@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -70,7 +70,6 @@
+@@ -71,7 +71,6 @@
          // of a type with an invariant. `swap` cannot unwind, so move the Vec out and back.
          let mut reads = Vec::new();
          std::mem::swap(&mut reads, &mut self.reads);

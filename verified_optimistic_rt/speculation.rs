@@ -1,9 +1,10 @@
-// Postconditions name a `&mut` argument's entry value with `old` and its exit value with `final`.
-#![verifier::deprecated_postcondition_mut_ref_style(false)]
 //! Speculative execution for one transaction.
 //! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
 //! The coordinator validates the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output and read sequence to the storage it read.
+// Postconditions name a `&mut` argument's entry value with `old` and its exit value with `final`.
+#![verifier::deprecated_postcondition_mut_ref_style(false)]
+
 use super::validation::reads_match;
 use crate::framework::spec::versions::head_version;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
