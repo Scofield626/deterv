@@ -1,12 +1,12 @@
-# expect: verified_optimistic_rt/mod.rs: postcondition not satisfied
+# expect: verified_optimistic_rt/mod.rs: assertion failed
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -201,7 +201,6 @@
-         let k = j - 1;
-         lemma_serial_prefix(executions, tasks, results, log, initial, outputs, k);
-         let e = executions[k];
--        e.lemma_deterministic::<S>(serial_values(initial, outputs.take(k)), outputs[k]);
-         assert(outputs.take(j).drop_last() == outputs.take(k));
-         assert(executions.take(j).drop_last() == executions.take(k));
+@@ -122,7 +122,6 @@
+             records[i].reads,
+         )
+     } by {
+-        executions[i].lemma_follows::<S>(semantics[i]);
+         assert(execution_outputs(records.take(i)) =~= committed_outputs(executions.take(i)));
      }
+     lemma_task_value_refinement(initial, semantics, records);
