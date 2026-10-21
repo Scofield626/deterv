@@ -9,8 +9,8 @@ use crate::framework::spec::sequential::{
     Transaction,
 };
 use crate::framework::spec::task::{
-    agrees_on, apply_outputs, execution_outputs, lemma_task_value_refinement,
-    reads_determine_output, sequential_outputs, TaskExecution, TaskOutput, TaskSemantics,
+    execution_outputs, lemma_task_value_refinement, reads_determine_output, sequential_outputs,
+    values_after, values_agree_on, TaskExecution, TaskOutput, TaskSemantics,
 };
 use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
@@ -36,7 +36,9 @@ broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties}
 
 /// Each execution's result and ordered writes.
 spec fn committed_outputs<F, V, R>(executions: Seq<Execution<F, V, R>>) -> Seq<TaskOutput<V, R>> {
-    executions.map_values(|e: Execution<F, V, R>| (e.result(), e.writes()))
+    executions.map_values(
+        |e: Execution<F, V, R>| TaskOutput { result: e.result(), writes: e.writes() },
+    )
 }
 
 /// Values after applying each execution's writes in input order.
@@ -44,10 +46,11 @@ spec fn apply_executions<F, V, R>(
     values: IMap<ObjId, V>,
     executions: Seq<Execution<F, V, R>>,
 ) -> IMap<ObjId, V> {
-    apply_outputs(values, committed_outputs(executions))
+    values_after(values, committed_outputs(executions))
 }
 
 /// Each committed execution read the versions and values left by the preceding log prefix.
+/// Its `values_agree_on` clause is the input-agreement invariant: read objects hold prefix values.
 #[verifier::prophetic]
 spec fn committed_executions<
     S: VersionedCommitStore,
@@ -72,7 +75,7 @@ spec fn committed_executions<
             &&& log[j].task_id == j
             &&& log[j].access_set == write_data_objs(e.writes())
             &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
-            &&& agrees_on(
+            &&& values_agree_on(
                 e.input_state(),
                 apply_executions(initial, executions.take(j)),
                 write_data_objs(e.reads()),
@@ -110,15 +113,15 @@ proof fn lemma_sequential_outputs<
             TaskExecution {
                 inputs: e.input_state(),
                 reads: write_data_objs(e.reads()),
-                output: (e.result(), e.writes()),
+                output: TaskOutput { result: e.result(), writes: e.writes() },
             },
     );
     assert forall|i: int| 0 <= i < records.len() implies {
         &&& #[trigger] records[i].output == semantics[i](records[i].inputs)
         &&& reads_determine_output(semantics[i], records[i].inputs, records[i].reads)
-        &&& agrees_on(
+        &&& values_agree_on(
             records[i].inputs,
-            apply_outputs(initial, execution_outputs(records.take(i))),
+            values_after(initial, execution_outputs(records.take(i))),
             records[i].reads,
         )
     } by {
@@ -182,8 +185,10 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
                     semantics[j],
                 )) ==> {
                 let outputs = sequential_outputs(initial, semantics);
-                &&& self.result_values() == outputs.map_values(|o: TaskOutput<S::Value, R>| o.0)
-                &&& self.storage_values() == apply_outputs(initial, outputs)
+                &&& self.result_values() == outputs.map_values(
+                    |o: TaskOutput<S::Value, R>| o.result,
+                )
+                &&& self.storage_values() == values_after(initial, outputs)
             }
     }
 
@@ -330,8 +335,8 @@ pub fn run_epoch<
                     semantics[j],
                 )) implies {
             let outputs = #[trigger] sequential_outputs(initial.values(), semantics);
-            &&& results@ == outputs.map_values(|o: TaskOutput<S::Value, R>| o.0)
-            &&& store.values() == apply_outputs(initial.values(), outputs)
+            &&& results@ == outputs.map_values(|o: TaskOutput<S::Value, R>| o.result)
+            &&& store.values() == values_after(initial.values(), outputs)
         } by {
             lemma_sequential_outputs(executions, input, results@, log, initial.values(), semantics);
         }

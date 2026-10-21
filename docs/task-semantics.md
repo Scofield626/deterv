@@ -56,8 +56,8 @@ It maps input values to a result and an ordered write vector, independently of e
 `valid_executions` also requires each invocation to follow its specification and its observed values to agree with preceding writes on those reads.
 Given these premises, `lemma_task_value_refinement` proves that the recorded outputs equal `sequential_outputs`, the value-level reference, for an arbitrary task sequence.
 `sequential_outputs` is separate from the version-only `sequential_execution`; no lemma connects the two.
-The theorem states equality of the output sequences, not of final maps; equal batch sequences give equal `apply_outputs` maps, including duplicate-key writes.
-The optimistic runtime defines its committed storage values with the same `apply_outputs`.
+The theorem states equality of the output sequences, not of final maps; equal batch sequences give equal `values_after` maps, including duplicate-key writes.
+The optimistic runtime defines its committed storage values with the same `values_after`.
 
 The [framework-only example](../tests/verus/task_semantics.rs) verifies a copy computation and connects its output to the witness released by `commit_effects`.
 It also applies the theorem to dependent tasks, absent sources, empty batches, duplicate writes, and branch-dependent reads.

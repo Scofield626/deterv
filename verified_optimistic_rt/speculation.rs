@@ -86,7 +86,8 @@ pub open spec fn deterministic_callback<S: VersionedCommitStore, F, R>(
 ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
     forall|view: &mut ReadView<S>, out: (R, Vec<(ObjId, S::Value)>)| #[trigger]
         task.ensures((view,), out) && view.reads().len() == 0 ==> {
-            &&& (out.0, out.1@) == semantics(view.values())
+            &&& semantics(view.values()).result == out.0
+            &&& semantics(view.values()).writes == out.1@
             &&& reads_determine_output(
                 semantics,
                 view.values(),
@@ -155,7 +156,8 @@ impl<F, V, R> Execution<F, V, R> {
             self.invoked::<S>(),
             deterministic_callback::<S, F, R>(self.task(), semantics),
         ensures
-            (self.result(), self.writes()) == semantics(self.input_state()),
+            semantics(self.input_state()).result == self.result(),
+            semantics(self.input_state()).writes == self.writes(),
             reads_determine_output(semantics, self.input_state(), write_data_objs(self.reads())),
     {
         let (view, output) = choose|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|

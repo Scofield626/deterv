@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -49,7 +49,9 @@
+@@ -50,7 +50,9 @@
              final(self).reads().len() == old(self).reads().len() + 1,
      {
          let (value, version) = self.store.read(&object);

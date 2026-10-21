@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -122,7 +122,6 @@
+@@ -125,7 +125,6 @@
              records[i].reads,
          )
      } by {

@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -216,7 +216,7 @@
+@@ -260,7 +260,7 @@
      assert_same_store(view.store, &store);
  
      // Package the reads and output as execution evidence.

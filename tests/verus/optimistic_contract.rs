@@ -93,7 +93,7 @@ type Reader<'a> = ReadView<'a, St>;
 type Output = (Option<u64>, Vec<(ObjId, u64)>);
 
 pub open spec fn read_spec(values: IMap<ObjId, u64>, x: ObjId) -> TaskOutput<u64, Option<u64>> {
-    (values.get(x), Seq::empty())
+    TaskOutput { result: values.get(x), writes: Seq::empty() }
 }
 
 /// A callback that follows its specification gets the sequential results.
@@ -115,9 +115,8 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
     ) by {
         let reads = write_data_objs(final(view).reads());
         assert forall|other: IMap<ObjId, u64>| #[trigger]
-            agrees_on(view.values(), other, reads) implies semantics(view.values()) == semantics(
-            other,
-        ) by {
+            values_agree_on(view.values(), other, reads) implies semantics(view.values())
+            == semantics(other) by {
             assert(reads.contains(x));
         }
     }
@@ -131,7 +130,7 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
         // Instantiate the epoch theorem with each task's specification.
         proof {
             reveal_with_fuel(sequential_outputs, 3);
-            reveal_with_fuel(apply_outputs, 2);
+            reveal_with_fuel(values_after, 2);
             let outputs = sequential_outputs(initial, seq![semantics, semantics]);
         }
         // Both tasks return the epoch-start value of x, because neither writes.
