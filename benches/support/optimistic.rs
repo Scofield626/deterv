@@ -83,7 +83,7 @@ pub fn run_round_verified_optimistic(
                 .iter()
                 .cloned()
                 .map(|request| {
-                    move |view: &ReadView<InMemoryVersionedStore<()>>| {
+                    move |view: &mut ReadView<InMemoryVersionedStore<()>>| {
                         let writes = execute(
                             &request,
                             spin_iters,

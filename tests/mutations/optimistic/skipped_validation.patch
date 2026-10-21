@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -201,7 +201,7 @@
+@@ -282,7 +282,7 @@
          if failure.is_none() {
              match joined {
                  Ok((task, speculation)) => {

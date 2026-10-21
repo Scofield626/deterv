@@ -1,0 +1,12 @@
+# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -355,7 +355,6 @@
+     proof {
+         use_type_invariant(&view);
+     }
+-    assert_same_store(recorded(view.store, view.overlay), recorded(store, overlay));
+ 
+     // Package the reads and output as execution evidence.
+     let reads = view.reads;

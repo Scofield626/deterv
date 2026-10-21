@@ -1,0 +1,12 @@
+# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -131,7 +131,6 @@
+         // of a type with an invariant. `swap` cannot unwind, so move the Vec out and back.
+         let mut reads = Vec::new();
+         std::mem::swap(&mut reads, &mut self.reads);
+-        reads.push(read);
+         self.reads = reads;
+     }
+ }

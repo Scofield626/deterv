@@ -16,12 +16,12 @@ verus! {
 pub(super) fn submit_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(store: &Arc<StoreHandle<S, Versioned>>, pool: &TrustedPool, tasks: Vec<F>) -> (jobs: Vec<
     PoolHandle<(F, Speculation<F, S::Value, R>)>,
 >) where S::Value: 'static
     requires
-        forall|j: int, view: &ReadView<S>|
+        forall|j: int, view: &mut ReadView<S>|
             0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
     ensures
         jobs.len() == tasks.len(),
@@ -35,7 +35,7 @@ pub(super) fn submit_epoch<
         invariant
             jobs.len() == submit.index(),
             submit.seq() == input,
-            forall|j: int, view: &ReadView<S>|
+            forall|j: int, view: &mut ReadView<S>|
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
@@ -55,7 +55,7 @@ pub(super) fn submit_epoch<
 fn submit_speculation<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(
     store: &Arc<StoreHandle<S, Versioned>>,
     pool: &TrustedPool,
@@ -63,7 +63,7 @@ fn submit_speculation<
     Ghost(task_id): Ghost<nat>,
 ) -> (job: PoolHandle<(F, Speculation<F, S::Value, R>)>) where S::Value: 'static
     requires
-        forall|view: &ReadView<S>| #[trigger] task.requires((view,)),
+        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
         forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
             job.predicate(out) ==> out.0 == task && out.1.from::<S>(
@@ -92,7 +92,7 @@ fn submit_speculation<
 pub(super) fn retry_speculation<
     S: VersionedCommitStore,
     R,
-    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(
     store: &StoreHandle<S, Versioned>,
     overlay: &StoreHandle<S, Versioned>,
@@ -100,7 +100,7 @@ pub(super) fn retry_speculation<
     Ghost(task_id): Ghost<nat>,
 ) -> (out: Result<(F, Speculation<F, S::Value, R>), String>)
     requires
-        forall|view: &ReadView<S>| #[trigger] task.requires((view,)),
+        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
         layered(*store, *overlay),
     ensures
         out is Ok ==> out->Ok_0.1.from::<S>(
@@ -113,7 +113,7 @@ pub(super) fn retry_speculation<
     catch_panic(
         move || -> (out: (F, Speculation<F, S::Value, R>))
             requires
-                forall|view: &ReadView<S>| #[trigger] task.requires((view,)),
+                forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
                 layered(*store, *overlay),
             ensures
                 out.1.from::<S>(task, task_id, store.layered_values(*overlay), overlay.versions()),

@@ -4,10 +4,9 @@
 //! Each written object's version advances once, even when the write sequence repeats it.
 //! The contract connects these operations to the epoch's value and version invariants.
 use super::speculation::layered;
+use crate::framework::spec::task::apply_writes;
 use crate::framework::spec::versions::advance_head;
-use crate::framework::store::{
-    apply_writes, write_data_objs, StoreHandle, Versioned, VersionedCommitStore,
-};
+use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
 use std::collections::HashSet;
 use vstd::prelude::*;

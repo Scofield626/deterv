@@ -7,7 +7,8 @@ pub mod verified_optimistic_rt;
 pub mod verified_rt;
 
 use framework::spec::sequential::sequential_execution;
-use framework::store::StoreHandle;
+use framework::spec::task::*;
+use framework::store::{write_data_objs, StoreHandle};
 use framework::types::*;
 use verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
 use verified_rt::TrustedPool;
@@ -25,7 +26,7 @@ pub fn completion_contract(
     requires
         count < MAX_VERSION - INITIAL_VERSION,
 {
-    let task = move |view: &ReadView<InMemoryVersionedStore<u64>>| -> (
+    let task = move |view: &mut ReadView<InMemoryVersionedStore<u64>>| -> (
         Option<u64>,
         Vec<(ObjId, u64)>,
     )
@@ -74,7 +75,10 @@ pub fn chained_epochs(
     storage: InMemoryVersionedStore<u64>,
     overlay: InMemoryVersionedStore<u64>,
 ) {
-    let task = |view: &ReadView<InMemoryVersionedStore<u64>>| -> (Option<u64>, Vec<(ObjId, u64)>)
+    let task = |view: &mut ReadView<InMemoryVersionedStore<u64>>| -> (
+        Option<u64>,
+        Vec<(ObjId, u64)>,
+    )
         { (view.get(ObjId { id: 0 }), Vec::new()) };
     let mut tasks = Vec::new();
     tasks.push(task);
@@ -90,6 +94,65 @@ pub fn chained_epochs(
     }
 }
 
+type St = InMemoryVersionedStore<u64>;
+
+type Reader<'a> = ReadView<'a, St>;
+
+type Output = (Option<u64>, Vec<(ObjId, u64)>);
+
+pub open spec fn read_spec(values: IMap<ObjId, u64>, x: ObjId) -> TaskOutput<u64, Option<u64>> {
+    (values.get(x), Seq::empty())
+}
+
+/// A callback that follows its specification gets the sequential results.
+pub fn serial_results(
+    pool: &TrustedPool,
+    storage: InMemoryVersionedStore<u64>,
+    overlay: InMemoryVersionedStore<u64>,
+) {
+    let x = ObjId { id: 0 };
+    let task = move |view: &mut Reader| -> (out: Output)
+        ensures
+            final(view).reads().len() == old(view).reads().len() + 1,
+            final(view).reads().last().0 == x,
+            out.0 == old(view).values().get(x),
+            out.1@ == Seq::<(ObjId, u64)>::empty(),
+        { (view.get(x), Vec::new()) };
+    let ghost semantics = |values: IMap<ObjId, u64>| read_spec(values, x);
+    assert forall|view: &mut Reader, out: Output| #[trigger]
+        task.ensures((view,), out) && view.reads().len() == 0 implies reads_determine_output(
+        semantics,
+        view.values(),
+        write_data_objs(final(view).reads()),
+    ) by {
+        let reads = write_data_objs(final(view).reads());
+        assert forall|other: IMap<ObjId, u64>| #[trigger]
+            agrees_on(view.values(), other, reads) implies semantics(view.values()) == semantics(
+            other,
+        ) by {
+            assert(reads.contains(x));
+        }
+    }
+    let mut tasks = Vec::new();
+    tasks.push(task);
+    tasks.push(task);
+    let store = StoreHandle::new_versioned(storage);
+    let mut overlay = StoreHandle::new_versioned(overlay);
+    let ghost initial = store.values();
+    if let Ok(output) = run_epoch(store, &mut overlay, pool, tasks) {
+        let results = output.results();
+        // Instantiate the epoch theorem with each task's specification.
+        proof {
+            reveal_with_fuel(sequential_outputs, 3);
+            reveal_with_fuel(apply_outputs, 2);
+            let outputs = sequential_outputs(initial, seq![semantics, semantics]);
+        }
+        // Both tasks return the epoch-start value of x, because neither writes.
+        assert(results@[0] == initial.get(x));
+        assert(results@[1] == initial.get(x));
+    }
+}
+
 #[cfg(reject_optimistic_precondition)]
 pub fn rejected_callback(
     pool: &TrustedPool,
@@ -98,7 +161,7 @@ pub fn rejected_callback(
 ) {
     let mut tasks = Vec::new();
     tasks.push(
-        |_view: &ReadView<InMemoryVersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
+        |_view: &mut ReadView<InMemoryVersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
             requires
                 false,
             { ((), Vec::new()) },

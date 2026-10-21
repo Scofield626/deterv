@@ -1,9 +1,10 @@
 //! Store handles for exec-level `commit_effects` and versioned optimistic epochs.
 use std::vec::Vec;
 
-use super::permissions::PermitList;
+use super::permissions::{Permit, PermitList};
+use super::spec::task::{reads_determine_output, TaskSemantics};
 use super::spec::versions::head_version;
-use super::types::{ObjId, SeqNum, TaskId};
+use super::types::{AuthorityId, ObjId, SeqNum, TaskId};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
@@ -141,22 +142,50 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         Tracked::assume_new()
     }
 
-    /// Trusted runtime read call.
+    /// The value an object holds at a version of its authority; `None` when absent.
+    /// The authority separates runs on one store, whose versions restart.
+    pub uninterp spec fn value_at(
+        &self,
+        auth_id: AuthorityId,
+        obj: ObjId,
+        version: SeqNum,
+    ) -> Option<S::Value>;
+
+    /// Values at the given versions; objects without a version or value are absent.
+    pub open spec fn values_at(
+        &self,
+        auth_ids: IMap<ObjId, AuthorityId>,
+        versions: IMap<ObjId, SeqNum>,
+    ) -> IMap<ObjId, S::Value> {
+        IMap::new(
+            |obj: ObjId|
+                versions.contains_key(obj) && self.value_at(
+                    auth_ids[obj],
+                    obj,
+                    versions[obj],
+                ) is Some,
+            |obj: ObjId| self.value_at(auth_ids[obj], obj, versions[obj])->Some_0,
+        )
+    }
+
+    /// Trusted runtime read call, without a value contract.
     #[verifier::external_body]
     pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>) {
         self.inner.store_read(obj)
     }
-}
 
-/// Apply an ordered write sequence; the last write to an object wins.
-pub open spec fn apply_writes<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>) -> IMap<ObjId, V>
-    decreases writes.len(),
-{
-    if writes.len() == 0 {
-        values
-    } else {
-        let last = writes[writes.len() - 1];
-        apply_writes(values, writes.drop_last()).insert(last.0, last.1)
+    /// Trusted read under a held permit.
+    /// The exclusive permit fixes the version, so the value cannot change while it is held.
+    #[verifier::external_body]
+    pub fn read_held(&self, obj: &ObjId, Tracked(permit): Tracked<&Permit>) -> (result: Option<
+        S::Value,
+    >)
+        requires
+            permit.obj == *obj,
+        ensures
+            result == self.value_at(permit.auth_id, *obj, permit.version()),
+    {
+        self.inner.store_read(obj)
     }
 }
 
@@ -255,31 +284,98 @@ pub(crate) fn reject_access() -> ! {
 }
 
 /// Borrowed task facade. Every read checks the declared access set.
+/// Reads use the task's held permits, so their values are the task's inputs.
 #[verifier::reject_recursive_types(S)]
 pub struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
     access: &'a Vec<(ObjId, SeqNum)>,
+    permits: Tracked<&'a Seq<Permit>>,
+    auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
+    versions: Ghost<IMap<ObjId, SeqNum>>,
 }
 
 impl<'a, S: CommitStore> TaskStore<'a, S> {
+    #[verifier::type_invariant]
+    spec fn wf(&self) -> bool {
+        held_permits(*self.permits@, self.access@, self.auth_ids@, self.versions@)
+    }
+
+    /// The values this task may read: each declared object at its held version.
+    pub closed spec fn inputs(&self) -> IMap<ObjId, S::Value> {
+        self.store.values_at(self.auth_ids@, self.versions@)
+    }
+
     pub(crate) fn new(
         store: &'a StoreHandle<S, ReadWrite>,
         access: &'a Vec<(ObjId, SeqNum)>,
-    ) -> Self {
-        Self { store, access }
+        permits: Tracked<&'a Seq<Permit>>,
+        auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
+        versions: Ghost<IMap<ObjId, SeqNum>>,
+    ) -> (view: Self)
+        requires
+            held_permits(*permits@, access@, auth_ids@, versions@),
+        ensures
+            view.inputs() == store.values_at(auth_ids@, versions@),
+    {
+        Self { store, access, permits, auth_ids, versions }
     }
 
-    pub fn read(&self, obj: &ObjId) -> Option<S::Value> {
-        if !access_contains(self.access, obj) {
-            reject_access();
+    pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>)
+        ensures
+            result == self.inputs().get(*obj),
+    {
+        proof {
+            use_type_invariant(self);
         }
-        self.store.read(obj)
+        match access_index(self.access, obj) {
+            Some(i) => self.store.read_held(
+                obj,
+                Tracked(self.permits.borrow().tracked_borrow(i as int)),
+            ),
+            None => reject_access(),
+        }
     }
 }
 
-pub fn access_contains(access: &Vec<(ObjId, SeqNum)>, obj: &ObjId) -> (found: bool)
+/// Each declared object has a permit at its declared version from its recorded authority.
+pub open spec fn held_permits(
+    permits: Seq<Permit>,
+    access: Seq<(ObjId, SeqNum)>,
+    auth_ids: IMap<ObjId, AuthorityId>,
+    versions: IMap<ObjId, SeqNum>,
+) -> bool {
+    &&& permits.len() == access.len()
+    &&& forall|i: int|
+        #![trigger access[i]]
+        0 <= i < access.len() ==> {
+            &&& permits[i].obj == access[i].0
+            &&& permits[i].version() == access[i].1
+            &&& auth_ids.contains_key(access[i].0)
+            &&& auth_ids[access[i].0] == permits[i].auth_id
+            &&& versions.contains_key(access[i].0)
+            &&& versions[access[i].0] == access[i].1
+        }
+}
+
+/// The body computes its specification from the values of its declared objects alone.
+/// Verus checks this for verified bodies; for unverified bodies it is the deterministic-task assumption.
+pub open spec fn deterministic_body<
+    S: CommitStore,
+    T,
+    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>),
+>(body: F, task: TaskSemantics<S::Value, T>, access: ISet<ObjId>) -> bool {
+    &&& forall|inputs: IMap<ObjId, S::Value>| #[trigger]
+        reads_determine_output(task, inputs, access)
+    &&& forall|view: &TaskStore<S>, out: (T, Vec<(ObjId, S::Value)>)| #[trigger]
+        body.ensures((view,), out) ==> (out.0, out.1@) == task(view.inputs())
+}
+
+fn access_index(access: &Vec<(ObjId, SeqNum)>, obj: &ObjId) -> (index: Option<usize>)
     ensures
-        found == write_data_objs(access@).contains(*obj),
+        match index {
+            Some(i) => i < access.len() && access@[i as int].0 == *obj,
+            None => !write_data_objs(access@).contains(*obj),
+        },
 {
     let mut i = 0;
     while i < access.len()
@@ -289,11 +385,11 @@ pub fn access_contains(access: &Vec<(ObjId, SeqNum)>, obj: &ObjId) -> (found: bo
         decreases access.len() - i,
     {
         if access[i].0.id == obj.id {
-            return true;
+            return Some(i);
         }
         i += 1;
     }
-    false
+    None
 }
 
 /// Validate effects before entering the permission-gated commit boundary.
@@ -310,7 +406,7 @@ pub fn writes_within_access<V>(writes: &Vec<(ObjId, V)>, access: &Vec<(ObjId, Se
                 0 <= j < i ==> write_data_objs(access@).contains(#[trigger] writes@[j].0),
         decreases writes.len() - i,
     {
-        if !access_contains(access, &writes[i].0) {
+        if access_index(access, &writes[i].0).is_none() {
             return false;
         }
         i += 1;

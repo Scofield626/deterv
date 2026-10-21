@@ -1,0 +1,13 @@
+# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -358,7 +358,7 @@
+     assert_same_store(recorded(view.store, view.overlay), recorded(store, overlay));
+ 
+     // Package the reads and output as execution evidence.
+-    let reads = view.reads;
++    let reads: Vec<(ObjId, SeqNum)> = Vec::new();
+     let (result, writes) = output;
+     let tracked execution = Execution {
+         task,

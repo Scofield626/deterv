@@ -16,9 +16,12 @@ Scope notes:
   runtime code but are not part of this annotation inventory.
 
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
-The induction from these assumptions to final-value equality is a written argument, outside Verus.
+Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
+The optimistic `run_epoch` establishes those premises in Verus for callbacks that satisfy `deterministic_callback`.
+For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
-For the pessimistic runtime, these assumptions introduce no new trusted annotations or verified task-body contracts.
+Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `spawn_task` precondition.
+Verus checks it for verified bodies; the unchecked harness adapters assume it.
 
 ## Summary of TSM-refactor trust changes
 
@@ -72,6 +75,14 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Justification: `CommitStore::store_read` is an external runtime effect.
   Downstream callers: framework helpers and runtime tests that read through a
   `ReadWrite` handle.
+
+- `StoreHandle<S, ReadWrite>::value_at` (`uninterp spec`) and `read_held` (`external_body`)
+  Trusted predicate: under a held permit, `read_held` returns the object's value at that permit's authority and version.
+  The exclusive permit fixes the version while it is held, so repeated reads agree.
+  The authority distinguishes runs on one store, whose versions restart.
+  Nothing yet relates `value_at` across versions, so it describes reads but not application.
+  Justification: `CommitStore::store_read` is an external runtime effect.
+  Downstream callers: `TaskStore::read`, whose value is the task's `inputs()` entry.
 
 - `StoreHandle<S, Versioned>` operations (`external_body`) and `versions`/`values` (`uninterp spec`)
   Trusted predicate: `read` and `version` return an object's current value and version.
@@ -272,6 +283,7 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
   (plain Rust outside the `verus!` block)
   Trusted predicate: a DashMap-backed key/value store implementing the
   external `CommitStore` trait faithfully.
+  Values are `Copy`, so reads and writes cannot run a user `Clone` that changes them.
   Justification: concrete store implementations are user-provided runtime
   code by design; the framework's trust in them is centralized in
   `StoreHandle` (above).
@@ -298,7 +310,7 @@ Benchmark drivers that use the same spawn implementation still need to establish
 
 Controller routing and token transfer are verified against vstd collection and atomic specifications.
 Those foundational specifications, the `ObjId` key model, runtime scheduling, notification delivery, and reads and writes to shared store state remain trusted.
-The value induction remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
+For the pessimistic runtime, establishing the premises of `lemma_task_value_refinement` from runtime evidence remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
 
 ## Verification evidence
 
@@ -307,7 +319,7 @@ Use the repaired contracts and regression probes; the later fuel hint alone does
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
 
-### `verified_optimistic_rt/mod.rs` and `workers.rs`
+### `verified_optimistic_rt/mod.rs`, `speculation.rs`, and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
@@ -315,12 +327,22 @@ Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry
 `InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
 Shared reads lock one shard; operations through `&mut self` use the shards without locking.
 Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
+The counter panics on exhaustion rather than reuse an epoch, which would revive versions from that epoch.
+Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
 `reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
-Verus checks that every recorded version matches that storage.
-It does not check that `ReadView::get` records every read, because the `InvCell` log hides its contents from specifications.
+`ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the callback left behind.
+No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
+Recorded versions match the store's versions, or the overlay's on retry, provided the trusted check below holds.
+
+- `assert_same_store` (`external_body`)
+  Trusted predicate: two handles at one non-zero-sized address have equal versions.
+  Justification: both borrows are live, so they denote one object; zero-sized handles fail the check because distinct zero-sized values can share an address.
+  Callbacks cannot construct a `ReadView`, so replacing the view is impossible and the check never fails.
+  Downstream callers: `speculate`.
+
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
 Workers share the epoch-start store through `Arc`, and no commit changes it during speculation.
@@ -336,5 +358,5 @@ Callbacks must support execution at epoch start and during retries, read only th
 Worker and retry failures join every speculation before returning.
 Every error drops storage and leaves the committed prefix in the overlay; storage panics have no rollback guarantee.
 A storage panic can also unwind before later speculations join; those jobs finish on the pool and then release the store.
-Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the checked theorem.
-The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.
+Equality with sequential results is proved for callbacks satisfying `deterministic_callback`; eventual completion remains outside the checked theorem.
+The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.
