@@ -4,7 +4,11 @@ use vstd::prelude::*;
 
 verus! {
 
-pub type TaskOutput<V, R> = (R, Seq<(ObjId, V)>);
+/// A task's returned result and its ordered writes.
+pub struct TaskOutput<V, R> {
+    pub result: R,
+    pub writes: Seq<(ObjId, V)>,
+}
 
 /// Immutable task parameters belong in this fixed specification function.
 pub type TaskSemantics<V, R> = spec_fn(IMap<ObjId, V>) -> TaskOutput<V, R>;
@@ -16,8 +20,8 @@ pub struct TaskExecution<V, R> {
     pub output: TaskOutput<V, R>,
 }
 
-/// Missing objects compare as `None`, separately from any stored value.
-pub open spec fn agrees_on<V>(
+/// Both value maps hold the same value at each object; missing objects compare as `None`.
+pub open spec fn values_agree_on<V>(
     left: IMap<ObjId, V>,
     right: IMap<ObjId, V>,
     objects: ISet<ObjId>,
@@ -34,7 +38,7 @@ pub open spec fn reads_determine_output<V, R>(
     reads: ISet<ObjId>,
 ) -> bool {
     forall|other: IMap<ObjId, V>| #[trigger]
-        agrees_on(inputs, other, reads) ==> task(inputs) == task(other)
+        values_agree_on(inputs, other, reads) ==> task(inputs) == task(other)
 }
 
 pub open spec fn execution_outputs<V, R>(executions: Seq<TaskExecution<V, R>>) -> Seq<
@@ -55,8 +59,8 @@ pub open spec fn apply_writes<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>
     }
 }
 
-/// Apply the returned batches in task order, retaining duplicate-key write order.
-pub open spec fn apply_outputs<V, R>(
+/// Values after applying each output's writes in task order; duplicate-key writes keep their order.
+pub open spec fn values_after<V, R>(
     initial: IMap<ObjId, V>,
     outputs: Seq<TaskOutput<V, R>>,
 ) -> IMap<ObjId, V>
@@ -65,7 +69,7 @@ pub open spec fn apply_outputs<V, R>(
     if outputs.len() == 0 {
         initial
     } else {
-        apply_writes(apply_outputs(initial, outputs.drop_last()), outputs.last().1)
+        apply_writes(values_after(initial, outputs.drop_last()), outputs.last().writes)
     }
 }
 
@@ -80,7 +84,7 @@ pub open spec fn sequential_outputs<V, R>(
         Seq::empty()
     } else {
         let prefix = sequential_outputs(initial, tasks.drop_last());
-        prefix.push(tasks.last()(apply_outputs(initial, prefix)))
+        prefix.push(tasks.last()(values_after(initial, prefix)))
     }
 }
 
@@ -97,9 +101,9 @@ pub open spec fn valid_executions<V, R>(
             let execution = #[trigger] executions[i];
             &&& execution.output == tasks[i](execution.inputs)
             &&& reads_determine_output(tasks[i], execution.inputs, execution.reads)
-            &&& agrees_on(
+            &&& values_agree_on(
                 execution.inputs,
-                apply_outputs(initial, execution_outputs(executions.take(i))),
+                values_after(initial, execution_outputs(executions.take(i))),
                 execution.reads,
             )
         }

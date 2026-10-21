@@ -349,7 +349,10 @@ pub open spec fn deterministic_body<
     &&& forall|inputs: IMap<ObjId, S::Value>| #[trigger]
         reads_determine_output(task, inputs, access)
     &&& forall|view: &TaskStore<S>, out: (T, Vec<(ObjId, S::Value)>)| #[trigger]
-        body.ensures((view,), out) ==> (out.0, out.1@) == task(view.inputs())
+        body.ensures((view,), out) ==> {
+            &&& task(view.inputs()).result == out.0
+            &&& task(view.inputs()).writes == out.1@
+        }
 }
 
 fn access_index(access: &Vec<(ObjId, SeqNum)>, obj: &ObjId) -> (index: Option<usize>)

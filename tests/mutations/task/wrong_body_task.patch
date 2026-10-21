@@ -2,7 +2,7 @@
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -127,7 +127,7 @@
+@@ -129,7 +129,7 @@
              lemma_copy_reads(inputs, source, destination);
          }
      }

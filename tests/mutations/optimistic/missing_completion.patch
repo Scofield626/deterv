@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -218,7 +218,7 @@
+@@ -223,7 +223,7 @@
              let ghost previous_executions = executions;
              log =
              log.push(Transaction { task_id: i as TaskId, access_set: write_data_objs(write_seq) });

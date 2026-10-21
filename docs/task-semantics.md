@@ -62,8 +62,8 @@ It maps input values to a result and an ordered write vector, independently of e
 `valid_executions` also requires each invocation to follow its specification and its observed values to agree with preceding writes on those reads.
 Given these premises, `lemma_task_value_refinement` proves that the recorded outputs equal `sequential_outputs`, the value-level reference, for an arbitrary task sequence.
 `sequential_outputs` is separate from the version-only `sequential_execution`; no lemma connects the two.
-The theorem states equality of the output sequences, not of final maps; equal batch sequences give equal `apply_outputs` maps, including duplicate-key writes.
-The optimistic runtime defines its committed storage values with the same `apply_outputs`.
+The theorem states equality of the output sequences, not of final maps; equal batch sequences give equal `values_after` maps, including duplicate-key writes.
+The optimistic runtime defines its committed storage values with the same `values_after`.
 
 The [framework-only example](../tests/verus/task_semantics.rs) verifies a copy computation and connects its output to the witness released by `commit_effects`.
 It also applies the theorem to dependent tasks, absent sources, empty batches, duplicate writes, and branch-dependent reads.
@@ -148,7 +148,7 @@ Induction on the callback's read sequence then gives the same branch choices, re
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
 No commit overlaps the retry, so the same callback argument applies directly to that prefix.
 Verified application of the validated writes extends the sequential prefix, including ordered duplicate writes.
-The coordinator invariant states input agreement with the same `agrees_on` premise as `lemma_task_value_refinement`.
+The coordinator invariant states input agreement with the same `values_agree_on` premise as `lemma_task_value_refinement`.
 Only the callback induction, which uses the determinism assumption and supplies the contract and read-coverage premises, remains a written argument outside Verus.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

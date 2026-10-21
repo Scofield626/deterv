@@ -2,7 +2,7 @@
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -55,7 +55,7 @@
+@@ -57,7 +57,7 @@
      };
      let mut writes = Vec::new();
      writes.push((destination, result));

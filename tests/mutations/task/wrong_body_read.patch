@@ -2,10 +2,11 @@
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -119,7 +119,7 @@
+@@ -119,8 +119,8 @@
      let body = move |view: &TaskStore<S>| -> (out: (u64, Vec<(ObjId, u64)>))
          ensures
-             (out.0, out.1@) == copy_spec(view.inputs(), source, destination),
+             copy_spec(view.inputs(), source, destination).result == out.0,
+             copy_spec(view.inputs(), source, destination).writes == out.1@,
 -        { copy(view.read(&source), destination) };
 +        { copy(view.read(&destination), destination) };
      let ghost task = |values| copy_spec(values, source, destination);

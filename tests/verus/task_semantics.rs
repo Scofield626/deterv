@@ -27,7 +27,7 @@ pub open spec fn copy_spec(
     destination: ObjId,
 ) -> TaskOutput<u64, u64> {
     let value = copied_value(inputs.get(source));
-    (value, seq![(destination, value)])
+    TaskOutput { result: value, writes: seq![(destination, value)] }
 }
 
 proof fn lemma_copy_reads(inputs: IMap<ObjId, u64>, source: ObjId, destination: ObjId)
@@ -39,7 +39,7 @@ proof fn lemma_copy_reads(inputs: IMap<ObjId, u64>, source: ObjId, destination: 
         ),
 {
     assert forall|other: IMap<ObjId, u64>| #[trigger]
-        agrees_on(inputs, other, iset![source]) implies copy_spec(inputs, source, destination)
+        values_agree_on(inputs, other, iset![source]) implies copy_spec(inputs, source, destination)
         == copy_spec(other, source, destination) by {
         assert(iset![source].contains(source));
     }
@@ -90,8 +90,9 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
             source,
             source_permit@.version(),
         ),
-        out.2@.output == (out.0, out.1@.writes()),
-        out.1@.matches(store.id(), task_id, out.2@.output.1),
+        out.2@.output.result == out.0,
+        out.2@.output.writes == out.1@.writes(),
+        out.1@.matches(store.id(), task_id, out.2@.output.writes),
         out.1@.store_map().get(destination) == Some(out.0),
 {
     let value = store.read_held(&source, source_permit);
@@ -103,7 +104,7 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
     let ghost execution = TaskExecution {
         inputs,
         reads: ISet::empty().insert(source),
-        output: (result, writes@),
+        output: TaskOutput { result, writes: writes@ },
     };
     let committed = commit_effects(store, task_id, &writes, invariants, permits);
     let (_, witness) = committed.release(Ghost(store.id()), Ghost(task_id), Ghost(writes@));
@@ -118,7 +119,8 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
 pub fn copy_body<S: CommitStore<Value = u64>>(source: ObjId, destination: ObjId) {
     let body = move |view: &TaskStore<S>| -> (out: (u64, Vec<(ObjId, u64)>))
         ensures
-            (out.0, out.1@) == copy_spec(view.inputs(), source, destination),
+            copy_spec(view.inputs(), source, destination).result == out.0,
+            copy_spec(view.inputs(), source, destination).writes == out.1@,
         { copy(view.read(&source), destination) };
     let ghost task = |values| copy_spec(values, source, destination);
     proof {
@@ -132,7 +134,7 @@ pub fn copy_body<S: CommitStore<Value = u64>>(source: ObjId, destination: ObjId)
 
 /// Two dependent tasks use the same theorem, including absent sources and aliased objects.
 proof fn copy_chain(initial: IMap<ObjId, u64>, source: ObjId, middle: ObjId, destination: ObjId) {
-    reveal_with_fuel(apply_outputs, 3);
+    reveal_with_fuel(values_after, 3);
     reveal_with_fuel(apply_writes, 2);
     let first = |values| copy_spec(values, source, middle);
     let second = |values| copy_spec(values, middle, destination);
@@ -151,10 +153,10 @@ proof fn copy_chain(initial: IMap<ObjId, u64>, source: ObjId, middle: ObjId, des
     lemma_copy_reads(second_inputs, middle, destination);
     lemma_task_value_refinement(initial, seq![first, second], executions);
     assert(execution_outputs(executions) == seq![
-        (value, seq![(middle, value)]),
-        (value, seq![(destination, value)]),
+        TaskOutput { result: value, writes: seq![(middle, value)] },
+        TaskOutput { result: value, writes: seq![(destination, value)] },
     ]);
-    assert(apply_outputs(initial, execution_outputs(executions)) == initial.insert(
+    assert(values_after(initial, execution_outputs(executions)) == initial.insert(
         middle,
         value,
     ).insert(destination, value));
@@ -162,19 +164,21 @@ proof fn copy_chain(initial: IMap<ObjId, u64>, source: ObjId, middle: ObjId, des
 
 /// Empty batches retain their results, and duplicate writes keep their order.
 proof fn duplicate_and_empty(initial: IMap<ObjId, u64>, object: ObjId) {
-    let write = |values: IMap<ObjId, u64>| (7u64, seq![(object, 1u64), (object, 2u64)]);
-    let empty = |values: IMap<ObjId, u64>| (9u64, Seq::<(ObjId, u64)>::empty());
+    let write = |values: IMap<ObjId, u64>|
+        TaskOutput { result: 7u64, writes: seq![(object, 1u64), (object, 2u64)] };
+    let empty = |values: IMap<ObjId, u64>|
+        TaskOutput { result: 9u64, writes: Seq::<(ObjId, u64)>::empty() };
     let executions = seq![
         TaskExecution { inputs: IMap::empty(), reads: ISet::empty(), output: write(IMap::empty()) },
         TaskExecution { inputs: IMap::empty(), reads: ISet::empty(), output: empty(IMap::empty()) },
     ];
     lemma_task_value_refinement(initial, seq![write, empty], executions);
-    reveal_with_fuel(apply_outputs, 3);
+    reveal_with_fuel(values_after, 3);
     reveal_with_fuel(apply_writes, 3);
-    assert(apply_outputs(initial, execution_outputs(executions)) == initial.insert(object, 2u64));
-    assert(execution_outputs(executions)[1].0 == 9);
+    assert(values_after(initial, execution_outputs(executions)) == initial.insert(object, 2u64));
+    assert(execution_outputs(executions)[1].result == 9);
     lemma_task_value_refinement(initial, Seq::<TaskSemantics<u64, u64>>::empty(), Seq::empty());
-    assert(apply_outputs(initial, Seq::<TaskOutput<u64, u64>>::empty()) == initial);
+    assert(values_after(initial, Seq::<TaskOutput<u64, u64>>::empty()) == initial);
 }
 
 pub open spec fn branch_source(
@@ -200,14 +204,13 @@ proof fn branch_reads(
     destination: ObjId,
 )
     requires
-        agrees_on(inputs, initial, iset![flag, branch_source(inputs, flag, left, right)]),
+        values_agree_on(inputs, initial, iset![flag, branch_source(inputs, flag, left, right)]),
 {
     let task = |values| copy_spec(values, branch_source(values, flag, left, right), destination);
     let source = branch_source(inputs, flag, left, right);
     let reads = iset![flag, source];
-    assert forall|other: IMap<ObjId, u64>| #[trigger] agrees_on(inputs, other, reads) implies task(
-        inputs,
-    ) == task(other) by {
+    assert forall|other: IMap<ObjId, u64>| #[trigger]
+        values_agree_on(inputs, other, reads) implies task(inputs) == task(other) by {
         assert(reads.contains(flag) && reads.contains(source));
     }
     let executions = seq![TaskExecution { inputs, reads, output: task(inputs) }];
