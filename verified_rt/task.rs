@@ -254,7 +254,9 @@ pub fn spawn_task<
         vdc.next_id() == old(vdc).next_id(),
         result.wf(),
         result.task_id() == task.id(),
-        result.result() == semantics(task_inputs(*store, authorities.handles, task_spec.view())).0,
+        result.result() == semantics(
+            task_inputs(*store, authorities.handles, task_spec.view()),
+        ).result,
         vdc_state.wf(),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
@@ -641,7 +643,7 @@ fn spawn_task_impl<
             Some(handle) => !detached && handle.wf() && handle.task_id() == task.id()
                 && handle.result() == semantics(
                 task_inputs(*store, authorities.handles, task_spec.view()),
-            ).0,
+            ).result,
             None => detached,
         },
 {
@@ -681,7 +683,7 @@ fn spawn_task_impl<
             lemma_next_slot_seq_entry(task_spec.view(), i);
         }
     }
-    let ghost result = semantics(task_inputs(*store, authorities.handles, task_spec.view())).0;
+    let ghost result = semantics(task_inputs(*store, authorities.handles, task_spec.view())).result;
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
         ensures
@@ -732,7 +734,9 @@ async fn run_registered_task<
                 && auth_ids@[obj_versions@[i].0] == registration.authority_handles@[i].constant().1,
     ensures
         result.1@.task_id() == task_id,
-        result.0 == semantics@(store.values_at(auth_ids@, first_occurrence_map(obj_versions@))).0,
+        result.0 == semantics@(
+            store.values_at(auth_ids@, first_occurrence_map(obj_versions@)),
+        ).result,
 {
     let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
         registration;
