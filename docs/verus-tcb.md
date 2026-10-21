@@ -270,6 +270,7 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
   (plain Rust outside the `verus!` block)
   Trusted predicate: a DashMap-backed key/value store implementing the
   external `CommitStore` trait faithfully.
+  Values are `Copy`, so reads and writes cannot run a user `Clone` that changes them.
   Justification: concrete store implementations are user-provided runtime
   code by design; the framework's trust in them is centralized in
   `StoreHandle` (above).
@@ -313,6 +314,8 @@ Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry
 `InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
 Shared reads lock one shard; operations through `&mut self` use the shards without locking.
 Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
+The counter panics on exhaustion rather than reuse an epoch, which would revive versions from that epoch.
+Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
 `reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.

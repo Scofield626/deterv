@@ -10,12 +10,12 @@ verus! {
 /// Concurrent in-memory store backed by `DashMap`.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(V)]
-pub struct InMemoryStore<V: Clone + Send + Sync> {
+pub struct InMemoryStore<V: Copy + Send + Sync> {
     data: DashMap<ObjId, V>,
 }
 
 } // verus!
-impl<V: Clone + Send + Sync> InMemoryStore<V> {
+impl<V: Copy + Send + Sync> InMemoryStore<V> {
     pub fn new() -> Self {
         Self {
             data: DashMap::new(),
@@ -23,16 +23,16 @@ impl<V: Clone + Send + Sync> InMemoryStore<V> {
     }
 }
 
-impl<V: Clone + Send + Sync> CommitStore for InMemoryStore<V> {
+impl<V: Copy + Send + Sync> CommitStore for InMemoryStore<V> {
     type Value = V;
 
     fn store_apply(&self, _task_id: TaskId, writes: &[(ObjId, V)]) {
         for (obj, value) in writes {
-            self.data.insert(*obj, value.clone());
+            self.data.insert(*obj, *value);
         }
     }
 
     fn store_read(&self, obj: &ObjId) -> Option<V> {
-        self.data.get(obj).map(|value| value.clone())
+        self.data.get(obj).map(|value| *value)
     }
 }
