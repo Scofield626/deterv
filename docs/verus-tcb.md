@@ -306,7 +306,7 @@ Use the repaired contracts and regression probes; the later fuel hint alone does
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
 
-### `verified_optimistic_rt/mod.rs` and `workers.rs`
+### `verified_optimistic_rt/mod.rs`, `speculation.rs`, and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
@@ -320,8 +320,16 @@ Values are `Copy`, so reads and writes return exactly the stored value; other st
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
-Verus checks that every recorded version matches that storage.
-It does not check that `ReadView::get` records every read, because the `InvCell` log hides its contents from specifications.
+`ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the callback left behind.
+No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
+Recorded versions match the epoch's storage versions provided the trusted check below holds.
+
+- `assert_same_store` (`external_body`)
+  Trusted predicate: two handles at one non-zero-sized address have equal versions.
+  Justification: both borrows are live, so they denote one object; zero-sized handles fail the check because distinct zero-sized values can share an address.
+  Callbacks cannot construct a `ReadView`, so replacing the view is impossible and the check never fails.
+  Downstream callers: `speculate`.
+
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
 Workers share storage through `Arc` during speculation; the coordinator mutates it only after recovering exclusive ownership.
