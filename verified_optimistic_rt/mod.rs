@@ -1,9 +1,9 @@
-#![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Speculate concurrently, then validate and commit transactions in input order.
 //!
 //! All initial invocations read the epoch-start state before any commit.
 //! The coordinator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
+#![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::spec::sequential::{
     lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
     Transaction,
