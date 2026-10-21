@@ -311,7 +311,7 @@ fn run_round_unverified(
                 None
             };
             let completion_body = completion.clone();
-            // Like the verified runner, wait on a counter: awaiting every handle added ~100 ms to the timer.
+            // Like the verified runner, wait on a counter so the timer excludes awaiting every handle.
             drop(spawn_task(controller.clone(), obj_versions, tid, move || async move {
                 calibrated_work(spin_iters);
                 if let Some((lat, slot)) = lat {
