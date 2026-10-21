@@ -146,18 +146,6 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     }
 }
 
-/// Apply an ordered write sequence; the last write to an object wins.
-pub open spec fn apply_writes<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>) -> IMap<ObjId, V>
-    decreases writes.len(),
-{
-    if writes.len() == 0 {
-        values
-    } else {
-        let last = writes[writes.len() - 1];
-        apply_writes(values, writes.drop_last()).insert(last.0, last.1)
-    }
-}
-
 /// Trusted storage operations for optimistic epochs, with the same scope as `read` and `apply`.
 /// Mutation needs exclusive ownership of the handle, so its views change only through `&mut`.
 impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {

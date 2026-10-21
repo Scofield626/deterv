@@ -8,9 +8,8 @@ use crate::framework::spec::sequential::{
     lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
     Transaction,
 };
-use crate::framework::store::{
-    apply_writes, write_data_objs, StoreHandle, Versioned, VersionedCommitStore,
-};
+use crate::framework::spec::task::{values_after, values_agree_on, TaskOutput};
+use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
 use crate::verified_rt::pool::TrustedPool;
 mod commit;
@@ -32,24 +31,23 @@ verus! {
 
 broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties};
 
+/// Each execution's result and ordered writes.
+spec fn committed_outputs<F, V, R>(executions: Seq<Execution<F, V, R>>) -> Seq<TaskOutput<V, R>> {
+    executions.map_values(
+        |e: Execution<F, V, R>| TaskOutput { result: e.result(), writes: e.writes() },
+    )
+}
+
 /// Values after applying each execution's writes in input order.
 spec fn apply_executions<F, V, R>(
     values: IMap<ObjId, V>,
     executions: Seq<Execution<F, V, R>>,
-) -> IMap<ObjId, V>
-    decreases executions.len(),
-{
-    if executions.len() == 0 {
-        values
-    } else {
-        apply_writes(
-            apply_executions(values, executions.drop_last()),
-            executions[executions.len() - 1].writes(),
-        )
-    }
+) -> IMap<ObjId, V> {
+    values_after(values, committed_outputs(executions))
 }
 
 /// Each committed execution read the versions and values left by the preceding log prefix.
+/// Its `values_agree_on` clause is the input-agreement invariant: read objects hold prefix values.
 #[verifier::prophetic]
 spec fn committed_executions<
     S: VersionedCommitStore,
@@ -74,10 +72,11 @@ spec fn committed_executions<
             &&& log[j].task_id == j
             &&& log[j].access_set == write_data_objs(e.writes())
             &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
-            &&& forall|k: int|
-                #![trigger e.reads()[k]]
-                0 <= k < e.reads().len() ==> e.input_state().get(e.reads()[k].0)
-                    == apply_executions(initial, executions.take(j)).get(e.reads()[k].0)
+            &&& values_agree_on(
+                e.input_state(),
+                apply_executions(initial, executions.take(j)),
+                write_data_objs(e.reads()),
+            )
         }
 }
 
@@ -225,7 +224,9 @@ pub fn run_epoch<
             log =
             log.push(Transaction { task_id: i as TaskId, access_set: write_data_objs(write_seq) });
             executions.tracked_push(execution.get());
-            assert(executions.drop_last() == previous_executions);
+            assert(committed_outputs(executions).drop_last() =~= committed_outputs(
+                previous_executions,
+            ));
             assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(j)
                 && executions.take(j) == previous_executions.take(j) by {}
         }

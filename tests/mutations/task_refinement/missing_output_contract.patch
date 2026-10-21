@@ -1,0 +1,13 @@
+# expect: framework/spec/task.rs: postcondition not satisfied
+diff --git a/framework/spec/task.rs b/framework/spec/task.rs
+--- a/framework/spec/task.rs
++++ b/framework/spec/task.rs
+@@ -99,7 +99,7 @@
+     &&& forall|i: int|
+         0 <= i < executions.len() ==> {
+             let execution = #[trigger] executions[i];
+-            &&& execution.output == tasks[i](execution.inputs)
++            &&& true
+             &&& reads_determine_output(tasks[i], execution.inputs, execution.reads)
+             &&& values_agree_on(
+                 execution.inputs,
