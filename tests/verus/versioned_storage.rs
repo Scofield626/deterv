@@ -1,5 +1,5 @@
-#![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Storage callers must exclude version overflow.
+#![verifier::deprecated_postcondition_mut_ref_style(true)]
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 use framework::spec::versions::head_version;
