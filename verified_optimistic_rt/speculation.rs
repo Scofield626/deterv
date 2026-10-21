@@ -1,9 +1,12 @@
-#![verifier::deprecated_postcondition_mut_ref_style(false)]
 //! Speculative execution for one transaction.
 //! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
 //! The coordinator validates the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output and read sequence to the storage it read.
+// Postconditions name a `&mut` argument's entry value with `old` and its exit value with `final`.
+#![verifier::deprecated_postcondition_mut_ref_style(false)]
+
 use super::validation::reads_match;
+use crate::framework::spec::versions::head_version;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::{ObjId, SeqNum};
 use std::sync::Arc;
@@ -40,77 +43,41 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
         ensures
             value == old(self).values().get(object),
             final(self).values() == old(self).values(),
+            // Exactly one read is appended, and it names `object`.
             final(self).reads().drop_last() == old(self).reads(),
             final(self).reads().last().0 == object,
             final(self).reads().len() == old(self).reads().len() + 1,
     {
-        proof {
-            use_type_invariant(&*self);
-        }
         let (value, version) = self.store.read(&object);
-        // Pushing through a field borrow could unwind with the invariant broken.
-        let mut reads = Vec::new();
-        std::mem::swap(&mut reads, &mut self.reads);
-        reads.push((object, version));
-        self.reads = reads;
+        self.record((object, version));
         proof {
             assert(self.reads@.drop_last() =~= old(self).reads@);
         }
         value
     }
-}
 
-/// Some invocation of `task` from a fresh view of `values` returns `output`.
-#[verifier::prophetic]
-pub open spec fn fresh_invocation<S: VersionedCommitStore, F, R>(
-    task: F,
-    values: IMap<ObjId, S::Value>,
-    output: (R, Seq<(ObjId, S::Value)>),
-) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
-    exists|view: &mut ReadView<S>, out: (R, Vec<(ObjId, S::Value)>)|
-        {
-            &&& #[trigger] task.ensures((view,), out)
-            &&& view.values() == values
-            &&& view.reads() == Seq::<(ObjId, SeqNum)>::empty()
-            &&& out.0 == output.0
-            &&& out.1@ == output.1
+    /// Append one read whose version matches storage, keeping the type invariant.
+    fn record(&mut self, read: (ObjId, SeqNum))
+        requires
+            read.1 == head_version(self.store.versions(), read.0),
+        ensures
+            final(self).store == old(self).store,
+            final(self).reads() == old(self).reads().push(read),
+    {
+        proof {
+            use_type_invariant(&*self);
         }
+        // Verus rejects `self.reads.push(read)`: `push` may unwind while it borrows a field
+        // of a type with an invariant. `swap` cannot unwind, so move the Vec out and back.
+        let mut reads = Vec::new();
+        std::mem::swap(&mut reads, &mut self.reads);
+        reads.push(read);
+        self.reads = reads;
+    }
 }
 
-/// `values` agrees with the view's input on every object the callback read through it.
-#[verifier::prophetic]
-pub open spec fn agrees_on_reads<S: VersionedCommitStore>(
-    view: &mut ReadView<S>,
-    values: IMap<ObjId, S::Value>,
-) -> bool {
-    forall|k: int|
-        0 <= k < final(view).reads().len() ==> values.get(#[trigger] final(view).reads()[k].0)
-            == view.values().get(final(view).reads()[k].0)
-}
-
-/// Application assumption: a callback's output depends only on the values of objects it reads.
-/// A second invocation returns the same output when its view agrees on every object the first read.
-#[verifier::prophetic]
-pub open spec fn read_deterministic<S: VersionedCommitStore, F, R>(task: F) -> bool where
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
- {
-    forall|
-        v1: &mut ReadView<S>,
-        o1: (R, Vec<(ObjId, S::Value)>),
-        v2: &mut ReadView<S>,
-        o2: (R, Vec<(ObjId, S::Value)>),
-    |
-        #![trigger task.ensures((v1,), o1), task.ensures((v2,), o2)]
-        {
-            &&& task.ensures((v1,), o1)
-            &&& task.ensures((v2,), o2)
-            &&& v1.reads().len() == 0
-            &&& v2.reads().len() == 0
-            &&& agrees_on_reads(v1, v2.values())
-        } ==> o1.0 == o2.0 && o1.1@ == o2.1@
-}
-
-/// Trusted address check: a sized handle has one address while borrowed.
+/// Check that a callback left its `&mut ReadView` on the original store.
+/// Trusted premise: two live borrows of one non-zero-sized address denote one handle.
 /// Callbacks cannot construct a `ReadView`, so this check cannot fail.
 #[verifier::external_body]
 fn assert_same_store<S: VersionedCommitStore>(
@@ -120,6 +87,7 @@ fn assert_same_store<S: VersionedCommitStore>(
     ensures
         a.versions() == b.versions(),
 {
+    // Distinct zero-sized values can share an address, so reject them.
     assert!(std::mem::size_of_val(a) != 0 && std::ptr::eq(a, b), "callback replaced its read view");
 }
 
@@ -142,6 +110,8 @@ pub(super) tracked struct Execution<F, V, R> {
 impl<F, V, R> Execution<F, V, R> {
     // Some call from a fresh view of `input_state` made these reads and returned this output.
     // Only `speculate` constructs the evidence, so the call is the one that ran.
+    // `view` is the view at entry; `final(view)` is the view when the callback's borrow ends.
+    // `final` refers to a future value, so this spec and its callers are prophetic.
     #[verifier::prophetic]
     pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
         F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>),
@@ -155,44 +125,6 @@ impl<F, V, R> Execution<F, V, R> {
                 &&& output.0 == self.result
                 &&& output.1@ == self.writes
             }
-    }
-
-    /// A read-deterministic callback returns this output from any fresh view agreeing on its reads.
-    pub(super) proof fn lemma_deterministic<S: VersionedCommitStore<Value = V>>(
-        self,
-        values: IMap<ObjId, V>,
-        output: (R, Seq<(ObjId, V)>),
-    ) where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>)
-        requires
-            self.invoked::<S>(),
-            read_deterministic::<S, F, R>(self.task()),
-            fresh_invocation::<S, F, R>(self.task(), values, output),
-            forall|k: int|
-                0 <= k < self.reads().len() ==> values.get(#[trigger] self.reads()[k].0)
-                    == self.input_state().get(self.reads()[k].0),
-        ensures
-            output == (self.result(), self.writes()),
-    {
-        let (v1, o1) = choose|v: &mut ReadView<S>, o: (R, Vec<(ObjId, V)>)| {
-            &&& #[trigger] self.task.ensures((v,), o)
-            &&& v.values() == self.input_state
-            &&& v.reads() == Seq::<(ObjId, SeqNum)>::empty()
-            &&& final(v).reads() == self.reads
-            &&& o.0 == self.result
-            &&& o.1@ == self.writes
-        };
-        let (v2, o2) = choose|v: &mut ReadView<S>, o: (R, Vec<(ObjId, V)>)| {
-            &&& #[trigger] self.task.ensures((v,), o)
-            &&& v.values() == values
-            &&& v.reads() == Seq::<(ObjId, SeqNum)>::empty()
-            &&& o.0 == output.0
-            &&& o.1@ == output.1
-        };
-        assert(agrees_on_reads(v1, v2.values())) by {
-            assert forall|k: int| 0 <= k < self.reads().len()
-                implies #[trigger] final(v1).reads()[k] == self.reads()[k] by {}
-        }
-        assert(self.task.ensures((v1,), o1) && self.task.ensures((v2,), o2));
     }
 
     // Open contracts expose these identity facts without exposing private fields.
@@ -271,13 +203,19 @@ pub(super) async fn speculate<
         out.0 == task,
         out.1.from::<S>(task, task_id@, *store),
 {
+    // Run the callback on a fresh view; `fresh` keeps the entry state for the proof below.
     let mut view = ReadView::<S> { store: &store, reads: Vec::new() };
     let ghost fresh = view;
     let output = task(&mut view);
+
+    // The type invariant matches the reads to `view.store`'s versions.
+    // The trusted check shows that those equal `store`'s versions.
     proof {
         use_type_invariant(&view);
     }
     assert_same_store(view.store, &store);
+
+    // Package the reads and output as execution evidence.
     let reads = view.reads;
     let (result, writes) = output;
     let tracked execution = Execution {
@@ -288,9 +226,11 @@ pub(super) async fn speculate<
         writes: writes@,
         result,
     };
+
+    // Witness `invoked` with the call's `&mut` argument: it started as `fresh` and ended as `view`.
     proof {
-        let v = choose|v: &mut ReadView<S>| #[trigger] task.ensures((v,), output) && *v == fresh
-            && *final(v) == view;
+        let v = choose|v: &mut ReadView<S>| #[trigger]
+            task.ensures((v,), output) && *v == fresh && *final(v) == view;
         assert(execution.task.ensures((v,), output));
     }
     (task, Speculation { reads, writes, result, execution: Tracked(execution) })

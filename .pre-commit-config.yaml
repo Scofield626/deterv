@@ -14,5 +14,7 @@ repos:
       - id: verusfmt
         name: verusfmt
         entry: verusfmt
-        language: system
+        # 0.6.1 cannot parse mutable-reference syntax such as `final(x)`.
+        language: rust
+        additional_dependencies: ["cli:verusfmt:0.7.4"]
         types: [rust]

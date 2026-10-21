@@ -2,10 +2,10 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -190,7 +190,7 @@
-         use_type_invariant(&view);
-     }
+@@ -216,7 +216,7 @@
      assert_same_store(view.store, &store);
+ 
+     // Package the reads and output as execution evidence.
 -    let reads = view.reads;
 +    let reads: Vec<(ObjId, SeqNum)> = Vec::new();
      let (result, writes) = output;

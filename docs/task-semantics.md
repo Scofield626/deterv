@@ -50,23 +50,43 @@ It does not assert that concurrent execution supplies the reference input values
 The argument below derives that correspondence from predecessor ordering under the separate no-bypass and faithful-storage assumptions.
 Faithful storage applies equal write vectors in the same order and preserves objects outside those writes.
 
+The shared [task value model](../framework/spec/task.rs) expresses this behavior as `TaskSemantics<Value, Result>`.
+It maps input values to a result and an ordered write vector, independently of either runtime.
+`reads_determine_output` requires the recorded reads to cover every input dependency, including branch-dependent reads.
+`valid_executions` also requires each invocation to follow its specification and its observed values to agree with preceding writes on those reads.
+Given these premises, `lemma_task_value_refinement` proves that the recorded outputs equal `sequential_outputs`, the value-level reference, for an arbitrary task sequence.
+`sequential_outputs` is separate from the version-only `sequential_execution`; no lemma connects the two.
+The theorem states equality of the output sequences, not of final maps; equal batch sequences give equal `apply_outputs` maps, including duplicate-key writes.
+The optimistic runtime defines its committed storage values with the same `apply_outputs`.
+
+The [framework-only example](../tests/verus/task_semantics.rs) verifies a copy computation and connects its output to the witness released by `commit_effects`.
+It also applies the theorem to dependent tasks, absent sources, empty batches, duplicate writes, and branch-dependent reads.
+A mutation check confirms that omitting the branch read fails the theorem's read-coverage premise.
+The execution records are mathematical data, not evidence that a worker ran or storage applied a batch.
+Each runtime must separately connect its callbacks, input observations, and application evidence to the shared theorem.
+Neither runtime currently discharges all these premises; their end-to-end value arguments retain the assumptions above.
+`StoreHandle<S, ReadWrite>::read` has no value postcondition, so the pessimistic runtime cannot yet establish input agreement.
+No trusted storage contract is added or strengthened.
+
 ## Conditional value determinism
 
 `VdcState::finish` proves that final versions and completed-task IDs match
 `sequential_execution` for the controller's registration log. Store values are
 outside that checked theorem. Under the assumptions above, the following
-induction in log order establishes final-value equality outside Verus.
+argument, outside Verus, establishes the premises of `lemma_task_value_refinement`.
 
 For each task and each declared object, its permit comes from the last earlier
 accessor, after that accessor applies its effects, or protects the initial value
-if there is no earlier accessor. By induction, this is the sequential reference
-value; intervening tasks do not access the object. The task holds all its permits
-through its body and application. Earlier-acquired objects remain stable while
-it waits for the rest, and the footprint/no-bypass assumptions exclude other
-accesses. Its reads therefore match the reference execution. Deterministic bodies
-produce equal results and write vectors; faithful, ordered application produces
-equal values, including last-write-wins for duplicate keys. Read-only accesses
-preserve values while advancing versions.
+if there is no earlier accessor. This is the value left by earlier writes
+applied in log order; intervening tasks do not access the object. The task holds
+all its permits through its body and application. Earlier-acquired objects
+remain stable while it waits for the rest, and the footprint/no-bypass
+assumptions exclude other accesses. Its reads therefore agree with those earlier
+writes, which is the input-agreement premise. Deterministic bodies supply the
+contract and read-coverage premises. The theorem then gives reference results
+and write vectors; faithful, ordered application gives reference values,
+including last-write-wins for duplicate keys. Read-only accesses preserve values
+while advancing versions.
 
 After successful completion of every task, each object's last accessor leaves
 its reference final value. Untouched objects retain their initial values by the
@@ -109,20 +129,20 @@ A successful `EpochOutput` exposes task completion, final storage values, and fi
 It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.
 
-Equality with serial execution additionally assumes `read_deterministic` for each callback, stable values, and the same no-bypass restriction as above.
-`read_deterministic` states the assumption in Verus: two invocations from fresh views return equal results and ordered writes when the second view agrees with the first on every object the first read.
-It follows from deterministic control flow, because equal responses to corresponding reads produce the same next read, result, and writes.
+The value argument additionally assumes deterministic callback control flow, stable values, and the same no-bypass restriction as above.
+Equal immutable inputs and equal responses to corresponding reads must produce the same next read, result, and ordered writes.
 This includes branch-dependent reads, absent objects, and duplicate write keys.
-A callback discharges the assumption through its Verus postcondition, as `serial_results` in `tests/verus/optimistic_contract.rs` shows.
-Results and values are compared with spec equality, so their types need structural equality; `Vec` and `String` results cannot discharge it.
-`EpochOutput::results` and `into_store` expose the values the theorem describes.
+The callback's Verus postcondition is not a proof of this determinism assumption.
 
-Under that assumption, `run_epoch` proves `serializes`: every serial run returns the committed results and leaves the final storage values.
-A serial run invokes each task from a fresh view of the values its predecessors left (`serial_run`).
-The proof inducts on committed transactions in input order.
-Each committed execution read, for every recorded object, the value left by the preceding commits.
-A serial invocation from those values therefore agrees with the committed execution on everything it read, so read determinism gives the same output.
-Applying equal writes then extends both runs to equal values, including ordered duplicate writes.
-Eventual completion and the existence of a serial run remain outside the theorem.
+Induct on committed transactions in input order.
+All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
+When initial speculation passes validation, no earlier committed transaction wrote an object that it read.
+Verus checks that storage therefore still holds each recorded value.
+Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
+When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
+No commit overlaps the retry, so the same callback argument applies directly to that prefix.
+Verified application of the validated writes extends the sequential prefix, including ordered duplicate writes.
+The coordinator invariant states input agreement with the same `agrees_on` premise as `lemma_task_value_refinement`.
+Only the callback induction, which uses the determinism assumption and supplies the contract and read-coverage premises, remains a written argument outside Verus.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

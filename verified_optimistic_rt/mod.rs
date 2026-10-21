@@ -1,16 +1,15 @@
-#![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Speculate concurrently, then validate and commit transactions in input order.
 //!
 //! All initial invocations read the epoch-start state before any commit.
 //! The coordinator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
+#![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::spec::sequential::{
     lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
     Transaction,
 };
-use crate::framework::store::{
-    apply_writes, write_data_objs, StoreHandle, Versioned, VersionedCommitStore,
-};
+use crate::framework::spec::task::{agrees_on, apply_outputs, TaskOutput};
+use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
 use crate::verified_rt::pool::TrustedPool;
 mod commit;
@@ -32,21 +31,17 @@ verus! {
 
 broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties};
 
+/// Each execution's result and ordered writes.
+spec fn committed_outputs<F, V, R>(executions: Seq<Execution<F, V, R>>) -> Seq<TaskOutput<V, R>> {
+    executions.map_values(|e: Execution<F, V, R>| (e.result(), e.writes()))
+}
+
 /// Values after applying each execution's writes in input order.
 spec fn apply_executions<F, V, R>(
     values: IMap<ObjId, V>,
     executions: Seq<Execution<F, V, R>>,
-) -> IMap<ObjId, V>
-    decreases executions.len(),
-{
-    if executions.len() == 0 {
-        values
-    } else {
-        apply_writes(
-            apply_executions(values, executions.drop_last()),
-            executions[executions.len() - 1].writes(),
-        )
-    }
+) -> IMap<ObjId, V> {
+    apply_outputs(values, committed_outputs(executions))
 }
 
 /// Values after applying each output's writes in order.
@@ -104,10 +99,11 @@ spec fn committed_executions<
             &&& log[j].task_id == j
             &&& log[j].access_set == write_data_objs(e.writes())
             &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
-            &&& forall|k: int|
-                #![trigger e.reads()[k]]
-                0 <= k < e.reads().len() ==> e.input_state().get(e.reads()[k].0)
-                    == apply_executions(initial, executions.take(j)).get(e.reads()[k].0)
+            &&& agrees_on(
+                e.input_state(),
+                apply_executions(initial, executions.take(j)),
+                write_data_objs(e.reads()),
+            )
         }
 }
 
@@ -157,11 +153,9 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
     /// Every serial run of the tasks returns these results and leaves these storage values.
     #[verifier::prophetic]
     pub open spec fn serializes(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
-        forall|outputs: Seq<(R, Seq<(ObjId, S::Value)>)>|
-            #[trigger] serial_run::<S, F, R>(tasks, initial, outputs) ==> serial_values(
-                initial,
-                outputs,
-            ) == self.storage_values() && forall|j: int|
+        forall|outputs: Seq<(R, Seq<(ObjId, S::Value)>)>| #[trigger]
+            serial_run::<S, F, R>(tasks, initial, outputs) ==> serial_values(initial, outputs)
+                == self.storage_values() && forall|j: int|
                 0 <= j < outputs.len() ==> #[trigger] outputs[j].0 == self.result_values()[j]
     }
 
@@ -204,8 +198,7 @@ proof fn lemma_serial_prefix<
         0 <= j <= tasks.len(),
     ensures
         serial_values(initial, outputs.take(j)) == apply_executions(initial, executions.take(j)),
-        forall|i: int|
-            0 <= i < j ==> #[trigger] outputs[i] == (results[i], executions[i].writes()),
+        forall|i: int| 0 <= i < j ==> #[trigger] outputs[i] == (results[i], executions[i].writes()),
     decreases j,
 {
     if j > 0 {
@@ -320,7 +313,9 @@ pub fn run_epoch<
             log =
             log.push(Transaction { task_id: i as TaskId, access_set: write_data_objs(write_seq) });
             executions.tracked_push(execution.get());
-            assert(executions.drop_last() == previous_executions);
+            assert(committed_outputs(executions).drop_last() =~= committed_outputs(
+                previous_executions,
+            ));
             assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(j)
                 && executions.take(j) == previous_executions.take(j) by {}
         }
@@ -340,8 +335,11 @@ pub fn run_epoch<
         assert forall|outputs: Seq<(R, Seq<(ObjId, S::Value)>)>|
             (forall|j: int|
                 0 <= j < input.len() ==> read_deterministic::<S, F, R>(#[trigger] input[j]))
-                && #[trigger] serial_run::<S, F, R>(input, initial.values(), outputs)
-                implies serial_values(initial.values(), outputs) == store.values() && forall|j: int|
+                && #[trigger] serial_run::<S, F, R>(
+                input,
+                initial.values(),
+                outputs,
+            ) implies serial_values(initial.values(), outputs) == store.values() && forall|j: int|
             0 <= j < outputs.len() ==> #[trigger] outputs[j].0 == results@[j] by {
             let n = input.len() as int;
             lemma_serial_prefix(executions, input, results@, log, initial.values(), outputs, n);

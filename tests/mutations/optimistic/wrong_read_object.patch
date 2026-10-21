@@ -2,13 +2,14 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -51,7 +51,8 @@
-         // Pushing through a field borrow could unwind with the invariant broken.
-         let mut reads = Vec::new();
-         std::mem::swap(&mut reads, &mut self.reads);
--        reads.push((object, version));
+@@ -49,7 +49,9 @@
+             final(self).reads().len() == old(self).reads().len() + 1,
+     {
+         let (value, version) = self.store.read(&object);
+-        self.record((object, version));
 +        let other = ObjId { id: 0 };
-+        reads.push((other, self.store.read(&other).1));
-         self.reads = reads;
++        let (_, other_version) = self.store.read(&other);
++        self.record((other, other_version));
          proof {
              assert(self.reads@.drop_last() =~= old(self).reads@);
+         }
