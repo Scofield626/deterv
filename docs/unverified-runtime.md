@@ -5,7 +5,8 @@ It is also linked into the Verus-built comparison benchmark as an external modul
 It is not covered by `VdcState::finish`.
 
 The coordinator supplies each task's `(object, version)` accesses.
-The `VersionedDependencyController` maps these to prior and successor notification slots.
+The coordinator-owned `VersionedDependencyController` maps these to prior and successor notifications.
+Like the verified `Vdc`, it keeps one pending notification per object, so each object's versions must be registered consecutively and in order.
 A Tokio task waits for its predecessors, executes its async body, and notifies its successors.
 Reads and writes use the same dependency rule.
 
