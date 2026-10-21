@@ -122,6 +122,7 @@ enum Failure {
     RetryCallback,
     Read,
     Commit,
+    Merge,
 }
 
 struct DropStore {
@@ -169,24 +170,24 @@ impl VersionedCommitStore for DropStore {
         self.inner.store_clear_versions()
     }
 
-    // Commits reach this store when the overlay merges.
     fn store_merge(&mut self, overlay: &mut Self) {
         self.inner.store_merge(&mut overlay.inner);
-        assert!(self.failure != Failure::Commit, "storage commit failure");
+        assert!(self.failure != Failure::Merge, "storage merge failure");
     }
 }
 
 fn releases_storage() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let pool = TrustedPool::new(2);
     for failure in [
         Failure::None,
         Failure::InitialCallback,
         Failure::RetryCallback,
         Failure::Read,
         Failure::Commit,
+        Failure::Merge,
     ] {
+        let pool = TrustedPool::new(2);
         let drops = Arc::new(AtomicUsize::new(0));
         let store = DropStore {
             inner: InMemoryVersionedStore::new(),
@@ -214,10 +215,15 @@ fn releases_storage() {
             })
             .collect();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
+            // Commits fail in the overlay, possibly while task 1 still speculates.
             let mut overlay = StoreHandle::new_versioned(DropStore {
                 inner: InMemoryVersionedStore::new(),
                 drops: Arc::new(AtomicUsize::new(0)),
-                failure: Failure::None,
+                failure: if failure == Failure::Commit {
+                    failure
+                } else {
+                    Failure::None
+                },
             });
             run_epoch(
                 StoreHandle::new_versioned(store),
@@ -228,10 +234,11 @@ fn releases_storage() {
         }));
         match failure {
             Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1]),
-            Failure::Commit => assert!(outcome.is_err()),
+            Failure::Commit | Failure::Merge => assert!(outcome.is_err()),
             _ => assert!(outcome.unwrap().is_err()),
         }
+        // A storage panic can leave speculation running until the pool drains.
+        pool.shutdown();
         assert_eq!(drops.load(Ordering::SeqCst), 1);
     }
-    pool.shutdown();
 }

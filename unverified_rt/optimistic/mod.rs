@@ -138,7 +138,7 @@ where
     S::Value: 'static,
 {
     /// Take ownership of the store and start exactly `workers` OS threads.
-    /// `S::default()` provides the empty overlay.
+    /// `S::default()` provides the empty overlay, which must share no state with `store`.
     ///
     /// Panics if an OS thread cannot be started.
     pub fn new(store: S, workers: NonZeroUsize) -> Self {
@@ -162,14 +162,16 @@ where
     ///
     /// The coordinator validates and commits each transaction once every earlier one
     /// has committed, while later transactions still speculate. A retry runs on the
-    /// calling thread and reads this epoch's commits.
+    /// calling thread and reads this epoch's commits. It blocks that thread's executor,
+    /// so callbacks must not wait for other tasks. Each epoch first resets store
+    /// versions, so they count only the latest epoch's commits.
     ///
     /// Speculative worker failures drain submitted jobs before returning, without
-    /// committing. A retry failure preserves earlier commits. There is no rollback
-    /// for panics during write application. Cancellation leaves the runtime unusable
-    /// and the store unchanged; submitted jobs can finish in the background. Dropping
-    /// the runtime waits for them, so callbacks must finish without requiring the
-    /// dropping thread.
+    /// committing, even after a retry failure. Otherwise, a retry failure preserves
+    /// earlier commits. Cancellation leaves the runtime unusable and store values
+    /// unchanged. Storage panics have no rollback and, like cancellation, can leave
+    /// submitted jobs to finish in the background. Dropping the runtime waits for
+    /// them, so callbacks must finish without requiring the dropping thread.
     pub async fn run_epoch<F, R>(&mut self, tasks: Vec<F>) -> Result<EpochOutput<R>, EpochError>
     where
         F: Fn(&mut ReadView<'_, S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
@@ -191,12 +193,15 @@ where
         let (complete, mut completed) = mpsc::unbounded_channel();
         let mut active = 0;
         let mut failure = None;
+        // Every speculation runs unless one fails, so a later speculative failure
+        // still overrides a retry failure.
+        let mut discarded = false;
         // Reuse one set so commits do not allocate per transaction.
         let mut written = HashSet::new();
         // Each step refills the queue, then records one finished speculation or commits one
         // transaction, so workers keep speculating while the coordinator retries.
         loop {
-            while failure.is_none() && active < self.workers.capacity() {
+            while !discarded && active < self.workers.capacity() {
                 let Some((index, task)) = pending.next() else {
                     break;
                 };
@@ -218,8 +223,9 @@ where
                 match result {
                     Ok(txn) => txns[finished] = Some(txn),
                     Err(source) => {
-                        if failure.is_none() {
+                        if !discarded {
                             // Discard the accepted prefix so that the store stays unchanged.
+                            discarded = true;
                             self.overlay.store_clear_versions();
                             failure = Some(EpochError::Worker {
                                 task: finished,

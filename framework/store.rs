@@ -238,7 +238,7 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
 
     /// Move the objects `overlay` advanced into this store; `overlay` keeps no versions.
     #[verifier::external_body]
-    pub fn merge(&mut self, overlay: &mut Self)
+    pub(crate) fn merge(&mut self, overlay: &mut Self)
         ensures
             self.values() == old(self).layered_values(*old(overlay)),
             self.versions() == old(self).versions().union_prefer_right(old(overlay).versions()),

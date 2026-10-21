@@ -130,7 +130,13 @@ fn catch_panic<T, F: FnOnce() -> T>(f: F) -> (out: Result<T, String>)
         out is Ok ==> f.ensures((), out->Ok_0),
 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(
-        |_| "retry callback panicked".to_string(),
+        |panic|
+            format!(
+                "retry callback panicked: {}",
+                panic.downcast_ref::<&str>().copied().or_else(
+                    || panic.downcast_ref::<String>().map(String::as_str),
+                ).unwrap_or("non-string payload"),
+            ),
     )
 }
 

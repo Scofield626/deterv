@@ -1,5 +1,5 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-//! Compare every read observation with the current storage versions.
+//! Compare every read observation with the overlay's current versions.
 //!
 //! Validation succeeds only if each recorded version still matches.
 //! Repeated observations are checked separately; absent objects use the initial version.

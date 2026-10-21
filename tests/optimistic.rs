@@ -344,63 +344,53 @@ proptest! {
 }
 
 #[tokio::test]
-async fn speculation_finishes_before_any_write_is_applied() {
+async fn speculation_reads_the_epoch_start_store() {
     let key = object(0);
     let mut runtime = OptimisticRuntime::new(Store::new([(key, 0)]), 2.try_into().unwrap());
-    let commits = runtime.store().commits.clone();
-    let (writer_tx, writer_rx) = tokio::sync::oneshot::channel();
-    let writer_tx = Mutex::new(Some(writer_tx));
-    let (reader_tx, reader_rx) = tokio::sync::oneshot::channel();
-    let reader_tx = Mutex::new(Some(reader_tx));
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
-    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Vec<(ObjId, u64)>) + Send>;
+    let (committed_tx, committed_rx) = std::sync::mpsc::channel();
+    let committed_rx = Mutex::new(Some(committed_rx));
+    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (Option<u64>, Writes) + Send>;
     let tasks: Vec<Task> = vec![
-        Box::new(move |_| {
-            writer_tx.lock().unwrap().take().unwrap().send(()).unwrap();
-            (0, vec![(key, 1)])
+        Box::new(move |_| (None, vec![(key, 1)])),
+        // Only the retry reads 1, after task 0 commits to the overlay.
+        Box::new(move |view| {
+            let value = view.get(key);
+            if value == Some(1) {
+                committed_tx.send(()).unwrap();
+            }
+            (value, vec![])
         }),
         Box::new(move |view| {
-            let before = view.get(key).unwrap();
             // Gate only the speculative call. The retry observes the committed value.
-            if let Some(ready) = reader_tx.lock().unwrap().take() {
-                assert_eq!(before, 0);
-                ready.send(()).unwrap();
-                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            if let Some(committed) = committed_rx.lock().unwrap().take() {
+                committed.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(view.get(key), Some(0));
             }
-            (before, vec![])
+            (view.get(key), vec![])
         }),
     ];
-    let run = runtime.run_epoch(tasks);
-    tokio::pin!(run);
-    tokio::select! {
-        result = &mut run => panic!("completed while reader was blocked: {result:?}"),
-        ready = tokio::time::timeout(Duration::from_secs(5), async {
-            writer_rx.await.unwrap();
-            reader_rx.await.unwrap();
-        }) => { ready.unwrap(); },
-    }
-    tokio::select! {
-        result = &mut run => panic!("completed while reader was blocked: {result:?}"),
-        _ = tokio::time::sleep(Duration::from_millis(30)) => {},
-    }
-    assert!(commits.lock().unwrap().is_empty());
-    release_tx.send(()).unwrap();
-    let output = run.await.unwrap();
-    assert_eq!(output.results, [0, 1]);
-    assert_eq!(output.retries, 1);
-    assert_eq!(*commits.lock().unwrap(), vec![(0, vec![(key, 1)])]);
+    let output = runtime.run_epoch(tasks).await.unwrap();
+    assert_eq!(output.results, [None, Some(1), Some(1)]);
+    assert_eq!(output.retries, 2);
 }
 
 #[tokio::test]
 async fn speculative_failure_discards_the_accepted_prefix() {
     let mut runtime = OptimisticRuntime::new(Store::new([]), 2.try_into().unwrap());
-    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> ((), Vec<(ObjId, u64)>) + Send>;
+    let (committed_tx, committed_rx) = std::sync::mpsc::channel();
+    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> ((), Writes) + Send>;
     let tasks: Vec<Task> = vec![
         Box::new(move |_| ((), vec![(object(0), 1)])),
+        // Only the retry reads a value, after task 0 commits to the overlay. It fails first.
+        Box::new(move |view| {
+            if view.get(object(0)).is_some() {
+                committed_tx.send(()).unwrap();
+                panic!("retry failed");
+            }
+            ((), vec![])
+        }),
         Box::new(move |_| {
-            // Fail only after task 0 has had time to commit.
-            std::thread::sleep(Duration::from_millis(30));
+            committed_rx.recv_timeout(Duration::from_secs(5)).unwrap();
             panic!("speculation failed");
         }),
     ];
@@ -408,7 +398,7 @@ async fn speculative_failure_discards_the_accepted_prefix() {
     assert!(matches!(
         error,
         EpochError::Worker {
-            task: 1,
+            task: 2,
             committed: 0,
             ..
         }
@@ -421,17 +411,22 @@ async fn speculative_failure_discards_the_accepted_prefix() {
 async fn cancellation_leaves_the_store_unchanged() {
     let object = ObjId::new(0);
     let mut runtime = OptimisticRuntime::new(Store::new([(object, 0)]), 2.try_into().unwrap());
-    let (blocked_tx, blocked_rx) = tokio::sync::oneshot::channel();
-    let blocked_tx = Mutex::new(Some(blocked_tx));
+    let (committed_tx, mut committed_rx) = tokio::sync::mpsc::unbounded_channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
-    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Vec<(ObjId, u64)>) + Send>;
+    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Writes) + Send>;
     let tasks: Vec<Task> = vec![
         Box::new(move |_| (0, vec![(object, 1)])),
+        // Only the retry reads 1, after task 0 commits to the overlay.
         Box::new(move |view| {
             let value = view.get(object).unwrap();
-            blocked_tx.lock().unwrap().take().unwrap().send(()).unwrap();
+            if value == 1 {
+                committed_tx.send(()).unwrap();
+            }
+            (value, vec![])
+        }),
+        Box::new(move |_| {
             release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            (value, vec![(object, value + 1)])
+            (2, vec![])
         }),
     ];
     {
@@ -439,14 +434,9 @@ async fn cancellation_leaves_the_store_unchanged() {
         tokio::pin!(run);
         tokio::select! {
             result = &mut run => panic!("completed while speculation was blocked: {result:?}"),
-            ready = tokio::time::timeout(Duration::from_secs(5), blocked_rx) => {
+            ready = tokio::time::timeout(Duration::from_secs(5), committed_rx.recv()) => {
                 ready.unwrap().unwrap();
             },
-        }
-        // Let the coordinator commit task 0 to the overlay before cancelling.
-        tokio::select! {
-            result = &mut run => panic!("completed while speculation was blocked: {result:?}"),
-            _ = tokio::time::sleep(Duration::from_millis(30)) => {},
         }
     }
     assert_eq!(runtime.store().store_read(&object), Some(0));

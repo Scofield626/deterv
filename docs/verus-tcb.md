@@ -78,6 +78,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   `write` changes only the stated object's value; `write_advance` also advances its version by one.
   `new_versioned` and `clear_versions` return every object to the initial version and keep values.
   `merge` moves each object that the overlay advanced into the store, with its value and version, and leaves the overlay without versions.
+  Distinct handles share no state, so writing the overlay leaves the store's views unchanged.
   Justification: `VersionedCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
   `version` and mutating operations take `&mut self`, so these views change only while the coordinator owns the handle.
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
@@ -334,5 +335,6 @@ Read-only and empty-access tasks have execution evidence even though they advanc
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker and retry failures join every speculation before returning.
 Every error drops storage and leaves the committed prefix in the overlay; storage panics have no rollback guarantee.
+A storage panic can also unwind before later speculations join; those jobs finish on the pool and then release the store.
 Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the checked theorem.
 The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.

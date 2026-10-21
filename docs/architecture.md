@@ -28,7 +28,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/mod.rs` | Join speculation in input order and coordinate validation, retries, overlay commits, and the final merge with execution evidence |
 | `verified_optimistic_rt/workers.rs` | Submit speculation, rerun stale transactions on the coordinator, and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
-| `verified_optimistic_rt/validation.rs` | Compare each recorded read version with current storage |
+| `verified_optimistic_rt/validation.rs` | Compare each recorded read version with the overlay's current version |
 | `verified_optimistic_rt/commit.rs` | Apply ordered writes to the overlay and advance each written object's version once per transaction |
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value and version entry per object |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |

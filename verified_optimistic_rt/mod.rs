@@ -126,6 +126,9 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
 
 /// Speculate one epoch while validating and committing transactions in input order.
 /// Commits stay in `overlay` until every speculation has joined, then move into the store.
+/// The overlay must share no state with the store. After an error, it keeps the committed
+/// prefix, and `clear_versions` prepares it for reuse.
+/// A storage panic can unwind before later speculations join; they finish on `pool`.
 /// Task determinism and no bypass access remain application assumptions.
 pub fn run_epoch<
     S: VersionedCommitStore + 'static,
