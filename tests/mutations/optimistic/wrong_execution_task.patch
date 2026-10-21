@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -171,7 +171,7 @@
+@@ -220,7 +220,7 @@
      let (result, writes) = output;
      let tracked execution = Execution {
          task,

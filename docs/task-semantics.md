@@ -114,7 +114,9 @@ The optimistic runtime records dynamic reads through `ReadView::get` instead of 
 Its callbacks must support repeated execution, both at epoch start and after earlier transactions commit.
 Verus checks callback preconditions, preserves the complete callback output in execution evidence, and checks validation before commit.
 Each read records its object and the version returned by storage, including repeated reads and absent objects.
-Callbacks borrow the `ReadView` immutably, so Verus ties every recorded version to the storage that the callback read.
+Callbacks borrow the `ReadView` mutably, and `get` is the only way to read through it.
+Verus proves that each `get` appends its read, and the execution evidence takes the reads from the view after the callback returns.
+Each recorded version therefore matches the storage that the callback read, and no read is omitted.
 Storage implements the trusted `VersionedCommitStore` extension of `CommitStore`, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
 `new_versioned` clears versions, and `clear_versions` prepares storage returned by an earlier epoch while keeping its values.
 The runtime joins all initial speculation before committing and finishes each retry before its commit.

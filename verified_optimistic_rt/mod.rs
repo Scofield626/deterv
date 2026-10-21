@@ -1,9 +1,9 @@
-#![verifier::deprecated_postcondition_mut_ref_style(true)]
 //! Speculate concurrently, then validate and commit transactions in input order.
 //!
 //! All initial invocations read the epoch-start state before any commit.
 //! The coordinator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
+#![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::spec::sequential::{
     lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
     Transaction,
@@ -45,9 +45,10 @@ spec fn apply_executions<F, V, R>(
 }
 
 /// Each committed execution read the versions and values left by the preceding log prefix.
+#[verifier::prophetic]
 spec fn committed_executions<
     S: VersionedCommitStore,
-    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
     R,
 >(
     executions: Seq<Execution<F, S::Value, R>>,
@@ -87,7 +88,7 @@ pub struct EpochOutput<S: VersionedCommitStore, R, F> {
 }
 
 impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
-    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
  {
     pub closed spec fn result_values(&self) -> Seq<R> {
         self.results@
@@ -107,6 +108,7 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
 
     /// Every input task has one committed execution and its result.
     /// Storage holds the result of applying their writes in input order.
+    #[verifier::prophetic]
     pub closed spec fn completed(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
         let executions = self.executions@;
         &&& self.results.len() == tasks.len()
@@ -125,7 +127,7 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
 pub fn run_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(store: StoreHandle<S, Versioned>, pool: &TrustedPool, tasks: Vec<F>) -> (out: Result<
     EpochOutput<S, R, F>,
     String,
@@ -133,7 +135,7 @@ pub fn run_epoch<
     requires
         store.versions() == IMap::<ObjId, SeqNum>::empty(),
         tasks.len() < MAX_VERSION - INITIAL_VERSION,
-        forall|j: int, view: &ReadView<S>|
+        forall|j: int, view: &mut ReadView<S>|
             0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
     ensures
         out is Ok ==> out->Ok_0.completed(tasks@, store.values()),
@@ -177,7 +179,7 @@ pub fn run_epoch<
             n == input.len() == outputs.len(),
             n < MAX_VERSION - INITIAL_VERSION,
             results.len() == i,
-            forall|j: int, view: &ReadView<S>|
+            forall|j: int, view: &mut ReadView<S>|
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
             forall|j: int|
                 #![trigger outputs[j]]

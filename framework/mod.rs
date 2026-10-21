@@ -1,5 +1,3 @@
-#![verifier::deprecated_postcondition_mut_ref_style(true)]
-#![deny(unsafe_code)]
 //! Reusable, mechanism-agnostic verification framework.
 //!
 //! - types              — ObjId, SeqNum, TaskId, AuthorityId
@@ -11,6 +9,8 @@
 //! - gsm                — object-version protocol and global projection
 //! - commit             — commit_one, commit_effects
 //! - refinement         — final version equality from counts and completion
+#![verifier::deprecated_postcondition_mut_ref_style(true)]
+#![deny(unsafe_code)]
 pub mod commit;
 #[verifier::external]
 #[path = "../shared/commit_store.rs"]
