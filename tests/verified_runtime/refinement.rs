@@ -154,11 +154,15 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             task,
             Tracked(&mut state),
             Tracked(&authorities),
-            move |_view: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>)
+            Ghost(|_inputs: IMap<ObjId, u64>| ((), seq![(x, i), (y, i)])),
+            move |_view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
+                ensures
+                    out.1@ == seq![(x, i), (y, i)],
                 {
                     let mut writes = Vec::new();
                     writes.push((x, i));
                     writes.push((y, i));
+                    assert(writes@ =~= seq![(x, i), (y, i)]);
                     ((), writes)
                 },
         );
@@ -189,7 +193,11 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         task,
         Tracked(&mut state),
         Tracked(&authorities),
-        |_view: &TaskStore<InMemoryStore<u64>>| -> ((), Vec<(ObjId, u64)>) { ((), Vec::new()) },
+        Ghost(|_inputs: IMap<ObjId, u64>| ((), Seq::<(ObjId, u64)>::empty())),
+        |_view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
+            ensures
+                out.1@ == Seq::<(ObjId, u64)>::empty(),
+            { ((), Vec::new()) },
     );
     handles.push(empty_handle);
     let ghost log = state.log();

@@ -10,4 +10,4 @@ diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 +    (99, writes)
  }
  
- /// Commit and release tie the specified writes to the evidence a worker holds.
+ /// The read ties the input to storage; commit and release tie the writes to the evidence a worker holds.
