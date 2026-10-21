@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -257,7 +257,6 @@
+@@ -213,7 +213,6 @@
      proof {
          use_type_invariant(&view);
      }
