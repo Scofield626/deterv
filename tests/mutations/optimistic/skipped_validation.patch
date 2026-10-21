@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -194,7 +194,7 @@
+@@ -198,7 +198,7 @@
              store.versions() == sequential_execution(log).object_versions,
      {
          let (task, mut speculation) = output;
