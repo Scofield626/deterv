@@ -1,5 +1,5 @@
-#![warn(unsafe_code)]
 //! Verified task lifecycle with async dependency waits on worker-local executors.
+#![warn(unsafe_code)]
 use std::sync::Arc;
 use std::vec::Vec;
 

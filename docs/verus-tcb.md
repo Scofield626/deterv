@@ -280,6 +280,7 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
   (plain Rust outside the `verus!` block)
   Trusted predicate: a DashMap-backed key/value store implementing the
   external `CommitStore` trait faithfully.
+  Values are `Copy`, so reads and writes cannot run a user `Clone` that changes them.
   Justification: concrete store implementations are user-provided runtime
   code by design; the framework's trust in them is centralized in
   `StoreHandle` (above).
@@ -315,7 +316,7 @@ Use the repaired contracts and regression probes; the later fuel hint alone does
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
 
-### `verified_optimistic_rt/mod.rs` and `workers.rs`
+### `verified_optimistic_rt/mod.rs`, `speculation.rs`, and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
@@ -323,12 +324,22 @@ Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry
 `InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
 Shared reads lock one shard; operations through `&mut self` use the shards without locking.
 Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
+The counter panics on exhaustion rather than reuse an epoch, which would revive versions from that epoch.
+Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
 `reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
 Callback invocation is verified and requires each callback's precondition for every `ReadView`.
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
-Verus checks that every recorded version matches that storage.
-It does not check that `ReadView::get` records every read, because the `InvCell` log hides its contents from specifications.
+`ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the callback left behind.
+No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
+Recorded versions match the epoch's storage versions provided the trusted check below holds.
+
+- `assert_same_store` (`external_body`)
+  Trusted predicate: two handles at one non-zero-sized address have equal versions.
+  Justification: both borrows are live, so they denote one object; zero-sized handles fail the check because distinct zero-sized values can share an address.
+  Callbacks cannot construct a `ReadView`, so replacing the view is impossible and the check never fails.
+  Downstream callers: `speculate`.
+
 The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
 Workers share storage through `Arc` during speculation; the coordinator mutates it only after recovering exclusive ownership.

@@ -1,4 +1,3 @@
-#![deny(unsafe_code)]
 //! Versioned dependency controller module for the verified runtime.
 //!
 //! Each execution run uses one coordinator-owned VDC and its own history and task evidence.
@@ -12,6 +11,7 @@
 //! - `history.rs`: verified registration, completion history, and closure
 //! - `cells.rs`: verified handoff registration and terminal claims
 //! - `registration.rs`: pure list/slot modeling for registrations
+#![deny(unsafe_code)]
 
 mod cells;
 mod controller;
