@@ -1,0 +1,12 @@
+# expect: verified_optimistic_rt/mod.rs: assertion failed
+diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
+--- a/verified_optimistic_rt/mod.rs
++++ b/verified_optimistic_rt/mod.rs
+@@ -125,7 +125,6 @@
+             records[i].reads,
+         )
+     } by {
+-        committed[i].lemma_matches_semantics::<S>(semantics[i]);
+         assert(execution_outputs(records.take(i)) =~= committed_outputs(committed.take(i)));
+     }
+     lemma_task_value_refinement(initial, semantics, records);

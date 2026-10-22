@@ -8,7 +8,10 @@ use crate::framework::spec::sequential::{
     lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
     Transaction,
 };
-use crate::framework::spec::task::{values_after, values_agree_on, TaskOutput};
+use crate::framework::spec::task::{
+    execution_outputs, lemma_task_value_refinement, reads_determine_output, sequential_outputs,
+    values_after, values_agree_on, TaskExecution, TaskOutput, TaskSemantics,
+};
 use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
 use crate::verified_rt::pool::TrustedPool;
@@ -18,7 +21,7 @@ mod store;
 mod validation;
 mod workers;
 use commit::{commit_writes, unwritten, versions_bounded};
-pub use speculation::ReadView;
+pub use speculation::{deterministic_optimistic_task, ReadView};
 use speculation::{Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -32,18 +35,18 @@ verus! {
 broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties};
 
 /// Each execution's result and ordered writes.
-spec fn committed_outputs<F, V, R>(executions: Seq<Execution<F, V, R>>) -> Seq<TaskOutput<V, R>> {
-    executions.map_values(
+spec fn committed_outputs<F, V, R>(committed: Seq<Execution<F, V, R>>) -> Seq<TaskOutput<V, R>> {
+    committed.map_values(
         |e: Execution<F, V, R>| TaskOutput { result: e.result(), writes: e.writes() },
     )
 }
 
 /// Values after applying each execution's writes in input order.
-spec fn apply_executions<F, V, R>(
+spec fn apply_committed<F, V, R>(
     values: IMap<ObjId, V>,
-    executions: Seq<Execution<F, V, R>>,
+    committed: Seq<Execution<F, V, R>>,
 ) -> IMap<ObjId, V> {
-    values_after(values, committed_outputs(executions))
+    values_after(values, committed_outputs(committed))
 }
 
 /// Each committed execution read the versions and values left by the preceding log prefix.
@@ -54,17 +57,17 @@ spec fn committed_executions<
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
     R,
 >(
-    executions: Seq<Execution<F, S::Value, R>>,
+    committed: Seq<Execution<F, S::Value, R>>,
     tasks: Seq<F>,
     results: Seq<R>,
     log: Seq<Transaction>,
     initial: IMap<ObjId, S::Value>,
 ) -> bool {
-    &&& executions.len() == results.len() == log.len()
-    &&& executions.len() <= tasks.len()
+    &&& committed.len() == results.len() == log.len()
+    &&& committed.len() <= tasks.len()
     &&& forall|j: int|
-        0 <= j < executions.len() ==> {
-            let e = #[trigger] executions[j];
+        0 <= j < committed.len() ==> {
+            let e = #[trigger] committed[j];
             &&& e.invoked::<S>()
             &&& e.task() == tasks[j]
             &&& e.task_id() == j
@@ -74,10 +77,58 @@ spec fn committed_executions<
             &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
             &&& values_agree_on(
                 e.input_state(),
-                apply_executions(initial, executions.take(j)),
+                apply_committed(initial, committed.take(j)),
                 write_data_objs(e.reads()),
             )
         }
+}
+
+/// Deterministic callbacks' committed executions produce the sequential specification's outputs.
+proof fn lemma_sequential_outputs<
+    S: VersionedCommitStore,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+    R,
+>(
+    committed: Seq<Execution<F, S::Value, R>>,
+    tasks: Seq<F>,
+    results: Seq<R>,
+    log: Seq<Transaction>,
+    initial: IMap<ObjId, S::Value>,
+    semantics: Seq<TaskSemantics<S::Value, R>>,
+)
+    requires
+        committed_executions::<S, F, R>(committed, tasks, results, log, initial),
+        committed.len() == tasks.len() == semantics.len(),
+        forall|j: int|
+            0 <= j < tasks.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
+                tasks[j],
+                semantics[j],
+            ),
+    ensures
+        committed_outputs(committed) == sequential_outputs(initial, semantics),
+{
+    // Record each committed execution for the shared theorem.
+    let records = committed.map_values(
+        |e: Execution<F, S::Value, R>|
+            TaskExecution {
+                inputs: e.input_state(),
+                reads: write_data_objs(e.reads()),
+                output: TaskOutput { result: e.result(), writes: e.writes() },
+            },
+    );
+    assert forall|i: int| 0 <= i < records.len() implies {
+        &&& #[trigger] records[i].output == semantics[i](records[i].inputs)
+        &&& reads_determine_output(semantics[i], records[i].inputs, records[i].reads)
+        &&& values_agree_on(
+            records[i].inputs,
+            values_after(initial, execution_outputs(records.take(i))),
+            records[i].reads,
+        )
+    } by {
+        committed[i].lemma_matches_semantics::<S>(semantics[i]);
+        assert(execution_outputs(records.take(i)) =~= committed_outputs(committed.take(i)));
+    }
+    lemma_task_value_refinement(initial, semantics, records);
 }
 
 /// Successful epoch output, with private evidence for committed executions and final versions.
@@ -85,7 +136,7 @@ spec fn committed_executions<
 pub struct EpochOutput<S: VersionedCommitStore, R, F> {
     pub store: StoreHandle<S, Versioned>,
     pub results: Vec<R>,
-    executions: Tracked<Seq<Execution<F, S::Value, R>>>,
+    committed: Tracked<Seq<Execution<F, S::Value, R>>>,
     log: Ghost<Seq<Transaction>>,
     state: Ghost<ExecutionState>,
 }
@@ -105,6 +156,10 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         self.store.versions()
     }
 
+    pub closed spec fn storage_values(&self) -> IMap<ObjId, S::Value> {
+        self.store.values()
+    }
+
     pub closed spec fn final_state(&self) -> ExecutionState {
         self.state@
     }
@@ -113,20 +168,49 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
     /// Storage holds the result of applying their writes in input order.
     #[verifier::prophetic]
     pub closed spec fn completed(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
-        let executions = self.executions@;
+        let committed = self.committed@;
         &&& self.results.len() == tasks.len()
-        &&& committed_executions::<S, F, R>(executions, tasks, self.results@, self.log@, initial)
-        &&& self.store.values() == apply_executions(initial, executions)
+        &&& committed_executions::<S, F, R>(committed, tasks, self.results@, self.log@, initial)
+        &&& self.store.values() == apply_committed(initial, committed)
+    }
+
+    /// For deterministic callbacks, results and storage values equal their sequential outputs.
+    #[verifier::prophetic]
+    pub open spec fn serializes(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
+        forall|semantics: Seq<TaskSemantics<S::Value, R>>|
+            #![trigger sequential_outputs(initial, semantics)]
+            semantics.len() == tasks.len() && (forall|j: int|
+                0 <= j < tasks.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
+                    tasks[j],
+                    semantics[j],
+                )) ==> {
+                let outputs = sequential_outputs(initial, semantics);
+                &&& self.result_values() == outputs.map_values(
+                    |o: TaskOutput<S::Value, R>| o.result,
+                )
+                &&& self.storage_values() == values_after(initial, outputs)
+            }
+    }
+
+    pub fn results(&self) -> (results: &Vec<R>)
+        ensures
+            results@ == self.result_values(),
+    {
+        &self.results
     }
 
     /// Return storage; `clear_versions` prepares it for another epoch.
-    pub fn into_store(self) -> StoreHandle<S, Versioned> {
+    pub fn into_store(self) -> (store: StoreHandle<S, Versioned>)
+        ensures
+            store.values() == self.storage_values(),
+            store.versions() == self.storage_versions(),
+    {
         self.store
     }
 }
 
 /// Speculate one epoch, then validate and commit transactions in input order.
-/// Task determinism and no bypass access remain application assumptions.
+/// Sequential results assume deterministic callbacks; no bypass access remains an assumption.
 pub fn run_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
@@ -148,6 +232,7 @@ pub fn run_epoch<
             0 <= j < tasks.len() ==> #[trigger] out->Ok_0.log()[j].task_id == j,
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
+        out is Ok ==> out->Ok_0.serializes(tasks@, store.values()),
 {
     let ghost initial = store;
     let ghost input = tasks@;
@@ -171,7 +256,8 @@ pub fn run_epoch<
 
     let ghost outputs = speculations@;
     let ghost mut log: Seq<Transaction> = Seq::empty();
-    let tracked mut executions: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
+    // One record per task: the attempt that committed; attempts that failed validation are dropped.
+    let tracked mut committed: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
 
     // Validate, retry if needed, and commit each task in input order.
     for output in commit: speculations.into_iter()
@@ -193,8 +279,8 @@ pub fn run_epoch<
             versions_bounded(store.versions(), i as int),
             initial.versions() == IMap::<ObjId, SeqNum>::empty(),
             unwritten(store, initial),
-            store.values() == apply_executions(initial.values(), executions),
-            committed_executions::<S, F, R>(executions, input, results@, log, initial.values()),
+            store.values() == apply_committed(initial.values(), committed),
+            committed_executions::<S, F, R>(committed, input, results@, log, initial.values()),
             log.len() == i,
             store.versions() == sequential_execution(log).object_versions,
     {
@@ -220,15 +306,15 @@ pub fn run_epoch<
 
         proof {
             let ghost previous_log = log;
-            let ghost previous_executions = executions;
+            let ghost previous_committed = committed;
             log =
             log.push(Transaction { task_id: i as TaskId, access_set: write_data_objs(write_seq) });
-            executions.tracked_push(execution.get());
-            assert(committed_outputs(executions).drop_last() =~= committed_outputs(
-                previous_executions,
+            committed.tracked_push(execution.get());
+            assert(committed_outputs(committed).drop_last() =~= committed_outputs(
+                previous_committed,
             ));
             assert forall|j: int| 0 <= j <= i implies #[trigger] log.take(j) == previous_log.take(j)
-                && executions.take(j) == previous_executions.take(j) by {}
+                && committed.take(j) == previous_committed.take(j) by {}
         }
         results.push(result);
         i += 1;
@@ -238,17 +324,30 @@ pub fn run_epoch<
     proof {
         lemma_sequential_execution_executed_tasks(log);
         assert forall|j: int| 0 <= j < input.len() implies #[trigger] log[j].task_id == j by {
-            assert(executions[j].task_id() == j);
+            assert(committed[j].task_id() == j);
         }
         state =
         ExecutionState { object_versions: store.versions(), executed_tasks: log_task_ids(log) };
+        // The shared theorem gives sequential outputs for any deterministic specification.
+        assert forall|semantics: Seq<TaskSemantics<S::Value, R>>|
+            semantics.len() == input.len() && (forall|j: int|
+                0 <= j < input.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
+                    input[j],
+                    semantics[j],
+                )) implies {
+            let outputs = #[trigger] sequential_outputs(initial.values(), semantics);
+            &&& results@ == outputs.map_values(|o: TaskOutput<S::Value, R>| o.result)
+            &&& store.values() == values_after(initial.values(), outputs)
+        } by {
+            lemma_sequential_outputs(committed, input, results@, log, initial.values(), semantics);
+        }
     }
 
     Ok(
         EpochOutput {
             store,
             results,
-            executions: Tracked(executions),
+            committed: Tracked(committed),
             log: Ghost(log),
             state: Ghost(state),
         },
