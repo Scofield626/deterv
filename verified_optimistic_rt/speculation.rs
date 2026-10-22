@@ -150,16 +150,18 @@ fn recorded<'a, S: VersionedCommitStore>(
     }
 }
 
-/// Application contract: from a fresh view, the callback returns `semantics` of the view's values.
+/// Callback contract: from a fresh view, the callback returns `semantics` of the view's values.
 /// Its read set must cover every object that output depends on, including branch-dependent reads.
+/// Verus checks it for verified callbacks; otherwise it is the deterministic-task assumption.
 #[verifier::prophetic]
-pub open spec fn deterministic_callback<S: VersionedCommitStore, F, R>(
+pub open spec fn deterministic_optimistic_task<S: VersionedCommitStore, F, R>(
     task: F,
     semantics: TaskSemantics<S::Value, R>,
 ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
     forall|view: &mut ReadView<S>, out: (R, Vec<(ObjId, S::Value)>)| #[trigger]
         task.ensures((view,), out) && view.reads().len() == 0 ==> {
-            &&& (out.0, out.1@) == semantics(view.values())
+            &&& semantics(view.values()).result == out.0
+            &&& semantics(view.values()).writes == out.1@
             &&& reads_determine_output(
                 semantics,
                 view.values(),
@@ -219,16 +221,17 @@ impl<F, V, R> Execution<F, V, R> {
             }
     }
 
-    /// A deterministic callback's recorded invocation follows its specification.
-    pub(super) proof fn lemma_follows<S: VersionedCommitStore<Value = V>>(
+    /// The recorded attempt's output and read set match `semantics` at its input values.
+    pub(super) proof fn lemma_matches_semantics<S: VersionedCommitStore<Value = V>>(
         self,
         semantics: TaskSemantics<V, R>,
     ) where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>)
         requires
             self.invoked::<S>(),
-            deterministic_callback::<S, F, R>(self.task(), semantics),
+            deterministic_optimistic_task::<S, F, R>(self.task(), semantics),
         ensures
-            (self.result(), self.writes()) == semantics(self.input_state()),
+            semantics(self.input_state()).result == self.result(),
+            semantics(self.input_state()).writes == self.writes(),
             reads_determine_output(semantics, self.input_state(), write_data_objs(self.reads())),
     {
         let (view, output) = choose|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|

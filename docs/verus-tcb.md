@@ -17,11 +17,10 @@ Scope notes:
 
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
-The optimistic `run_epoch` establishes those premises in Verus for callbacks that satisfy `deterministic_callback`.
+For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
 For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
-Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `spawn_task` precondition.
-Verus checks it for verified bodies; the unchecked harness adapters assume it.
+For the pessimistic runtime, these assumptions introduce no new trusted annotations or verified task-body contracts.
 
 ## Summary of TSM-refactor trust changes
 
@@ -75,14 +74,6 @@ Verus checks it for verified bodies; the unchecked harness adapters assume it.
   Justification: `CommitStore::store_read` is an external runtime effect.
   Downstream callers: framework helpers and runtime tests that read through a
   `ReadWrite` handle.
-
-- `StoreHandle<S, ReadWrite>::value_at` (`uninterp spec`) and `read_held` (`external_body`)
-  Trusted predicate: under a held permit, `read_held` returns the object's value at that permit's authority and version.
-  The exclusive permit fixes the version while it is held, so repeated reads agree.
-  The authority distinguishes runs on one store, whose versions restart.
-  Nothing yet relates `value_at` across versions, so it describes reads but not application.
-  Justification: `CommitStore::store_read` is an external runtime effect.
-  Downstream callers: `TaskStore::read`, whose value is the task's `inputs()` entry.
 
 - `StoreHandle<S, Versioned>` operations (`external_body`) and `versions`/`values` (`uninterp spec`)
   Trusted predicate: `read` and `version` return an object's current value and version.
@@ -222,12 +213,15 @@ Verified registration removes first-access permissions from that state exactly o
 `Vdc` is a verified struct with exclusively borrowed registration storage.
 Workers retain their own cell handles and do not access the controller.
 The map keeps one unclaimed successor per object; versions remain part of each cell's identity.
-The standard-library `HashMap` uses `ObjId` keys and vstd's existing collection specifications.
+The standard-library `HashMap` uses `ObjId` keys, the shared `FxBuildHasher`, and vstd's existing collection specifications.
+The external-body `new_map` builds it with `with_capacity_and_hasher`, which vstd does not specify, and ensures an empty map.
 Those library specifications remain part of the trusted foundation.
 `create_successor` and `claim_consumer` explicitly assume `vstd::std_specs::hash::obeys_key_model::<ObjId>()`.
 This assumes deterministic hashing, agreement between runtime and logical equality, and cloning that preserves the value.
 `ObjId` contains one `u64` field and derives `Hash`, `Eq`, and `Clone`.
 The pinned Verus release does not prove this key-model property for custom types.
+They also assume `vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>()`, which vstd provides only for `RandomState`.
+`FxHasher` is stateless and deterministic, so every hasher it builds hashes equal keys equally.
 
 `Vdc::with_capacity` constructs empty tracked history explicitly and verifies its invariants; `Vdc::new` delegates with zero capacity.
 `next_task_id_with_state` uses a checked sequential counter and updates the allocated-ID set in verified code.
@@ -358,5 +352,5 @@ Callbacks must support execution at epoch start and during retries, read only th
 Worker and retry failures join every speculation before returning.
 Every error drops storage and leaves the committed prefix in the overlay; storage panics have no rollback guarantee.
 A storage panic can also unwind before later speculations join; those jobs finish on the pool and then release the store.
-Equality with sequential results is proved for callbacks satisfying `deterministic_callback`; eventual completion remains outside the checked theorem.
+Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`; eventual completion remains outside the checked theorem.
 The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.

@@ -1,5 +1,4 @@
 use std::future::Future;
-use std::sync::Arc;
 
 use tokio::task::JoinHandle;
 
@@ -20,12 +19,8 @@ use super::versioned_dependency_controller::{dedup_obj_versions, VersionedDepend
 /// |---------------------------------------|---------------------------------------------|
 /// | `get_prior_dependency_and_update`     | VDC registration (distributes `Permit`)|
 /// | `prior_notify.notified().await`       | wait on signals (permits available)   |
-/// | `remove_dependency`                   | (no ghost counterpart — cleanup only)       |
 /// | `body().await`                        | (business logic, orthogonal to ghost)       |
 /// | `notify.notify_one()`                 | notify successors (transfers permits) |
-///
-/// The `remove_dependency` call is a runtime cleanup operation with no
-/// ghost-model counterpart.
 ///
 /// The commit-before-signal ordering is structurally enforced: `body().await`
 /// completes before the `notify_one()` loop runs, because they are sequential
@@ -44,13 +39,13 @@ use super::versioned_dependency_controller::{dedup_obj_versions, VersionedDepend
 /// unique IDs.  In debug builds, duplicate IDs trigger a panic inside
 /// `get_prior_dependency_and_update`.
 ///
-/// # External preconditions (not enforced by this function)
+/// # Panics
 ///
-/// - **Version consistency**: The `obj_versions` must reflect the versions
-///   obtained from the controller's registration protocol (i.e., from a
-///   prior `get_prior_dependency_and_update` for the same objects).
+/// Panics if an object's versions are not registered consecutively and in
+/// order: each version after the initial one must follow its predecessor's
+/// registration.
 pub fn spawn_task<F, Fut, T>(
-    controller: Arc<VersionedDependencyController>,
+    controller: &mut VersionedDependencyController,
     obj_versions: Vec<(ObjId, SeqNum)>,
     task_id: TaskID,
     body: F,
@@ -60,12 +55,9 @@ where
     Fut: Future<Output = T> + Send,
     T: Send + 'static,
 {
-    // Deduplicate obj_versions by ObjId up front so that remove_dependency
-    // only removes the same keys that get_prior_dependency_and_update
-    // registered.  Without this, duplicate ObjIds with different SeqNums
-    // (e.g. [(obj,2),(obj,3)]) would cause remove_dependency to delete
-    // slots it never awaited — including the task's own next slot —
-    // leading to successor deadlocks.
+    // Deduplicate obj_versions by ObjId up front. Without this, duplicate
+    // ObjIds with different SeqNums (e.g. [(obj,2),(obj,3)]) would make the
+    // task claim its own next handoff and wait on it forever.
     let deduped = dedup_obj_versions(obj_versions);
 
     // Ghost: VDC registration (distributes Permit tokens)
@@ -77,9 +69,6 @@ where
         for prior_notify in prior_handles {
             prior_notify.notified().await;
         }
-        // Cleanup only — no ghost counterpart
-        controller.remove_dependency(deduped);
-
         // Ghost: business logic (orthogonal to ghost state)
         // Ghost: commit_effects(store, permits)
         let value = body().await;

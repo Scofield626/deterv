@@ -2,9 +2,9 @@
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -96,7 +96,7 @@
+@@ -97,7 +97,7 @@
          reads: ISet::empty().insert(source),
-         output: (result, writes@),
+         output: TaskOutput { result, writes: writes@ },
      };
 -    let committed = commit_effects(store, task_id, &writes, invariants, permits);
 +    let committed = commit_effects(store, task_id, &Vec::new(), invariants, permits);

@@ -49,7 +49,6 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: R
 
 /// Unchecked harness adapter: validate the footprint and allocate an ID before spawning.
 /// The shared spawn path maintains history; this adapter does not verify its callers.
-/// It assumes the deterministic-task contract for an unspecified task specification.
 #[verifier::external_body]
 pub(crate) fn spawn_task<T, F>(
     pool: &TrustedPool,
@@ -73,7 +72,6 @@ pub(crate) fn spawn_task<T, F>(
         task,
         Tracked(vdc_state),
         Tracked(authorities),
-        Ghost::assume_new(),
         body,
     )
 }

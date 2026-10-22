@@ -1,0 +1,16 @@
+# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -162,11 +162,6 @@
+         task.ensures((view,), out) && view.reads().len() == 0 ==> {
+             &&& semantics(view.values()).result == out.0
+             &&& semantics(view.values()).writes == out.1@
+-            &&& reads_determine_output(
+-                semantics,
+-                view.values(),
+-                write_data_objs(final(view).reads()),
+-            )
+         }
+ }
+ 

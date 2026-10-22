@@ -2,7 +2,7 @@
 diff --git a/verified_rt/vdc/controller.rs b/verified_rt/vdc/controller.rs
 --- a/verified_rt/vdc/controller.rs
 +++ b/verified_rt/vdc/controller.rs
-@@ -86,7 +86,7 @@
+@@ -100,7 +100,7 @@
              result.2@.value() is Pending,
      {
          let ghost before = self.pending();

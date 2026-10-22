@@ -136,7 +136,6 @@ pub fn run_round_verified(
             task,
             Tracked(&mut vdc_state),
             Tracked(&authorities),
-            Ghost::assume_new(),
             move |_store|
                 {
                     calibrated_work(spin_iters);
