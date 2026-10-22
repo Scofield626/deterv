@@ -77,8 +77,9 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     }
 }
 
-/// Deterministic-task assumption: from a fresh view, the callback returns `semantics` of the view's values.
+/// Callback contract: from a fresh view, the callback returns `semantics` of the view's values.
 /// Its read set must cover every object that output depends on, including branch-dependent reads.
+/// Verus checks it for verified callbacks; otherwise it is the deterministic-task assumption.
 #[verifier::prophetic]
 pub open spec fn deterministic_optimistic_task<S: VersionedCommitStore, F, R>(
     task: F,

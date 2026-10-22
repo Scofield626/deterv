@@ -92,11 +92,12 @@ type Reader<'a> = ReadView<'a, St>;
 
 type Output = (Option<u64>, Vec<(ObjId, u64)>);
 
-pub open spec fn read_spec(values: IMap<ObjId, u64>, x: ObjId) -> TaskOutput<u64, Option<u64>> {
-    TaskOutput { result: values.get(x), writes: Seq::empty() }
+/// Return the current value of `x`, then overwrite it with 7.
+pub open spec fn overwrite(values: IMap<ObjId, u64>, x: ObjId) -> TaskOutput<u64, Option<u64>> {
+    TaskOutput { result: values.get(x), writes: seq![(x, 7u64)] }
 }
 
-/// A callback that follows its specification gets the sequential results.
+/// A callback that follows its specification gets the sequential results and stored values.
 pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) {
     let x = ObjId { id: 0 };
     let task = move |view: &mut Reader| -> (out: Output)
@@ -104,9 +105,14 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
             final(view).reads().len() == old(view).reads().len() + 1,
             final(view).reads().last().0 == x,
             out.0 == old(view).values().get(x),
-            out.1@ == Seq::<(ObjId, u64)>::empty(),
-        { (view.get(x), Vec::new()) };
-    let ghost semantics = |values: IMap<ObjId, u64>| read_spec(values, x);
+            out.1@ == seq![(x, 7u64)],
+        {
+            let value = view.get(x);
+            let mut writes = Vec::new();
+            writes.push((x, 7));
+            (value, writes)
+        };
+    let ghost semantics = |values: IMap<ObjId, u64>| overwrite(values, x);
     assert forall|view: &mut Reader, out: Output| #[trigger]
         task.ensures((view,), out) && view.reads().len() == 0 implies reads_determine_output(
         semantics,
@@ -120,22 +126,26 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
             assert(reads.contains(x));
         }
     }
+    // Run the task twice: the second invocation must read the first one's write.
     let mut tasks = Vec::new();
     tasks.push(task);
     tasks.push(task);
+    let ghost input = tasks@;
     let store = StoreHandle::new_versioned(storage);
     let ghost initial = store.values();
     if let Ok(output) = run_epoch(store, pool, tasks) {
-        let results = output.results();
-        // Instantiate the epoch theorem with each task's specification.
+        // Apply the epoch theorem with each task's specification.
         proof {
+            output.lemma_serial_results(input, initial, seq![semantics, semantics]);
             reveal_with_fuel(sequential_outputs, 3);
-            reveal_with_fuel(values_after, 2);
-            let outputs = sequential_outputs(initial, seq![semantics, semantics]);
+            reveal_with_fuel(values_after, 3);
         }
-        // Both tasks return the epoch-start value of x, because neither writes.
+        // The first task reads the epoch-start value; the second reads the first task's write.
+        let results = output.results();
         assert(results@[0] == initial.get(x));
-        assert(results@[1] == initial.get(x));
+        assert(results@[1] == Some(7u64));
+        let store = output.into_store();
+        assert(store.values().get(x) == Some(7u64));
     }
 }
 

@@ -142,14 +142,17 @@ Its recorded read set must cover every input dependency, including branch-depend
 Verus checks this contract for verified callbacks; for unverified callbacks, it is the deterministic-task assumption.
 Results and values are compared with spec equality, so their types need structural equality; `Vec` and `String` results cannot discharge it.
 
-Under that contract, `run_epoch` proves `serializes`: results and final storage values equal `sequential_outputs` for the callbacks' specifications.
+Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for the callbacks' specifications.
+`run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
+A verified caller invokes `output.lemma_serial_results(tasks, initial, semantics)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and `deterministic_optimistic_task` supply the contract and read-coverage premises.
 The coordinator invariant supplies input agreement, because each committed read observed the value left by the preceding commits.
 All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
 `EpochOutput::results` and `into_store` expose the values the theorem describes, so verified callers can chain epochs.
-`serial_results` in `tests/verus/optimistic_contract.rs` discharges the contract for a verified callback and derives its concrete results.
+`serial_results` in `tests/verus/optimistic_contract.rs` discharges the contract for a verified callback that reads and overwrites one object.
+It derives that the second task reads the first task's write and that storage holds the last write.
 Eventual completion remains outside the theorem.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

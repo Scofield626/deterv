@@ -17,7 +17,7 @@ Scope notes:
 
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
-The optimistic `run_epoch` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
+For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
 For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
 Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `spawn_task` precondition.
