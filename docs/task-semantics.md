@@ -143,7 +143,8 @@ The coordinator invariant supplies input agreement, because each committed read 
 All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
 `EpochOutput::results` and `into_store` expose the values the theorem describes, so verified callers can chain epochs.
-`serial_results` in `tests/verus/optimistic_contract.rs` discharges the contract for a verified callback and derives its concrete results.
+`serial_results` in `tests/verus/optimistic_contract.rs` discharges the contract for a verified callback that reads and overwrites one object.
+It derives that the second task reads the first task's write and that storage holds the last write.
 Eventual completion remains outside the theorem.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

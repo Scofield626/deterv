@@ -28,7 +28,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Coordinate validation, retries, and commits in input order with execution evidence |
 | `verified_optimistic_rt/workers.rs` | Submit and join speculation, then recover exclusive storage ownership |
-| `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
+| `verified_optimistic_rt/speculation.rs` | Speculate, track reads, preserve verified callback outputs, and state the callback contract |
+| `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |
 | `verified_optimistic_rt/validation.rs` | Compare each recorded read version with current storage |
 | `verified_optimistic_rt/commit.rs` | Apply ordered writes and advance each written object's version once per transaction |
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value and version entry per object |
