@@ -123,15 +123,16 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
     let mut tasks = Vec::new();
     tasks.push(task);
     tasks.push(task);
+    let ghost input = tasks@;
     let store = StoreHandle::new_versioned(storage);
     let ghost initial = store.values();
     if let Ok(output) = run_epoch(store, pool, tasks) {
         let results = output.results();
-        // Instantiate the epoch theorem with each task's specification.
+        // Apply the epoch theorem with each task's specification.
         proof {
+            output.lemma_serial_results(input, initial, seq![semantics, semantics]);
             reveal_with_fuel(sequential_outputs, 3);
             reveal_with_fuel(values_after, 2);
-            let outputs = sequential_outputs(initial, seq![semantics, semantics]);
         }
         // Both tasks return the epoch-start value of x, because neither writes.
         assert(results@[0] == initial.get(x));

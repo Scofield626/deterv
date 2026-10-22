@@ -8,14 +8,12 @@ use crate::framework::spec::sequential::{
     lemma_sequential_execution_executed_tasks, log_task_ids, sequential_execution, ExecutionState,
     Transaction,
 };
-use crate::framework::spec::task::{
-    execution_outputs, lemma_task_value_refinement, reads_determine_output, sequential_outputs,
-    values_after, values_agree_on, TaskExecution, TaskOutput, TaskSemantics,
-};
+use crate::framework::spec::task::{values_after, values_agree_on, TaskOutput};
 use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::*;
 use crate::verified_rt::pool::TrustedPool;
 mod commit;
+mod refinement;
 mod speculation;
 mod store;
 mod validation;
@@ -83,54 +81,6 @@ spec fn committed_executions<
         }
 }
 
-/// Deterministic callbacks' committed executions produce the sequential specification's outputs.
-proof fn lemma_sequential_outputs<
-    S: VersionedCommitStore,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
-    R,
->(
-    committed: Seq<Execution<F, S::Value, R>>,
-    tasks: Seq<F>,
-    results: Seq<R>,
-    log: Seq<Transaction>,
-    initial: IMap<ObjId, S::Value>,
-    semantics: Seq<TaskSemantics<S::Value, R>>,
-)
-    requires
-        committed_executions::<S, F, R>(committed, tasks, results, log, initial),
-        committed.len() == tasks.len() == semantics.len(),
-        forall|j: int|
-            0 <= j < tasks.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
-                tasks[j],
-                semantics[j],
-            ),
-    ensures
-        committed_outputs(committed) == sequential_outputs(initial, semantics),
-{
-    // Record each committed execution for the shared theorem.
-    let records = committed.map_values(
-        |e: Execution<F, S::Value, R>|
-            TaskExecution {
-                inputs: e.input_state(),
-                reads: write_data_objs(e.reads()),
-                output: TaskOutput { result: e.result(), writes: e.writes() },
-            },
-    );
-    assert forall|i: int| 0 <= i < records.len() implies {
-        &&& #[trigger] records[i].output == semantics[i](records[i].inputs)
-        &&& reads_determine_output(semantics[i], records[i].inputs, records[i].reads)
-        &&& values_agree_on(
-            records[i].inputs,
-            values_after(initial, execution_outputs(records.take(i))),
-            records[i].reads,
-        )
-    } by {
-        committed[i].lemma_matches_semantics::<S>(semantics[i]);
-        assert(execution_outputs(records.take(i)) =~= committed_outputs(committed.take(i)));
-    }
-    lemma_task_value_refinement(initial, semantics, records);
-}
-
 /// Successful epoch output, with private evidence for committed executions and final versions.
 #[verifier::reject_recursive_types(S)]
 pub struct EpochOutput<S: VersionedCommitStore, R, F> {
@@ -174,24 +124,6 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         &&& self.store.values() == apply_committed(initial, committed)
     }
 
-    /// For deterministic callbacks, results and storage values equal their sequential outputs.
-    #[verifier::prophetic]
-    pub open spec fn serializes(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
-        forall|semantics: Seq<TaskSemantics<S::Value, R>>|
-            #![trigger sequential_outputs(initial, semantics)]
-            semantics.len() == tasks.len() && (forall|j: int|
-                0 <= j < tasks.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
-                    tasks[j],
-                    semantics[j],
-                )) ==> {
-                let outputs = sequential_outputs(initial, semantics);
-                &&& self.result_values() == outputs.map_values(
-                    |o: TaskOutput<S::Value, R>| o.result,
-                )
-                &&& self.storage_values() == values_after(initial, outputs)
-            }
-    }
-
     pub fn results(&self) -> (results: &Vec<R>)
         ensures
             results@ == self.result_values(),
@@ -210,7 +142,7 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
 }
 
 /// Speculate one epoch, then validate and commit transactions in input order.
-/// Sequential results assume deterministic callbacks; no bypass access remains an assumption.
+/// `EpochOutput::lemma_serial_results` derives sequential results; no bypass access remains an assumption.
 pub fn run_epoch<
     S: VersionedCommitStore + 'static,
     R: Send + 'static,
@@ -232,7 +164,6 @@ pub fn run_epoch<
             0 <= j < tasks.len() ==> #[trigger] out->Ok_0.log()[j].task_id == j,
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
-        out is Ok ==> out->Ok_0.serializes(tasks@, store.values()),
 {
     let ghost initial = store;
     let ghost input = tasks@;
@@ -328,19 +259,6 @@ pub fn run_epoch<
         }
         state =
         ExecutionState { object_versions: store.versions(), executed_tasks: log_task_ids(log) };
-        // The shared theorem gives sequential outputs for any deterministic specification.
-        assert forall|semantics: Seq<TaskSemantics<S::Value, R>>|
-            semantics.len() == input.len() && (forall|j: int|
-                0 <= j < input.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
-                    input[j],
-                    semantics[j],
-                )) implies {
-            let outputs = #[trigger] sequential_outputs(initial.values(), semantics);
-            &&& results@ == outputs.map_values(|o: TaskOutput<S::Value, R>| o.result)
-            &&& store.values() == values_after(initial.values(), outputs)
-        } by {
-            lemma_sequential_outputs(committed, input, results@, log, initial.values(), semantics);
-        }
     }
 
     Ok(

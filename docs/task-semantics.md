@@ -136,7 +136,7 @@ Its recorded read set must cover every input dependency, including branch-depend
 Verus checks this contract for verified callbacks; for unverified callbacks, it is the deterministic-task assumption.
 Results and values are compared with spec equality, so their types need structural equality; `Vec` and `String` results cannot discharge it.
 
-Under that contract, `run_epoch` proves `serializes`: results and final storage values equal `sequential_outputs` for the callbacks' specifications.
+Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for the callbacks' specifications.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and `deterministic_optimistic_task` supply the contract and read-coverage premises.
 The coordinator invariant supplies input agreement, because each committed read observed the value left by the preceding commits.
