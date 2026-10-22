@@ -64,7 +64,7 @@ It also applies the theorem to dependent tasks, absent sources, empty batches, d
 A mutation check confirms that omitting the branch read fails the theorem's read-coverage premise.
 The execution records are mathematical data, not evidence that a worker ran or storage applied a batch.
 Each runtime must separately connect its callbacks, input observations, and application evidence to the shared theorem.
-Neither runtime currently discharges all these premises; their end-to-end value arguments retain the assumptions above.
+The optimistic runtime discharges these premises for callbacks that satisfy `deterministic_optimistic_task`, as [described below](#optimistic-epochs).
 `StoreHandle<S, ReadWrite>::read` has no value postcondition, so the pessimistic runtime cannot yet establish input agreement.
 No trusted storage contract is added or strengthened.
 
@@ -129,20 +129,24 @@ A successful `EpochOutput` exposes task completion, final storage values, and fi
 It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.
 
-The value argument additionally assumes deterministic callback control flow, stable values, and the same no-bypass restriction as above.
-Equal immutable inputs and equal responses to corresponding reads must produce the same next read, result, and ordered writes.
-This includes branch-dependent reads, absent objects, and duplicate write keys.
-The callback's Verus postcondition is not a proof of this determinism assumption.
+Equality with sequential execution additionally assumes stable values and the same no-bypass restriction as above.
+Each callback states its behavior with a `TaskSemantics` specification through `deterministic_optimistic_task`.
+From a fresh view, the callback's postcondition must return that specification's result and ordered writes for the view's values.
+Its recorded read set must cover every input dependency, including branch-dependent reads and absent objects.
+Verus checks this contract for verified callbacks; for unverified callbacks, it is the deterministic-task assumption.
+Results and values are compared with spec equality, so their types need structural equality; `Vec` and `String` results cannot discharge it.
 
-Induct on committed transactions in input order.
+Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for the callbacks' specifications.
+`run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
+A verified caller invokes `output.lemma_serial_results(tasks, initial, semantics)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
+The proof applies `lemma_task_value_refinement` to the committed executions in input order.
+Execution evidence and `deterministic_optimistic_task` supply the contract and read-coverage premises.
+The coordinator invariant supplies input agreement, because each committed read observed the value left by the preceding commits.
 All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
-When initial speculation passes validation, no earlier committed transaction wrote an object that it read.
-Verus checks that storage therefore still holds each recorded value.
-Induction on the callback's read sequence then gives the same branch choices, reads, result, and writes as sequential execution.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
-No commit overlaps the retry, so the same callback argument applies directly to that prefix.
-Verified application of the validated writes extends the sequential prefix, including ordered duplicate writes.
-The coordinator invariant states input agreement with the same `values_agree_on` premise as `lemma_task_value_refinement`.
-Only the callback induction, which uses the determinism assumption and supplies the contract and read-coverage premises, remains a written argument outside Verus.
+`EpochOutput::results` and `into_store` expose the values the theorem describes, so verified callers can chain epochs.
+`serial_results` in `tests/verus/optimistic_contract.rs` discharges the contract for a verified callback that reads and overwrites one object.
+It derives that the second task reads the first task's write and that storage holds the last write.
+Eventual completion remains outside the theorem.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

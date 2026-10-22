@@ -1,0 +1,16 @@
+# expect: verified_optimistic_rt/refinement.rs: assertion failed
+diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
+--- a/verified_optimistic_rt/mod.rs
++++ b/verified_optimistic_rt/mod.rs
+@@ -73,11 +73,6 @@
+             &&& log[j].task_id == j
+             &&& log[j].access_set == write_data_objs(e.writes())
+             &&& reads_match(e.reads(), sequential_execution(log.take(j)).object_versions)
+-            &&& values_agree_on(
+-                e.input_state(),
+-                apply_committed(initial, committed.take(j)),
+-                write_data_objs(e.reads()),
+-            )
+         }
+ }
+ 

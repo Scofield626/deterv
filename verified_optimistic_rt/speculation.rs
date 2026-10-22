@@ -6,8 +6,9 @@
 #![verifier::deprecated_postcondition_mut_ref_style(false)]
 
 use super::validation::reads_match;
+use crate::framework::spec::task::{reads_determine_output, TaskSemantics};
 use crate::framework::spec::versions::head_version;
-use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
+use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::{ObjId, SeqNum};
 use std::sync::Arc;
 use vstd::prelude::*;
@@ -76,6 +77,26 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     }
 }
 
+/// Callback contract: from a fresh view, the callback returns `semantics` of the view's values.
+/// Its read set must cover every object that output depends on, including branch-dependent reads.
+/// Verus checks it for verified callbacks; otherwise it is the deterministic-task assumption.
+#[verifier::prophetic]
+pub open spec fn deterministic_optimistic_task<S: VersionedCommitStore, F, R>(
+    task: F,
+    semantics: TaskSemantics<S::Value, R>,
+) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
+    forall|view: &mut ReadView<S>, out: (R, Vec<(ObjId, S::Value)>)| #[trigger]
+        task.ensures((view,), out) && view.reads().len() == 0 ==> {
+            &&& semantics(view.values()).result == out.0
+            &&& semantics(view.values()).writes == out.1@
+            &&& reads_determine_output(
+                semantics,
+                view.values(),
+                write_data_objs(final(view).reads()),
+            )
+        }
+}
+
 /// Check that a callback left its `&mut ReadView` on the original store.
 /// Trusted premise: two live borrows of one non-zero-sized address denote one handle.
 /// Callbacks cannot construct a `ReadView`, so this check cannot fail.
@@ -125,6 +146,30 @@ impl<F, V, R> Execution<F, V, R> {
                 &&& output.0 == self.result
                 &&& output.1@ == self.writes
             }
+    }
+
+    /// The recorded attempt's output and read set match `semantics` at its input values.
+    pub(super) proof fn lemma_matches_semantics<S: VersionedCommitStore<Value = V>>(
+        self,
+        semantics: TaskSemantics<V, R>,
+    ) where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>)
+        requires
+            self.invoked::<S>(),
+            deterministic_optimistic_task::<S, F, R>(self.task(), semantics),
+        ensures
+            semantics(self.input_state()).result == self.result(),
+            semantics(self.input_state()).writes == self.writes(),
+            reads_determine_output(semantics, self.input_state(), write_data_objs(self.reads())),
+    {
+        let (view, output) = choose|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|
+            {
+                &&& #[trigger] self.task.ensures((view,), output)
+                &&& view.values() == self.input_state
+                &&& view.reads() == Seq::<(ObjId, SeqNum)>::empty()
+                &&& final(view).reads() == self.reads
+                &&& output.0 == self.result
+                &&& output.1@ == self.writes
+            };
     }
 
     // Open contracts expose these identity facts without exposing private fields.
