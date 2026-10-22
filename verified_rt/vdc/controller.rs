@@ -1,6 +1,7 @@
 //! Controller construction and task-ID allocation for one execution run.
 use crate::verified_rt::authority_cell::AuthorityCell;
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
+use crate::framework::fxhash::FxBuildHasher;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -13,6 +14,18 @@ use vstd::iset::ISet;
 use vstd::prelude::*;
 
 verus! {
+
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExFxBuildHasher(FxBuildHasher);
+
+#[verifier::external_body]
+fn new_map(capacity: usize) -> (map: HashMap<ObjId, AuthorityCellEntry, FxBuildHasher>)
+    ensures
+        map@ == Map::<ObjId, AuthorityCellEntry>::empty(),
+{
+    HashMap::with_capacity_and_hasher(capacity, FxBuildHasher)
+}
 
 /// Opaque, consumable task-ID allocation token for this execution run.
 pub struct VTaskId {
@@ -38,7 +51,7 @@ impl VTaskId {
 /// Use its returned history, task IDs, and completion evidence only within that run.
 pub struct Vdc {
     /// Each object's latest cell whose consumer has not yet been assigned.
-    pub(super) map: HashMap<ObjId, AuthorityCellEntry>,
+    pub(super) map: HashMap<ObjId, AuthorityCellEntry, FxBuildHasher>,
     pub(super) next_id: u64,
 }
 
@@ -58,6 +71,7 @@ impl Vdc {
         proof {
             // Trust ObjId's derived Hash, Eq, and Clone implementations; see docs/verus-tcb.md.
             assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
+            assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
         }
         let entry = self.map.remove(&slot.0).unwrap();
         proof {
@@ -91,6 +105,7 @@ impl Vdc {
         proof {
             // Trust ObjId's derived Hash, Eq, and Clone implementations; see docs/verus-tcb.md.
             assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
+            assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
         }
         self.map.insert(slot.0, AuthorityCellEntry { cell: cell.clone(), take_cap });
         assert(self.pending() =~= before.insert(slot.0, cell));
@@ -169,7 +184,7 @@ impl Vdc {
             result.1@.allocated_task_ids() == ISet::<TaskId>::empty(),
             result.1@.auth_ids() == IMap::<ObjId, AuthorityId>::empty(),
     {
-        let controller = Vdc { map: HashMap::with_capacity(capacity), next_id: 0 };
+        let controller = Vdc { map: new_map(capacity), next_id: 0 };
         assert(controller.pending() =~= Map::empty());
         (controller, Tracked(VdcState::empty()))
     }
