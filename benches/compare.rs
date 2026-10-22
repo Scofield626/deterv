@@ -264,6 +264,7 @@ fn print_help() {
 /// Symmetric with `run_round_verified`: same Poisson schedule, same calibrated
 /// work, same coordinated-omission-free latency (vs scheduled arrival).
 fn run_round_unverified(
+    objects: usize,
     workers: usize,
     spin_iters: u64,
     lat_stride: u64,
@@ -276,9 +277,8 @@ fn run_round_unverified(
         .unwrap();
 
     rt.block_on(async {
-        // Each generated access can create one successor slot, including pending versions.
-        let capacity = requests.iter().map(Vec::len).sum();
-        let controller = Arc::new(VersionedDependencyController::with_capacity(capacity));
+        // The controller keeps one pending handoff per touched object.
+        let mut controller = VersionedDependencyController::with_capacity(objects);
         let n = requests.len();
         let stride = if lat_stride == 0 {
             1
@@ -312,14 +312,19 @@ fn run_round_unverified(
             };
             let completion_body = completion.clone();
             // Like the verified runner, wait on a counter so the timer excludes awaiting every handle.
-            drop(spawn_task(controller.clone(), obj_versions, tid, move || async move {
-                calibrated_work(spin_iters);
-                if let Some((lat, slot)) = lat {
-                    let done = start.elapsed().as_nanos() as u64;
-                    lat[slot].store(done.saturating_sub(sched));
-                }
-                completion_body.complete_one();
-            }));
+            drop(spawn_task(
+                &mut controller,
+                obj_versions,
+                tid,
+                move || async move {
+                    calibrated_work(spin_iters);
+                    if let Some((lat, slot)) = lat {
+                        let done = start.elapsed().as_nanos() as u64;
+                        lat[slot].store(done.saturating_sub(sched));
+                    }
+                    completion_body.complete_one();
+                },
+            ));
         }
 
         completion.wait();
@@ -445,6 +450,7 @@ fn main() {
                             )
                         }
                         Runtime::Unverified => run_round_unverified(
+                            workload.touched_objs.len(),
                             cfg.workers,
                             spin_iters,
                             cfg.lat_stride,
