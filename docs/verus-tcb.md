@@ -17,7 +17,7 @@ Scope notes:
 
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
-The optimistic `run_epoch` establishes those premises in Verus for callbacks that satisfy `deterministic_callback`.
+The optimistic `run_epoch` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
 For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
 For the pessimistic runtime, these assumptions introduce no new trusted annotations or verified task-body contracts.
@@ -343,5 +343,5 @@ Read-only and empty-access tasks have execution evidence even though they advanc
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning.
 Every error drops storage, including the committed prefix; storage panics have no rollback guarantee.
-Equality with sequential results is proved for callbacks satisfying `deterministic_callback`; eventual completion remains outside the checked theorem.
+Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`; eventual completion remains outside the checked theorem.
 The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.

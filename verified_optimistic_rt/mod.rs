@@ -21,7 +21,7 @@ mod store;
 mod validation;
 mod workers;
 use commit::{commit_writes, unwritten, versions_bounded};
-pub use speculation::{deterministic_callback, ReadView};
+pub use speculation::{deterministic_optimistic_task, ReadView};
 use speculation::{Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -100,7 +100,7 @@ proof fn lemma_sequential_outputs<
         committed_executions::<S, F, R>(committed, tasks, results, log, initial),
         committed.len() == tasks.len() == semantics.len(),
         forall|j: int|
-            0 <= j < tasks.len() ==> #[trigger] deterministic_callback::<S, F, R>(
+            0 <= j < tasks.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
                 tasks[j],
                 semantics[j],
             ),
@@ -125,7 +125,7 @@ proof fn lemma_sequential_outputs<
             records[i].reads,
         )
     } by {
-        committed[i].lemma_follows::<S>(semantics[i]);
+        committed[i].lemma_matches_semantics::<S>(semantics[i]);
         assert(execution_outputs(records.take(i)) =~= committed_outputs(committed.take(i)));
     }
     lemma_task_value_refinement(initial, semantics, records);
@@ -180,7 +180,7 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
         forall|semantics: Seq<TaskSemantics<S::Value, R>>|
             #![trigger sequential_outputs(initial, semantics)]
             semantics.len() == tasks.len() && (forall|j: int|
-                0 <= j < tasks.len() ==> #[trigger] deterministic_callback::<S, F, R>(
+                0 <= j < tasks.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
                     tasks[j],
                     semantics[j],
                 )) ==> {
@@ -331,7 +331,7 @@ pub fn run_epoch<
         // The shared theorem gives sequential outputs for any deterministic specification.
         assert forall|semantics: Seq<TaskSemantics<S::Value, R>>|
             semantics.len() == input.len() && (forall|j: int|
-                0 <= j < input.len() ==> #[trigger] deterministic_callback::<S, F, R>(
+                0 <= j < input.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
                     input[j],
                     semantics[j],
                 )) implies {

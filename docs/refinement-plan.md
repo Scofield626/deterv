@@ -6,7 +6,7 @@ Versions identify predecessor accesses; versions alone do not establish equality
 
 `lemma_task_value_refinement` checks the induction over task positions in the reference log.
 A written argument establishes its per-task premises for the pessimistic runtime.
-The optimistic `run_epoch` establishes them in Verus for callbacks that satisfy `deterministic_callback`.
+The optimistic `run_epoch` establishes them in Verus for callbacks that satisfy `deterministic_optimistic_task`.
 It does not reorder runtime traces or require each intermediate store to equal a sequential prefix.
 For example, independent tasks `T0: x = 1` and `T1: y = 1` may finish in either order.
 Each task still produces its reference writes.

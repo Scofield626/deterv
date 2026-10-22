@@ -77,10 +77,10 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     }
 }
 
-/// Application contract: from a fresh view, the callback returns `semantics` of the view's values.
+/// Deterministic-task assumption: from a fresh view, the callback returns `semantics` of the view's values.
 /// Its read set must cover every object that output depends on, including branch-dependent reads.
 #[verifier::prophetic]
-pub open spec fn deterministic_callback<S: VersionedCommitStore, F, R>(
+pub open spec fn deterministic_optimistic_task<S: VersionedCommitStore, F, R>(
     task: F,
     semantics: TaskSemantics<S::Value, R>,
 ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
@@ -147,14 +147,14 @@ impl<F, V, R> Execution<F, V, R> {
             }
     }
 
-    /// A deterministic callback's recorded invocation follows its specification.
-    pub(super) proof fn lemma_follows<S: VersionedCommitStore<Value = V>>(
+    /// The recorded attempt's output and read set match `semantics` at its input values.
+    pub(super) proof fn lemma_matches_semantics<S: VersionedCommitStore<Value = V>>(
         self,
         semantics: TaskSemantics<V, R>,
     ) where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>)
         requires
             self.invoked::<S>(),
-            deterministic_callback::<S, F, R>(self.task(), semantics),
+            deterministic_optimistic_task::<S, F, R>(self.task(), semantics),
         ensures
             semantics(self.input_state()).result == self.result(),
             semantics(self.input_state()).writes == self.writes(),

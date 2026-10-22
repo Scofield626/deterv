@@ -64,7 +64,7 @@ It also applies the theorem to dependent tasks, absent sources, empty batches, d
 A mutation check confirms that omitting the branch read fails the theorem's read-coverage premise.
 The execution records are mathematical data, not evidence that a worker ran or storage applied a batch.
 Each runtime must separately connect its callbacks, input observations, and application evidence to the shared theorem.
-The optimistic runtime discharges these premises for callbacks that satisfy `deterministic_callback`, as [described below](#optimistic-epochs).
+The optimistic runtime discharges these premises for callbacks that satisfy `deterministic_optimistic_task`, as [described below](#optimistic-epochs).
 `StoreHandle<S, ReadWrite>::read` has no value postcondition, so the pessimistic runtime cannot yet establish input agreement.
 No trusted storage contract is added or strengthened.
 
@@ -130,7 +130,7 @@ It also states that each committed read observed the value left by the preceding
 These guarantees include empty-access tasks.
 
 Equality with sequential execution additionally assumes stable values and the same no-bypass restriction as above.
-Each callback states its behavior with a `TaskSemantics` specification through `deterministic_callback`.
+Each callback states its behavior with a `TaskSemantics` specification through `deterministic_optimistic_task`.
 From a fresh view, the callback's postcondition must return that specification's result and ordered writes for the view's values.
 Its recorded read set must cover every input dependency, including branch-dependent reads and absent objects.
 Verus checks this contract for verified callbacks; for unverified callbacks, it is the deterministic-task assumption.
@@ -138,7 +138,7 @@ Results and values are compared with spec equality, so their types need structur
 
 Under that contract, `run_epoch` proves `serializes`: results and final storage values equal `sequential_outputs` for the callbacks' specifications.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
-Execution evidence and `deterministic_callback` supply the contract and read-coverage premises.
+Execution evidence and `deterministic_optimistic_task` supply the contract and read-coverage premises.
 The coordinator invariant supplies input agreement, because each committed read observed the value left by the preceding commits.
 All initial speculative executions finish before the first commit, so their reads observe epoch-start values under the no-bypass assumption.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
