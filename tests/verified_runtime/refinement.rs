@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use super::runtime::DirectStore;
 use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
+use crate::framework::spec::task::TaskOutput;
 use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
 use crate::verified_rt::task::{collect_terminal_permit, spawn_task};
@@ -154,7 +155,9 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             task,
             Tracked(&mut state),
             Tracked(&authorities),
-            Ghost(|_inputs: IMap<ObjId, u64>| ((), seq![(x, i), (y, i)])),
+            Ghost(
+                |_inputs: IMap<ObjId, u64>| TaskOutput { result: (), writes: seq![(x, i), (y, i)] },
+            ),
             move |_view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
                 ensures
                     out.1@ == seq![(x, i), (y, i)],
@@ -193,7 +196,10 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         task,
         Tracked(&mut state),
         Tracked(&authorities),
-        Ghost(|_inputs: IMap<ObjId, u64>| ((), Seq::<(ObjId, u64)>::empty())),
+        Ghost(
+            |_inputs: IMap<ObjId, u64>|
+                TaskOutput { result: (), writes: Seq::<(ObjId, u64)>::empty() },
+        ),
         |_view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
             ensures
                 out.1@ == Seq::<(ObjId, u64)>::empty(),
