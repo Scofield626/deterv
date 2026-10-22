@@ -1,0 +1,17 @@
+# expect: framework/spec/task.rs: postcondition not satisfied
+diff --git a/framework/spec/task.rs b/framework/spec/task.rs
+--- a/framework/spec/task.rs
++++ b/framework/spec/task.rs
+@@ -101,11 +101,7 @@
+             let execution = #[trigger] executions[i];
+             &&& execution.output == tasks[i](execution.inputs)
+             &&& reads_determine_output(tasks[i], execution.inputs, execution.reads)
+-            &&& values_agree_on(
+-                execution.inputs,
+-                values_after(initial, execution_outputs(executions.take(i))),
+-                execution.reads,
+-            )
++            &&& true
+         }
+ }
+ 

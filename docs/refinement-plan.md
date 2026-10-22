@@ -1,10 +1,12 @@
 # Refinement implementation plan
 
-The value argument targets final-store equality with sequential execution of the registration log, under the [task and store assumptions](task-semantics.md).
+For the pessimistic runtime, the value argument targets final-store equality with sequential execution of the registration log, under the [task and store assumptions](task-semantics.md).
 Task determinism remains an explicit assumption: equal declared input values and immutable inputs produce equal results and writes.
 Versions identify predecessor accesses; versions alone do not establish equality of values.
 
-The written argument uses induction over task positions in the reference log.
+`lemma_task_value_refinement` checks the induction over task positions in the reference log.
+A written argument establishes its per-task premises for the pessimistic runtime.
+For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes them in Verus for callbacks that satisfy `deterministic_optimistic_task`.
 It does not reorder runtime traces or require each intermediate store to equal a sequential prefix.
 For example, independent tasks `T0: x = 1` and `T1: y = 1` may finish in either order.
 Each task still produces its reference writes.
@@ -26,10 +28,11 @@ Each task still produces its reference writes.
 1. **Final state.**
    State the written final-value conclusion separately from the existing verified version-and-completion theorem.
 
-The selected scope is to state the deterministic-task assumption while preserving the task and storage APIs.
+The runtime integrations still state the deterministic-task assumption while preserving the task and storage APIs.
 Equal declared input values and fixed immutable inputs must produce equal results and ordered write vectors.
-No standalone value model or checked value-induction theorem is included.
-Final-value equality remains a written argument under these assumptions, outside the checked runtime theorem.
+The shared task value model and `lemma_task_value_refinement` now check the conditional induction independently of either runtime.
+Runtime callers must establish the callback contract, read coverage, and input agreement with prior writes before using that theorem.
+For the pessimistic runtime, final-value equality remains a written argument under these assumptions, outside the checked runtime theorem.
 The deterministic-task assumption alone does not establish that actual reads equal reference inputs.
 Do not model a changing shared store with an ordinary pure `view(&self)` function.
 Any trusted storage or task adapter must state its assumptions in `verus-tcb.md`.
@@ -119,7 +122,8 @@ Task completion remains a separate runtime obligation, and values remain outside
 ## Current refinement boundary
 
 Slices 1–3 establish predecessor versions, generated object-version transitions, and their runtime ownership path.
-Slice 4 states the deterministic-task assumption; the value induction remains a written argument.
+Slice 4 states the deterministic-task assumption; the framework now verifies the conditional value induction separately.
+Connecting either runtime's execution evidence to all premises of that theorem remains separate work.
 The runtime final theorem still proves versions and task completion, including the GSM projection of harvested permits.
 It does not establish a global runtime-to-GSM execution trace or final stored-value equality.
 The value argument requires deterministic task bodies, no bypass of declared accesses, and faithful storage.

@@ -12,6 +12,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/types.rs` | Object, version, task, and authority-identity types |
 | `framework/spec/versions.rs` | Current object version and version advancement |
 | `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
+| `framework/spec/task.rs` | Ordered write application, task value contracts, sequential outputs, and conditional value refinement |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
@@ -27,7 +28,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Coordinate validation, retries, and commits in input order with execution evidence |
 | `verified_optimistic_rt/workers.rs` | Submit and join speculation, then recover exclusive storage ownership |
-| `verified_optimistic_rt/speculation.rs` | Speculate, track reads, and preserve verified callback outputs |
+| `verified_optimistic_rt/speculation.rs` | Speculate, track reads, preserve verified callback outputs, and state the callback contract |
+| `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |
 | `verified_optimistic_rt/validation.rs` | Compare each recorded read version with current storage |
 | `verified_optimistic_rt/commit.rs` | Apply ordered writes and advance each written object's version once per transaction |
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value and version entry per object |

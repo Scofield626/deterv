@@ -16,7 +16,9 @@ Scope notes:
   runtime code but are not part of this annotation inventory.
 
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
-The induction from these assumptions to final-value equality is a written argument, outside Verus.
+Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
+For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
+For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
 The checked runtime theorem covers final versions and task completion.
 For the pessimistic runtime, these assumptions introduce no new trusted annotations or verified task-body contracts.
 
@@ -209,12 +211,15 @@ Verified registration removes first-access permissions from that state exactly o
 `Vdc` is a verified struct with exclusively borrowed registration storage.
 Workers retain their own cell handles and do not access the controller.
 The map keeps one unclaimed successor per object; versions remain part of each cell's identity.
-The standard-library `HashMap` uses `ObjId` keys and vstd's existing collection specifications.
+The standard-library `HashMap` uses `ObjId` keys, the shared `FxBuildHasher`, and vstd's existing collection specifications.
+The external-body `new_map` builds it with `with_capacity_and_hasher`, which vstd does not specify, and ensures an empty map.
 Those library specifications remain part of the trusted foundation.
 `create_successor` and `claim_consumer` explicitly assume `vstd::std_specs::hash::obeys_key_model::<ObjId>()`.
 This assumes deterministic hashing, agreement between runtime and logical equality, and cloning that preserves the value.
 `ObjId` contains one `u64` field and derives `Hash`, `Eq`, and `Clone`.
 The pinned Verus release does not prove this key-model property for custom types.
+They also assume `vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>()`, which vstd provides only for `RandomState`.
+`FxHasher` is stateless and deterministic, so every hasher it builds hashes equal keys equally.
 
 `Vdc::with_capacity` constructs empty tracked history explicitly and verifies its invariants; `Vdc::new` delegates with zero capacity.
 `next_task_id_with_state` uses a checked sequential counter and updates the allocated-ID set in verified code.
@@ -297,7 +302,7 @@ Benchmark drivers that use the same spawn implementation still need to establish
 
 Controller routing and token transfer are verified against vstd collection and atomic specifications.
 Those foundational specifications, the `ObjId` key model, runtime scheduling, notification delivery, and reads and writes to shared store state remain trusted.
-The value induction remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
+For the pessimistic runtime, establishing the premises of `lemma_task_value_refinement` from runtime evidence remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
 
 ## Verification evidence
 
@@ -341,5 +346,5 @@ Read-only and empty-access tasks have execution evidence even though they advanc
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker failures drain initial speculation before returning.
 Every error drops storage, including the committed prefix; storage panics have no rollback guarantee.
-Equality with serial callback results also requires deterministic callbacks; eventual completion remains outside the checked theorem.
-The [optimistic value argument](task-semantics.md#optimistic-epochs) states the additional semantic assumptions and induction.
+Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`; eventual completion remains outside the checked theorem.
+The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.
