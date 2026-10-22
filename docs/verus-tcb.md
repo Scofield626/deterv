@@ -211,12 +211,15 @@ Verified registration removes first-access permissions from that state exactly o
 `Vdc` is a verified struct with exclusively borrowed registration storage.
 Workers retain their own cell handles and do not access the controller.
 The map keeps one unclaimed successor per object; versions remain part of each cell's identity.
-The standard-library `HashMap` uses `ObjId` keys and vstd's existing collection specifications.
+The standard-library `HashMap` uses `ObjId` keys, the shared `FxBuildHasher`, and vstd's existing collection specifications.
+The external-body `new_map` builds it with `with_capacity_and_hasher`, which vstd does not specify, and ensures an empty map.
 Those library specifications remain part of the trusted foundation.
 `create_successor` and `claim_consumer` explicitly assume `vstd::std_specs::hash::obeys_key_model::<ObjId>()`.
 This assumes deterministic hashing, agreement between runtime and logical equality, and cloning that preserves the value.
 `ObjId` contains one `u64` field and derives `Hash`, `Eq`, and `Clone`.
 The pinned Verus release does not prove this key-model property for custom types.
+They also assume `vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>()`, which vstd provides only for `RandomState`.
+`FxHasher` is stateless and deterministic, so every hasher it builds hashes equal keys equally.
 
 `Vdc::with_capacity` constructs empty tracked history explicitly and verifies its invariants; `Vdc::new` delegates with zero capacity.
 `next_task_id_with_state` uses a checked sequential counter and updates the allocated-ID set in verified code.
