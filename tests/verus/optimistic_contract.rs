@@ -126,6 +126,7 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
             assert(reads.contains(x));
         }
     }
+    // Run the task twice: the second invocation must read the first one's write.
     let mut tasks = Vec::new();
     tasks.push(task);
     tasks.push(task);
