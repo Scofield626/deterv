@@ -6,7 +6,7 @@ diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
              records[i].reads,
          )
      } by {
--        executions[i].lemma_follows::<S>(semantics[i]);
-         assert(execution_outputs(records.take(i)) =~= committed_outputs(executions.take(i)));
+-        committed[i].lemma_follows::<S>(semantics[i]);
+         assert(execution_outputs(records.take(i)) =~= committed_outputs(committed.take(i)));
      }
      lemma_task_value_refinement(initial, semantics, records);
