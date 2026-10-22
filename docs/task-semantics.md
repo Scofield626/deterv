@@ -137,6 +137,8 @@ Verus checks this contract for verified callbacks; for unverified callbacks, it 
 Results and values are compared with spec equality, so their types need structural equality; `Vec` and `String` results cannot discharge it.
 
 Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for the callbacks' specifications.
+`run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
+A verified caller invokes `output.lemma_serial_results(tasks, initial, semantics)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and `deterministic_optimistic_task` supply the contract and read-coverage premises.
 The coordinator invariant supplies input agreement, because each committed read observed the value left by the preceding commits.
