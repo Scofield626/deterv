@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/workers.rs b/verified_optimistic_rt/workers.rs
 --- a/verified_optimistic_rt/workers.rs
 +++ b/verified_optimistic_rt/workers.rs
-@@ -122,7 +122,7 @@
+@@ -141,7 +141,7 @@
                      store.layered_values(*epoch_local_committed),
                      epoch_local_committed.versions(),
                  ),

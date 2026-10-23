@@ -221,23 +221,15 @@ pub fn run_epoch<
         let joined = job.join();
         let mut next = None;
         if failure.is_none() {
-            match joined {
-                Ok((task, speculation)) => {
-                    if validate_reads(epoch_local_committed, &speculation.reads) {
-                        next = Some(speculation);
-                    } else {
-                        // No commit can race with this retry, so its reads need no second validation.
-                        match retry_speculation(
-                            &shared,
-                            epoch_local_committed,
-                            task,
-                            Ghost(i as nat),
-                        ) {
-                            Ok((_, replacement)) => next = Some(replacement),
-                            Err(error) => failure = Some(error),
-                        }
-                    }
-                },
+            let ghost task = input[i as int];
+            match accept_speculation(
+                joined,
+                &shared,
+                epoch_local_committed,
+                Ghost(task),
+                Ghost(i as nat),
+            ) {
+                Ok(speculation) => next = Some(speculation),
                 Err(error) => failure = Some(error),
             }
         }
@@ -267,8 +259,97 @@ pub fn run_epoch<
     if let Some(error) = failure {
         return Err(error);
     }
-    // All workers have joined, so the coordinator owns the store and can merge into it.
+    finish_epoch(
+        shared,
+        epoch_local_committed,
+        results,
+        Tracked(committed),
+        Ghost(log),
+        Ghost(input),
+    )
+}
 
+/// Keep a joined speculation whose reads match this epoch's commits; otherwise retry it.
+/// No commit can race with the retry, so its reads need no second validation.
+fn accept_speculation<
+    S: VersionedCommitStore,
+    R,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+>(
+    joined: Result<(F, Speculation<F, S::Value, R>), String>,
+    store: &StoreHandle<S, Versioned>,
+    epoch_local_committed: &mut StoreHandle<S, Versioned>,
+    Ghost(task): Ghost<F>,
+    Ghost(task_id): Ghost<nat>,
+) -> (out: Result<Speculation<F, S::Value, R>, String>)
+    requires
+        joined matches Ok(joined) ==> joined.0 == task && joined.1.from::<S>(
+            task,
+            task_id,
+            store.values(),
+            store.versions(),
+        ),
+        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
+        layered(*store, *old(epoch_local_committed)),
+    ensures
+        epoch_local_committed.values() == old(epoch_local_committed).values(),
+        epoch_local_committed.versions() == old(epoch_local_committed).versions(),
+        out matches Ok(speculation) ==> {
+            let e = speculation.execution@;
+            &&& speculation.wf()
+            &&& e.invoked::<S>()
+            &&& e.task() == task
+            &&& e.task_id() == task_id
+            &&& reads_match(e.reads(), epoch_local_committed.versions())
+            &&& values_agree_on(
+                e.input_state(),
+                store.layered_values(*epoch_local_committed),
+                write_data_objs(e.reads()),
+            )
+        },
+{
+    let (callback, speculation) = match joined {
+        Ok(joined) => joined,
+        Err(error) => return Err(error),
+    };
+    if validate_reads(epoch_local_committed, &speculation.reads) {
+        return Ok(speculation);
+    }
+    match retry_speculation(store, epoch_local_committed, callback, Ghost(task_id)) {
+        Ok((_, replacement)) => Ok(replacement),
+        Err(error) => Err(error),
+    }
+}
+
+/// Merge this epoch's commits into the reclaimed store and package the epoch output.
+fn finish_epoch<S: VersionedCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)>(
+    shared: Arc<StoreHandle<S, Versioned>>,
+    epoch_local_committed: &mut StoreHandle<S, Versioned>,
+    results: Vec<R>,
+    Tracked(committed): Tracked<Seq<Execution<F, S::Value, R>>>,
+    Ghost(log): Ghost<Seq<Transaction>>,
+    Ghost(tasks): Ghost<Seq<F>>,
+) -> (out: Result<EpochOutput<S, R, F>, String>)
+    requires
+        committed.len() == tasks.len(),
+        committed_executions::<S, F, R>(committed, tasks, results@, log, (*shared).values()),
+        layered(*shared, *old(epoch_local_committed)),
+        (*shared).layered_values(*old(epoch_local_committed)) == apply_committed(
+            (*shared).values(),
+            committed,
+        ),
+        old(epoch_local_committed).versions() == sequential_execution(log).object_versions,
+    ensures
+        out is Ok ==> out->Ok_0.completed(tasks, (*shared).values()),
+        out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
+        out is Ok ==> out->Ok_0.log().len() == tasks.len(),
+        out is Ok ==> forall|j: int|
+            0 <= j < tasks.len() ==> #[trigger] out->Ok_0.log()[j].task_id == j,
+        out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
+        out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
+        out is Ok ==> epoch_local_committed.versions() == IMap::<ObjId, SeqNum>::empty(),
+{
+    // All workers have joined, so the coordinator owns the store and can merge into it.
     let mut store = match reclaim_store(shared) {
         Ok(store) => store,
         Err(error) => return Err(error),
@@ -279,7 +360,7 @@ pub fn run_epoch<
     proof {
         lemma_sequential_execution_executed_tasks(log);
         assert(store.versions() =~= sequential_execution(log).object_versions);
-        assert forall|j: int| 0 <= j < input.len() implies #[trigger] log[j].task_id == j by {
+        assert forall|j: int| 0 <= j < tasks.len() implies #[trigger] log[j].task_id == j by {
             assert(committed[j].task_id() == j);
         }
         state =

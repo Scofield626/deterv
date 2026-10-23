@@ -10,7 +10,6 @@ use crate::framework::spec::task::{reads_determine_output, TaskSemantics};
 use crate::framework::spec::versions::head_version;
 use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
-use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -309,24 +308,6 @@ impl<F, V, R> Speculation<F, V, R> {
         &&& self.execution@.input_state() == values
         &&& reads_match(self.reads@, versions)
     }
-}
-
-/// A pool job speculates against the shared epoch-start store.
-pub(super) async fn speculate_shared<
-    S: VersionedCommitStore,
-    R,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(store: Arc<StoreHandle<S, Versioned>>, task: F, task_id: Ghost<nat>) -> (out: (
-    F,
-    Speculation<F, S::Value, R>,
-))
-    requires
-        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-    ensures
-        out.0 == task,
-        out.1.from::<S>(task, task_id@, (*store).values(), (*store).versions()),
-{
-    speculate(&store, None, task, task_id)
 }
 
 /// Speculate with a fresh read sequence, including on retry.

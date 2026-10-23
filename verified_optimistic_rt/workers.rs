@@ -3,7 +3,7 @@
 //! Initial tasks share the epoch-start store, which no commit changes before the epoch ends.
 //! A retry runs on the coordinator and reads the epoch-local committed store first.
 //! `reclaim_store` is the trusted adapter that returns exclusive ownership after workers join.
-use super::speculation::{layered, speculate, speculate_shared, ReadView, Speculation};
+use super::speculation::{layered, speculate, ReadView, Speculation};
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
 use crate::framework::types::ObjId;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
@@ -86,6 +86,25 @@ fn submit_speculation<
                     ),
             { LocalFuture::new(speculate_shared(shared, task, Ghost(task_id))) },
     )
+}
+
+/// Adapt `speculate` for pool jobs, which need an owned future over the epoch-start store.
+/// The pinned Verus rejects async blocks, so this async fn owns the `Arc` instead.
+async fn speculate_shared<
+    S: VersionedCommitStore,
+    R,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+>(store: Arc<StoreHandle<S, Versioned>>, task: F, task_id: Ghost<nat>) -> (out: (
+    F,
+    Speculation<F, S::Value, R>,
+))
+    requires
+        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
+    ensures
+        out.0 == task,
+        out.1.from::<S>(task, task_id@, (*store).values(), (*store).versions()),
+{
+    speculate(&store, None, task, task_id)
 }
 
 /// Rerun a stale transaction on the coordinator against this epoch's commits.
