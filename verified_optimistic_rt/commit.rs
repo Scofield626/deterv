@@ -1,4 +1,4 @@
-//! Apply one transaction's writes to the coordinator-owned epoch-local committed store.
+//! Apply one transaction's writes to the validator-owned epoch-local committed store.
 //!
 //! Writes keep their callback order, so the last write to an object wins.
 //! Each written object's version advances once, even when the write sequence repeats it.

@@ -1,7 +1,7 @@
-//! Worker submission, coordinator retries, and storage ownership for optimistic epochs.
+//! Worker submission, validator retries, and storage ownership for optimistic epochs.
 //!
 //! Initial tasks share the epoch-start store, which no commit changes before the epoch ends.
-//! A retry runs on the coordinator and reads the epoch-local committed store first.
+//! A retry runs on the validator and reads the epoch-local committed store first.
 //! `reclaim_store` is the trusted adapter that returns exclusive ownership after workers join.
 use super::speculation::{layered, speculate, ReadView, Speculation};
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
@@ -107,7 +107,7 @@ async fn speculate_shared<
     speculate(&store, None, task, task_id)
 }
 
-/// Rerun a stale transaction on the coordinator against this epoch's commits.
+/// Rerun a stale transaction on the validator against this epoch's commits.
 pub(super) fn retry_speculation<
     S: VersionedCommitStore,
     R,

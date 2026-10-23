@@ -1,6 +1,6 @@
 //! Speculative execution for one transaction.
 //! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
-//! The coordinator validates the reads before committing the writes and returning the result.
+//! The validator checks the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output and read sequence to the storage it read.
 // Postconditions name a `&mut` argument's entry value with `old` and its exit value with `final`.
 #![verifier::deprecated_postcondition_mut_ref_style(false)]
@@ -191,7 +191,7 @@ fn assert_same_store<S: VersionedCommitStore>(
 
 /// A retry can change reads, writes, and result without changing the transaction identity.
 /// Only `speculate` constructs this evidence, binding all three to one verified callback invocation.
-/// Private fields prevent the coordinator from relabeling or mixing initial and retry outputs.
+/// Private fields prevent the validator from relabeling or mixing initial and retry outputs.
 pub(super) tracked struct Execution<F, V, R> {
     ghost task: F,
     ghost task_id: nat,
@@ -258,7 +258,7 @@ impl<F, V, R> Execution<F, V, R> {
         self.task_id
     }
 
-    // The coordinator uses these values to prove its public completion contract.
+    // The validator uses these values to prove its public completion contract.
     pub(super) closed spec fn input_state(self) -> IMap<ObjId, V> {
         self.input_state
     }

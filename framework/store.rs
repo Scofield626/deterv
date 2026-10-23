@@ -175,7 +175,7 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         self.inner.store_read_versioned(object)
     }
 
-    /// Exclusive access lets storage skip locks while the coordinator validates.
+    /// Exclusive access lets storage skip locks while the validator checks versions.
     #[verifier::external_body]
     pub fn version(&mut self, object: &ObjId) -> (out: SeqNum)
         ensures

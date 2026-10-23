@@ -2,7 +2,7 @@
 //!
 //! All initial invocations read the epoch-start store.
 //! Commits stay in an epoch-local committed store until the epoch ends.
-//! The coordinator retries stale invocations against the committed prefix, then applies their writes.
+//! The validator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::spec::sequential::{
@@ -177,7 +177,7 @@ pub fn run_epoch<
     let ghost initial = store;
     let ghost input = tasks@;
 
-    // Submit all tasks before committing, so workers speculate while the coordinator commits.
+    // Submit all tasks before committing, so workers speculate while the validator commits.
     let n = tasks.len();
     let shared = Arc::new(store);
     let jobs = submit_epoch(&shared, pool, tasks);
@@ -349,7 +349,7 @@ fn finish_epoch<S: VersionedCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
         out is Ok ==> epoch_local_committed.versions() == IMap::<ObjId, SeqNum>::empty(),
 {
-    // All workers have joined, so the coordinator owns the store and can merge into it.
+    // All workers have joined, so the validator owns the store and can merge into it.
     let mut store = match reclaim_store(shared) {
         Ok(store) => store,
         Err(error) => return Err(error),
