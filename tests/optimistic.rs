@@ -11,6 +11,7 @@ use proptest::test_runner::FileFailurePersistence;
 
 type Writes = Vec<(ObjId, u64)>;
 
+#[derive(Default)]
 struct Store {
     values: Mutex<HashMap<ObjId, u64>>,
     versions: Mutex<HashMap<ObjId, SeqNum>>,
@@ -68,6 +69,19 @@ impl VersionedCommitStore for Store {
 
     fn store_clear_versions(&mut self) {
         self.versions.lock().unwrap().clear();
+    }
+
+    // Only advanced objects move, together with their commit-log entries.
+    fn store_merge(&mut self, epoch_local_committed: &mut Self) {
+        let written = std::mem::take(&mut *epoch_local_committed.values.lock().unwrap());
+        let advanced = std::mem::take(&mut *epoch_local_committed.versions.lock().unwrap());
+        let mut commits = std::mem::take(&mut *epoch_local_committed.commits.lock().unwrap());
+        commits.retain(|(_, writes)| writes.iter().all(|(id, _)| advanced.contains_key(id)));
+        self.commits.lock().unwrap().append(&mut commits);
+        for (object, version) in advanced {
+            self.values.lock().unwrap().insert(object, written[&object]);
+            self.versions.lock().unwrap().insert(object, version);
+        }
     }
 }
 
@@ -129,11 +143,16 @@ async fn shared_readers_and_blind_writers_do_not_retry() {
 #[tokio::test]
 async fn retry_failure_reports_committed_prefix_and_prevents_reuse() {
     let mut runtime = OptimisticRuntime::new(Store::new([]), 2.try_into().unwrap());
-    let tasks: Vec<_> = (0..2)
+    let tasks: Vec<_> = (0..3)
         .map(|index| {
             move |view: &mut ReadView<'_, Store>| {
                 if index == 1 {
                     assert!(view.get(object(0)).is_none(), "retry failed");
+                }
+                if index == 2 {
+                    // Still speculating when the retry fails.
+                    std::thread::sleep(Duration::from_millis(30));
+                    return ((), vec![]);
                 }
                 ((), vec![(object(0), index)])
             }
@@ -192,6 +211,7 @@ async fn storage_receives_epoch_local_task_ids() {
 async fn values_need_neither_clone_nor_sync() {
     // Cell makes this owned value Send but not Sync; Value has no Clone impl.
     struct Value(std::cell::Cell<u64>);
+    #[derive(Default)]
     struct OwnedStore(Store);
 
     impl CommitStore for OwnedStore {
@@ -225,6 +245,10 @@ async fn values_need_neither_clone_nor_sync() {
 
         fn store_clear_versions(&mut self) {
             self.0.store_clear_versions();
+        }
+
+        fn store_merge(&mut self, epoch_local_committed: &mut Self) {
+            self.0.store_merge(&mut epoch_local_committed.0);
         }
     }
 
@@ -320,89 +344,104 @@ proptest! {
 }
 
 #[tokio::test]
-async fn speculation_finishes_before_any_write_is_applied() {
+async fn speculation_reads_the_epoch_start_store() {
     let key = object(0);
     let mut runtime = OptimisticRuntime::new(Store::new([(key, 0)]), 2.try_into().unwrap());
-    let commits = runtime.store().commits.clone();
-    let (writer_tx, writer_rx) = tokio::sync::oneshot::channel();
-    let writer_tx = Mutex::new(Some(writer_tx));
-    let (reader_tx, reader_rx) = tokio::sync::oneshot::channel();
-    let reader_tx = Mutex::new(Some(reader_tx));
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
-    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Vec<(ObjId, u64)>) + Send>;
+    let (committed_tx, committed_rx) = std::sync::mpsc::channel();
+    let committed_rx = Mutex::new(Some(committed_rx));
+    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (Option<u64>, Writes) + Send>;
     let tasks: Vec<Task> = vec![
-        Box::new(move |_| {
-            writer_tx.lock().unwrap().take().unwrap().send(()).unwrap();
-            (0, vec![(key, 1)])
+        Box::new(move |_| (None, vec![(key, 1)])),
+        // Only the retry reads 1, after task 0 commits to the epoch-local committed store.
+        Box::new(move |view| {
+            let value = view.get(key);
+            if value == Some(1) {
+                committed_tx.send(()).unwrap();
+            }
+            (value, vec![])
         }),
         Box::new(move |view| {
-            let before = view.get(key).unwrap();
             // Gate only the speculative call. The retry observes the committed value.
-            if let Some(ready) = reader_tx.lock().unwrap().take() {
-                assert_eq!(before, 0);
-                ready.send(()).unwrap();
-                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            if let Some(committed) = committed_rx.lock().unwrap().take() {
+                committed.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(view.get(key), Some(0));
             }
-            (before, vec![])
+            (view.get(key), vec![])
         }),
     ];
-    let run = runtime.run_epoch(tasks);
-    tokio::pin!(run);
-    tokio::select! {
-        result = &mut run => panic!("completed while reader was blocked: {result:?}"),
-        ready = tokio::time::timeout(Duration::from_secs(5), async {
-            writer_rx.await.unwrap();
-            reader_rx.await.unwrap();
-        }) => { ready.unwrap(); },
-    }
-    tokio::select! {
-        result = &mut run => panic!("completed while reader was blocked: {result:?}"),
-        _ = tokio::time::sleep(Duration::from_millis(30)) => {},
-    }
-    assert!(commits.lock().unwrap().is_empty());
-    release_tx.send(()).unwrap();
-    let output = run.await.unwrap();
-    assert_eq!(output.results, [0, 1]);
-    assert_eq!(output.retries, 1);
-    assert_eq!(*commits.lock().unwrap(), vec![(0, vec![(key, 1)])]);
+    let output = runtime.run_epoch(tasks).await.unwrap();
+    assert_eq!(output.results, [None, Some(1), Some(1)]);
+    assert_eq!(output.retries, 2);
 }
 
 #[tokio::test]
-async fn cancellation_during_retry_preserves_only_the_committed_prefix() {
+async fn speculative_failure_discards_the_accepted_prefix() {
+    let mut runtime = OptimisticRuntime::new(Store::new([]), 2.try_into().unwrap());
+    let (committed_tx, committed_rx) = std::sync::mpsc::channel();
+    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> ((), Writes) + Send>;
+    let tasks: Vec<Task> = vec![
+        Box::new(move |_| ((), vec![(object(0), 1)])),
+        // Only the retry reads a value, after task 0 commits to the epoch-local committed store.
+        // The retry fails first.
+        Box::new(move |view| {
+            if view.get(object(0)).is_some() {
+                committed_tx.send(()).unwrap();
+                panic!("retry failed");
+            }
+            ((), vec![])
+        }),
+        Box::new(move |_| {
+            committed_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            panic!("speculation failed");
+        }),
+    ];
+    let error = runtime.run_epoch(tasks).await.unwrap_err();
+    assert!(matches!(
+        error,
+        EpochError::Worker {
+            task: 2,
+            committed: 0,
+            ..
+        }
+    ));
+    assert_eq!(runtime.store().store_read(&object(0)), None);
+    assert!(runtime.store().commits.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cancellation_leaves_the_store_unchanged() {
     let object = ObjId::new(0);
     let mut runtime = OptimisticRuntime::new(Store::new([(object, 0)]), 2.try_into().unwrap());
-    let (retry_tx, retry_rx) = tokio::sync::oneshot::channel();
-    let retry_tx = Mutex::new(Some(retry_tx));
+    let (committed_tx, mut committed_rx) = tokio::sync::mpsc::unbounded_channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
-    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Vec<(ObjId, u64)>) + Send>;
+    type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Writes) + Send>;
     let tasks: Vec<Task> = vec![
         Box::new(move |_| (0, vec![(object, 1)])),
+        // Only the retry reads 1, after task 0 commits to the epoch-local committed store.
         Box::new(move |view| {
             let value = view.get(object).unwrap();
             if value == 1 {
-                retry_tx.lock().unwrap().take().unwrap().send(()).unwrap();
-                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                committed_tx.send(()).unwrap();
             }
-            (value, vec![(object, value + 1)])
+            (value, vec![])
         }),
-        Box::new(move |_| (3, vec![(object, 99)])),
+        Box::new(move |_| {
+            release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            (2, vec![])
+        }),
     ];
     {
         let run = runtime.run_epoch(tasks);
         tokio::pin!(run);
         tokio::select! {
-            result = &mut run => panic!("completed before retry release: {result:?}"),
-            ready = tokio::time::timeout(Duration::from_secs(5), retry_rx) => {
+            result = &mut run => panic!("completed while speculation was blocked: {result:?}"),
+            ready = tokio::time::timeout(Duration::from_secs(5), committed_rx.recv()) => {
                 ready.unwrap().unwrap();
             },
         }
     }
-    assert_eq!(runtime.store().store_read(&object), Some(1));
-    assert_eq!(
-        *runtime.store().commits.lock().unwrap(),
-        vec![(0, vec![(object, 1)])]
-    );
+    assert_eq!(runtime.store().store_read(&object), Some(0));
+    assert!(runtime.store().commits.lock().unwrap().is_empty());
     assert!(matches!(
         runtime
             .run_epoch(vec![|_: &mut ReadView<'_, Store>| ((), vec![])])
@@ -413,5 +452,5 @@ async fn cancellation_during_retry_preserves_only_the_committed_prefix() {
     // Retain the commit log, then join workers before checking for late writes.
     let commits = runtime.store().commits.clone();
     drop(runtime);
-    assert_eq!(*commits.lock().unwrap(), vec![(0, vec![(object, 1)])]);
+    assert!(commits.lock().unwrap().is_empty());
 }

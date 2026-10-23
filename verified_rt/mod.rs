@@ -11,7 +11,7 @@
 //! |-----------|-------------------------------------------------------|
 //! | `authority_cell` | Internal per-slot authority-transfer substrate |
 //! | `signal`  | `TrustedNotify` + `GhostOneShot<G>` (legacy blocking signal / async ghost channel) |
-//! | `vdc`     | `Vdc` (`DashMap`-backed) + proof contract     |
+//! | `vdc`     | `Vdc` (`HashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `state`   | `Authorities` and `TerminalPermits`                  |
@@ -22,7 +22,7 @@
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
 //! | `GhostOneShot::{send,wait}`    | cross-thread relay of the one `phase` token (Tokio notification permit); the **only** handoff-content trust |
-//! | `Vdc` map operations    | `dashmap::DashMap` (sharded) — controller cap/cell bookkeeping |
+//! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |

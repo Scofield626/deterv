@@ -31,4 +31,8 @@ pub trait VersionedCommitStore: CommitStore {
 
     /// Return every object to the initial version and keep its value.
     fn store_clear_versions(&mut self);
+
+    /// Move each object `epoch_local_committed` advanced into this store, with value and version.
+    /// Afterwards, `epoch_local_committed` has no advanced objects.
+    fn store_merge(&mut self, epoch_local_committed: &mut Self);
 }

@@ -84,6 +84,8 @@ pub trait ExVersionedCommitStore: CommitStore {
     fn store_write_advance(&mut self, task_id: TaskId, obj: &ObjId, value: Self::Value);
 
     fn store_clear_versions(&mut self);
+
+    fn store_merge(&mut self, epoch_local_committed: &mut Self);
 }
 
 /// Runtime store owned by the framework. Tasks borrow an access-checked
@@ -214,7 +216,7 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         self.inner.store_read_versioned(object)
     }
 
-    /// Exclusive access lets storage skip locks while the coordinator validates.
+    /// Exclusive access lets storage skip locks while the validator checks versions.
     #[verifier::external_body]
     pub fn version(&mut self, object: &ObjId) -> (out: SeqNum)
         ensures
@@ -256,6 +258,26 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
             self.versions() == IMap::<ObjId, SeqNum>::empty(),
     {
         self.inner.store_clear_versions()
+    }
+
+    /// Values seen through `epoch_local_committed`: objects it advanced, then this store.
+    pub open spec fn layered_values(&self, epoch_local_committed: Self) -> IMap<ObjId, S::Value> {
+        self.values().union_prefer_right(
+            epoch_local_committed.values().restrict(epoch_local_committed.versions().dom()),
+        )
+    }
+
+    /// Move the objects `epoch_local_committed` advanced into this store; it keeps no versions.
+    #[verifier::external_body]
+    pub(crate) fn merge(&mut self, epoch_local_committed: &mut Self)
+        ensures
+            self.values() == old(self).layered_values(*old(epoch_local_committed)),
+            self.versions() == old(self).versions().union_prefer_right(
+                old(epoch_local_committed).versions(),
+            ),
+            epoch_local_committed.versions() == IMap::<ObjId, SeqNum>::empty(),
+    {
+        self.inner.store_merge(&mut epoch_local_committed.inner)
     }
 }
 

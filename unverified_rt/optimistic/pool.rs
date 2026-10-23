@@ -52,7 +52,7 @@ pub(super) struct WorkerPool {
 }
 
 // One running and one queued job per worker, so a worker that finishes a job
-// does not wait for the coordinator to submit the next one.
+// does not wait for the validator to submit the next one.
 const JOBS_PER_WORKER: usize = 2;
 
 impl WorkerPool {

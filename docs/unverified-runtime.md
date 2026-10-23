@@ -5,7 +5,8 @@ It is also linked into the Verus-built comparison benchmark as an external modul
 It is not covered by `VdcState::finish`.
 
 The coordinator supplies each task's `(object, version)` accesses.
-The `VersionedDependencyController` maps these to prior and successor notification slots.
+The coordinator-owned `VersionedDependencyController` maps these to prior and successor notifications.
+Like the verified `Vdc`, it keeps one pending notification per object, so each object's versions must be registered consecutively and in order.
 A Tokio task waits for its predecessors, executes its async body, and notifies its successors.
 Reads and writes use the same dependency rule.
 
@@ -31,7 +32,8 @@ Tasks keep transaction-local state themselves; returned writes do not change rea
 Both read views record dependencies, but their storage sources and read outcomes differ.
 The epoch runtime's `optimistic::ReadView` reads the unchanged `CommitStore` during speculative execution; it does not copy a snapshot.
 Each task buffers writes privately, and `get` returns `Option<Value>`.
-After all speculative tasks finish, the epoch runtime processes them in order, reruns conflicting tasks against updated storage, and applies accepted writes.
+As speculative tasks finish, the epoch runtime processes them in order and applies accepted writes to an epoch-local committed store.
+It reruns conflicting tasks on the calling thread, reading the epoch-local committed store before the store, and merges it into the store when the epoch ends.
 
 `BlockStmReadView` lets the concurrent driver read published speculative versions while other transactions execute.
 The driver selects the highest writer position before the reader, or the initial store value if no earlier version exists.

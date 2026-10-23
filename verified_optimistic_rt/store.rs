@@ -134,7 +134,7 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
             .map_or(INITIAL, |entry| entry.version(epoch))
     }
 
-    // The coordinator calls this only for the first write to an object in a transaction.
+    // The validator calls this only for the first write to an object in a transaction.
     fn store_write_advance(&mut self, _task_id: TaskId, obj: &ObjId, value: V) {
         let epoch = self.epoch;
         let entry = self
@@ -150,5 +150,35 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
     // A reused epoch would revive old versions, so exhaustion stops the store.
     fn store_clear_versions(&mut self) {
         self.epoch = self.epoch.checked_add(1).expect("store epochs exhausted");
+    }
+
+    // Both stores share one shard function, so shard i drains into store shard i.
+    fn store_merge(&mut self, epoch_local_committed: &mut Self) {
+        let (epoch, committed_epoch) = (self.epoch, epoch_local_committed.epoch);
+        for (shard, writes) in self
+            .shards
+            .iter_mut()
+            .zip(&mut epoch_local_committed.shards)
+        {
+            let shard = shard.get_mut().unwrap_or_else(PoisonError::into_inner);
+            let writes = writes.get_mut().unwrap_or_else(PoisonError::into_inner);
+            for (obj, write) in writes.drain() {
+                let version = write.version(committed_epoch);
+                if version != INITIAL {
+                    let entry = shard.entry(obj).or_insert_with(|| Entry::new(epoch));
+                    if write.value.is_some() {
+                        entry.value = write.value;
+                    }
+                    entry.version = version;
+                    entry.epoch = epoch;
+                }
+            }
+        }
+    }
+}
+
+impl<V: Copy + Send + Sync> Default for InMemoryVersionedStore<V> {
+    fn default() -> Self {
+        Self::new()
     }
 }

@@ -1,8 +1,8 @@
-//! Compare every read observation with the current storage versions.
+//! Compare every read observation with the epoch-local committed store's current versions.
 //!
 //! Validation succeeds only if each recorded version still matches.
 //! Repeated observations are checked separately; absent objects use the initial version.
-//! The coordinator retries a stale invocation before applying its writes.
+//! The validator retries a stale invocation before applying its writes.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::spec::versions::head_version;
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};

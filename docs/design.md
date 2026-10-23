@@ -254,7 +254,7 @@ Per-slot SM instances compose with the per-object ghost authority of §Ghost Sta
 **Reusability boundary.**
 All pessimistic runtimes share the same permit-passing shape (become eligible for `(obj, seq)`, take the permit, cross the commit boundary, publish the advanced permit for `(obj, seq + 1)`), so the authority-transfer SM stays constant across runtime variants that differ only in how they compute dependencies or index slots.
 Optimistic runtimes become eligible by snapshot validation rather than slot waiting.
-The optimistic coordinator commits with exclusive storage ownership, so it needs neither this per-slot SM nor permits.
+The optimistic validator commits with exclusive storage ownership, so it needs neither this per-slot SM nor permits.
 
 **Lifecycle.**
 Each task follows a fixed sequence: the coordinator registers the task in a dependency controller (tracking per-object versions), registers authority cells and their one-shot capabilities, and submits the task to a thread pool.
