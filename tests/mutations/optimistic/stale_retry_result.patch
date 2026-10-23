@@ -2,10 +2,10 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -224,7 +224,7 @@
-                     } else {
-                         // No commit can race with this retry, so its reads need no second validation.
-                         match retry_speculation(&shared, overlay, task, Ghost(i as nat)) {
+@@ -233,7 +233,7 @@
+                             task,
+                             Ghost(i as nat),
+                         ) {
 -                            Ok((_, replacement)) => next = Some(replacement),
 +                            Ok((_, mut replacement)) => { replacement.result = speculation.result; next = Some(replacement) },
                              Err(error) => failure = Some(error),

@@ -2,12 +2,12 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -365,7 +365,7 @@
+@@ -377,7 +377,7 @@
      let (result, writes) = output;
      let tracked execution = Execution {
          task,
 -        task_id: task_id@,
 +        task_id: task_id@ + 1,
-         input_state: view_values(*store, overlay),
+         input_state: view_values(*store, epoch_local_committed),
          reads: reads@,
          writes: writes@,

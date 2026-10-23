@@ -15,24 +15,26 @@ use vstd::prelude::*;
 
 verus! {
 
-/// During an epoch, `store` holds no versions; each object `overlay` advanced has a value and a later version.
+/// During an epoch, `store` holds no versions.
+/// Each object that `epoch_local_committed` advanced has a value and a later version.
 pub(super) open spec fn layered<S: VersionedCommitStore>(
     store: StoreHandle<S, Versioned>,
-    overlay: StoreHandle<S, Versioned>,
+    epoch_local_committed: StoreHandle<S, Versioned>,
 ) -> bool {
     &&& store.versions() == IMap::<ObjId, SeqNum>::empty()
-    &&& overlay.versions().dom().subset_of(overlay.values().dom())
+    &&& epoch_local_committed.versions().dom().subset_of(epoch_local_committed.values().dom())
     &&& forall|o: ObjId| #[trigger]
-        overlay.versions().contains_key(o) ==> overlay.versions()[o].value != INITIAL_VERSION
+        epoch_local_committed.versions().contains_key(o)
+            ==> epoch_local_committed.versions()[o].value != INITIAL_VERSION
 }
 
-/// Values a view reads; a retry also sees the objects this epoch advanced in `overlay`.
+/// Values a view reads; a retry also sees objects this epoch advanced in `epoch_local_committed`.
 pub(super) open spec fn view_values<S: VersionedCommitStore>(
     store: StoreHandle<S, Versioned>,
-    overlay: Option<&StoreHandle<S, Versioned>>,
+    epoch_local_committed: Option<&StoreHandle<S, Versioned>>,
 ) -> IMap<ObjId, S::Value> {
-    match overlay {
-        Some(overlay) => store.layered_values(*overlay),
+    match epoch_local_committed {
+        Some(epoch_local_committed) => store.layered_values(*epoch_local_committed),
         None => store.values(),
     }
 }
@@ -40,10 +42,10 @@ pub(super) open spec fn view_values<S: VersionedCommitStore>(
 /// Versions a view records.
 pub(super) open spec fn view_versions<S: VersionedCommitStore>(
     store: StoreHandle<S, Versioned>,
-    overlay: Option<&StoreHandle<S, Versioned>>,
+    epoch_local_committed: Option<&StoreHandle<S, Versioned>>,
 ) -> IMap<ObjId, SeqNum> {
-    match overlay {
-        Some(overlay) => overlay.versions(),
+    match epoch_local_committed {
+        Some(epoch_local_committed) => epoch_local_committed.versions(),
         None => store.versions(),
     }
 }
@@ -54,20 +56,23 @@ pub(super) open spec fn view_versions<S: VersionedCommitStore>(
 #[verifier::reject_recursive_types(S)]
 pub struct ReadView<'a, S: VersionedCommitStore> {
     store: &'a StoreHandle<S, Versioned>,
-    // A retry reads the objects this epoch advanced from the overlay.
-    overlay: Option<&'a StoreHandle<S, Versioned>>,
+    // A retry reads the objects this epoch advanced from the epoch-local committed store.
+    epoch_local_committed: Option<&'a StoreHandle<S, Versioned>>,
     reads: Vec<(ObjId, SeqNum)>,
 }
 
 impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
-        &&& reads_match(self.reads@, view_versions(*self.store, self.overlay))
-        &&& self.overlay matches Some(overlay) ==> layered(*self.store, *overlay)
+        &&& reads_match(self.reads@, view_versions(*self.store, self.epoch_local_committed))
+        &&& self.epoch_local_committed matches Some(epoch_local_committed) ==> layered(
+            *self.store,
+            *epoch_local_committed,
+        )
     }
 
     pub closed spec fn values(&self) -> IMap<ObjId, S::Value> {
-        view_values(*self.store, self.overlay)
+        view_values(*self.store, self.epoch_local_committed)
     }
 
     /// Objects read so far, in order, with the versions they had.
@@ -93,18 +98,18 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
         value
     }
 
-    /// Read from the overlay if this epoch advanced the object, otherwise from the store.
+    /// Read the epoch-local committed store if this epoch advanced the object, otherwise the store.
     fn read_layered(&self, object: &ObjId) -> (out: (Option<S::Value>, SeqNum))
         ensures
             out.0 == self.values().get(*object),
-            out.1 == head_version(view_versions(*self.store, self.overlay), *object),
+            out.1 == head_version(view_versions(*self.store, self.epoch_local_committed), *object),
     {
         proof {
             use_type_invariant(self);
         }
-        match self.overlay {
-            Some(overlay) => {
-                let (value, version) = overlay.read(object);
+        match self.epoch_local_committed {
+            Some(epoch_local_committed) => {
+                let (value, version) = epoch_local_committed.read(object);
                 if version.value != INITIAL_VERSION {
                     (value, version)
                 } else {
@@ -118,10 +123,10 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     /// Append one read whose version matches the view's versions, keeping the type invariant.
     fn record(&mut self, read: (ObjId, SeqNum))
         requires
-            read.1 == head_version(view_versions(*self.store, self.overlay), read.0),
+            read.1 == head_version(view_versions(*self.store, self.epoch_local_committed), read.0),
         ensures
             final(self).store == old(self).store,
-            final(self).overlay == old(self).overlay,
+            final(self).epoch_local_committed == old(self).epoch_local_committed,
             final(self).reads() == old(self).reads().push(read),
     {
         proof {
@@ -136,16 +141,16 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     }
 }
 
-/// The handle whose versions a view records: the overlay on retry, otherwise the store.
+/// The handle whose versions a view records: `epoch_local_committed` on retry, else `store`.
 fn recorded<'a, S: VersionedCommitStore>(
     store: &'a StoreHandle<S, Versioned>,
-    overlay: Option<&'a StoreHandle<S, Versioned>>,
+    epoch_local_committed: Option<&'a StoreHandle<S, Versioned>>,
 ) -> (handle: &'a StoreHandle<S, Versioned>)
     ensures
-        handle.versions() == view_versions(*store, overlay),
+        handle.versions() == view_versions(*store, epoch_local_committed),
 {
-    match overlay {
-        Some(overlay) => overlay,
+    match epoch_local_committed {
+        Some(epoch_local_committed) => epoch_local_committed,
         None => store,
     }
 }
@@ -332,33 +337,40 @@ pub(super) fn speculate<
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(
     store: &StoreHandle<S, Versioned>,
-    overlay: Option<&StoreHandle<S, Versioned>>,
+    epoch_local_committed: Option<&StoreHandle<S, Versioned>>,
     task: F,
     task_id: Ghost<nat>,
 ) -> (out: (F, Speculation<F, S::Value, R>))
     requires
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-        overlay matches Some(overlay) ==> layered(*store, *overlay),
+        epoch_local_committed matches Some(epoch_local_committed) ==> layered(
+            *store,
+            *epoch_local_committed,
+        ),
     ensures
         out.0 == task,
         out.1.from::<S>(
             task,
             task_id@,
-            view_values(*store, overlay),
-            view_versions(*store, overlay),
+            view_values(*store, epoch_local_committed),
+            view_versions(*store, epoch_local_committed),
         ),
 {
     // Run the callback on a fresh view; `fresh` keeps the entry state for the proof below.
-    let mut view = ReadView::<S> { store, overlay, reads: Vec::new() };
+    let mut view = ReadView::<S> { store, epoch_local_committed, reads: Vec::new() };
     let ghost fresh = view;
     let output = task(&mut view);
 
     // The type invariant matches the reads to the versions of `view`'s recorded handle.
-    // The trusted check shows that those equal the versions of `overlay`, or of `store` without one.
+    // The trusted check shows that those equal the versions of `epoch_local_committed`,
+    // or of `store` without one.
     proof {
         use_type_invariant(&view);
     }
-    assert_same_store(recorded(view.store, view.overlay), recorded(store, overlay));
+    assert_same_store(
+        recorded(view.store, view.epoch_local_committed),
+        recorded(store, epoch_local_committed),
+    );
 
     // Package the reads and output as execution evidence.
     let reads = view.reads;
@@ -366,7 +378,7 @@ pub(super) fn speculate<
     let tracked execution = Execution {
         task,
         task_id: task_id@,
-        input_state: view_values(*store, overlay),
+        input_state: view_values(*store, epoch_local_committed),
         reads: reads@,
         writes: writes@,
         result,

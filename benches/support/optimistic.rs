@@ -72,7 +72,7 @@ pub fn run_round_verified_optimistic(
     let mut store = Some(StoreHandle::new_versioned(
         InMemoryVersionedStore::with_capacity(objects),
     ));
-    let mut overlay = StoreHandle::new_versioned(InMemoryVersionedStore::new());
+    let mut epoch_local_committed = StoreHandle::new_versioned(InMemoryVersionedStore::new());
     let stats = run_epochs(
         lat_stride,
         epoch_size,
@@ -98,8 +98,13 @@ pub fn run_round_verified_optimistic(
                 .collect::<Vec<_>>()
         },
         |tasks| {
-            let output = run_epoch(store.take().unwrap(), &mut overlay, &pool, tasks)
-                .expect("verified optimistic epoch failed");
+            let output = run_epoch(
+                store.take().unwrap(),
+                &mut epoch_local_committed,
+                &pool,
+                tasks,
+            )
+            .expect("verified optimistic epoch failed");
             // Keep committed values; run_epoch requires cleared versions.
             let mut next = output.into_store();
             next.clear_versions();
@@ -167,8 +172,8 @@ impl unverified_rt::VersionedCommitStore for InMemoryVersionedStore<()> {
         crate::framework::store::VersionedCommitStore::store_clear_versions(self)
     }
 
-    fn store_merge(&mut self, overlay: &mut Self) {
-        crate::framework::store::VersionedCommitStore::store_merge(self, overlay)
+    fn store_merge(&mut self, epoch_local_committed: &mut Self) {
+        crate::framework::store::VersionedCommitStore::store_merge(self, epoch_local_committed)
     }
 }
 

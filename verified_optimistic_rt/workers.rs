@@ -1,7 +1,7 @@
 //! Worker submission, coordinator retries, and storage ownership for optimistic epochs.
 //!
 //! Initial tasks share the epoch-start store, which no commit changes before the epoch ends.
-//! A retry runs on the coordinator and reads this epoch's commits in the overlay first.
+//! A retry runs on the coordinator and reads the epoch-local committed store first.
 //! `reclaim_store` is the trusted adapter that returns exclusive ownership after workers join.
 use super::speculation::{layered, speculate, speculate_shared, ReadView, Speculation};
 use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
@@ -95,29 +95,34 @@ pub(super) fn retry_speculation<
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(
     store: &StoreHandle<S, Versioned>,
-    overlay: &StoreHandle<S, Versioned>,
+    epoch_local_committed: &StoreHandle<S, Versioned>,
     task: F,
     Ghost(task_id): Ghost<nat>,
 ) -> (out: Result<(F, Speculation<F, S::Value, R>), String>)
     requires
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-        layered(*store, *overlay),
+        layered(*store, *epoch_local_committed),
     ensures
         out is Ok ==> out->Ok_0.1.from::<S>(
             task,
             task_id,
-            store.layered_values(*overlay),
-            overlay.versions(),
+            store.layered_values(*epoch_local_committed),
+            epoch_local_committed.versions(),
         ),
 {
     catch_panic(
         move || -> (out: (F, Speculation<F, S::Value, R>))
             requires
                 forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-                layered(*store, *overlay),
+                layered(*store, *epoch_local_committed),
             ensures
-                out.1.from::<S>(task, task_id, store.layered_values(*overlay), overlay.versions()),
-            { speculate(store, Some(overlay), task, Ghost(task_id)) },
+                out.1.from::<S>(
+                    task,
+                    task_id,
+                    store.layered_values(*epoch_local_committed),
+                    epoch_local_committed.versions(),
+                ),
+            { speculate(store, Some(epoch_local_committed), task, Ghost(task_id)) },
     )
 }
 

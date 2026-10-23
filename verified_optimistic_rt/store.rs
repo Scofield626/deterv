@@ -152,14 +152,18 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
         self.epoch = self.epoch.checked_add(1).expect("store epochs exhausted");
     }
 
-    // Both stores use one shard function, so each overlay shard drains into one store shard.
-    fn store_merge(&mut self, overlay: &mut Self) {
-        let (epoch, overlay_epoch) = (self.epoch, overlay.epoch);
-        for (shard, writes) in self.shards.iter_mut().zip(&mut overlay.shards) {
+    // Both stores share one shard function, so shard i drains into store shard i.
+    fn store_merge(&mut self, epoch_local_committed: &mut Self) {
+        let (epoch, committed_epoch) = (self.epoch, epoch_local_committed.epoch);
+        for (shard, writes) in self
+            .shards
+            .iter_mut()
+            .zip(&mut epoch_local_committed.shards)
+        {
             let shard = shard.get_mut().unwrap_or_else(PoisonError::into_inner);
             let writes = writes.get_mut().unwrap_or_else(PoisonError::into_inner);
             for (obj, write) in writes.drain() {
-                let version = write.version(overlay_epoch);
+                let version = write.version(committed_epoch);
                 if version != INITIAL {
                     let entry = shard.entry(obj).or_insert_with(|| Entry::new(epoch));
                     if write.value.is_some() {

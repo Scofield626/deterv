@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -86,7 +86,7 @@
+@@ -91,7 +91,7 @@
              final(self).reads().len() == old(self).reads().len() + 1,
      {
          let (value, version) = self.read_layered(&object);

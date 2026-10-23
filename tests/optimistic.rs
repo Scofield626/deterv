@@ -72,10 +72,10 @@ impl VersionedCommitStore for Store {
     }
 
     // Only advanced objects move, together with their commit-log entries.
-    fn store_merge(&mut self, overlay: &mut Self) {
-        let written = std::mem::take(&mut *overlay.values.lock().unwrap());
-        let advanced = std::mem::take(&mut *overlay.versions.lock().unwrap());
-        let mut commits = std::mem::take(&mut *overlay.commits.lock().unwrap());
+    fn store_merge(&mut self, epoch_local_committed: &mut Self) {
+        let written = std::mem::take(&mut *epoch_local_committed.values.lock().unwrap());
+        let advanced = std::mem::take(&mut *epoch_local_committed.versions.lock().unwrap());
+        let mut commits = std::mem::take(&mut *epoch_local_committed.commits.lock().unwrap());
         commits.retain(|(_, writes)| writes.iter().all(|(id, _)| advanced.contains_key(id)));
         self.commits.lock().unwrap().append(&mut commits);
         for (object, version) in advanced {
@@ -247,8 +247,8 @@ async fn values_need_neither_clone_nor_sync() {
             self.0.store_clear_versions();
         }
 
-        fn store_merge(&mut self, overlay: &mut Self) {
-            self.0.store_merge(&mut overlay.0);
+        fn store_merge(&mut self, epoch_local_committed: &mut Self) {
+            self.0.store_merge(&mut epoch_local_committed.0);
         }
     }
 
@@ -352,7 +352,7 @@ async fn speculation_reads_the_epoch_start_store() {
     type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (Option<u64>, Writes) + Send>;
     let tasks: Vec<Task> = vec![
         Box::new(move |_| (None, vec![(key, 1)])),
-        // Only the retry reads 1, after task 0 commits to the overlay.
+        // Only the retry reads 1, after task 0 commits to the epoch-local committed store.
         Box::new(move |view| {
             let value = view.get(key);
             if value == Some(1) {
@@ -381,7 +381,8 @@ async fn speculative_failure_discards_the_accepted_prefix() {
     type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> ((), Writes) + Send>;
     let tasks: Vec<Task> = vec![
         Box::new(move |_| ((), vec![(object(0), 1)])),
-        // Only the retry reads a value, after task 0 commits to the overlay. It fails first.
+        // Only the retry reads a value, after task 0 commits to the epoch-local committed store.
+        // The retry fails first.
         Box::new(move |view| {
             if view.get(object(0)).is_some() {
                 committed_tx.send(()).unwrap();
@@ -416,7 +417,7 @@ async fn cancellation_leaves_the_store_unchanged() {
     type Task = Box<dyn Fn(&mut ReadView<'_, Store>) -> (u64, Writes) + Send>;
     let tasks: Vec<Task> = vec![
         Box::new(move |_| (0, vec![(object, 1)])),
-        // Only the retry reads 1, after task 0 commits to the overlay.
+        // Only the retry reads 1, after task 0 commits to the epoch-local committed store.
         Box::new(move |view| {
             let value = view.get(object).unwrap();
             if value == 1 {

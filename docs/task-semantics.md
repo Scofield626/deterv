@@ -119,12 +119,13 @@ Verus proves that each `get` appends its read, and the execution evidence takes 
 Each recorded version therefore matches the storage that the callback read, and no read is omitted.
 Storage implements the trusted `VersionedCommitStore` extension of `CommitStore`, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
 `new_versioned` clears versions, and `clear_versions` prepares storage returned by an earlier epoch while keeping its values.
-`run_epoch` also takes an overlay store with no recorded versions; a successful epoch leaves it without versions.
+`run_epoch` also takes an epoch-local committed store: a second store, with no recorded versions, that holds this epoch's commits.
+A successful epoch leaves it without versions.
 The coordinator joins speculations in input order and commits each one while later speculations still run.
-Commits go to the overlay, so speculation keeps reading the unchanged epoch-start store.
-A retry runs on the coordinator, reads the overlay before the store, and finishes before its commit.
-After the last join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the overlay; failure returns an error.
-Validation requires every recorded version to equal the overlay's current version.
+Commits go to the epoch-local committed store, so speculation keeps reading the unchanged epoch-start store.
+A retry runs on the coordinator, reads the epoch-local committed store before the store, and finishes before its commit.
+After the last join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store; failure returns an error.
+Validation requires every recorded version to equal the epoch-local committed store's current version.
 A mismatch discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes advance versions, so read-only transactions never cause a retry.
 Commit writes each object's first value and advances its version in one storage call; later writes to that object update only its value.

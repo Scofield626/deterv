@@ -2,8 +2,8 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -361,7 +361,7 @@
-     assert_same_store(recorded(view.store, view.overlay), recorded(store, overlay));
+@@ -373,7 +373,7 @@
+     );
  
      // Package the reads and output as execution evidence.
 -    let reads = view.reads;

@@ -36,9 +36,9 @@ pub fn run() {
             }
         })
         .collect();
-    // One overlay serves every epoch; a successful epoch leaves it without versions.
-    let mut overlay = versioned();
-    let output = run_epoch(versioned(), &mut overlay, &pool, tasks).unwrap();
+    // One epoch-local committed store serves every epoch; success leaves it without versions.
+    let mut epoch_local_committed = versioned();
+    let output = run_epoch(versioned(), &mut epoch_local_committed, &pool, tasks).unwrap();
     let (mut store, results) = (output.store, output.results);
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
@@ -56,7 +56,7 @@ pub fn run() {
             }
         })
         .collect();
-    let output = run_epoch(store, &mut overlay, &pool, tasks).unwrap();
+    let output = run_epoch(store, &mut epoch_local_committed, &pool, tasks).unwrap();
     assert_eq!(output.results, [9, 10]);
     let (value, version) = output.store.read(&ObjId { id: 0 });
     assert_eq!((value, version.value), (Some(11), INITIAL_VERSION + 2));
@@ -72,15 +72,20 @@ pub fn run() {
             }
         })
         .collect();
-    let results = run_epoch(versioned(), &mut overlay, &pool, tasks)
+    let results = run_epoch(versioned(), &mut epoch_local_committed, &pool, tasks)
         .unwrap()
         .results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1; 4]);
     type Task = fn(&mut ReadView<InMemoryVersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
-    let empty = run_epoch(versioned(), &mut overlay, &pool, Vec::<Task>::new())
-        .unwrap()
-        .results;
+    let empty = run_epoch(
+        versioned(),
+        &mut epoch_local_committed,
+        &pool,
+        Vec::<Task>::new(),
+    )
+    .unwrap()
+    .results;
     assert!(empty.is_empty());
     pool.shutdown();
     storage_versions();
@@ -170,8 +175,8 @@ impl VersionedCommitStore for DropStore {
         self.inner.store_clear_versions()
     }
 
-    fn store_merge(&mut self, overlay: &mut Self) {
-        self.inner.store_merge(&mut overlay.inner);
+    fn store_merge(&mut self, epoch_local_committed: &mut Self) {
+        self.inner.store_merge(&mut epoch_local_committed.inner);
         assert!(self.failure != Failure::Merge, "storage merge failure");
     }
 }
@@ -215,8 +220,8 @@ fn releases_storage() {
             })
             .collect();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            // Commits fail in the overlay, possibly while task 1 still speculates.
-            let mut overlay = StoreHandle::new_versioned(DropStore {
+            // Epoch-local commits fail, possibly while task 1 still speculates.
+            let mut epoch_local_committed = StoreHandle::new_versioned(DropStore {
                 inner: InMemoryVersionedStore::new(),
                 drops: Arc::new(AtomicUsize::new(0)),
                 failure: if failure == Failure::Commit {
@@ -227,7 +232,7 @@ fn releases_storage() {
             });
             run_epoch(
                 StoreHandle::new_versioned(store),
-                &mut overlay,
+                &mut epoch_local_committed,
                 &pool,
                 tasks,
             )

@@ -84,7 +84,7 @@ pub trait ExVersionedCommitStore: CommitStore {
 
     fn store_clear_versions(&mut self);
 
-    fn store_merge(&mut self, overlay: &mut Self);
+    fn store_merge(&mut self, epoch_local_committed: &mut Self);
 }
 
 /// Runtime store owned by the framework. Tasks borrow an access-checked
@@ -219,20 +219,24 @@ impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
         self.inner.store_clear_versions()
     }
 
-    /// Values seen through `overlay`: objects it advanced, then this store.
-    pub open spec fn layered_values(&self, overlay: Self) -> IMap<ObjId, S::Value> {
-        self.values().union_prefer_right(overlay.values().restrict(overlay.versions().dom()))
+    /// Values seen through `epoch_local_committed`: objects it advanced, then this store.
+    pub open spec fn layered_values(&self, epoch_local_committed: Self) -> IMap<ObjId, S::Value> {
+        self.values().union_prefer_right(
+            epoch_local_committed.values().restrict(epoch_local_committed.versions().dom()),
+        )
     }
 
-    /// Move the objects `overlay` advanced into this store; `overlay` keeps no versions.
+    /// Move the objects `epoch_local_committed` advanced into this store; it keeps no versions.
     #[verifier::external_body]
-    pub(crate) fn merge(&mut self, overlay: &mut Self)
+    pub(crate) fn merge(&mut self, epoch_local_committed: &mut Self)
         ensures
-            self.values() == old(self).layered_values(*old(overlay)),
-            self.versions() == old(self).versions().union_prefer_right(old(overlay).versions()),
-            overlay.versions() == IMap::<ObjId, SeqNum>::empty(),
+            self.values() == old(self).layered_values(*old(epoch_local_committed)),
+            self.versions() == old(self).versions().union_prefer_right(
+                old(epoch_local_committed).versions(),
+            ),
+            epoch_local_committed.versions() == IMap::<ObjId, SeqNum>::empty(),
     {
-        self.inner.store_merge(&mut overlay.inner)
+        self.inner.store_merge(&mut epoch_local_committed.inner)
     }
 }
 

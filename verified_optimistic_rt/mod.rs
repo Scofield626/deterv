@@ -1,6 +1,7 @@
 //! Speculate concurrently while validating and committing transactions in input order.
 //!
-//! All initial invocations read the epoch-start store; commits go to an overlay until the epoch ends.
+//! All initial invocations read the epoch-start store.
+//! Commits stay in an epoch-local committed store until the epoch ends.
 //! The coordinator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
@@ -142,9 +143,9 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
 }
 
 /// Speculate one epoch while validating and committing transactions in input order.
-/// Commits stay in `overlay` until every speculation has joined, then move into the store.
-/// The overlay must share no state with the store. After an error, it keeps the committed
-/// prefix, and `clear_versions` prepares it for reuse.
+/// Commits stay in `epoch_local_committed` until every speculation joins, then move into the store.
+/// `epoch_local_committed` must share no state with the store.
+/// After an error, it keeps the committed prefix, and `clear_versions` prepares it for reuse.
 /// A storage panic can unwind before later speculations join; they finish on `pool`.
 /// `EpochOutput::lemma_serial_results` derives sequential results; no bypass access remains an assumption.
 pub fn run_epoch<
@@ -153,13 +154,13 @@ pub fn run_epoch<
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(
     store: StoreHandle<S, Versioned>,
-    overlay: &mut StoreHandle<S, Versioned>,
+    epoch_local_committed: &mut StoreHandle<S, Versioned>,
     pool: &TrustedPool,
     tasks: Vec<F>,
 ) -> (out: Result<EpochOutput<S, R, F>, String>) where S::Value: 'static
     requires
         store.versions() == IMap::<ObjId, SeqNum>::empty(),
-        old(overlay).versions() == IMap::<ObjId, SeqNum>::empty(),
+        old(epoch_local_committed).versions() == IMap::<ObjId, SeqNum>::empty(),
         tasks.len() < MAX_VERSION - INITIAL_VERSION,
         forall|j: int, view: &mut ReadView<S>|
             0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
@@ -171,7 +172,7 @@ pub fn run_epoch<
             0 <= j < tasks.len() ==> #[trigger] out->Ok_0.log()[j].task_id == j,
         out is Ok ==> out->Ok_0.final_state() == sequential_execution(out->Ok_0.log()),
         out is Ok ==> out->Ok_0.storage_versions() == out->Ok_0.final_state().object_versions,
-        out is Ok ==> overlay.versions() == IMap::<ObjId, SeqNum>::empty(),
+        out is Ok ==> epoch_local_committed.versions() == IMap::<ObjId, SeqNum>::empty(),
 {
     let ghost initial = store;
     let ghost input = tasks@;
@@ -207,23 +208,31 @@ pub fn run_epoch<
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
                 0 <= j < n && #[trigger] handles[j].predicate(out) ==> out.0 == input[j]
                     && out.1.from::<S>(input[j], j as nat, initial.values(), initial.versions()),
-            versions_bounded(overlay.versions(), i as int),
-            layered(initial, *overlay),
-            initial.layered_values(*overlay) == apply_committed(initial.values(), committed),
+            versions_bounded(epoch_local_committed.versions(), i as int),
+            layered(initial, *epoch_local_committed),
+            initial.layered_values(*epoch_local_committed) == apply_committed(
+                initial.values(),
+                committed,
+            ),
             committed_executions::<S, F, R>(committed, input, results@, log, initial.values()),
             log.len() == i,
-            overlay.versions() == sequential_execution(log).object_versions,
+            epoch_local_committed.versions() == sequential_execution(log).object_versions,
     {
         let joined = job.join();
         let mut next = None;
         if failure.is_none() {
             match joined {
                 Ok((task, speculation)) => {
-                    if validate_reads(overlay, &speculation.reads) {
+                    if validate_reads(epoch_local_committed, &speculation.reads) {
                         next = Some(speculation);
                     } else {
                         // No commit can race with this retry, so its reads need no second validation.
-                        match retry_speculation(&shared, overlay, task, Ghost(i as nat)) {
+                        match retry_speculation(
+                            &shared,
+                            epoch_local_committed,
+                            task,
+                            Ghost(i as nat),
+                        ) {
                             Ok((_, replacement)) => next = Some(replacement),
                             Err(error) => failure = Some(error),
                         }
@@ -235,7 +244,7 @@ pub fn run_epoch<
         if let Some(speculation) = next {
             let Speculation { writes, result, execution, .. } = speculation;
             let ghost write_seq = writes@;
-            commit_writes(Ghost(initial), overlay, i as TaskId, writes, &mut access);
+            commit_writes(Ghost(initial), epoch_local_committed, i as TaskId, writes, &mut access);
 
             proof {
                 let ghost previous_log = log;
@@ -258,13 +267,13 @@ pub fn run_epoch<
     if let Some(error) = failure {
         return Err(error);
     }
-    // Every worker has joined, so the coordinator owns the store and can merge the overlay.
+    // All workers have joined, so the coordinator owns the store and can merge into it.
 
     let mut store = match reclaim_store(shared) {
         Ok(store) => store,
         Err(error) => return Err(error),
     };
-    store.merge(overlay);
+    store.merge(epoch_local_committed);
 
     let ghost state;
     proof {

@@ -26,12 +26,12 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
-| `verified_optimistic_rt/mod.rs` | Join speculation in input order and coordinate validation, retries, overlay commits, and the final merge with execution evidence |
+| `verified_optimistic_rt/mod.rs` | Join speculation in input order and coordinate validation, retries, epoch-local commits, and the final merge with execution evidence |
 | `verified_optimistic_rt/workers.rs` | Submit speculation, rerun stale transactions on the coordinator, and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation.rs` | Speculate, track reads, preserve verified callback outputs, and state the callback contract |
 | `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |
-| `verified_optimistic_rt/validation.rs` | Compare each recorded read version with the overlay's current version |
-| `verified_optimistic_rt/commit.rs` | Apply ordered writes to the overlay and advance each written object's version once per transaction |
+| `verified_optimistic_rt/validation.rs` | Compare each recorded read version with the epoch-local committed store's current version |
+| `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store and advance each written object's version once per transaction |
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value and version entry per object |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
@@ -91,7 +91,7 @@ The optimistic adapters record the same accessed keys as reads and buffered writ
 `--epoch-sizes` bounds optimistic epochs, which execute in input order on a reused worker pool and store with the existing arrival schedule.
 Each epoch starts after its last request arrives, and its sampled latencies end when `run_epoch` returns.
 Both optimistic runners use `InMemoryVersionedStore`, with capacity reserved for the workload's touched objects.
-Each runner commits into an empty `InMemoryVersionedStore` overlay and merges it into the store when an epoch ends.
+Each runner commits into a second, empty `InMemoryVersionedStore`, its epoch-local committed store, and merges it into the store when an epoch ends.
 The verified runner clears store versions between epochs; the unverified runtime clears them when an epoch starts.
 Both runners make the same storage calls to validate and commit each transaction.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.

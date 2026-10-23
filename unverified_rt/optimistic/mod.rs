@@ -24,18 +24,20 @@ use pool::WorkerPool;
 /// Buffered writes do not change reads within the same speculative transaction.
 pub struct ReadView<'a, S: VersionedCommitStore> {
     store: &'a S,
-    // A retry reads objects that this epoch advanced from the overlay.
-    overlay: Option<&'a S>,
+    // A retry reads objects that this epoch advanced from the epoch-local committed store.
+    epoch_local_committed: Option<&'a S>,
     reads: Vec<(ObjId, SeqNum)>,
 }
 
 impl<S: VersionedCommitStore> ReadView<'_, S> {
     pub fn get(&mut self, object: ObjId) -> Option<S::Value> {
-        let (value, version) = match self.overlay {
-            Some(overlay) => match overlay.store_read_versioned(&object) {
-                (value, version) if version.value != INITIAL_VERSION => (value, version),
-                _ => self.store.store_read_versioned(&object),
-            },
+        let (value, version) = match self.epoch_local_committed {
+            Some(epoch_local_committed) => {
+                match epoch_local_committed.store_read_versioned(&object) {
+                    (value, version) if version.value != INITIAL_VERSION => (value, version),
+                    _ => self.store.store_read_versioned(&object),
+                }
+            }
             None => self.store.store_read_versioned(&object),
         };
         self.reads.push((object, version));
@@ -51,7 +53,7 @@ struct SpeculativeTxn<V, R> {
 
 fn execute<S: VersionedCommitStore, R, F>(
     store: &S,
-    overlay: Option<&S>,
+    epoch_local_committed: Option<&S>,
     task: F,
 ) -> (F, SpeculativeTxn<S::Value, R>)
 where
@@ -59,7 +61,7 @@ where
 {
     let mut view = ReadView {
         store,
-        overlay,
+        epoch_local_committed,
         // Each get records a dependency as the task runs, including missing objects.
         reads: Vec::new(),
     };
@@ -123,12 +125,12 @@ impl Error for EpochError {
 
 /// Owns the shared store and allows only one epoch at a time.
 /// Speculation reads the store, which stays unchanged during an epoch.
-/// Commits go to an overlay store, which moves into the store when the epoch ends.
+/// Commits go to an epoch-local committed store, which moves into the store when the epoch ends.
 /// A fixed worker pool and its task queue persist across epochs.
 /// Dropping the runtime waits for submitted work and joins its workers.
 pub struct OptimisticRuntime<S: VersionedCommitStore> {
     store: Arc<S>,
-    overlay: S,
+    epoch_local_committed: S,
     workers: WorkerPool,
     usable: bool,
 }
@@ -138,13 +140,14 @@ where
     S::Value: 'static,
 {
     /// Take ownership of the store and start exactly `workers` OS threads.
-    /// `S::default()` provides the empty overlay, which must share no state with `store`.
+    /// `S::default()` provides the empty epoch-local committed store.
+    /// It must share no state with `store`.
     ///
     /// Panics if an OS thread cannot be started.
     pub fn new(store: S, workers: NonZeroUsize) -> Self {
         Self {
             store: Arc::new(store),
-            overlay: S::default(),
+            epoch_local_committed: S::default(),
             workers: WorkerPool::new(workers),
             usable: true,
         }
@@ -182,7 +185,7 @@ where
         }
         // Set this before any user code or await; unwinding must not allow reuse.
         self.usable = false;
-        // Validation compares epoch-start reads with this epoch's overlay versions.
+        // Validation compares epoch-start reads with the epoch-local committed versions.
         exclusive(&mut self.store).store_clear_versions();
         let mut txns: Vec<_> = (0..tasks.len()).map(|_| None).collect();
         let mut epoch = EpochOutput {
@@ -226,7 +229,7 @@ where
                         if !discarded {
                             // Discard the accepted prefix so that the store stays unchanged.
                             discarded = true;
-                            self.overlay.store_clear_versions();
+                            self.epoch_local_committed.store_clear_versions();
                             failure = Some(EpochError::Worker {
                                 task: finished,
                                 committed: 0,
@@ -241,15 +244,16 @@ where
                 break;
             }
             let (task, mut txn) = txns[index].take().unwrap();
-            let stale = txn
-                .reads
-                .iter()
-                .any(|(object, version)| self.overlay.store_version(object) != *version);
+            let stale = txn.reads.iter().any(|(object, version)| {
+                self.epoch_local_committed.store_version(object) != *version
+            });
             if stale {
                 // Drop the stale output before retrying, including its writes.
                 drop(txn);
-                let (store, overlay) = (&*self.store, &self.overlay);
-                match catch_unwind(AssertUnwindSafe(|| execute(store, Some(overlay), task))) {
+                let (store, epoch_local_committed) = (&*self.store, &self.epoch_local_committed);
+                match catch_unwind(AssertUnwindSafe(|| {
+                    execute(store, Some(epoch_local_committed), task)
+                })) {
                     Ok((_, replacement)) => txn = replacement,
                     Err(panic) => {
                         failure = Some(EpochError::Worker {
@@ -266,17 +270,17 @@ where
             written.clear();
             for (object, value) in txn.writes {
                 if written.insert(object) {
-                    self.overlay
+                    self.epoch_local_committed
                         .store_write_advance(index as TaskID, &object, value);
                 } else {
-                    self.overlay
+                    self.epoch_local_committed
                         .store_apply(index as TaskID, &[(object, value)]);
                 }
             }
             epoch.results.push(txn.result);
         }
         // Every job has reported, so no worker reads the store.
-        exclusive(&mut self.store).store_merge(&mut self.overlay);
+        exclusive(&mut self.store).store_merge(&mut self.epoch_local_committed);
         if let Some(error) = failure {
             return Err(error);
         }
