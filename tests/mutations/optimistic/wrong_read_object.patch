@@ -2,13 +2,13 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -49,7 +49,9 @@
+@@ -90,7 +90,9 @@
              final(self).reads().len() == old(self).reads().len() + 1,
      {
-         let (value, version) = self.store.read(&object);
+         let (value, version) = self.read_layered(&object);
 -        self.record((object, version));
 +        let other = ObjId { id: 0 };
-+        let (_, other_version) = self.store.read(&other);
++        let (_, other_version) = self.read_layered(&other);
 +        self.record((other, other_version));
          proof {
              assert(self.reads@.drop_last() =~= old(self).reads@);

@@ -1,4 +1,4 @@
-//! Compare every read observation with the current storage versions.
+//! Compare every read observation with the epoch-local committed store's current versions.
 //!
 //! Validation succeeds only if each recorded version still matches.
 //! Repeated observations are checked separately; absent objects use the initial version.

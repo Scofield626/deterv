@@ -19,6 +19,7 @@ verus! {
 pub fn completion_contract(
     pool: &TrustedPool,
     storage: InMemoryVersionedStore<u64>,
+    epoch_local_committed: InMemoryVersionedStore<u64>,
     count: usize,
     reads_object: bool,
 )
@@ -51,14 +52,16 @@ pub fn completion_contract(
     }
     let ghost input = tasks@;
     let store = StoreHandle::new_versioned(storage);
+    let mut epoch_local_committed = StoreHandle::new_versioned(epoch_local_committed);
     let ghost initial = store.values();
-    match run_epoch(store, pool, tasks) {
+    match run_epoch(store, &mut epoch_local_committed, pool, tasks) {
         Ok(output) => {
             assert(output.completed(input, initial));
             assert(output.result_values().len() == count);
             assert(output.log().len() == count);
             assert(output.final_state() == sequential_execution(output.log()));
             assert(output.storage_versions() == output.final_state().object_versions);
+            assert(epoch_local_committed.versions() == IMap::<ObjId, SeqNum>::empty());
             assert forall|j: int| 0 <= j < count implies #[trigger] output.log()[j].task_id
                 == j by {};
         },
@@ -67,7 +70,12 @@ pub fn completion_contract(
 }
 
 /// Verified callers can reuse storage after clearing its versions.
-pub fn chained_epochs(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) {
+/// They can reuse the epoch-local committed store as is.
+pub fn chained_epochs(
+    pool: &TrustedPool,
+    storage: InMemoryVersionedStore<u64>,
+    epoch_local_committed: InMemoryVersionedStore<u64>,
+) {
     let task = |view: &mut ReadView<InMemoryVersionedStore<u64>>| -> (
         Option<u64>,
         Vec<(ObjId, u64)>,
@@ -75,14 +83,20 @@ pub fn chained_epochs(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
         { (view.get(ObjId { id: 0 }), Vec::new()) };
     let mut tasks = Vec::new();
     tasks.push(task);
-    if let Ok(output) = run_epoch(StoreHandle::new_versioned(storage), pool, tasks) {
+    let mut epoch_local_committed = StoreHandle::new_versioned(epoch_local_committed);
+    if let Ok(output) = run_epoch(
+        StoreHandle::new_versioned(storage),
+        &mut epoch_local_committed,
+        pool,
+        tasks,
+    ) {
         let mut store = output.into_store();
         if !cfg!(reject_uncleared_versions) {
             store.clear_versions();
         }
         let mut tasks = Vec::new();
         tasks.push(task);
-        let _ = run_epoch(store, pool, tasks);
+        let _ = run_epoch(store, &mut epoch_local_committed, pool, tasks);
     }
 }
 
@@ -98,7 +112,11 @@ pub open spec fn overwrite(values: IMap<ObjId, u64>, x: ObjId) -> TaskOutput<u64
 }
 
 /// A callback that follows its specification gets the sequential results and stored values.
-pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) {
+pub fn serial_results(
+    pool: &TrustedPool,
+    storage: InMemoryVersionedStore<u64>,
+    epoch_local_committed: InMemoryVersionedStore<u64>,
+) {
     let x = ObjId { id: 0 };
     let task = move |view: &mut Reader| -> (out: Output)
         ensures
@@ -132,8 +150,9 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
     tasks.push(task);
     let ghost input = tasks@;
     let store = StoreHandle::new_versioned(storage);
+    let mut epoch_local_committed = StoreHandle::new_versioned(epoch_local_committed);
     let ghost initial = store.values();
-    if let Ok(output) = run_epoch(store, pool, tasks) {
+    if let Ok(output) = run_epoch(store, &mut epoch_local_committed, pool, tasks) {
         // Apply the epoch theorem with each task's specification.
         proof {
             output.lemma_serial_results(input, initial, seq![semantics, semantics]);
@@ -150,7 +169,11 @@ pub fn serial_results(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) 
 }
 
 #[cfg(reject_optimistic_precondition)]
-pub fn rejected_callback(pool: &TrustedPool, storage: InMemoryVersionedStore<u64>) {
+pub fn rejected_callback(
+    pool: &TrustedPool,
+    storage: InMemoryVersionedStore<u64>,
+    epoch_local_committed: InMemoryVersionedStore<u64>,
+) {
     let mut tasks = Vec::new();
     tasks.push(
         |_view: &mut ReadView<InMemoryVersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
@@ -158,7 +181,8 @@ pub fn rejected_callback(pool: &TrustedPool, storage: InMemoryVersionedStore<u64
                 false,
             { ((), Vec::new()) },
     );
-    let _ = run_epoch(StoreHandle::new_versioned(storage), pool, tasks);
+    let mut epoch_local_committed = StoreHandle::new_versioned(epoch_local_committed);
+    let _ = run_epoch(StoreHandle::new_versioned(storage), &mut epoch_local_committed, pool, tasks);
 }
 
 } // verus!

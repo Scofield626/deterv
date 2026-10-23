@@ -9,11 +9,45 @@ use super::validation::reads_match;
 use crate::framework::spec::task::{reads_determine_output, TaskSemantics};
 use crate::framework::spec::versions::head_version;
 use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
-use crate::framework::types::{ObjId, SeqNum};
-use std::sync::Arc;
+use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
 use vstd::prelude::*;
 
 verus! {
+
+/// During an epoch, `store` holds no versions.
+/// Each object that `epoch_local_committed` advanced has a value and a later version.
+pub(super) open spec fn layered<S: VersionedCommitStore>(
+    store: StoreHandle<S, Versioned>,
+    epoch_local_committed: StoreHandle<S, Versioned>,
+) -> bool {
+    &&& store.versions() == IMap::<ObjId, SeqNum>::empty()
+    &&& epoch_local_committed.versions().dom().subset_of(epoch_local_committed.values().dom())
+    &&& forall|o: ObjId| #[trigger]
+        epoch_local_committed.versions().contains_key(o)
+            ==> epoch_local_committed.versions()[o].value != INITIAL_VERSION
+}
+
+/// Values a view reads; a retry also sees objects this epoch advanced in `epoch_local_committed`.
+pub(super) open spec fn view_values<S: VersionedCommitStore>(
+    store: StoreHandle<S, Versioned>,
+    epoch_local_committed: Option<&StoreHandle<S, Versioned>>,
+) -> IMap<ObjId, S::Value> {
+    match epoch_local_committed {
+        Some(epoch_local_committed) => store.layered_values(*epoch_local_committed),
+        None => store.values(),
+    }
+}
+
+/// Versions a view records.
+pub(super) open spec fn view_versions<S: VersionedCommitStore>(
+    store: StoreHandle<S, Versioned>,
+    epoch_local_committed: Option<&StoreHandle<S, Versioned>>,
+) -> IMap<ObjId, SeqNum> {
+    match epoch_local_committed {
+        Some(epoch_local_committed) => epoch_local_committed.versions(),
+        None => store.versions(),
+    }
+}
 
 /// Read access for one callback invocation, with a fresh read sequence.
 /// Each read records its object and version, including repeated reads and absent objects.
@@ -21,17 +55,23 @@ verus! {
 #[verifier::reject_recursive_types(S)]
 pub struct ReadView<'a, S: VersionedCommitStore> {
     store: &'a StoreHandle<S, Versioned>,
+    // A retry reads the objects this epoch advanced from the epoch-local committed store.
+    epoch_local_committed: Option<&'a StoreHandle<S, Versioned>>,
     reads: Vec<(ObjId, SeqNum)>,
 }
 
 impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
-        reads_match(self.reads@, self.store.versions())
+        &&& reads_match(self.reads@, view_versions(*self.store, self.epoch_local_committed))
+        &&& self.epoch_local_committed matches Some(epoch_local_committed) ==> layered(
+            *self.store,
+            *epoch_local_committed,
+        )
     }
 
     pub closed spec fn values(&self) -> IMap<ObjId, S::Value> {
-        self.store.values()
+        view_values(*self.store, self.epoch_local_committed)
     }
 
     /// Objects read so far, in order, with the versions they had.
@@ -49,7 +89,7 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
             final(self).reads().last().0 == object,
             final(self).reads().len() == old(self).reads().len() + 1,
     {
-        let (value, version) = self.store.read(&object);
+        let (value, version) = self.read_layered(&object);
         self.record((object, version));
         proof {
             assert(self.reads@.drop_last() =~= old(self).reads@);
@@ -57,12 +97,35 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
         value
     }
 
-    /// Append one read whose version matches storage, keeping the type invariant.
+    /// Read the epoch-local committed store if this epoch advanced the object, otherwise the store.
+    fn read_layered(&self, object: &ObjId) -> (out: (Option<S::Value>, SeqNum))
+        ensures
+            out.0 == self.values().get(*object),
+            out.1 == head_version(view_versions(*self.store, self.epoch_local_committed), *object),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        match self.epoch_local_committed {
+            Some(epoch_local_committed) => {
+                let (value, version) = epoch_local_committed.read(object);
+                if version.value != INITIAL_VERSION {
+                    (value, version)
+                } else {
+                    self.store.read(object)
+                }
+            },
+            None => self.store.read(object),
+        }
+    }
+
+    /// Append one read whose version matches the view's versions, keeping the type invariant.
     fn record(&mut self, read: (ObjId, SeqNum))
         requires
-            read.1 == head_version(self.store.versions(), read.0),
+            read.1 == head_version(view_versions(*self.store, self.epoch_local_committed), read.0),
         ensures
             final(self).store == old(self).store,
+            final(self).epoch_local_committed == old(self).epoch_local_committed,
             final(self).reads() == old(self).reads().push(read),
     {
         proof {
@@ -74,6 +137,20 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
         std::mem::swap(&mut reads, &mut self.reads);
         reads.push(read);
         self.reads = reads;
+    }
+}
+
+/// The handle whose versions a view records: `epoch_local_committed` on retry, else `store`.
+fn recorded<'a, S: VersionedCommitStore>(
+    store: &'a StoreHandle<S, Versioned>,
+    epoch_local_committed: Option<&'a StoreHandle<S, Versioned>>,
+) -> (handle: &'a StoreHandle<S, Versioned>)
+    ensures
+        handle.versions() == view_versions(*store, epoch_local_committed),
+{
+    match epoch_local_committed {
+        Some(epoch_local_committed) => epoch_local_committed,
+        None => store,
     }
 }
 
@@ -215,50 +292,66 @@ impl<F, V, R> Speculation<F, V, R> {
         &&& self.result == self.execution@.result()
     }
 
-    /// One invocation of `task` that read `store`.
+    /// One invocation of `task` that read `values` and recorded `versions`.
     #[verifier::prophetic]
     pub(super) open spec fn from<S: VersionedCommitStore<Value = V>>(
         self,
         task: F,
         task_id: nat,
-        store: StoreHandle<S, Versioned>,
+        values: IMap<ObjId, V>,
+        versions: IMap<ObjId, SeqNum>,
     ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
         &&& self.wf()
         &&& self.execution@.invoked::<S>()
         &&& self.execution@.task() == task
         &&& self.execution@.task_id() == task_id
-        &&& self.execution@.input_state() == store.values()
-        &&& reads_match(self.reads@, store.versions())
+        &&& self.execution@.input_state() == values
+        &&& reads_match(self.reads@, versions)
     }
 }
 
 /// Speculate with a fresh read sequence, including on retry.
 /// Return the task for possible retry.
-pub(super) async fn speculate<
+pub(super) fn speculate<
     S: VersionedCommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(store: Arc<StoreHandle<S, Versioned>>, task: F, task_id: Ghost<nat>) -> (out: (
-    F,
-    Speculation<F, S::Value, R>,
-))
+>(
+    store: &StoreHandle<S, Versioned>,
+    epoch_local_committed: Option<&StoreHandle<S, Versioned>>,
+    task: F,
+    task_id: Ghost<nat>,
+) -> (out: (F, Speculation<F, S::Value, R>))
     requires
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
+        epoch_local_committed matches Some(epoch_local_committed) ==> layered(
+            *store,
+            *epoch_local_committed,
+        ),
     ensures
         out.0 == task,
-        out.1.from::<S>(task, task_id@, *store),
+        out.1.from::<S>(
+            task,
+            task_id@,
+            view_values(*store, epoch_local_committed),
+            view_versions(*store, epoch_local_committed),
+        ),
 {
     // Run the callback on a fresh view; `fresh` keeps the entry state for the proof below.
-    let mut view = ReadView::<S> { store: &store, reads: Vec::new() };
+    let mut view = ReadView::<S> { store, epoch_local_committed, reads: Vec::new() };
     let ghost fresh = view;
     let output = task(&mut view);
 
-    // The type invariant matches the reads to `view.store`'s versions.
-    // The trusted check shows that those equal `store`'s versions.
+    // The type invariant matches the reads to the versions of `view`'s recorded handle.
+    // The trusted check shows that those equal the versions of `epoch_local_committed`,
+    // or of `store` without one.
     proof {
         use_type_invariant(&view);
     }
-    assert_same_store(view.store, &store);
+    assert_same_store(
+        recorded(view.store, view.epoch_local_committed),
+        recorded(store, epoch_local_committed),
+    );
 
     // Package the reads and output as execution evidence.
     let reads = view.reads;
@@ -266,7 +359,7 @@ pub(super) async fn speculate<
     let tracked execution = Execution {
         task,
         task_id: task_id@,
-        input_state: store.values(),
+        input_state: view_values(*store, epoch_local_committed),
         reads: reads@,
         writes: writes@,
         result,
