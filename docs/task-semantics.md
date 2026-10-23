@@ -103,7 +103,7 @@ Equal final access counts alone are insufficient.
 The pessimistic worker checks this match before publishing successors, then consumes the witness to create an opaque `TaskCompletion`.
 Empty-access tasks also require application evidence.
 The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
-The optimistic coordinator uses the input index as the task ID and applies writes through verified versioned storage instead.
+The optimistic validator uses the input index as the task ID and applies writes through verified versioned storage instead.
 Mutation checks reject omitted, substituted, or late application and reject callers that rely only on the version contract.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
@@ -121,10 +121,10 @@ Storage implements the trusted `VersionedCommitStore` extension of `CommitStore`
 `new_versioned` clears versions, and `clear_versions` prepares storage returned by an earlier epoch while keeping its values.
 `run_epoch` also takes an epoch-local committed store: a second store, with no recorded versions, that holds this epoch's commits.
 A successful epoch leaves it without versions.
-The coordinator joins speculations in input order and commits each one while later speculations still run.
+The validator joins speculations in input order and commits each one while later speculations still run.
 Commits go to the epoch-local committed store, so speculation keeps reading the unchanged epoch-start store.
-A retry runs on the coordinator, reads the epoch-local committed store before the store, and finishes before its commit.
-After the last join, the coordinator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store; failure returns an error.
+A retry runs on the validator, reads the epoch-local committed store before the store, and finishes before its commit.
+After the last join, the validator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store; failure returns an error.
 Validation requires every recorded version to equal the epoch-local committed store's current version.
 A mismatch discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes advance versions, so read-only transactions never cause a retry.
@@ -145,7 +145,7 @@ Under that contract, `EpochOutput::lemma_serial_results` proves that results and
 A verified caller invokes `output.lemma_serial_results(tasks, initial, semantics)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and `deterministic_optimistic_task` supply the contract and read-coverage premises.
-The coordinator invariant supplies input agreement, because each committed read observed the value left by the preceding commits.
+The validator invariant supplies input agreement, because each committed read observed the value left by the preceding commits.
 Commits do not change the store before the epoch ends, so initial speculative reads observe epoch-start values under the no-bypass assumption.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
 `EpochOutput::results` and `into_store` expose the values the theorem describes, so verified callers can chain epochs.

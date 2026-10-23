@@ -82,7 +82,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   `merge` moves each object that the epoch-local committed store advanced into the store, with its value and version, and leaves it without versions.
   Distinct handles share no state, so writing the epoch-local committed store leaves the store's views unchanged.
   Justification: `VersionedCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
-  `version` and mutating operations take `&mut self`, so these views change only while the coordinator owns the handle.
+  `version` and mutating operations take `&mut self`, so these views change only while the validator owns the handle.
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
 
 `TaskStore::read` is verified and checks declared access before using the trusted read above.
@@ -337,11 +337,11 @@ Recorded versions match the store's versions, or the epoch-local committed store
   Callbacks cannot construct a `ReadView`, so replacing the view is impossible and the check never fails.
   Downstream callers: `speculate`.
 
-The coordinator cannot change that evidence when it validates speculative output or replaces it with a retry.
+The validator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
 Workers share the epoch-start store through `Arc`, and no commit changes it during speculation.
-The coordinator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
-A retry runs on the coordinator and reads the epoch-local committed store before the store.
+The validator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
+A retry runs on the validator and reads the epoch-local committed store before the store.
 `catch_panic` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `catch_unwind`; it promises only that a successful result is the closure's return value.
 Each committed execution's recorded versions and their values must equal those left by the preceding log prefix.
 The success contract exposes committed task completion and final-version equality with the committed transaction log.

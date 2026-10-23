@@ -75,7 +75,7 @@ where
 }
 
 /// Each job drops its store reference before reporting completion,
-/// so the coordinator owns the store once every outstanding job has reported.
+/// so the validator owns the store once every outstanding job has reported.
 fn exclusive<S>(store: &mut Arc<S>) -> &mut S {
     Arc::get_mut(store).expect("a finished job still shares the store")
 }
@@ -163,7 +163,7 @@ where
     /// Callbacks must also handle epoch-start values, including missing objects.
     /// Storage receives the zero-based input position as the task ID for each epoch.
     ///
-    /// The coordinator validates and commits each transaction once every earlier one
+    /// The validator checks and commits each transaction once every earlier one
     /// has committed, while later transactions still speculate. A retry runs on the
     /// calling thread and reads this epoch's commits. It blocks that thread's executor,
     /// so callbacks must not wait for other tasks. Each epoch first resets store
@@ -202,7 +202,7 @@ where
         // Reuse one set so commits do not allocate per transaction.
         let mut written = HashSet::new();
         // Each step refills the queue, then records one finished speculation or commits one
-        // transaction, so workers keep speculating while the coordinator retries.
+        // transaction, so workers keep speculating while the validator retries.
         loop {
             while !discarded && active < self.workers.capacity() {
                 let Some((index, task)) = pending.next() else {

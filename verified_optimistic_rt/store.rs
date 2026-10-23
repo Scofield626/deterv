@@ -134,7 +134,7 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
             .map_or(INITIAL, |entry| entry.version(epoch))
     }
 
-    // The coordinator calls this only for the first write to an object in a transaction.
+    // The validator calls this only for the first write to an object in a transaction.
     fn store_write_advance(&mut self, _task_id: TaskId, obj: &ObjId, value: V) {
         let epoch = self.epoch;
         let entry = self
