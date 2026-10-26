@@ -30,9 +30,9 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/workers.rs` | Submit speculation, rerun stale transactions on the validator, and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation.rs` | Speculate, track reads, preserve verified callback outputs, and state the callback contract |
 | `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |
-| `verified_optimistic_rt/validation.rs` | Compare each recorded read version with the epoch-local committed store's current version |
-| `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store and advance each written object's version once per transaction |
-| `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value and version entry per object |
+| `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
+| `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store |
+| `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value entry per object |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
@@ -92,7 +92,7 @@ The optimistic adapters record the same accessed keys as reads and buffered writ
 Each epoch starts after its last request arrives, and its sampled latencies end when `run_epoch` returns.
 Both optimistic runners use `InMemoryOptimisticStore`, with capacity reserved for the workload's touched objects.
 Each runner commits into a second, empty `InMemoryOptimisticStore`, its epoch-local committed store, and merges it into the store when an epoch ends.
-The verified runner clears store versions between epochs; the unverified runtime clears them when an epoch starts.
+A successful epoch leaves the epoch-local committed store empty, so neither runner clears storage between epochs.
 Both runners make the same storage calls to validate and commit each transaction.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
 

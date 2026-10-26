@@ -103,7 +103,7 @@ Equal final access counts alone are insufficient.
 The pessimistic worker checks this match before publishing successors, then consumes the witness to create an opaque `TaskCompletion`.
 Empty-access tasks also require application evidence.
 The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
-The optimistic validator uses the input index as the task ID and applies writes through verified versioned storage instead.
+The optimistic validator uses the input index as the task ID and applies writes through `StoreHandle<S, Optimistic>::write` instead.
 Mutation checks reject omitted, substituted, or late application and reject callers that rely only on the version contract.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
@@ -113,23 +113,26 @@ The separate Tokio runtime has no machine-checked refinement to this verified ru
 The optimistic runtime records dynamic reads through `ReadView::get` instead of requiring a declared access set.
 Its callbacks must support repeated execution, both at epoch start and after earlier transactions commit.
 Verus checks callback preconditions, preserves the complete callback output in execution evidence, and checks validation before commit.
-Each read records its object and the version returned by storage, including repeated reads and absent objects.
+Each read records its object, including repeated reads and absent objects.
 Callbacks borrow the `ReadView` mutably, and `get` is the only way to read through it.
 Verus proves that each `get` appends its read, and the execution evidence takes the reads from the view after the callback returns.
-Each recorded version therefore matches the storage that the callback read, and no read is omitted.
-Storage implements the trusted `OptimisticCommitStore` extension of `CommitStore`, and `run_epoch` requires a `StoreHandle<S, Optimistic>` with no recorded versions.
-`new_optimistic` clears versions, and `clear_versions` prepares storage returned by an earlier epoch while keeping its values.
-`run_epoch` also takes an epoch-local committed store: a second store, with no recorded versions, that holds this epoch's commits.
-A successful epoch leaves it without versions.
+The recorded read set therefore includes every object that the callback read through the view.
+Storage implements the trusted `OptimisticCommitStore` extension of `CommitStore`, and `run_epoch` accepts a `StoreHandle<S, Optimistic>` with any values.
+`run_epoch` also takes an epoch-local committed store: a second store that holds this epoch's commits.
+`run_epoch` requires it to be empty, so it holds exactly the objects that this epoch's commits wrote.
+On success, `run_epoch` leaves it empty, so the next epoch can reuse both stores without clearing them.
+`new_optimistic` states nothing about the wrapped store's values, so a verified caller calls `clear` on a new epoch-local committed store.
+After an error, the epoch-local committed store keeps the committed prefix, and `clear` prepares it for reuse.
 The validator joins speculations in input order and commits each one while later speculations still run.
 Commits go to the epoch-local committed store, so speculation keeps reading the unchanged epoch-start store.
 A retry runs on the validator, reads the epoch-local committed store before the store, and finishes before its commit.
 After the last join, the validator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store; failure returns an error.
-Validation requires every recorded version to equal the epoch-local committed store's current version.
-A mismatch discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
-Only writes advance versions, so read-only transactions never cause a retry.
-Commit writes each object's first value and advances its version in one storage call; later writes to that object update only its value.
-A successful `EpochOutput` exposes task completion, final storage values, and final-version equality with its committed transaction log.
+A read is stale exactly when an earlier commit in this epoch wrote its object, that is, when the epoch-local committed store holds that object.
+Validation requires that no read is stale.
+A stale read discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
+Only writes enter the epoch-local committed store, so read-only transactions never cause a retry.
+Commit applies each write to the epoch-local committed store in callback order, so the last write to an object wins.
+A successful `EpochOutput` exposes task completion and final storage values.
 It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.
 

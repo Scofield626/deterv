@@ -19,7 +19,7 @@ Final-value equality uses the [deterministic-task assumption](task-semantics.md#
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
 For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
 For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
-The checked runtime theorem covers final versions and task completion.
+The pessimistic runtime's checked theorem covers final versions and task completion.
 For the pessimistic runtime, these assumptions introduce no new trusted annotations or verified task-body contracts.
 
 ## Summary of TSM-refactor trust changes
@@ -75,14 +75,13 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Downstream callers: framework helpers and runtime tests that read through a
   `ReadWrite` handle.
 
-- `StoreHandle<S, Optimistic>` operations (`external_body`) and `versions`/`values` (`uninterp spec`)
-  Trusted predicate: `read` and `version` return an object's current value and version.
-  `write` changes only the stated object's value; `write_advance` also advances its version by one.
-  `new_optimistic` and `clear_versions` return every object to the initial version and keep values.
-  `merge` moves each object that the epoch-local committed store advanced into the store, with its value and version, and leaves it without versions.
-  Distinct handles share no state, so writing the epoch-local committed store leaves the store's views unchanged.
-  Justification: `OptimisticCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
-  `version` and mutating operations take `&mut self`, so these views change only while the validator owns the handle.
+- `StoreHandle<S, Optimistic>` operations (`external_body`) and `values` (`uninterp spec`)
+  Trusted predicate: `read` returns an object's current value, and `contains` reports whether the object has a value.
+  `write` changes only the stated object's value, and `clear` removes every object.
+  `merge` moves every object from the epoch-local committed store into the store, replacing existing values, and leaves the source empty.
+  Distinct handles share no state, so writing the epoch-local committed store leaves the store's values unchanged.
+  Justification: `OptimisticCommitStore` extends `CommitStore` with exclusive-access operations; both are external runtime effects.
+  `contains` and mutating operations take `&mut self`, so implementations need no locks, and `values` changes only under exclusive ownership.
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
 
 `TaskStore::read` is verified and checks declared access before using the trusted read above.
@@ -320,8 +319,8 @@ It uses `StoreHandle<S, Optimistic>`, not `StoreWitness` or `commit_effects`.
 Storage implements `OptimisticCommitStore`; the `StoreHandle<S, Optimistic>` entry above lists the trusted storage operations.
 `InMemoryOptimisticStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
 Shared reads lock one shard; operations through `&mut self` use the shards without locking.
-Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
-The counter panics on exhaustion rather than reuse an epoch, which would revive versions from that epoch.
+Each entry holds one object's value.
+Every instance uses the same shard function, so a merge drains each epoch-local committed shard into the matching store shard.
 Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
 `reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It promises only that a successful unwrap returns the shared value; failure returns an error.
@@ -329,13 +328,7 @@ Callback invocation is verified and requires each callback's precondition for ev
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
 `ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the callback left behind.
 No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
-Recorded versions match the store's versions, or the epoch-local committed store's on retry, provided the trusted check below holds.
-
-- `assert_same_store` (`external_body`)
-  Trusted predicate: two handles at one non-zero-sized address have equal versions.
-  Justification: both borrows are live, so they denote one object; zero-sized handles fail the check because distinct zero-sized values can share an address.
-  Callbacks cannot construct a `ReadView`, so replacing the view is impossible and the check never fails.
-  Downstream callers: `speculate`.
+The evidence takes input values from the view at entry, so the proof never inspects the storage of the view the callback left behind.
 
 The validator cannot change that evidence when it validates speculative output or replaces it with a retry.
 
@@ -343,10 +336,10 @@ Workers share the epoch-start store through `Arc`, and no commit changes it duri
 The validator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
 A retry runs on the validator and reads the epoch-local committed store before the store.
 `catch_panic` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `catch_unwind`; it promises only that a successful result is the closure's return value.
-Each committed execution's recorded versions and their values must equal those left by the preceding log prefix.
-The success contract exposes committed task completion and final-version equality with the committed transaction log.
+Each committed execution's read values must equal those left by the preceding commits.
+The success contract exposes committed task completion.
 It also states that final storage values result from applying the committed writes in input order.
-Read-only and empty-access tasks have execution evidence even though they advance no versions.
+Read-only and empty-access tasks have execution evidence even though they write no objects.
 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker and retry failures join every speculation before returning.
