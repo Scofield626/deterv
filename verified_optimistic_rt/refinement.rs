@@ -3,14 +3,13 @@
 //! `run_epoch` returns committed-execution evidence as `EpochOutput::completed`.
 //! `EpochOutput::lemma_serial_results` turns that evidence into the premises of the shared
 //! `lemma_task_value_refinement`, for callbacks that satisfy `deterministic_optimistic_task`.
-use super::speculation::{deterministic_optimistic_task, Execution, ReadView};
+use super::speculation::{deterministic_optimistic_task, read_set, Execution, ReadView};
 use super::{committed_executions, committed_outputs, EpochOutput};
-use crate::framework::spec::sequential::Transaction;
 use crate::framework::spec::task::{
     execution_outputs, lemma_task_value_refinement, reads_determine_output, sequential_outputs,
     values_after, values_agree_on, TaskExecution, TaskOutput, TaskSemantics,
 };
-use crate::framework::store::{write_data_objs, OptimisticCommitStore};
+use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::*;
 use vstd::prelude::*;
 
@@ -27,12 +26,11 @@ proof fn lemma_sequential_outputs<
     committed: Seq<Execution<F, S::Value, R>>,
     tasks: Seq<F>,
     results: Seq<R>,
-    log: Seq<Transaction>,
     initial: IMap<ObjId, S::Value>,
     semantics: Seq<TaskSemantics<S::Value, R>>,
 )
     requires
-        committed_executions::<S, F, R>(committed, tasks, results, log, initial),
+        committed_executions::<S, F, R>(committed, tasks, results, initial),
         committed.len() == tasks.len() == semantics.len(),
         forall|j: int|
             0 <= j < tasks.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(
@@ -47,17 +45,18 @@ proof fn lemma_sequential_outputs<
         |e: Execution<F, S::Value, R>|
             TaskExecution {
                 inputs: e.input_state(),
-                reads: write_data_objs(e.reads()),
+                reads: read_set(e.reads()),
                 output: TaskOutput { result: e.result(), writes: e.writes() },
             },
     );
     assert forall|i: int| 0 <= i < records.len() implies {
-        &&& #[trigger] records[i].output == semantics[i](records[i].inputs)
-        &&& reads_determine_output(semantics[i], records[i].inputs, records[i].reads)
+        let record = #[trigger] records[i];
+        &&& record.output == semantics[i](record.inputs)
+        &&& reads_determine_output(semantics[i], record.inputs, record.reads)
         &&& values_agree_on(
-            records[i].inputs,
+            record.inputs,
             values_after(initial, execution_outputs(records.take(i))),
-            records[i].reads,
+            record.reads,
         )
     } by {
         committed[i].lemma_matches_semantics::<S>(semantics[i]);
@@ -94,7 +93,7 @@ impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
             }),
     {
         let committed = self.committed@;
-        lemma_sequential_outputs(committed, tasks, self.results@, self.log@, initial, semantics);
+        lemma_sequential_outputs(committed, tasks, self.results@, initial, semantics);
     }
 }
 

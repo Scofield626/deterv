@@ -1,46 +1,38 @@
-//! Compare every read observation with the epoch-local committed store's current versions.
+//! Check a read set against the epoch-local committed store.
 //!
-//! Validation succeeds only if each recorded version still matches.
-//! Repeated observations are checked separately; absent objects use the initial version.
+//! A read is stale exactly when an earlier commit in this epoch wrote its object.
+//! Repeated reads are checked separately; an absent object is stale only once a commit writes it.
 //! The validator retries a stale invocation before applying its writes.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-use crate::framework::spec::versions::head_version;
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use vstd::prelude::*;
 
 verus! {
 
-/// Every recorded read, including repeated and absent reads, observed its version in `versions`.
-pub(super) open spec fn reads_match(
-    reads: Seq<(ObjId, SeqNum)>,
-    versions: IMap<ObjId, SeqNum>,
-) -> bool {
-    forall|i: int|
-        0 <= i < reads.len() ==> (#[trigger] reads[i]).1 == head_version(versions, reads[i].0)
+/// No read, including repeated and absent reads, names an object in `written`.
+pub(super) open spec fn reads_unwritten<V>(reads: Seq<ObjId>, written: IMap<ObjId, V>) -> bool {
+    forall|i: int| 0 <= i < reads.len() ==> !written.contains_key(#[trigger] reads[i])
 }
 
-/// Check the full read sequence, stopping at the first stale observation.
+/// Check the full read sequence, stopping at the first stale read.
 pub(super) fn validate_reads<S: OptimisticCommitStore>(
-    store: &mut StoreHandle<S, Optimistic>,
-    reads: &Vec<(ObjId, SeqNum)>,
+    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
+    reads: &Vec<ObjId>,
 ) -> (valid: bool)
     ensures
-        valid == reads_match(reads@, store.versions()),
-        store.versions() == old(store).versions(),
-        store.values() == old(store).values(),
+        valid == reads_unwritten(reads@, epoch_local_committed.values()),
+        epoch_local_committed.values() == old(epoch_local_committed).values(),
 {
-    for read in iter: reads.iter()
+    for object in iter: reads.iter()
         invariant
-            store.versions() == old(store).versions(),
-            store.values() == old(store).values(),
+            epoch_local_committed.values() == old(epoch_local_committed).values(),
             forall|j: int|
-                0 <= j < iter.index() ==> (#[trigger] reads@[j]).1 == head_version(
-                    store.versions(),
-                    reads@[j].0,
+                0 <= j < iter.index() ==> !epoch_local_committed.values().contains_key(
+                    #[trigger] reads@[j],
                 ),
     {
-        if read.1.value != store.version(&read.0).value {
+        if epoch_local_committed.contains(object) {
             return false;
         }
     }

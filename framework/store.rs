@@ -1,8 +1,7 @@
-//! Store handles for exec-level `commit_effects` and versioned optimistic epochs.
+//! Store handles for exec-level `commit_effects` and optimistic epochs.
 use std::vec::Vec;
 
 use super::permissions::PermitList;
-use super::spec::versions::head_version;
 use super::types::{ObjId, SeqNum, TaskId};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -58,7 +57,7 @@ impl<V> StoreWitness<V> {
 /// Typestate marker: the framework holds this — full access including `apply`.
 pub struct ReadWrite;
 
-/// Typestate marker for optimistic epochs: reads return versions; only the runtime writes.
+/// Typestate marker for optimistic epochs: callers read; only the runtime writes.
 pub struct Optimistic;
 
 #[verifier::external_trait_specification]
@@ -76,13 +75,11 @@ pub trait ExCommitStore: Send + Sync {
 pub trait ExOptimisticCommitStore: CommitStore {
     type ExternalTraitSpecificationFor: OptimisticCommitStore;
 
-    fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, SeqNum);
+    fn store_contains(&mut self, obj: &ObjId) -> bool;
 
-    fn store_version(&mut self, obj: &ObjId) -> SeqNum;
+    fn store_write(&mut self, task_id: TaskId, obj: &ObjId, value: Self::Value);
 
-    fn store_write_advance(&mut self, task_id: TaskId, obj: &ObjId, value: Self::Value);
-
-    fn store_clear_versions(&mut self);
+    fn store_clear(&mut self);
 
     fn store_merge(&mut self, epoch_local_committed: &mut Self);
 }
@@ -149,92 +146,61 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 }
 
 /// Trusted storage operations for optimistic epochs, with the same scope as `read` and `apply`.
-/// Mutation needs exclusive ownership of the handle, so its views change only through `&mut`.
+/// Mutation needs exclusive ownership of the handle, so its values change only through `&mut`.
 impl<S: OptimisticCommitStore> StoreHandle<S, Optimistic> {
-    pub uninterp spec fn versions(&self) -> IMap<ObjId, SeqNum>;
-
     pub uninterp spec fn values(&self) -> IMap<ObjId, S::Value>;
 
-    /// Take ownership of the store and clear its versions for the first epoch.
-    #[verifier::external_body]
-    pub fn new_optimistic(store: S) -> (h: Self)
-        ensures
-            h.versions() == IMap::<ObjId, SeqNum>::empty(),
-    {
-        let mut store = store;
-        store.store_clear_versions();
+    /// Wrap a store; its values stay unspecified until `clear` empties it.
+    pub fn new_optimistic(store: S) -> (h: Self) {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
 
     #[verifier::external_body]
-    pub fn read(&self, object: &ObjId) -> (out: (Option<S::Value>, SeqNum))
+    pub fn read(&self, object: &ObjId) -> (out: Option<S::Value>)
         ensures
-            out.0 == self.values().get(*object),
-            out.1 == head_version(self.versions(), *object),
+            out == self.values().get(*object),
     {
-        self.inner.store_read_versioned(object)
+        self.inner.store_read(object)
     }
 
-    /// Exclusive access lets storage skip locks while the validator checks versions.
+    /// Exclusive access lets storage skip locks while the validator checks reads.
     #[verifier::external_body]
-    pub fn version(&mut self, object: &ObjId) -> (out: SeqNum)
+    pub fn contains(&mut self, object: &ObjId) -> (out: bool)
         ensures
-            out == head_version(self.versions(), *object),
-            self.versions() == old(self).versions(),
+            out == old(self).values().contains_key(*object),
             self.values() == old(self).values(),
     {
-        self.inner.store_version(object)
+        self.inner.store_contains(object)
     }
 
     #[verifier::external_body]
     pub(crate) fn write(&mut self, task_id: TaskId, object: ObjId, value: S::Value)
         ensures
             self.values() == old(self).values().insert(object, value),
-            self.versions() == old(self).versions(),
     {
-        self.inner.store_apply(task_id, &[(object, value)])
+        self.inner.store_write(task_id, &object, value)
     }
 
+    /// Remove every object, for example from an epoch-local committed store after a failed epoch.
     #[verifier::external_body]
-    pub(crate) fn write_advance(&mut self, task_id: TaskId, object: ObjId, value: S::Value)
-        requires
-            head_version(old(self).versions(), object).can_advance(),
+    pub fn clear(&mut self)
         ensures
-            self.values() == old(self).values().insert(object, value),
-            self.versions() == old(self).versions().insert(
-                object,
-                head_version(old(self).versions(), object).next_spec(),
-            ),
+            self.values() == IMap::<ObjId, S::Value>::empty(),
     {
-        self.inner.store_write_advance(task_id, &object, value)
+        self.inner.store_clear()
     }
 
-    /// Prepare storage returned by `run_epoch` for the next epoch.
-    #[verifier::external_body]
-    pub fn clear_versions(&mut self)
-        ensures
-            self.values() == old(self).values(),
-            self.versions() == IMap::<ObjId, SeqNum>::empty(),
-    {
-        self.inner.store_clear_versions()
-    }
-
-    /// Values seen through `epoch_local_committed`: objects it advanced, then this store.
+    /// Values seen through `epoch_local_committed`: its objects, then this store.
     pub open spec fn layered_values(&self, epoch_local_committed: Self) -> IMap<ObjId, S::Value> {
-        self.values().union_prefer_right(
-            epoch_local_committed.values().restrict(epoch_local_committed.versions().dom()),
-        )
+        self.values().union_prefer_right(epoch_local_committed.values())
     }
 
-    /// Move the objects `epoch_local_committed` advanced into this store; it keeps no versions.
+    /// Move every object of `epoch_local_committed` into this store and leave it empty.
     #[verifier::external_body]
     pub(crate) fn merge(&mut self, epoch_local_committed: &mut Self)
         ensures
             self.values() == old(self).layered_values(*old(epoch_local_committed)),
-            self.versions() == old(self).versions().union_prefer_right(
-                old(epoch_local_committed).versions(),
-            ),
-            epoch_local_committed.versions() == IMap::<ObjId, SeqNum>::empty(),
+            epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
     {
         self.inner.store_merge(&mut epoch_local_committed.inner)
     }

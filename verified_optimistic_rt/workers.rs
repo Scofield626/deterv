@@ -3,7 +3,7 @@
 //! Initial tasks share the epoch-start store, which no commit changes before the epoch ends.
 //! A retry runs on the validator and reads the epoch-local committed store first.
 //! `reclaim_store` is the trusted adapter that returns exclusive ownership after workers join.
-use super::speculation::{layered, speculate, ReadView, Speculation};
+use super::speculation::{speculate, ReadView, Speculation};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
@@ -27,7 +27,7 @@ pub(super) fn submit_epoch<
         jobs.len() == tasks.len(),
         forall|j: int, out: (F, Speculation<F, S::Value, R>)|
             0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == tasks@[j]
-                && out.1.from::<S>(tasks@[j], j as nat, (**store).values(), (**store).versions()),
+                && out.1.from::<S>(tasks@[j], j as nat, (**store).values()),
 {
     let ghost input = tasks@;
     let mut jobs: Vec<PoolHandle<(F, Speculation<F, S::Value, R>)>> = Vec::new();
@@ -39,12 +39,7 @@ pub(super) fn submit_epoch<
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
-                    && out.1.from::<S>(
-                    input[j],
-                    j as nat,
-                    (**store).values(),
-                    (**store).versions(),
-                ),
+                    && out.1.from::<S>(input[j], j as nat, (**store).values()),
     {
         jobs.push(submit_speculation(store, pool, task, Ghost(jobs.len() as nat)));
     }
@@ -70,7 +65,6 @@ fn submit_speculation<
                 task,
                 task_id,
                 (**store).values(),
-                (**store).versions(),
             ),
 {
     let shared = store.clone();
@@ -82,7 +76,6 @@ fn submit_speculation<
                         task,
                         task_id,
                         (**store).values(),
-                        (**store).versions(),
                     ),
             { LocalFuture::new(speculate_shared(shared, task, Ghost(task_id))) },
     )
@@ -102,7 +95,7 @@ async fn speculate_shared<
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
         out.0 == task,
-        out.1.from::<S>(task, task_id@, (*store).values(), (*store).versions()),
+        out.1.from::<S>(task, task_id@, (*store).values()),
 {
     speculate(&store, None, task, task_id)
 }
@@ -120,27 +113,19 @@ pub(super) fn retry_speculation<
 ) -> (out: Result<(F, Speculation<F, S::Value, R>), String>)
     requires
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-        layered(*store, *epoch_local_committed),
     ensures
         out is Ok ==> out->Ok_0.1.from::<S>(
             task,
             task_id,
             store.layered_values(*epoch_local_committed),
-            epoch_local_committed.versions(),
         ),
 {
     catch_panic(
         move || -> (out: (F, Speculation<F, S::Value, R>))
             requires
                 forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-                layered(*store, *epoch_local_committed),
             ensures
-                out.1.from::<S>(
-                    task,
-                    task_id,
-                    store.layered_values(*epoch_local_committed),
-                    epoch_local_committed.versions(),
-                ),
+                out.1.from::<S>(task, task_id, store.layered_values(*epoch_local_committed)),
             { speculate(store, Some(epoch_local_committed), task, Ghost(task_id)) },
     )
 }
