@@ -1,5 +1,5 @@
 use crate::framework::store::{CommitStore, Optimistic, OptimisticCommitStore, StoreHandle};
-use crate::framework::types::{ObjId, SeqNum, TaskId, INITIAL_VERSION};
+use crate::framework::types::{ObjId, TaskId};
 use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore, ReadView};
 use crate::verified_rt::TrustedPool;
 use std::sync::{Arc, Mutex};
@@ -36,17 +36,16 @@ pub fn run() {
             }
         })
         .collect();
-    // One epoch-local committed store serves every epoch; success leaves it without versions.
-    let mut epoch_local_committed = versioned();
-    let output = run_epoch(versioned(), &mut epoch_local_committed, &pool, tasks).unwrap();
-    let (mut store, results) = (output.store, output.results);
+    // One epoch-local committed store serves every epoch; success leaves it empty.
+    let mut epoch_local_committed = empty_store();
+    let output = run_epoch(empty_store(), &mut epoch_local_committed, &pool, tasks).unwrap();
+    let (store, results) = (output.store, output.results);
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
-    assert_eq!(store.read(&ObjId { id: 0 }).0, Some(9));
-    assert_eq!(store.read(&ObjId { id: 1 }).0, Some(10));
-    assert_eq!(store.read(&ObjId { id: 2 }).0, None);
-    // A reused store keeps committed values, and validation restarts from initial versions.
-    store.clear_versions();
+    assert_eq!(store.read(&ObjId { id: 0 }), Some(9));
+    assert_eq!(store.read(&ObjId { id: 1 }), Some(10));
+    assert_eq!(store.read(&ObjId { id: 2 }), None);
+    // A reused store keeps committed values.
     let tasks = (0..2)
         .map(|_| {
             |view: &mut ReadView<InMemoryOptimisticStore<u64>>| {
@@ -58,9 +57,8 @@ pub fn run() {
         .collect();
     let output = run_epoch(store, &mut epoch_local_committed, &pool, tasks).unwrap();
     assert_eq!(output.results, [9, 10]);
-    let (value, version) = output.store.read(&ObjId { id: 0 });
-    assert_eq!((value, version.value), (Some(11), INITIAL_VERSION + 2));
-    // Read-only commits leave versions unchanged, so shared reads stay valid.
+    assert_eq!(output.store.read(&ObjId { id: 0 }), Some(11));
+    // Read-only commits write nothing, so shared reads stay valid.
     let calls = Arc::new(Mutex::new([0; 4]));
     let tasks = (0..4)
         .map(|index| {
@@ -72,14 +70,14 @@ pub fn run() {
             }
         })
         .collect();
-    let results = run_epoch(versioned(), &mut epoch_local_committed, &pool, tasks)
+    let results = run_epoch(empty_store(), &mut epoch_local_committed, &pool, tasks)
         .unwrap()
         .results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1; 4]);
     type Task = fn(&mut ReadView<InMemoryOptimisticStore<u64>>) -> ((), Vec<(ObjId, u64)>);
     let empty = run_epoch(
-        versioned(),
+        empty_store(),
         &mut epoch_local_committed,
         &pool,
         Vec::<Task>::new(),
@@ -88,36 +86,44 @@ pub fn run() {
     .results;
     assert!(empty.is_empty());
     pool.shutdown();
-    storage_versions();
+    storage_operations();
     releases_storage();
 }
 
-fn versioned() -> StoreHandle<InMemoryOptimisticStore<u64>, Optimistic> {
+fn empty_store() -> StoreHandle<InMemoryOptimisticStore<u64>, Optimistic> {
     StoreHandle::new_optimistic(InMemoryOptimisticStore::new())
 }
 
-fn storage_versions() {
-    let x = ObjId { id: 0 };
-    let absent = ObjId { id: 1 };
+fn storage_operations() {
+    let [x, y, z, absent] = [0, 1, 2, 3].map(|id| ObjId { id });
     let mut store = InMemoryOptimisticStore::<u64>::new();
-    let read = |store: &InMemoryOptimisticStore<u64>, object| {
-        let (value, version) = store.store_read_versioned(&object);
-        (value, version.value)
-    };
-    store.store_apply(0, &[(x, 7)]);
-    assert_eq!(read(&store, x), (Some(7), INITIAL_VERSION));
-    store.store_write_advance(1, &x, 8);
-    assert_eq!(read(&store, x), (Some(8), INITIAL_VERSION + 1));
-    store.store_write_advance(2, &x, 9);
-    assert_eq!(store.store_version(&x).value, INITIAL_VERSION + 2);
-    assert_eq!(read(&store, absent), (None, INITIAL_VERSION));
-    // Clearing keeps values, and later writes keep the cleared version.
-    store.store_clear_versions();
-    assert_eq!(read(&store, x), (Some(9), INITIAL_VERSION));
-    store.store_apply(3, &[(absent, 3)]);
-    assert_eq!(read(&store, absent), (Some(3), INITIAL_VERSION));
-    store.store_write_advance(4, &x, 10);
-    assert_eq!(store.store_version(&x).value, INITIAL_VERSION + 1);
+    // Duplicate writes apply in order, so the last one wins.
+    store.store_apply(0, &[(x, 7), (x, 8)]);
+    store.store_write(1, &y, 3);
+    assert_eq!(store.store_read(&x), Some(8));
+    assert_eq!(store.store_read(&y), Some(3));
+    assert!(store.store_contains(&x));
+    assert_eq!(store.store_read(&absent), None);
+    assert!(!store.store_contains(&absent));
+    // Merge overwrites x, adds z, keeps y, and leaves the source empty.
+    let mut epoch_local_committed = InMemoryOptimisticStore::new();
+    epoch_local_committed.store_write(2, &x, 9);
+    epoch_local_committed.store_write(3, &z, 4);
+    store.store_merge(&mut epoch_local_committed);
+    assert_eq!(
+        [x, y, z, absent].map(|object| store.store_read(&object)),
+        [Some(9), Some(3), Some(4), None]
+    );
+    assert_eq!(
+        [x, z].map(|object| epoch_local_committed.store_contains(&object)),
+        [false; 2]
+    );
+    // Clearing removes every object.
+    store.store_clear();
+    assert_eq!(
+        [x, y, z].map(|object| store.store_contains(&object)),
+        [false; 3]
+    );
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,27 +158,23 @@ impl CommitStore for DropStore {
     }
 
     fn store_read(&self, obj: &ObjId) -> Option<u64> {
+        assert!(self.failure != Failure::Read, "storage read failure");
         self.inner.store_read(obj)
     }
 }
 
 impl OptimisticCommitStore for DropStore {
-    fn store_read_versioned(&self, obj: &ObjId) -> (Option<u64>, SeqNum) {
-        assert!(self.failure != Failure::Read, "storage read failure");
-        self.inner.store_read_versioned(obj)
+    fn store_contains(&mut self, obj: &ObjId) -> bool {
+        self.inner.store_contains(obj)
     }
 
-    fn store_version(&mut self, obj: &ObjId) -> SeqNum {
-        self.inner.store_version(obj)
-    }
-
-    fn store_write_advance(&mut self, task_id: TaskId, obj: &ObjId, value: u64) {
-        self.inner.store_write_advance(task_id, obj, value);
+    fn store_write(&mut self, task_id: TaskId, obj: &ObjId, value: u64) {
+        self.inner.store_write(task_id, obj, value);
         assert!(self.failure != Failure::Commit, "storage commit failure");
     }
 
-    fn store_clear_versions(&mut self) {
-        self.inner.store_clear_versions()
+    fn store_clear(&mut self) {
+        self.inner.store_clear()
     }
 
     fn store_merge(&mut self, epoch_local_committed: &mut Self) {

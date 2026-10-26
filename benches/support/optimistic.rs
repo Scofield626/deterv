@@ -72,6 +72,7 @@ pub fn run_round_verified_optimistic(
     let mut store = Some(StoreHandle::new_optimistic(
         InMemoryOptimisticStore::with_capacity(objects),
     ));
+    // run_epoch requires an empty epoch-local committed store and leaves it empty on success.
     let mut epoch_local_committed = StoreHandle::new_optimistic(InMemoryOptimisticStore::new());
     let stats = run_epochs(
         lat_stride,
@@ -105,10 +106,7 @@ pub fn run_round_verified_optimistic(
                 tasks,
             )
             .expect("verified optimistic epoch failed");
-            // Keep committed values; run_epoch requires cleared versions.
-            let mut next = output.into_store();
-            next.clear_versions();
-            store = Some(next);
+            store = Some(output.into_store());
         },
     );
     pool.shutdown();
@@ -135,32 +133,20 @@ impl unverified_rt::CommitStore for InMemoryOptimisticStore<()> {
 }
 
 impl unverified_rt::OptimisticCommitStore for InMemoryOptimisticStore<()> {
-    fn store_read_versioned(
-        &self,
-        object: &unverified_rt::ObjId,
-    ) -> (Option<()>, unverified_rt::SeqNum) {
-        let (value, version) = crate::framework::store::OptimisticCommitStore::store_read_versioned(
+    fn store_contains(&mut self, object: &unverified_rt::ObjId) -> bool {
+        crate::framework::store::OptimisticCommitStore::store_contains(
             self,
             &ObjId { id: object.id },
-        );
-        (value, unverified_rt::SeqNum::new(version.value))
+        )
     }
 
-    fn store_version(&mut self, object: &unverified_rt::ObjId) -> unverified_rt::SeqNum {
-        let version = crate::framework::store::OptimisticCommitStore::store_version(
-            self,
-            &ObjId { id: object.id },
-        );
-        unverified_rt::SeqNum::new(version.value)
-    }
-
-    fn store_write_advance(
+    fn store_write(
         &mut self,
         task_id: unverified_rt::TaskID,
         object: &unverified_rt::ObjId,
         value: (),
     ) {
-        crate::framework::store::OptimisticCommitStore::store_write_advance(
+        crate::framework::store::OptimisticCommitStore::store_write(
             self,
             task_id,
             &ObjId { id: object.id },
@@ -168,8 +154,8 @@ impl unverified_rt::OptimisticCommitStore for InMemoryOptimisticStore<()> {
         )
     }
 
-    fn store_clear_versions(&mut self) {
-        crate::framework::store::OptimisticCommitStore::store_clear_versions(self)
+    fn store_clear(&mut self) {
+        crate::framework::store::OptimisticCommitStore::store_clear(self)
     }
 
     fn store_merge(&mut self, epoch_local_committed: &mut Self) {

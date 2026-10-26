@@ -2,10 +2,10 @@
 //!
 //! Callbacks must be deterministic functions of tracked reads and immutable
 //! parameters, without external effects or store aliases. Values must remain
-//! stable through shared references. Storage must return current values and versions,
-//! and apply writes in order. No external code may change the store during an unfinished
-//! epoch, including after cancellation. These are caller assumptions, not proofs.
-use std::collections::HashSet;
+//! stable through shared references. Storage must return current values, report which
+//! objects it holds, and apply writes in order. No external code may change the store
+//! during an unfinished epoch, including after cancellation. These are caller
+//! assumptions, not proofs.
 use std::error::Error;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::num::NonZeroUsize;
@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use super::{ObjId, OptimisticCommitStore, SeqNum, TaskID, INITIAL_VERSION};
+use super::{ObjId, OptimisticCommitStore, TaskID};
 
 mod pool;
 pub use pool::WorkerError;
@@ -24,29 +24,24 @@ use pool::WorkerPool;
 /// Buffered writes do not change reads within the same speculative transaction.
 pub struct ReadView<'a, S: OptimisticCommitStore> {
     store: &'a S,
-    // A retry reads objects that this epoch advanced from the epoch-local committed store.
+    // A retry reads objects that this epoch committed from the epoch-local committed store.
     epoch_local_committed: Option<&'a S>,
-    reads: Vec<(ObjId, SeqNum)>,
+    reads: Vec<ObjId>,
 }
 
 impl<S: OptimisticCommitStore> ReadView<'_, S> {
     pub fn get(&mut self, object: ObjId) -> Option<S::Value> {
-        let (value, version) = match self.epoch_local_committed {
-            Some(epoch_local_committed) => {
-                match epoch_local_committed.store_read_versioned(&object) {
-                    (value, version) if version.value != INITIAL_VERSION => (value, version),
-                    _ => self.store.store_read_versioned(&object),
-                }
-            }
-            None => self.store.store_read_versioned(&object),
-        };
-        self.reads.push((object, version));
+        let value = self
+            .epoch_local_committed
+            .and_then(|epoch_local_committed| epoch_local_committed.store_read(&object))
+            .or_else(|| self.store.store_read(&object));
+        self.reads.push(object);
         value
     }
 }
 
 struct SpeculativeTxn<V, R> {
-    reads: Vec<(ObjId, SeqNum)>,
+    reads: Vec<ObjId>,
     result: R,
     writes: Vec<(ObjId, V)>,
 }
@@ -130,6 +125,7 @@ impl Error for EpochError {
 /// Dropping the runtime waits for submitted work and joins its workers.
 pub struct OptimisticRuntime<S: OptimisticCommitStore> {
     store: Arc<S>,
+    // Empty between epochs, because every finished epoch merges it into the store.
     epoch_local_committed: S,
     workers: WorkerPool,
     usable: bool,
@@ -164,10 +160,10 @@ where
     /// Storage receives the zero-based input position as the task ID for each epoch.
     ///
     /// The validator checks and commits each transaction once every earlier one
-    /// has committed, while later transactions still speculate. A retry runs on the
-    /// calling thread and reads this epoch's commits. It blocks that thread's executor,
-    /// so callbacks must not wait for other tasks. Each epoch first resets store
-    /// versions, so they count only the latest epoch's commits.
+    /// has committed, while later transactions still speculate. It retries a transaction
+    /// when an earlier commit in this epoch wrote an object that the transaction read.
+    /// A retry runs on the calling thread and reads this epoch's commits. It blocks that
+    /// thread's executor, so callbacks must not wait for other tasks.
     ///
     /// Speculative worker failures drain submitted jobs before returning, without
     /// committing, even after a retry failure. Otherwise, a retry failure preserves
@@ -185,8 +181,6 @@ where
         }
         // Set this before any user code or await; unwinding must not allow reuse.
         self.usable = false;
-        // Validation compares epoch-start reads with the epoch-local committed versions.
-        exclusive(&mut self.store).store_clear_versions();
         let mut txns: Vec<_> = (0..tasks.len()).map(|_| None).collect();
         let mut epoch = EpochOutput {
             results: Vec::with_capacity(tasks.len()),
@@ -199,8 +193,6 @@ where
         // Every speculation runs unless one fails, so a later speculative failure
         // still overrides a retry failure.
         let mut discarded = false;
-        // Reuse one set so commits do not allocate per transaction.
-        let mut written = HashSet::new();
         // Each step refills the queue, then records one finished speculation or commits one
         // transaction, so workers keep speculating while the validator retries.
         loop {
@@ -229,7 +221,7 @@ where
                         if !discarded {
                             // Discard the accepted prefix so that the store stays unchanged.
                             discarded = true;
-                            self.epoch_local_committed.store_clear_versions();
+                            self.epoch_local_committed.store_clear();
                             failure = Some(EpochError::Worker {
                                 task: finished,
                                 committed: 0,
@@ -244,9 +236,11 @@ where
                 break;
             }
             let (task, mut txn) = txns[index].take().unwrap();
-            let stale = txn.reads.iter().any(|(object, version)| {
-                self.epoch_local_committed.store_version(object) != *version
-            });
+            // A read is stale exactly when an earlier commit in this epoch wrote its object.
+            let stale = txn
+                .reads
+                .iter()
+                .any(|object| self.epoch_local_committed.store_contains(object));
             if stale {
                 // Drop the stale output before retrying, including its writes.
                 drop(txn);
@@ -266,16 +260,10 @@ where
                 }
                 epoch.retries += 1;
             }
-            // Advance each written object once while applying writes in order.
-            written.clear();
+            // Writes keep their callback order, so the last write to an object wins.
             for (object, value) in txn.writes {
-                if written.insert(object) {
-                    self.epoch_local_committed
-                        .store_write_advance(index as TaskID, &object, value);
-                } else {
-                    self.epoch_local_committed
-                        .store_apply(index as TaskID, &[(object, value)]);
-                }
+                self.epoch_local_committed
+                    .store_write(index as TaskID, &object, value);
             }
             epoch.results.push(txn.result);
         }
