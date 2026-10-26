@@ -115,20 +115,11 @@ fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
 echo "optimistic callback precondition: rejected"
 if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
-    --cfg reject_uncleared_versions >"$output" 2>&1; then
-    echo "error: reused versions unexpectedly verified" >&2
+    --cfg reject_uncleared_epoch_local_committed >"$output" 2>&1; then
+    echo "error: uncleared epoch-local committed store unexpectedly verified" >&2
     exit 1
 fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "reject_uncleared_versions: rejected"
+echo "reject_uncleared_epoch_local_committed: rejected"
 
-run_verus --crate-type lib tests/verus/optimistic_read_versions.rs
-
-run_verus --crate-type lib tests/verus/versioned_storage.rs
-if run_verus --crate-type lib tests/verus/versioned_storage.rs \
-    --cfg reject_storage_overflow >"$output" 2>&1; then
-    echo "error: storage overflow unexpectedly verified" >&2
-    exit 1
-fi
-grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "reject_storage_overflow: rejected"
+run_verus --crate-type lib tests/verus/optimistic_read_set.rs

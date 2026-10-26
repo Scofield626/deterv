@@ -3,8 +3,8 @@
 //! Initial tasks share the epoch-start store, which no commit changes before the epoch ends.
 //! A retry runs on the validator and reads the epoch-local committed store first.
 //! `reclaim_store` is the trusted adapter that returns exclusive ownership after workers join.
-use super::speculation::{layered, speculate, ReadView, Speculation};
-use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
+use super::speculation::{speculate, ReadView, Speculation};
+use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 use std::sync::Arc;
@@ -14,10 +14,10 @@ verus! {
 
 /// Submit every initial speculation against the epoch-start store.
 pub(super) fn submit_epoch<
-    S: VersionedCommitStore + 'static,
+    S: OptimisticCommitStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(store: &Arc<StoreHandle<S, Versioned>>, pool: &TrustedPool, tasks: Vec<F>) -> (jobs: Vec<
+>(store: &Arc<StoreHandle<S, Optimistic>>, pool: &TrustedPool, tasks: Vec<F>) -> (jobs: Vec<
     PoolHandle<(F, Speculation<F, S::Value, R>)>,
 >) where S::Value: 'static
     requires
@@ -27,7 +27,7 @@ pub(super) fn submit_epoch<
         jobs.len() == tasks.len(),
         forall|j: int, out: (F, Speculation<F, S::Value, R>)|
             0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == tasks@[j]
-                && out.1.from::<S>(tasks@[j], j as nat, (**store).values(), (**store).versions()),
+                && out.1.from::<S>(tasks@[j], j as nat, (**store).values()),
 {
     let ghost input = tasks@;
     let mut jobs: Vec<PoolHandle<(F, Speculation<F, S::Value, R>)>> = Vec::new();
@@ -39,12 +39,7 @@ pub(super) fn submit_epoch<
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
             forall|j: int, out: (F, Speculation<F, S::Value, R>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
-                    && out.1.from::<S>(
-                    input[j],
-                    j as nat,
-                    (**store).values(),
-                    (**store).versions(),
-                ),
+                    && out.1.from::<S>(input[j], j as nat, (**store).values()),
     {
         jobs.push(submit_speculation(store, pool, task, Ghost(jobs.len() as nat)));
     }
@@ -53,11 +48,11 @@ pub(super) fn submit_epoch<
 
 /// Submit one invocation and retain its task identity in the worker's output contract.
 fn submit_speculation<
-    S: VersionedCommitStore + 'static,
+    S: OptimisticCommitStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(
-    store: &Arc<StoreHandle<S, Versioned>>,
+    store: &Arc<StoreHandle<S, Optimistic>>,
     pool: &TrustedPool,
     task: F,
     Ghost(task_id): Ghost<nat>,
@@ -70,7 +65,6 @@ fn submit_speculation<
                 task,
                 task_id,
                 (**store).values(),
-                (**store).versions(),
             ),
 {
     let shared = store.clone();
@@ -82,7 +76,6 @@ fn submit_speculation<
                         task,
                         task_id,
                         (**store).values(),
-                        (**store).versions(),
                     ),
             { LocalFuture::new(speculate_shared(shared, task, Ghost(task_id))) },
     )
@@ -91,10 +84,10 @@ fn submit_speculation<
 /// Adapt `speculate` for pool jobs, which need an owned future over the epoch-start store.
 /// The pinned Verus rejects async blocks, so this async fn owns the `Arc` instead.
 async fn speculate_shared<
-    S: VersionedCommitStore,
+    S: OptimisticCommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(store: Arc<StoreHandle<S, Versioned>>, task: F, task_id: Ghost<nat>) -> (out: (
+>(store: Arc<StoreHandle<S, Optimistic>>, task: F, task_id: Ghost<nat>) -> (out: (
     F,
     Speculation<F, S::Value, R>,
 ))
@@ -102,45 +95,37 @@ async fn speculate_shared<
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
         out.0 == task,
-        out.1.from::<S>(task, task_id@, (*store).values(), (*store).versions()),
+        out.1.from::<S>(task, task_id@, (*store).values()),
 {
     speculate(&store, None, task, task_id)
 }
 
 /// Rerun a stale transaction on the validator against this epoch's commits.
 pub(super) fn retry_speculation<
-    S: VersionedCommitStore,
+    S: OptimisticCommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(
-    store: &StoreHandle<S, Versioned>,
-    epoch_local_committed: &StoreHandle<S, Versioned>,
+    store: &StoreHandle<S, Optimistic>,
+    epoch_local_committed: &StoreHandle<S, Optimistic>,
     task: F,
     Ghost(task_id): Ghost<nat>,
 ) -> (out: Result<(F, Speculation<F, S::Value, R>), String>)
     requires
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-        layered(*store, *epoch_local_committed),
     ensures
         out is Ok ==> out->Ok_0.1.from::<S>(
             task,
             task_id,
             store.layered_values(*epoch_local_committed),
-            epoch_local_committed.versions(),
         ),
 {
     catch_panic(
         move || -> (out: (F, Speculation<F, S::Value, R>))
             requires
                 forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-                layered(*store, *epoch_local_committed),
             ensures
-                out.1.from::<S>(
-                    task,
-                    task_id,
-                    store.layered_values(*epoch_local_committed),
-                    epoch_local_committed.versions(),
-                ),
+                out.1.from::<S>(task, task_id, store.layered_values(*epoch_local_committed)),
             { speculate(store, Some(epoch_local_committed), task, Ghost(task_id)) },
     )
 }

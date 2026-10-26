@@ -39,8 +39,8 @@ For completed runs, Verus proves that final versions and completed-task IDs matc
 Stored-value equality remains a [written argument](docs/task-semantics.md#conditional-value-determinism).
 
 The optimistic runtime validates recorded reads and commits transactions in input order.
-Only writes advance object versions.
-Verus proves callback completion, final values from committed writes, and final-version equality with the committed transaction log.
+A read is stale when an earlier commit in the same batch wrote its object; the runtime retries a transaction with a stale read.
+Verus proves callback completion and final values from committed writes.
 It also proves that each committed read observed the value left by preceding commits.
 For callbacks that satisfy `deterministic_optimistic_task`, it proves that results and final values equal sequential execution of their specifications.
 

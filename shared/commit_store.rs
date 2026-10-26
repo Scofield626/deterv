@@ -1,4 +1,4 @@
-use super::types::{ObjId, SeqNum};
+use super::types::ObjId;
 
 /// User-implemented storage operations.
 ///
@@ -14,25 +14,19 @@ pub trait CommitStore: Send + Sync {
     fn store_read(&self, obj: &ObjId) -> Option<Self::Value>;
 }
 
-/// Version operations for optimistic epochs, under the same trust as `CommitStore`.
-///
-/// A version counts advances since the last `store_clear_versions`;
-/// an object that has not advanced has the initial version.
-/// Methods taking `&mut self` run while the caller owns the store, so they need no locks.
-pub trait VersionedCommitStore: CommitStore {
-    /// Read an object's current value and version from one entry.
-    fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, SeqNum);
+/// Exclusive-access operations for optimistic epochs, under the same trust as `CommitStore`.
+/// They run while the caller owns the store, so they need no locks.
+pub trait OptimisticCommitStore: CommitStore {
+    /// Whether the object has a value.
+    fn store_contains(&mut self, obj: &ObjId) -> bool;
 
-    /// Read an object's current version.
-    fn store_version(&mut self, obj: &ObjId) -> SeqNum;
+    /// Write one object's value.
+    fn store_write(&mut self, task_id: u64, obj: &ObjId, value: Self::Value);
 
-    /// Apply one write and advance the object's version by one.
-    fn store_write_advance(&mut self, task_id: u64, obj: &ObjId, value: Self::Value);
+    /// Remove every object.
+    fn store_clear(&mut self);
 
-    /// Return every object to the initial version and keep its value.
-    fn store_clear_versions(&mut self);
-
-    /// Move each object `epoch_local_committed` advanced into this store, with value and version.
-    /// Afterwards, `epoch_local_committed` has no advanced objects.
+    /// Move every object of `epoch_local_committed` into this store, overwriting existing values.
+    /// Afterwards, `epoch_local_committed` is empty.
     fn store_merge(&mut self, epoch_local_committed: &mut Self);
 }

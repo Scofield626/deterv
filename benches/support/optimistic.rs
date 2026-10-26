@@ -4,7 +4,7 @@ use super::workload::{calibrated_work, spin_until, summarize, RoundStats};
 use crate::framework::store::StoreHandle;
 use crate::framework::types::ObjId;
 use crate::unverified_rt;
-use crate::verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
+use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore, ReadView};
 use crate::verified_rt::TrustedPool;
 use std::time::Instant;
 
@@ -69,10 +69,11 @@ pub fn run_round_verified_optimistic(
     arrivals_ns: &[u64],
 ) -> RoundStats {
     let pool = TrustedPool::new(workers);
-    let mut store = Some(StoreHandle::new_versioned(
-        InMemoryVersionedStore::with_capacity(objects),
+    let mut store = Some(StoreHandle::new_optimistic(
+        InMemoryOptimisticStore::with_capacity(objects),
     ));
-    let mut epoch_local_committed = StoreHandle::new_versioned(InMemoryVersionedStore::new());
+    // run_epoch requires an empty epoch-local committed store and leaves it empty on success.
+    let mut epoch_local_committed = StoreHandle::new_optimistic(InMemoryOptimisticStore::new());
     let stats = run_epochs(
         lat_stride,
         epoch_size,
@@ -83,7 +84,7 @@ pub fn run_round_verified_optimistic(
                 .iter()
                 .cloned()
                 .map(|request| {
-                    move |view: &mut ReadView<InMemoryVersionedStore<()>>| {
+                    move |view: &mut ReadView<InMemoryOptimisticStore<()>>| {
                         let writes = execute(
                             &request,
                             spin_iters,
@@ -105,10 +106,7 @@ pub fn run_round_verified_optimistic(
                 tasks,
             )
             .expect("verified optimistic epoch failed");
-            // Keep committed values; run_epoch requires cleared versions.
-            let mut next = output.into_store();
-            next.clear_versions();
-            store = Some(next);
+            store = Some(output.into_store());
         },
     );
     pool.shutdown();
@@ -116,7 +114,7 @@ pub fn run_round_verified_optimistic(
 }
 
 // Reuse the existing store implementation across the two object-ID types.
-impl unverified_rt::CommitStore for InMemoryVersionedStore<()> {
+impl unverified_rt::CommitStore for InMemoryOptimisticStore<()> {
     type Value = ();
 
     fn store_read(&self, object: &unverified_rt::ObjId) -> Option<()> {
@@ -134,33 +132,21 @@ impl unverified_rt::CommitStore for InMemoryVersionedStore<()> {
     }
 }
 
-impl unverified_rt::VersionedCommitStore for InMemoryVersionedStore<()> {
-    fn store_read_versioned(
-        &self,
-        object: &unverified_rt::ObjId,
-    ) -> (Option<()>, unverified_rt::SeqNum) {
-        let (value, version) = crate::framework::store::VersionedCommitStore::store_read_versioned(
+impl unverified_rt::OptimisticCommitStore for InMemoryOptimisticStore<()> {
+    fn store_contains(&mut self, object: &unverified_rt::ObjId) -> bool {
+        crate::framework::store::OptimisticCommitStore::store_contains(
             self,
             &ObjId { id: object.id },
-        );
-        (value, unverified_rt::SeqNum::new(version.value))
+        )
     }
 
-    fn store_version(&mut self, object: &unverified_rt::ObjId) -> unverified_rt::SeqNum {
-        let version = crate::framework::store::VersionedCommitStore::store_version(
-            self,
-            &ObjId { id: object.id },
-        );
-        unverified_rt::SeqNum::new(version.value)
-    }
-
-    fn store_write_advance(
+    fn store_write(
         &mut self,
         task_id: unverified_rt::TaskID,
         object: &unverified_rt::ObjId,
         value: (),
     ) {
-        crate::framework::store::VersionedCommitStore::store_write_advance(
+        crate::framework::store::OptimisticCommitStore::store_write(
             self,
             task_id,
             &ObjId { id: object.id },
@@ -168,12 +154,12 @@ impl unverified_rt::VersionedCommitStore for InMemoryVersionedStore<()> {
         )
     }
 
-    fn store_clear_versions(&mut self) {
-        crate::framework::store::VersionedCommitStore::store_clear_versions(self)
+    fn store_clear(&mut self) {
+        crate::framework::store::OptimisticCommitStore::store_clear(self)
     }
 
     fn store_merge(&mut self, epoch_local_committed: &mut Self) {
-        crate::framework::store::VersionedCommitStore::store_merge(self, epoch_local_committed)
+        crate::framework::store::OptimisticCommitStore::store_merge(self, epoch_local_committed)
     }
 }
 
@@ -193,7 +179,7 @@ pub fn run_round_unverified_optimistic(
         .build()
         .unwrap();
     let mut runtime = OptimisticRuntime::new(
-        InMemoryVersionedStore::with_capacity(objects),
+        InMemoryOptimisticStore::with_capacity(objects),
         workers.try_into().unwrap(),
     );
     run_epochs(
@@ -206,7 +192,7 @@ pub fn run_round_unverified_optimistic(
                 .iter()
                 .cloned()
                 .map(|request| {
-                    move |view: &mut ReadView<'_, InMemoryVersionedStore<()>>| {
+                    move |view: &mut ReadView<'_, InMemoryOptimisticStore<()>>| {
                         let writes = execute(&request, spin_iters, ObjId::new, |object| {
                             view.get(*object);
                         });

@@ -1,0 +1,16 @@
+# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
+--- a/verified_optimistic_rt/speculation.rs
++++ b/verified_optimistic_rt/speculation.rs
+@@ -67,9 +67,9 @@
+             value == self.values().get(*object),
+     {
+         match self.epoch_local_committed {
+-            Some(epoch_local_committed) => match epoch_local_committed.read(object) {
++            Some(epoch_local_committed) => match self.store.read(object) {
+                 Some(value) => Some(value),
+-                None => self.store.read(object),
++                None => epoch_local_committed.read(object),
+             },
+             None => self.store.read(object),
+         }
