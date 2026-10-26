@@ -1,0 +1,12 @@
+# expect: verified_optimistic_rt/validation.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/validation.rs b/verified_optimistic_rt/validation.rs
+--- a/verified_optimistic_rt/validation.rs
++++ b/verified_optimistic_rt/validation.rs
+@@ -35,6 +35,7 @@
+         if epoch_local_committed.contains(object) {
+             return false;
+         }
++        return true;
+     }
+     true
+ }

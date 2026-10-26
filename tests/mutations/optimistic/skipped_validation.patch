@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -312,7 +312,7 @@
+@@ -256,7 +256,7 @@
          Ok(joined) => joined,
          Err(error) => return Err(error),
      };
