@@ -25,11 +25,12 @@ proof fn unwritten_read(x: ObjId, y: ObjId, value: u64)
     assert(reads_unwritten(seq![x], imap![y => value]));
 }
 
-// One stale read invalidates the whole read set.
+// One stale read, first or last, invalidates the whole read set.
 proof fn one_stale_read(x: ObjId, y: ObjId, value: u64)
     requires
         x != y,
 {
+    assert(!reads_unwritten(seq![x, y], imap![x => value]));
     assert(!reads_unwritten(seq![y, x], imap![x => value]));
 }
 

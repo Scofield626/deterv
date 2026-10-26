@@ -59,7 +59,7 @@ printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\
 run_verus --crate-type lib "$baseline/probe.rs"
 expect_rejections probe.rs {signal,allocation,cells,registration,optimistic}/*.patch
 
-# The read-set property must reject a predicate that ignores written objects.
+# The read-set property must reject a predicate that ignores written objects or earlier reads.
 cp "$ROOT/tests/verus/optimistic_read_set.rs" "$baseline/tests/verus/"
 run_verus --crate-type lib "$baseline/tests/verus/optimistic_read_set.rs"
 expect_rejections tests/verus/optimistic_read_set.rs validation/*.patch
