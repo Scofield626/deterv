@@ -57,7 +57,7 @@ impl<V> StoreWitness<V> {
 /// Typestate marker: the framework holds this — full access including `apply`.
 pub struct ReadWrite;
 
-/// Typestate marker for optimistic epochs: callers read; only the runtime writes.
+/// Typestate marker for optimistic epochs: callers read or clear; only the runtime writes values.
 pub struct Optimistic;
 
 #[verifier::external_trait_specification]
@@ -145,7 +145,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     }
 }
 
-/// Trusted storage operations for optimistic epochs, with the same scope as `read` and `apply`.
+/// Optimistic storage operations; the `external_body` ones are trusted like `read` and `apply`.
 /// Mutation needs exclusive ownership of the handle, so its values change only through `&mut`.
 impl<S: OptimisticCommitStore> StoreHandle<S, Optimistic> {
     pub uninterp spec fn values(&self) -> IMap<ObjId, S::Value>;

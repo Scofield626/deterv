@@ -235,7 +235,7 @@ pub(super) fn speculate<
     let output = task(&mut view);
 
     // Package the reads and output as execution evidence.
-    // Inputs come from `fresh` and reads from the final view, so its store needs no check.
+    // The proof uses `fresh` for inputs and the final view only for its reads, never for its store.
     let reads = view.reads;
     let (result, writes) = output;
     let tracked execution = Execution {

@@ -153,7 +153,7 @@ Tasks borrow a `TaskStore` facade that checks reads against the declared access 
 
 ```rust
 struct ReadWrite;  // marker: framework can read and write
-struct Optimistic;  // marker: optimistic epochs; only the runtime writes
+struct Optimistic;  // marker: optimistic epochs; callers read or clear; only the runtime writes values
 
 struct StoreHandle<S, Mode> { inner: S }
 

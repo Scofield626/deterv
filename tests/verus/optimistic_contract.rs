@@ -66,7 +66,7 @@ pub fn completion_contract(
 pub fn chained_epochs(
     pool: &TrustedPool,
     storage: InMemoryOptimisticStore<u64>,
-    retry_storage: InMemoryOptimisticStore<u64>,
+    next_storage: InMemoryOptimisticStore<u64>,
     epoch_local_committed: InMemoryOptimisticStore<u64>,
 ) {
     let task = |view: &mut ReadView<InMemoryOptimisticStore<u64>>| -> (
@@ -89,7 +89,7 @@ pub fn chained_epochs(
                 epoch_local_committed.clear();
             }
             let _ = run_epoch(
-                StoreHandle::new_optimistic(retry_storage),
+                StoreHandle::new_optimistic(next_storage),
                 &mut epoch_local_committed,
                 pool,
                 next,

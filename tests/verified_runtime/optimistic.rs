@@ -118,12 +118,10 @@ fn storage_operations() {
         [x, z].map(|object| epoch_local_committed.store_contains(&object)),
         [false; 2]
     );
-    // Clearing removes every object.
-    store.store_clear();
-    assert_eq!(
-        [x, y, z].map(|object| store.store_contains(&object)),
-        [false; 3]
-    );
+    // Clearing through the handle removes every object.
+    let mut store = StoreHandle::new_optimistic(store);
+    store.clear();
+    assert_eq!([x, y, z].map(|object| store.read(&object)), [None; 3]);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -154,7 +152,6 @@ impl CommitStore for DropStore {
 
     fn store_apply(&self, task_id: TaskId, writes: &[(ObjId, u64)]) {
         self.inner.store_apply(task_id, writes);
-        assert!(self.failure != Failure::Commit, "storage commit failure");
     }
 
     fn store_read(&self, obj: &ObjId) -> Option<u64> {

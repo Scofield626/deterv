@@ -1,4 +1,4 @@
-//! A read is stale exactly when a commit in this epoch wrote its object, including repeated reads.
+//! A read is stale exactly when a commit in this epoch wrote its object.
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 #[path = "../../verified_optimistic_rt/validation.rs"]
@@ -16,7 +16,7 @@ proof fn written_read(x: ObjId, value: u64) {
     assert(!reads_unwritten(reads, imap![x => value]));
 }
 
-// An absent object, or one that no commit wrote, keeps its read valid.
+// A read stays valid when no commit wrote its object.
 proof fn unwritten_read(x: ObjId, y: ObjId, value: u64)
     requires
         x != y,
