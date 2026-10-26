@@ -10,7 +10,7 @@ use crate::framework::spec::task::{
     execution_outputs, lemma_task_value_refinement, reads_determine_output, sequential_outputs,
     values_after, values_agree_on, TaskExecution, TaskOutput, TaskSemantics,
 };
-use crate::framework::store::{write_data_objs, VersionedCommitStore};
+use crate::framework::store::{write_data_objs, OptimisticCommitStore};
 use crate::framework::types::*;
 use vstd::prelude::*;
 
@@ -20,7 +20,7 @@ broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties}
 
 /// Deterministic callbacks' committed executions produce the sequential specification's outputs.
 proof fn lemma_sequential_outputs<
-    S: VersionedCommitStore,
+    S: OptimisticCommitStore,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
     R,
 >(
@@ -66,7 +66,7 @@ proof fn lemma_sequential_outputs<
     lemma_task_value_refinement(initial, semantics, records);
 }
 
-impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
+impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
  {
     /// For callbacks that follow `semantics`, results and storage values equal the sequential outputs.

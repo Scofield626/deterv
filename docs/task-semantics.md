@@ -117,8 +117,8 @@ Each read records its object and the version returned by storage, including repe
 Callbacks borrow the `ReadView` mutably, and `get` is the only way to read through it.
 Verus proves that each `get` appends its read, and the execution evidence takes the reads from the view after the callback returns.
 Each recorded version therefore matches the storage that the callback read, and no read is omitted.
-Storage implements the trusted `VersionedCommitStore` extension of `CommitStore`, and `run_epoch` requires a `StoreHandle<S, Versioned>` with no recorded versions.
-`new_versioned` clears versions, and `clear_versions` prepares storage returned by an earlier epoch while keeping its values.
+Storage implements the trusted `OptimisticCommitStore` extension of `CommitStore`, and `run_epoch` requires a `StoreHandle<S, Optimistic>` with no recorded versions.
+`new_optimistic` clears versions, and `clear_versions` prepares storage returned by an earlier epoch while keeping its values.
 `run_epoch` also takes an epoch-local committed store: a second store, with no recorded versions, that holds this epoch's commits.
 A successful epoch leaves it without versions.
 The validator joins speculations in input order and commits each one while later speculations still run.

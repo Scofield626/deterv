@@ -3,14 +3,14 @@
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 use framework::spec::versions::head_version;
-use framework::store::{StoreHandle, Versioned, VersionedCommitStore};
+use framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use framework::types::*;
 use vstd::prelude::*;
 
 verus! {
 
-fn write_advance_one<S: VersionedCommitStore>(
-    store: &mut StoreHandle<S, Versioned>,
+fn write_advance_one<S: OptimisticCommitStore>(
+    store: &mut StoreHandle<S, Optimistic>,
     object: ObjId,
     value: S::Value,
 )

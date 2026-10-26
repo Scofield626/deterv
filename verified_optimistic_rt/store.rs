@@ -2,11 +2,11 @@
 //!
 //! Each sharded `HashMap` entry holds an object's value, version, and epoch.
 //! Clearing versions advances the store epoch; older entries keep their values and read as initial versions.
-//! These plain Rust operations are trusted through the contracts on `StoreHandle<S, Versioned>`.
+//! These plain Rust operations are trusted through the contracts on `StoreHandle<S, Optimistic>`.
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
 
-use crate::framework::store::{CommitStore, VersionedCommitStore};
+use crate::framework::store::{CommitStore, OptimisticCommitStore};
 use crate::framework::types::{ObjId, SeqNum, TaskId, INITIAL_VERSION};
 use vstd::prelude::*;
 
@@ -16,7 +16,7 @@ verus! {
 /// Shared callers lock one shard; callers holding `&mut self` skip the locks.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(V)]
-pub struct InMemoryVersionedStore<V: Copy + Send + Sync> {
+pub struct InMemoryOptimisticStore<V: Copy + Send + Sync> {
     shards: Vec<RwLock<Shard<V>>>,
     // Incrementing the epoch clears all versions without visiting entries.
     epoch: u64,
@@ -60,7 +60,7 @@ impl<V> Entry<V> {
     }
 }
 
-impl<V: Copy + Send + Sync> InMemoryVersionedStore<V> {
+impl<V: Copy + Send + Sync> InMemoryOptimisticStore<V> {
     /// Create empty storage with initial object versions.
     pub fn new() -> Self {
         Self::with_capacity(0)
@@ -88,7 +88,7 @@ impl<V: Copy + Send + Sync> InMemoryVersionedStore<V> {
     }
 }
 
-impl<V: Copy + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
+impl<V: Copy + Send + Sync> CommitStore for InMemoryOptimisticStore<V> {
     type Value = V;
 
     // Replace values without advancing versions.
@@ -114,7 +114,7 @@ impl<V: Copy + Send + Sync> CommitStore for InMemoryVersionedStore<V> {
     }
 }
 
-impl<V: Copy + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
+impl<V: Copy + Send + Sync> OptimisticCommitStore for InMemoryOptimisticStore<V> {
     // Hold one shard guard so the value and version describe the same write.
     fn store_read_versioned(&self, obj: &ObjId) -> (Option<V>, SeqNum) {
         let shard = self
@@ -177,7 +177,7 @@ impl<V: Copy + Send + Sync> VersionedCommitStore for InMemoryVersionedStore<V> {
     }
 }
 
-impl<V: Copy + Send + Sync> Default for InMemoryVersionedStore<V> {
+impl<V: Copy + Send + Sync> Default for InMemoryOptimisticStore<V> {
     fn default() -> Self {
         Self::new()
     }

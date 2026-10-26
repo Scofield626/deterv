@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use super::{ObjId, SeqNum, TaskID, VersionedCommitStore, INITIAL_VERSION};
+use super::{ObjId, OptimisticCommitStore, SeqNum, TaskID, INITIAL_VERSION};
 
 mod pool;
 pub use pool::WorkerError;
@@ -22,14 +22,14 @@ use pool::WorkerPool;
 
 /// Read-only task access. Even an absent object becomes a read dependency.
 /// Buffered writes do not change reads within the same speculative transaction.
-pub struct ReadView<'a, S: VersionedCommitStore> {
+pub struct ReadView<'a, S: OptimisticCommitStore> {
     store: &'a S,
     // A retry reads objects that this epoch advanced from the epoch-local committed store.
     epoch_local_committed: Option<&'a S>,
     reads: Vec<(ObjId, SeqNum)>,
 }
 
-impl<S: VersionedCommitStore> ReadView<'_, S> {
+impl<S: OptimisticCommitStore> ReadView<'_, S> {
     pub fn get(&mut self, object: ObjId) -> Option<S::Value> {
         let (value, version) = match self.epoch_local_committed {
             Some(epoch_local_committed) => {
@@ -51,7 +51,7 @@ struct SpeculativeTxn<V, R> {
     writes: Vec<(ObjId, V)>,
 }
 
-fn execute<S: VersionedCommitStore, R, F>(
+fn execute<S: OptimisticCommitStore, R, F>(
     store: &S,
     epoch_local_committed: Option<&S>,
     task: F,
@@ -128,14 +128,14 @@ impl Error for EpochError {
 /// Commits go to an epoch-local committed store, which moves into the store when the epoch ends.
 /// A fixed worker pool and its task queue persist across epochs.
 /// Dropping the runtime waits for submitted work and joins its workers.
-pub struct OptimisticRuntime<S: VersionedCommitStore> {
+pub struct OptimisticRuntime<S: OptimisticCommitStore> {
     store: Arc<S>,
     epoch_local_committed: S,
     workers: WorkerPool,
     usable: bool,
 }
 
-impl<S: VersionedCommitStore + Default + 'static> OptimisticRuntime<S>
+impl<S: OptimisticCommitStore + Default + 'static> OptimisticRuntime<S>
 where
     S::Value: 'static,
 {

@@ -6,7 +6,7 @@
 use super::speculation::layered;
 use crate::framework::spec::task::apply_writes;
 use crate::framework::spec::versions::advance_head;
-use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
+use crate::framework::store::{write_data_objs, Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use std::collections::HashSet;
 use vstd::prelude::*;
@@ -30,9 +30,9 @@ pub(super) open spec fn versions_bounded(versions: IMap<ObjId, SeqNum>, committe
 /// Apply writes in order to `epoch_local_committed`, advancing each written object's version once.
 /// Values read through the epoch-local committed store over `store` then reflect the writes.
 /// `task_id` counts preceding commits and bounds versions to prevent overflow.
-pub(super) fn commit_writes<S: VersionedCommitStore>(
-    Ghost(store): Ghost<StoreHandle<S, Versioned>>,
-    epoch_local_committed: &mut StoreHandle<S, Versioned>,
+pub(super) fn commit_writes<S: OptimisticCommitStore>(
+    Ghost(store): Ghost<StoreHandle<S, Optimistic>>,
+    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     task_id: TaskId,
     writes: Vec<(ObjId, S::Value)>,
     access: &mut HashSet<u64>,

@@ -9,7 +9,7 @@ use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
 
-pub use super::commit_store::{CommitStore, VersionedCommitStore};
+pub use super::commit_store::{CommitStore, OptimisticCommitStore};
 
 verus! {
 
@@ -59,7 +59,7 @@ impl<V> StoreWitness<V> {
 pub struct ReadWrite;
 
 /// Typestate marker for optimistic epochs: reads return versions; only the runtime writes.
-pub struct Versioned;
+pub struct Optimistic;
 
 #[verifier::external_trait_specification]
 pub trait ExCommitStore: Send + Sync {
@@ -73,8 +73,8 @@ pub trait ExCommitStore: Send + Sync {
 }
 
 #[verifier::external_trait_specification]
-pub trait ExVersionedCommitStore: CommitStore {
-    type ExternalTraitSpecificationFor: VersionedCommitStore;
+pub trait ExOptimisticCommitStore: CommitStore {
+    type ExternalTraitSpecificationFor: OptimisticCommitStore;
 
     fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, SeqNum);
 
@@ -150,14 +150,14 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 
 /// Trusted storage operations for optimistic epochs, with the same scope as `read` and `apply`.
 /// Mutation needs exclusive ownership of the handle, so its views change only through `&mut`.
-impl<S: VersionedCommitStore> StoreHandle<S, Versioned> {
+impl<S: OptimisticCommitStore> StoreHandle<S, Optimistic> {
     pub uninterp spec fn versions(&self) -> IMap<ObjId, SeqNum>;
 
     pub uninterp spec fn values(&self) -> IMap<ObjId, S::Value>;
 
     /// Take ownership of the store and clear its versions for the first epoch.
     #[verifier::external_body]
-    pub fn new_versioned(store: S) -> (h: Self)
+    pub fn new_optimistic(store: S) -> (h: Self)
         ensures
             h.versions() == IMap::<ObjId, SeqNum>::empty(),
     {

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use deterv::unverified_rt::optimistic::{EpochError, OptimisticRuntime, ReadView};
 use deterv::unverified_rt::{
-    CommitStore, ObjId, SeqNum, TaskID, VersionedCommitStore, INITIAL_VERSION,
+    CommitStore, ObjId, OptimisticCommitStore, SeqNum, TaskID, INITIAL_VERSION,
 };
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
@@ -52,7 +52,7 @@ impl CommitStore for Store {
     }
 }
 
-impl VersionedCommitStore for Store {
+impl OptimisticCommitStore for Store {
     fn store_read_versioned(&self, object: &ObjId) -> (Option<u64>, SeqNum) {
         (self.store_read(object), self.version(object))
     }
@@ -230,7 +230,7 @@ async fn values_need_neither_clone_nor_sync() {
         }
     }
 
-    impl VersionedCommitStore for OwnedStore {
+    impl OptimisticCommitStore for OwnedStore {
         fn store_read_versioned(&self, object: &ObjId) -> (Option<Value>, SeqNum) {
             (self.store_read(object), self.0.version(object))
         }

@@ -75,13 +75,13 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Downstream callers: framework helpers and runtime tests that read through a
   `ReadWrite` handle.
 
-- `StoreHandle<S, Versioned>` operations (`external_body`) and `versions`/`values` (`uninterp spec`)
+- `StoreHandle<S, Optimistic>` operations (`external_body`) and `versions`/`values` (`uninterp spec`)
   Trusted predicate: `read` and `version` return an object's current value and version.
   `write` changes only the stated object's value; `write_advance` also advances its version by one.
-  `new_versioned` and `clear_versions` return every object to the initial version and keep values.
+  `new_optimistic` and `clear_versions` return every object to the initial version and keep values.
   `merge` moves each object that the epoch-local committed store advanced into the store, with its value and version, and leaves it without versions.
   Distinct handles share no state, so writing the epoch-local committed store leaves the store's views unchanged.
-  Justification: `VersionedCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
+  Justification: `OptimisticCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
   `version` and mutating operations take `&mut self`, so these views change only while the validator owns the handle.
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
 
@@ -316,9 +316,9 @@ Value claims remain conditional on the assumptions and induction in [task semant
 ### `verified_optimistic_rt/mod.rs`, `speculation.rs`, and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
-It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
-Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry above lists the trusted storage operations.
-`InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
+It uses `StoreHandle<S, Optimistic>`, not `StoreWitness` or `commit_effects`.
+Storage implements `OptimisticCommitStore`; the `StoreHandle<S, Optimistic>` entry above lists the trusted storage operations.
+`InMemoryOptimisticStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
 Shared reads lock one shard; operations through `&mut self` use the shards without locking.
 Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
 The counter panics on exhaustion rather than reuse an epoch, which would revive versions from that epoch.

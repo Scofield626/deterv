@@ -8,7 +8,7 @@
 use super::validation::reads_match;
 use crate::framework::spec::task::{reads_determine_output, TaskSemantics};
 use crate::framework::spec::versions::head_version;
-use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
+use crate::framework::store::{write_data_objs, Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
 use vstd::prelude::*;
 
@@ -16,9 +16,9 @@ verus! {
 
 /// During an epoch, `store` holds no versions.
 /// Each object that `epoch_local_committed` advanced has a value and a later version.
-pub(super) open spec fn layered<S: VersionedCommitStore>(
-    store: StoreHandle<S, Versioned>,
-    epoch_local_committed: StoreHandle<S, Versioned>,
+pub(super) open spec fn layered<S: OptimisticCommitStore>(
+    store: StoreHandle<S, Optimistic>,
+    epoch_local_committed: StoreHandle<S, Optimistic>,
 ) -> bool {
     &&& store.versions() == IMap::<ObjId, SeqNum>::empty()
     &&& epoch_local_committed.versions().dom().subset_of(epoch_local_committed.values().dom())
@@ -28,9 +28,9 @@ pub(super) open spec fn layered<S: VersionedCommitStore>(
 }
 
 /// Values a view reads; a retry also sees objects this epoch advanced in `epoch_local_committed`.
-pub(super) open spec fn view_values<S: VersionedCommitStore>(
-    store: StoreHandle<S, Versioned>,
-    epoch_local_committed: Option<&StoreHandle<S, Versioned>>,
+pub(super) open spec fn view_values<S: OptimisticCommitStore>(
+    store: StoreHandle<S, Optimistic>,
+    epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
 ) -> IMap<ObjId, S::Value> {
     match epoch_local_committed {
         Some(epoch_local_committed) => store.layered_values(*epoch_local_committed),
@@ -39,9 +39,9 @@ pub(super) open spec fn view_values<S: VersionedCommitStore>(
 }
 
 /// Versions a view records.
-pub(super) open spec fn view_versions<S: VersionedCommitStore>(
-    store: StoreHandle<S, Versioned>,
-    epoch_local_committed: Option<&StoreHandle<S, Versioned>>,
+pub(super) open spec fn view_versions<S: OptimisticCommitStore>(
+    store: StoreHandle<S, Optimistic>,
+    epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
 ) -> IMap<ObjId, SeqNum> {
     match epoch_local_committed {
         Some(epoch_local_committed) => epoch_local_committed.versions(),
@@ -53,14 +53,14 @@ pub(super) open spec fn view_versions<S: VersionedCommitStore>(
 /// Each read records its object and version, including repeated reads and absent objects.
 /// `get` is the only way to read storage through the view, and it always records the read.
 #[verifier::reject_recursive_types(S)]
-pub struct ReadView<'a, S: VersionedCommitStore> {
-    store: &'a StoreHandle<S, Versioned>,
+pub struct ReadView<'a, S: OptimisticCommitStore> {
+    store: &'a StoreHandle<S, Optimistic>,
     // A retry reads the objects this epoch advanced from the epoch-local committed store.
-    epoch_local_committed: Option<&'a StoreHandle<S, Versioned>>,
+    epoch_local_committed: Option<&'a StoreHandle<S, Optimistic>>,
     reads: Vec<(ObjId, SeqNum)>,
 }
 
-impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
+impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
         &&& reads_match(self.reads@, view_versions(*self.store, self.epoch_local_committed))
@@ -141,10 +141,10 @@ impl<'a, S: VersionedCommitStore> ReadView<'a, S> {
 }
 
 /// The handle whose versions a view records: `epoch_local_committed` on retry, else `store`.
-fn recorded<'a, S: VersionedCommitStore>(
-    store: &'a StoreHandle<S, Versioned>,
-    epoch_local_committed: Option<&'a StoreHandle<S, Versioned>>,
-) -> (handle: &'a StoreHandle<S, Versioned>)
+fn recorded<'a, S: OptimisticCommitStore>(
+    store: &'a StoreHandle<S, Optimistic>,
+    epoch_local_committed: Option<&'a StoreHandle<S, Optimistic>>,
+) -> (handle: &'a StoreHandle<S, Optimistic>)
     ensures
         handle.versions() == view_versions(*store, epoch_local_committed),
 {
@@ -158,7 +158,7 @@ fn recorded<'a, S: VersionedCommitStore>(
 /// Its read set must cover every object that output depends on, including branch-dependent reads.
 /// Verus checks it for verified callbacks; otherwise it is the deterministic-task assumption.
 #[verifier::prophetic]
-pub open spec fn deterministic_optimistic_task<S: VersionedCommitStore, F, R>(
+pub open spec fn deterministic_optimistic_task<S: OptimisticCommitStore, F, R>(
     task: F,
     semantics: TaskSemantics<S::Value, R>,
 ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
@@ -178,9 +178,9 @@ pub open spec fn deterministic_optimistic_task<S: VersionedCommitStore, F, R>(
 /// Trusted premise: two live borrows of one non-zero-sized address denote one handle.
 /// Callbacks cannot construct a `ReadView`, so this check cannot fail.
 #[verifier::external_body]
-fn assert_same_store<S: VersionedCommitStore>(
-    a: &StoreHandle<S, Versioned>,
-    b: &StoreHandle<S, Versioned>,
+fn assert_same_store<S: OptimisticCommitStore>(
+    a: &StoreHandle<S, Optimistic>,
+    b: &StoreHandle<S, Optimistic>,
 )
     ensures
         a.versions() == b.versions(),
@@ -211,7 +211,7 @@ impl<F, V, R> Execution<F, V, R> {
     // `view` is the view at entry; `final(view)` is the view when the callback's borrow ends.
     // `final` refers to a future value, so this spec and its callers are prophetic.
     #[verifier::prophetic]
-    pub(super) closed spec fn invoked<S: VersionedCommitStore<Value = V>>(self) -> bool where
+    pub(super) closed spec fn invoked<S: OptimisticCommitStore<Value = V>>(self) -> bool where
         F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>),
      {
         exists|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|
@@ -226,7 +226,7 @@ impl<F, V, R> Execution<F, V, R> {
     }
 
     /// The recorded attempt's output and read set match `semantics` at its input values.
-    pub(super) proof fn lemma_matches_semantics<S: VersionedCommitStore<Value = V>>(
+    pub(super) proof fn lemma_matches_semantics<S: OptimisticCommitStore<Value = V>>(
         self,
         semantics: TaskSemantics<V, R>,
     ) where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>)
@@ -294,7 +294,7 @@ impl<F, V, R> Speculation<F, V, R> {
 
     /// One invocation of `task` that read `values` and recorded `versions`.
     #[verifier::prophetic]
-    pub(super) open spec fn from<S: VersionedCommitStore<Value = V>>(
+    pub(super) open spec fn from<S: OptimisticCommitStore<Value = V>>(
         self,
         task: F,
         task_id: nat,
@@ -313,12 +313,12 @@ impl<F, V, R> Speculation<F, V, R> {
 /// Speculate with a fresh read sequence, including on retry.
 /// Return the task for possible retry.
 pub(super) fn speculate<
-    S: VersionedCommitStore,
+    S: OptimisticCommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(
-    store: &StoreHandle<S, Versioned>,
-    epoch_local_committed: Option<&StoreHandle<S, Versioned>>,
+    store: &StoreHandle<S, Optimistic>,
+    epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
     task: F,
     task_id: Ghost<nat>,
 ) -> (out: (F, Speculation<F, S::Value, R>))

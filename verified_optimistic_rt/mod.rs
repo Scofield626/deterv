@@ -10,7 +10,7 @@ use crate::framework::spec::sequential::{
     Transaction,
 };
 use crate::framework::spec::task::{values_after, values_agree_on, TaskOutput};
-use crate::framework::store::{write_data_objs, StoreHandle, Versioned, VersionedCommitStore};
+use crate::framework::store::{write_data_objs, Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::pool::TrustedPool;
 mod commit;
@@ -24,7 +24,7 @@ pub use speculation::{deterministic_optimistic_task, ReadView};
 use speculation::{layered, Execution, Speculation};
 use std::collections::HashSet;
 use std::sync::Arc;
-pub use store::InMemoryVersionedStore;
+pub use store::InMemoryOptimisticStore;
 use validation::{reads_match, validate_reads};
 use vstd::prelude::*;
 use workers::{reclaim_store, retry_speculation, submit_epoch};
@@ -52,7 +52,7 @@ spec fn apply_committed<F, V, R>(
 /// Its `values_agree_on` clause is the input-agreement invariant: read objects hold prefix values.
 #[verifier::prophetic]
 spec fn committed_executions<
-    S: VersionedCommitStore,
+    S: OptimisticCommitStore,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
     R,
 >(
@@ -84,15 +84,15 @@ spec fn committed_executions<
 
 /// Successful epoch output, with private evidence for committed executions and final versions.
 #[verifier::reject_recursive_types(S)]
-pub struct EpochOutput<S: VersionedCommitStore, R, F> {
-    pub store: StoreHandle<S, Versioned>,
+pub struct EpochOutput<S: OptimisticCommitStore, R, F> {
+    pub store: StoreHandle<S, Optimistic>,
     pub results: Vec<R>,
     committed: Tracked<Seq<Execution<F, S::Value, R>>>,
     log: Ghost<Seq<Transaction>>,
     state: Ghost<ExecutionState>,
 }
 
-impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
+impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
  {
     pub closed spec fn result_values(&self) -> Seq<R> {
@@ -133,7 +133,7 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
     }
 
     /// Return storage; `clear_versions` prepares it for another epoch.
-    pub fn into_store(self) -> (store: StoreHandle<S, Versioned>)
+    pub fn into_store(self) -> (store: StoreHandle<S, Optimistic>)
         ensures
             store.values() == self.storage_values(),
             store.versions() == self.storage_versions(),
@@ -149,12 +149,12 @@ impl<S: VersionedCommitStore, R, F> EpochOutput<S, R, F> where
 /// A storage panic can unwind before later speculations join; they finish on `pool`.
 /// `EpochOutput::lemma_serial_results` derives sequential results; no bypass access remains an assumption.
 pub fn run_epoch<
-    S: VersionedCommitStore + 'static,
+    S: OptimisticCommitStore + 'static,
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(
-    store: StoreHandle<S, Versioned>,
-    epoch_local_committed: &mut StoreHandle<S, Versioned>,
+    store: StoreHandle<S, Optimistic>,
+    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     pool: &TrustedPool,
     tasks: Vec<F>,
 ) -> (out: Result<EpochOutput<S, R, F>, String>) where S::Value: 'static
@@ -272,13 +272,13 @@ pub fn run_epoch<
 /// Keep a joined speculation whose reads match this epoch's commits; otherwise retry it.
 /// No commit can race with the retry, so its reads need no second validation.
 fn accept_speculation<
-    S: VersionedCommitStore,
+    S: OptimisticCommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(
     joined: Result<(F, Speculation<F, S::Value, R>), String>,
-    store: &StoreHandle<S, Versioned>,
-    epoch_local_committed: &mut StoreHandle<S, Versioned>,
+    store: &StoreHandle<S, Optimistic>,
+    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     Ghost(task): Ghost<F>,
     Ghost(task_id): Ghost<nat>,
 ) -> (out: Result<Speculation<F, S::Value, R>, String>)
@@ -322,9 +322,13 @@ fn accept_speculation<
 }
 
 /// Merge this epoch's commits into the reclaimed store and package the epoch output.
-fn finish_epoch<S: VersionedCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)>(
-    shared: Arc<StoreHandle<S, Versioned>>,
-    epoch_local_committed: &mut StoreHandle<S, Versioned>,
+fn finish_epoch<
+    S: OptimisticCommitStore,
+    R,
+    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+>(
+    shared: Arc<StoreHandle<S, Optimistic>>,
+    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     results: Vec<R>,
     Tracked(committed): Tracked<Seq<Execution<F, S::Value, R>>>,
     Ghost(log): Ghost<Seq<Transaction>>,

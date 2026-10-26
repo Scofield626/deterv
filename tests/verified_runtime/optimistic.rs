@@ -1,6 +1,6 @@
-use crate::framework::store::{CommitStore, StoreHandle, Versioned, VersionedCommitStore};
+use crate::framework::store::{CommitStore, Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::{ObjId, SeqNum, TaskId, INITIAL_VERSION};
-use crate::verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
+use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore, ReadView};
 use crate::verified_rt::TrustedPool;
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +10,7 @@ pub fn run() {
     let tasks: Vec<_> = (0..6)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
+            move |view: &mut ReadView<InMemoryOptimisticStore<u64>>| {
                 calls.lock().unwrap()[index] += 1;
                 let x = ObjId { id: 0 };
                 let y = ObjId { id: 1 };
@@ -49,7 +49,7 @@ pub fn run() {
     store.clear_versions();
     let tasks = (0..2)
         .map(|_| {
-            |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
+            |view: &mut ReadView<InMemoryOptimisticStore<u64>>| {
                 let x = ObjId { id: 0 };
                 let value = view.get(x).unwrap();
                 (value, vec![(x, value + 1)])
@@ -65,7 +65,7 @@ pub fn run() {
     let tasks = (0..4)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
+            move |view: &mut ReadView<InMemoryOptimisticStore<u64>>| {
                 calls.lock().unwrap()[index] += 1;
                 let id = if index == 3 { 1 } else { 0 };
                 (view.get(ObjId { id }), vec![])
@@ -77,7 +77,7 @@ pub fn run() {
         .results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1; 4]);
-    type Task = fn(&mut ReadView<InMemoryVersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
+    type Task = fn(&mut ReadView<InMemoryOptimisticStore<u64>>) -> ((), Vec<(ObjId, u64)>);
     let empty = run_epoch(
         versioned(),
         &mut epoch_local_committed,
@@ -92,15 +92,15 @@ pub fn run() {
     releases_storage();
 }
 
-fn versioned() -> StoreHandle<InMemoryVersionedStore<u64>, Versioned> {
-    StoreHandle::new_versioned(InMemoryVersionedStore::new())
+fn versioned() -> StoreHandle<InMemoryOptimisticStore<u64>, Optimistic> {
+    StoreHandle::new_optimistic(InMemoryOptimisticStore::new())
 }
 
 fn storage_versions() {
     let x = ObjId { id: 0 };
     let absent = ObjId { id: 1 };
-    let mut store = InMemoryVersionedStore::<u64>::new();
-    let read = |store: &InMemoryVersionedStore<u64>, object| {
+    let mut store = InMemoryOptimisticStore::<u64>::new();
+    let read = |store: &InMemoryOptimisticStore<u64>, object| {
         let (value, version) = store.store_read_versioned(&object);
         (value, version.value)
     };
@@ -131,7 +131,7 @@ enum Failure {
 }
 
 struct DropStore {
-    inner: InMemoryVersionedStore<u64>,
+    inner: InMemoryOptimisticStore<u64>,
     drops: Arc<std::sync::atomic::AtomicUsize>,
     failure: Failure,
 }
@@ -156,7 +156,7 @@ impl CommitStore for DropStore {
     }
 }
 
-impl VersionedCommitStore for DropStore {
+impl OptimisticCommitStore for DropStore {
     fn store_read_versioned(&self, obj: &ObjId) -> (Option<u64>, SeqNum) {
         assert!(self.failure != Failure::Read, "storage read failure");
         self.inner.store_read_versioned(obj)
@@ -195,7 +195,7 @@ fn releases_storage() {
         let pool = TrustedPool::new(2);
         let drops = Arc::new(AtomicUsize::new(0));
         let store = DropStore {
-            inner: InMemoryVersionedStore::new(),
+            inner: InMemoryOptimisticStore::new(),
             drops: drops.clone(),
             failure,
         };
@@ -221,8 +221,8 @@ fn releases_storage() {
             .collect();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             // Epoch-local commits fail, possibly while task 1 still speculates.
-            let mut epoch_local_committed = StoreHandle::new_versioned(DropStore {
-                inner: InMemoryVersionedStore::new(),
+            let mut epoch_local_committed = StoreHandle::new_optimistic(DropStore {
+                inner: InMemoryOptimisticStore::new(),
                 drops: Arc::new(AtomicUsize::new(0)),
                 failure: if failure == Failure::Commit {
                     failure
@@ -231,7 +231,7 @@ fn releases_storage() {
                 },
             });
             run_epoch(
-                StoreHandle::new_versioned(store),
+                StoreHandle::new_optimistic(store),
                 &mut epoch_local_committed,
                 &pool,
                 tasks,

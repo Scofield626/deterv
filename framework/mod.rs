@@ -1,7 +1,7 @@
 //! Reusable, mechanism-agnostic verification framework.
 //!
 //! - types              — ObjId, SeqNum, TaskId, AuthorityId
-//! - store              — store handles in ReadWrite and Versioned modes
+//! - store              — store handles in ReadWrite and Optimistic modes
 //! - spec::versions     — advance_head, head_version
 //! - spec::sequential   — Transaction, ExecutionState, local model lemmas
 //! - spec::task         — task value contracts and conditional value refinement

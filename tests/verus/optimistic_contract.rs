@@ -10,7 +10,7 @@ use framework::spec::sequential::sequential_execution;
 use framework::spec::task::*;
 use framework::store::{write_data_objs, StoreHandle};
 use framework::types::*;
-use verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
+use verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore, ReadView};
 use verified_rt::TrustedPool;
 use vstd::prelude::*;
 
@@ -18,15 +18,15 @@ verus! {
 
 pub fn completion_contract(
     pool: &TrustedPool,
-    storage: InMemoryVersionedStore<u64>,
-    epoch_local_committed: InMemoryVersionedStore<u64>,
+    storage: InMemoryOptimisticStore<u64>,
+    epoch_local_committed: InMemoryOptimisticStore<u64>,
     count: usize,
     reads_object: bool,
 )
     requires
         count < MAX_VERSION - INITIAL_VERSION,
 {
-    let task = move |view: &mut ReadView<InMemoryVersionedStore<u64>>| -> (
+    let task = move |view: &mut ReadView<InMemoryOptimisticStore<u64>>| -> (
         Option<u64>,
         Vec<(ObjId, u64)>,
     )
@@ -51,8 +51,8 @@ pub fn completion_contract(
         i += 1;
     }
     let ghost input = tasks@;
-    let store = StoreHandle::new_versioned(storage);
-    let mut epoch_local_committed = StoreHandle::new_versioned(epoch_local_committed);
+    let store = StoreHandle::new_optimistic(storage);
+    let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
     let ghost initial = store.values();
     match run_epoch(store, &mut epoch_local_committed, pool, tasks) {
         Ok(output) => {
@@ -73,19 +73,19 @@ pub fn completion_contract(
 /// They can reuse the epoch-local committed store as is.
 pub fn chained_epochs(
     pool: &TrustedPool,
-    storage: InMemoryVersionedStore<u64>,
-    epoch_local_committed: InMemoryVersionedStore<u64>,
+    storage: InMemoryOptimisticStore<u64>,
+    epoch_local_committed: InMemoryOptimisticStore<u64>,
 ) {
-    let task = |view: &mut ReadView<InMemoryVersionedStore<u64>>| -> (
+    let task = |view: &mut ReadView<InMemoryOptimisticStore<u64>>| -> (
         Option<u64>,
         Vec<(ObjId, u64)>,
     )
         { (view.get(ObjId { id: 0 }), Vec::new()) };
     let mut tasks = Vec::new();
     tasks.push(task);
-    let mut epoch_local_committed = StoreHandle::new_versioned(epoch_local_committed);
+    let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
     if let Ok(output) = run_epoch(
-        StoreHandle::new_versioned(storage),
+        StoreHandle::new_optimistic(storage),
         &mut epoch_local_committed,
         pool,
         tasks,
@@ -100,7 +100,7 @@ pub fn chained_epochs(
     }
 }
 
-type St = InMemoryVersionedStore<u64>;
+type St = InMemoryOptimisticStore<u64>;
 
 type Reader<'a> = ReadView<'a, St>;
 
@@ -114,8 +114,8 @@ pub open spec fn overwrite(values: IMap<ObjId, u64>, x: ObjId) -> TaskOutput<u64
 /// A callback that follows its specification gets the sequential results and stored values.
 pub fn serial_results(
     pool: &TrustedPool,
-    storage: InMemoryVersionedStore<u64>,
-    epoch_local_committed: InMemoryVersionedStore<u64>,
+    storage: InMemoryOptimisticStore<u64>,
+    epoch_local_committed: InMemoryOptimisticStore<u64>,
 ) {
     let x = ObjId { id: 0 };
     let task = move |view: &mut Reader| -> (out: Output)
@@ -149,8 +149,8 @@ pub fn serial_results(
     tasks.push(task);
     tasks.push(task);
     let ghost input = tasks@;
-    let store = StoreHandle::new_versioned(storage);
-    let mut epoch_local_committed = StoreHandle::new_versioned(epoch_local_committed);
+    let store = StoreHandle::new_optimistic(storage);
+    let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
     let ghost initial = store.values();
     if let Ok(output) = run_epoch(store, &mut epoch_local_committed, pool, tasks) {
         // Apply the epoch theorem with each task's specification.
@@ -171,18 +171,23 @@ pub fn serial_results(
 #[cfg(reject_optimistic_precondition)]
 pub fn rejected_callback(
     pool: &TrustedPool,
-    storage: InMemoryVersionedStore<u64>,
-    epoch_local_committed: InMemoryVersionedStore<u64>,
+    storage: InMemoryOptimisticStore<u64>,
+    epoch_local_committed: InMemoryOptimisticStore<u64>,
 ) {
     let mut tasks = Vec::new();
     tasks.push(
-        |_view: &mut ReadView<InMemoryVersionedStore<u64>>| -> ((), Vec<(ObjId, u64)>)
+        |_view: &mut ReadView<InMemoryOptimisticStore<u64>>| -> ((), Vec<(ObjId, u64)>)
             requires
                 false,
             { ((), Vec::new()) },
     );
-    let mut epoch_local_committed = StoreHandle::new_versioned(epoch_local_committed);
-    let _ = run_epoch(StoreHandle::new_versioned(storage), &mut epoch_local_committed, pool, tasks);
+    let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
+    let _ = run_epoch(
+        StoreHandle::new_optimistic(storage),
+        &mut epoch_local_committed,
+        pool,
+        tasks,
+    );
 }
 
 } // verus!

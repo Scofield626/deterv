@@ -5,7 +5,7 @@
 //! The validator retries a stale invocation before applying its writes.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::spec::versions::head_version;
-use crate::framework::store::{StoreHandle, Versioned, VersionedCommitStore};
+use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use vstd::prelude::*;
 
@@ -21,8 +21,8 @@ pub(super) open spec fn reads_match(
 }
 
 /// Check the full read sequence, stopping at the first stale observation.
-pub(super) fn validate_reads<S: VersionedCommitStore>(
-    store: &mut StoreHandle<S, Versioned>,
+pub(super) fn validate_reads<S: OptimisticCommitStore>(
+    store: &mut StoreHandle<S, Optimistic>,
     reads: &Vec<(ObjId, SeqNum)>,
 ) -> (valid: bool)
     ensures

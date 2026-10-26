@@ -19,7 +19,7 @@ pub trait CommitStore: Send + Sync {
 /// A version counts advances since the last `store_clear_versions`;
 /// an object that has not advanced has the initial version.
 /// Methods taking `&mut self` run while the caller owns the store, so they need no locks.
-pub trait VersionedCommitStore: CommitStore {
+pub trait OptimisticCommitStore: CommitStore {
     /// Read an object's current value and version from one entry.
     fn store_read_versioned(&self, obj: &ObjId) -> (Option<Self::Value>, SeqNum);
 
