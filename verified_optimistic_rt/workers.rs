@@ -104,7 +104,7 @@ async fn speculate_shared<
 }
 
 /// Recover exclusive ownership after all worker handles have joined.
-/// Each job drops its `Arc` clone before its result exists, and the validator keeps no other clone.
+/// Each job drops its `Arc` clone before its join returns, and the validator keeps no other clone.
 /// Another owner is a runtime bug that Verus does not check, so this panics.
 /// The pinned vstd lacks a specification for `Arc::try_unwrap`.
 #[verifier::external_body]

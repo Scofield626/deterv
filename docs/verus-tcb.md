@@ -332,7 +332,7 @@ Every instance uses the same shard function, so a merge drains each epoch-local 
 Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
 `reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
 It returns the shared value, and it panics if another owner remains.
-Each job drops its `Arc` clone before its result exists, and the validator keeps no other clone, so no owner remains after the joins.
+Each job drops its `Arc` clone before its join returns, and the validator keeps no other clone, so no other owner remains after the joins.
 Verus does not check that the validator holds the last `Arc`; this is a written argument.
 Callback invocation requires each callback's precondition for every `ReadView`.
 `call_task` in `verified_optimistic_rt/speculation.rs` is a trusted adapter that runs one invocation under `catch_unwind`.
