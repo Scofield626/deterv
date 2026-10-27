@@ -669,7 +669,7 @@ impl Vdc {
             new_state.cells == old_state.cells.union_prefer_right(cell_ids(next_cells)),
             new_state.receipts == old_state.receipts,
             new_state.completed == old_state.completed,
-            log_well_formed(new_state.log),
+            !log_task_ids(old_state.log).contains(task_id),
             next_cells.len() == view.len(),
             forall|i: int|
                 0 <= i < view.len() ==> #[trigger] next_cells[i].slot() == (
@@ -685,14 +685,6 @@ impl Vdc {
         let new_log = new_state.log;
         let n = old_log.len() as int;
         let access = obj_versions_access_set(view);
-        // The new task is last, and its id is fresh.
-        assert(new_log[n].task_id == task_id);
-        assert(!log_task_ids(old_log).contains(task_id)) by {
-            if log_task_ids(old_log).contains(task_id) {
-                let q = choose|q: int| 0 <= q < n && #[trigger] old_log[q].task_id == task_id;
-                assert(new_log[q].task_id == new_log[n].task_id);
-            }
-        }
         // Each new slot is its object's next version, beyond every recorded cell.
         assert forall|slot: ObjKey| #[trigger]
             cell_ids(next_cells).contains_key(slot) implies access.contains(slot.0)
