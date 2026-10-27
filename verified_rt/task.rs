@@ -832,6 +832,8 @@ async fn run_registered_task<
             &&& advanced.view()[i].auth_id == next_cells@[i].auth_id()
         } by {
             lemma_next_slot_seq_entry(obj_versions@, i);
+            // Instantiate registration at i, which links the cell's auth id to the permit's.
+            assert(next_cells@[i].slot() == next_slot_seq(obj_versions@)[i]);
         }
     }
     let completion = publish_successor_cells(

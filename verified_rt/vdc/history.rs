@@ -685,6 +685,8 @@ impl Vdc {
         let new_log = new_state.log;
         let n = old_log.len() as int;
         let access = obj_versions_access_set(view);
+        // The new task is last in the log.
+        assert(new_log[n].task_id == task_id);
         // Each new slot is its object's next version, beyond every recorded cell.
         assert forall|slot: ObjKey| #[trigger]
             cell_ids(next_cells).contains_key(slot) implies access.contains(slot.0)

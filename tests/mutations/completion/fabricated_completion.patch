@@ -2,8 +2,8 @@
 diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 --- a/verified_rt/task.rs
 +++ b/verified_rt/task.rs
-@@ -789,14 +789,7 @@
-             lemma_next_slot_seq_entry(obj_versions@, i);
+@@ -842,14 +842,7 @@
+             assert(next_cells@[i].slot() == next_slot_seq(obj_versions@)[i]);
          }
      }
 -    let completion = publish_successor_cells(
