@@ -130,7 +130,7 @@ impl AuthorityCell {
     ///
     /// The caller must distribute them exactly:
     /// * `publish_cap` → to whoever calls `publish_permit`
-    /// * `take_cap`    → to whoever calls `wait_and_take`
+    /// * `take_cap`    → to whoever calls `wait_and_take` or `take_published`
     ///
     /// Token linearity (enforced by the SM) prevents any duplicate publish or
     /// take for the same slot.
