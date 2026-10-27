@@ -500,6 +500,13 @@ impl Vdc {
                     == result.next_cells[i].inst_id(),
             state.registered_outputs(task.id(), cell_ids(result.next_cells@)),
             state.keeps_outputs(*old(state)),
+            // Each predecessor is the recorded cell for its slot, so its producer's receipt covers it.
+            forall|i: int|
+                #![trigger result.prior_cells[i]]
+                0 <= i < result.prior_cells.len() && result.prior_cells[i] is Predecessor
+                    ==> state.cells().contains_key(result.prior_cells[i].slot())
+                    && result.prior_cells[i]->Predecessor_0.inst_id()
+                    == state.cells()[result.prior_cells[i].slot()],
     {
         proof {
             use_type_invariant(task_spec);

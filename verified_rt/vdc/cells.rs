@@ -46,10 +46,12 @@ pub(crate) struct VerifiedRtExecHandleBundle {
 
 impl VerifiedRtExecHandleBundle {
     /// Positional agreement between task inputs, cells, and their owned capabilities.
+    /// `ids` holds the recorded cell of each slot.
     pub(super) open spec fn matches(
         &self,
         inputs: Seq<ObjKey>,
         auth_ids: IMap<ObjId, AuthorityId>,
+        ids: IMap<ObjKey, InstanceId>,
     ) -> bool {
         &&& self.prior_cells.len() == inputs.len()
         &&& self.next_cells.len() == inputs.len()
@@ -66,6 +68,9 @@ impl VerifiedRtExecHandleBundle {
                     Some(cap) => self.prior_cells[i].accepts(PriorToken::Predecessor(cap)),
                     None => self.prior_cells[i] is Initial,
                 }
+                // Each predecessor is the recorded cell for its slot.
+                &&& self.prior_cells[i] is Predecessor ==> ids.contains_key(inputs[i])
+                    && self.prior_cells[i]->Predecessor_0.inst_id() == ids[inputs[i]]
                 &&& self.next_cells[i].slot() == (inputs[i].0, inputs[i].1.next_spec())
                 &&& self.next_cells[i].auth_id() == auth_ids[inputs[i].0]
                 &&& self.next_publish_caps@[i].instance_id() == self.next_cells[i].inst_id()
@@ -102,7 +107,7 @@ impl Vdc {
                 state.cells().union_prefer_right(cell_ids(result.next_cells@)),
             ),
             self.next_id() == old(self).next_id(),
-            result.matches(task_spec.view(), state.auth_ids()),
+            result.matches(task_spec.view(), state.auth_ids(), state.cells()),
     {
         proof {
             use_type_invariant(task_spec);
@@ -133,7 +138,7 @@ impl Vdc {
                     #![auto]
                     obj_versions_access_set(inputs@).contains(obj) ==> auth_ids.contains_key(obj),
                 self.next_id() == next_id,
-                bundle.matches(inputs@.take(i as int), auth_ids),
+                bundle.matches(inputs@.take(i as int), auth_ids, state.cells()),
                 self.pending_matches(
                     registered_view_after_verified_rt_registration_fn(
                         versions,

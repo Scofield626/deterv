@@ -280,7 +280,8 @@ registered versions and authorities. Successful joins record completion tokens
 in the same state, including for tasks with no access slots.
 
 `VdcState` also records each created cell's instance id and the receipts that joined tasks return.
-A completion enters `VdcState` only through `record_completion`, which requires receipts for the task's inputs above the initial version.
+A completion enters `VdcState` only through `record_completion`, which requires receipts for the task's input slots above the initial version.
+Registration hands out the recorded cell of each such slot, so these receipts belong to the same cells.
 `join_with_state` passes this requirement on, so producers join first.
 `lemma_prefix_published` shows that these receipts exist once every earlier task in the log has completed.
 
@@ -351,10 +352,12 @@ Each task completion carries one receipt per successor cell, and each receipt co
 Each cell's TSM instance has one `wakeup_cap`, which `Wakeup::new` consumes, so the taker awaits the wakeup that publication signals.
 Each cell is awaited at most once, and no verified function opts out of termination checking.
 Every registered task is submitted, whether joinable or detached.
-Recording a completion requires receipts for the task's inputs, and `lemma_prefix_published` shows they exist after every earlier task completes.
+Registration gives each task the recorded cell of every input slot above the initial version.
+Recording a completion requires receipts for the task's input slots, and `lemma_prefix_published` shows they exist after every earlier task completes.
 Terminal collection does not block.
 
 One step remains a written argument: a joined task finishes once its inputs are published and signaled.
+The worker awaits only the predecessor cells from its registration; Verus does not track which cells a future awaits.
 Its future suspends only at its input waits; its other steps are the body, storage operations, and verified code with checked termination.
 Each wait returns by A2, whose ordering makes the swap see the set bit, so `lost_wakeup` does not run.
 The body returns by A4, storage by A3, and publication never blocks.
