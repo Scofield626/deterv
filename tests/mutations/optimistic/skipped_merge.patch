@@ -2,11 +2,11 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -294,7 +294,6 @@
-         Ok(store) => store,
-         Err(error) => return Err(error),
-     };
+@@ -300,7 +300,6 @@
+ {
+     // All workers have joined, so the validator owns the store and can merge into it.
+     let mut store = reclaim_store(shared);
 -    store.merge(epoch_local_committed);
-     Ok(EpochOutput { store, results, committed: Tracked(committed) })
+     EpochOutput { store, results, committed: Tracked(committed) }
  }
  

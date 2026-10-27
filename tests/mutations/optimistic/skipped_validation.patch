@@ -2,8 +2,8 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -256,7 +256,7 @@
-         Ok(joined) => joined,
+@@ -265,7 +265,7 @@
+         Ok((_, None)) => return Err("speculation callback panicked".to_string()),
          Err(error) => return Err(error),
      };
 -    if validate_reads(epoch_local_committed, &speculation.reads) {

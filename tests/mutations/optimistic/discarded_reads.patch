@@ -2,12 +2,12 @@
 diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
 --- a/verified_optimistic_rt/speculation.rs
 +++ b/verified_optimistic_rt/speculation.rs
-@@ -253,7 +253,7 @@
+@@ -290,7 +290,7 @@
              task.ensures((v,), output) && *v == fresh && *final(v) == view;
          assert(execution.task.ensures((v,), output));
      }
--    (task, Speculation { reads, writes, result, execution: Tracked(execution) })
-+    (task, Speculation { reads: Vec::new(), writes, result, execution: Tracked(execution) })
+-    (task, Some(Speculation { reads, writes, result, execution: Tracked(execution) }))
++    (task, Some(Speculation { reads: Vec::new(), writes, result, execution: Tracked(execution) }))
  }
  
  } // verus!

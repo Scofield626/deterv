@@ -4,11 +4,12 @@
 //! Commits stay in an epoch-local committed store until the epoch ends.
 //! The validator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
+//! An epoch returns an error only after a panic in a pool job or an input callback.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::spec::task::{values_after, values_agree_on, TaskOutput};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
-use crate::verified_rt::pool::TrustedPool;
+use crate::verified_rt::pool::{no_pool_job_panics, TrustedPool};
 mod commit;
 mod refinement;
 mod speculation;
@@ -16,8 +17,8 @@ mod store;
 mod validation;
 mod workers;
 use commit::commit_writes;
-pub use speculation::{deterministic_optimistic_task, read_set, ReadView};
-use speculation::{Execution, Speculation};
+pub use speculation::{deterministic_optimistic_task, does_not_panic, read_set, ReadView};
+use speculation::{speculated, Execution, Speculation};
 use std::sync::Arc;
 pub use store::InMemoryOptimisticStore;
 use validation::validate_reads;
@@ -142,6 +143,8 @@ pub fn run_epoch<
         out is Ok ==> out->Ok_0.completed(tasks@, store.values()),
         out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
         out is Ok ==> epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
+        no_pool_job_panics() && (forall|j: int|
+            0 <= j < tasks.len() ==> does_not_panic(#[trigger] tasks@[j])) ==> out is Ok,
 {
     let ghost initial = store;
     let ghost input = tasks@;
@@ -170,9 +173,16 @@ pub fn run_epoch<
             results.len() == i,
             forall|j: int, view: &mut ReadView<S>|
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
-            forall|j: int, out: (F, Speculation<F, S::Value, R>)|
-                0 <= j < n && #[trigger] handles[j].predicate(out) ==> out.0 == input[j]
-                    && out.1.from::<S>(input[j], j as nat, initial.values()),
+            forall|j: int, out: (F, Option<Speculation<F, S::Value, R>>)|
+                0 <= j < n && #[trigger] handles[j].predicate(out) ==> speculated::<S, F, R>(
+                    out,
+                    input[j],
+                    j as nat,
+                    initial.values(),
+                ),
+            // Only a panic records a failure.
+            no_pool_job_panics() && (forall|j: int|
+                0 <= j < n ==> does_not_panic(#[trigger] input[j])) ==> failure is None,
             initial.layered_values(*epoch_local_committed) == apply_committed(
                 initial.values(),
                 committed,
@@ -214,31 +224,29 @@ pub fn run_epoch<
     if let Some(error) = failure {
         return Err(error);
     }
-    finish_epoch(shared, epoch_local_committed, results, Tracked(committed), Ghost(input))
+    Ok(finish_epoch(shared, epoch_local_committed, results, Tracked(committed), Ghost(input)))
 }
 
 /// Keep a joined speculation if no commit this epoch wrote an object it read; otherwise retry it.
 /// No commit can race with the retry, so its reads need no second validation.
+/// Only a failed join or a callback panic returns an error.
 fn accept_speculation<
     S: OptimisticCommitStore,
     R,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(
-    joined: Result<(F, Speculation<F, S::Value, R>), String>,
+    joined: Result<(F, Option<Speculation<F, S::Value, R>>), String>,
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     Ghost(task): Ghost<F>,
     Ghost(task_id): Ghost<nat>,
 ) -> (out: Result<Speculation<F, S::Value, R>, String>)
     requires
-        joined matches Ok(joined) ==> joined.0 == task && joined.1.from::<S>(
-            task,
-            task_id,
-            store.values(),
-        ),
+        joined matches Ok(joined) ==> speculated::<S, F, R>(joined, task, task_id, store.values()),
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
         epoch_local_committed.values() == old(epoch_local_committed).values(),
+        joined is Ok && does_not_panic(task) ==> out is Ok,
         out matches Ok(speculation) ==> {
             let e = speculation.execution@;
             &&& speculation.wf()
@@ -253,15 +261,16 @@ fn accept_speculation<
         },
 {
     let (callback, speculation) = match joined {
-        Ok(joined) => joined,
+        Ok((callback, Some(speculation))) => (callback, speculation),
+        Ok((_, None)) => return Err("speculation callback panicked".to_string()),
         Err(error) => return Err(error),
     };
     if validate_reads(epoch_local_committed, &speculation.reads) {
         return Ok(speculation);
     }
     match retry_speculation(store, epoch_local_committed, callback, Ghost(task_id)) {
-        Ok((_, replacement)) => Ok(replacement),
-        Err(error) => Err(error),
+        (_, Some(replacement)) => Ok(replacement),
+        (_, None) => Err("retry callback panicked".to_string()),
     }
 }
 
@@ -276,7 +285,7 @@ fn finish_epoch<
     results: Vec<R>,
     Tracked(committed): Tracked<Seq<Execution<F, S::Value, R>>>,
     Ghost(tasks): Ghost<Seq<F>>,
-) -> (out: Result<EpochOutput<S, R, F>, String>)
+) -> (out: EpochOutput<S, R, F>)
     requires
         committed.len() == tasks.len(),
         committed_executions::<S, F, R>(committed, tasks, results@, (*shared).values()),
@@ -285,17 +294,14 @@ fn finish_epoch<
             committed,
         ),
     ensures
-        out is Ok ==> out->Ok_0.completed(tasks, (*shared).values()),
-        out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
-        out is Ok ==> epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
+        out.completed(tasks, (*shared).values()),
+        out.result_values().len() == tasks.len(),
+        epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
 {
     // All workers have joined, so the validator owns the store and can merge into it.
-    let mut store = match reclaim_store(shared) {
-        Ok(store) => store,
-        Err(error) => return Err(error),
-    };
+    let mut store = reclaim_store(shared);
     store.merge(epoch_local_committed);
-    Ok(EpochOutput { store, results, committed: Tracked(committed) })
+    EpochOutput { store, results, committed: Tracked(committed) }
 }
 
 } // verus!

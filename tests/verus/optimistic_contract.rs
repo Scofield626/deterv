@@ -9,7 +9,10 @@ pub mod verified_rt;
 use framework::spec::task::*;
 use framework::store::StoreHandle;
 use framework::types::*;
-use verified_optimistic_rt::{read_set, run_epoch, InMemoryOptimisticStore, ReadView};
+use verified_optimistic_rt::{
+    does_not_panic, read_set, run_epoch, InMemoryOptimisticStore, ReadView,
+};
+use verified_rt::pool::no_pool_job_panics;
 use verified_rt::TrustedPool;
 use vstd::prelude::*;
 
@@ -57,7 +60,10 @@ pub fn completion_contract(
             assert(output.result_values().len() == count);
             assert(epoch_local_committed.values() == IMap::<ObjId, u64>::empty());
         },
-        Err(_) => {},
+        Err(_) => {
+            // Only a panic in a pool job or in the callback can fail the epoch.
+            assert(!no_pool_job_panics() || !does_not_panic(task));
+        },
     }
 }
 

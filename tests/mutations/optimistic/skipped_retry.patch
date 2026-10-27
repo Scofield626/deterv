@@ -1,0 +1,16 @@
+# expect: verified_optimistic_rt/mod.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
+--- a/verified_optimistic_rt/mod.rs
++++ b/verified_optimistic_rt/mod.rs
+@@ -268,10 +268,7 @@
+     if validate_reads(epoch_local_committed, &speculation.reads) {
+         return Ok(speculation);
+     }
+-    match retry_speculation(store, epoch_local_committed, callback, Ghost(task_id)) {
+-        (_, Some(replacement)) => Ok(replacement),
+-        (_, None) => Err("retry callback panicked".to_string()),
+-    }
++    Err("stale".to_string())
+ }
+ 
+ /// Merge this epoch's commits into the reclaimed store and package the epoch output.

@@ -126,7 +126,9 @@ After an error, the epoch-local committed store keeps the committed prefix, and 
 The validator joins speculations in input order and commits each one while later speculations still run.
 Commits go to the epoch-local committed store, so speculation keeps reading the unchanged epoch-start store.
 A retry runs on the validator, reads the epoch-local committed store before the store, and finishes before its commit.
-After the last join, the validator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store; failure returns an error.
+After the last join, the validator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store.
+Each job drops its `Arc` clone before its result exists, and the validator keeps no other clone, so the unwrap succeeds.
+Verus does not check that the validator holds the last `Arc`; this is a written argument, and `reclaim_store` panics if another owner remains.
 A read is stale exactly when an earlier commit in this epoch wrote its object, that is, when the epoch-local committed store holds that object.
 Validation requires that no read is stale.
 A stale read discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.

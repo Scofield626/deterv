@@ -116,6 +116,12 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Justification: wraps the existing bounded Crossbeam result channel.
   Downstream callers: task joins.
 
+- `no_pool_job_panics` (`uninterp spec`)
+  Trusted predicate: no job submitted to any pool in the program panics, including its factory, its future, and the pool code that runs them.
+  Jobs include verified code, such as `speculate`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
+  Verus never proves it; it appears only as a hypothesis of success clauses, so no safety contract depends on it.
+  Downstream callers: `PoolHandle::join` and the success clause of `run_epoch`.
+
 - `TrustedPool::submit` (`assume_specification`)
   Trusted predicate: requires the factory precondition and binds successful handle results to a future satisfying the factory postcondition.
   Each successful result must also satisfy that future's predicate.
@@ -130,9 +136,11 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 
 - `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.
+  If `no_pool_job_panics()` holds, the result is `Ok`.
   Justification: consuming the result receiver returns a future's output at most once.
+  Workers drive each `LocalSet` until its tasks complete and never abort a job, so an error means that the job's factory or future panicked.
   Dropping a handle detaches its task rather than aborting it.
-  Downstream callers: verified `TaskHandle` join methods.
+  Downstream callers: verified `TaskHandle` join methods and the optimistic validator.
 
 - `block_on` (`external_body`)
   Trusted predicate: returns the supplied future's completed output.
@@ -323,8 +331,16 @@ Each entry holds one object's value.
 Every instance uses the same shard function, so a merge drains each epoch-local committed shard into the matching store shard.
 Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
 `reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
-It promises only that a successful unwrap returns the shared value; failure returns an error.
-Callback invocation is verified and requires each callback's precondition for every `ReadView`.
+It returns the shared value, and it panics if another owner remains.
+Each job drops its `Arc` clone before its result exists, and the validator keeps no other clone, so no owner remains after the joins.
+Verus does not check that the validator holds the last `Arc`; this is a written argument.
+Callback invocation requires each callback's precondition for every `ReadView`.
+`call_task` in `verified_optimistic_rt/speculation.rs` is a trusted adapter that runs one invocation under `catch_unwind`.
+When the callback returns, `call_task` returns its output with the callback's postcondition.
+After a panic, including a panic in a storage read through the view, it returns `None`.
+`does_not_panic(task)` (`uninterp spec`) states that every call of `task` returns normally; then `call_task` returns `Some`.
+Such a call also runs the verified `ReadView::get` and `read_layered`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
+Verus never proves `does_not_panic`; like `no_pool_job_panics`, it appears only as a hypothesis of success clauses.
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
 `ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the callback left behind.
 No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
@@ -335,7 +351,6 @@ The validator cannot change that evidence when it validates speculative output o
 Workers share the epoch-start store through `Arc`, and no commit changes it during speculation.
 The validator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
 A retry runs on the validator and reads the epoch-local committed store before the store.
-`catch_panic` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `catch_unwind`; it promises only that a successful result is the closure's return value.
 Each committed execution's read values must equal those left by the preceding commits.
 The success contract exposes committed task completion.
 It also states that final storage values result from applying the committed writes in input order.
@@ -344,6 +359,6 @@ Read-only and empty-access tasks have execution evidence even though they write 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker and retry failures join every speculation before returning.
 Every error drops storage and leaves the committed prefix in the epoch-local committed store; storage panics have no rollback guarantee.
-A storage panic can also unwind before later speculations join; those jobs finish on the pool and then release the store.
+A storage panic on the validator can also unwind before later speculations join; those jobs finish on the pool and then release the store.
 Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`; eventual completion remains outside the checked theorem.
 The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.
