@@ -21,8 +21,8 @@
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `Wakeup::{signal,wait}`, `Signaled` | Tokio notification; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token (A2) |
-//! | `lost_wakeup`                  | Panics if a wake arrives without publication; Verus proves it unreachable under A2 |
+//! | `Wakeup::{new,signal,wait}`, `Signaled` | Tokio notification; `new` binds the wakeup to its cell's instance; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token (A2) |
+//! | `lost_wakeup`                  | Panics if a wake arrives without publication; Verus proves it unreachable from the `published` token, so only liveness relies on A2 |
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |

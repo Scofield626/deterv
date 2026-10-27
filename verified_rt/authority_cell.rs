@@ -236,7 +236,7 @@ impl AuthorityCell {
                 permit = Some(do_take(self.inst.borrow(), &mut phase, cap));
             }
         });
-        // Safety rests on the real bit; Verus proves this branch unreachable under A2.
+        // Safety rests on the real bit; the `published` token makes this branch unreachable.
         if !ready {
             lost_wakeup();
         }
