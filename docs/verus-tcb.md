@@ -329,6 +329,42 @@ It also includes a task with no accesses, whose completion must still be recorde
 The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
 
+## Pessimistic liveness assumptions
+
+Consider a verified coordinator that registers tasks, closes the controller, joins each task with `join_with_state` after its producers, and collects every final permit.
+Assume A1–A5 below, and assume that no task panics.
+Then every registered task completes, and every call that the coordinator makes returns.
+Every join returns `Ok`, so the coordinator holds every premise of `VdcState::finish`.
+
+| ID | Assumption | Boundary |
+|---|---|---|
+| A1 | The pool runs every submitted job, polls every woken future on its worker, and delivers each result to its join | `TrustedPool`, `PoolHandle::join`, Tokio `LocalSet` |
+| A2 | A `Wakeup::wait` completes only after `signal` on the same wakeup, which makes the publication visible to the waiter. After that signal, the wait completes and its executor polls it again | `Wakeup`, Tokio `Notify`, the worker executor |
+| A3 | Storage operations return | User-provided `CommitStore` |
+| A4 | Task bodies return without blocking on other tasks | Application code |
+| A5 | The coordinator never runs on a pool worker | Coordinator code, whose `join` calls block their thread |
+
+Verus checks the following.
+Each task completion carries one receipt per successor cell, and each receipt comes from the cell's atomic publication and a signal of its wakeup.
+Each cell's TSM instance has one `wakeup_cap`, which `Wakeup::new` consumes, so the taker awaits the wakeup that publication signals.
+Each cell is awaited at most once, and no verified function opts out of termination checking.
+Every registered task is submitted, whether joinable or detached.
+Recording a completion requires receipts for the task's inputs, and `lemma_prefix_published` shows they exist after every earlier task completes.
+Terminal collection does not block.
+
+One step remains a written argument: a joined task finishes once its inputs are published and signaled.
+Its future suspends only at its input waits; its other steps are the body, storage operations, and verified code with checked termination.
+Each wait returns by A2, whose ordering makes the swap see the set bit, so `lost_wakeup` does not run.
+The body returns by A4, storage by A3, and publication never blocks.
+A1 starts the future and delivers its result.
+
+This claim excludes two cases.
+A task that panics never publishes, so later tasks on its objects and their joins wait forever.
+Detached tasks return no completion evidence, so their receipts never reach `VdcState`, and later tasks that read their outputs cannot be joined with `join_with_state`.
+
+`Cargo.toml` pins Tokio 1.50.0 because A1 and A2 rely on its cross-thread `LocalSet` wakeup.
+The `cross_worker_wakes` smoke case exercises that wakeup.
+
 ## Open trust-reduction work
 
 Controller routing and token transfer are verified against vstd collection and atomic specifications.

@@ -314,6 +314,7 @@ For the pessimistic runtime, progress follows from a structural argument: depend
 A task waits only on signals from predecessors that are strictly earlier in the reference order; those predecessors in turn wait only on their own earlier predecessors.
 No cycle is possible, but progress also requires that tasks complete successfully: a rejected or panicking task may hold permits and strand successors.
 Closing prevents registration without waiting for workers; terminal collection takes each final permit with its recorded receipt, so it does not block.
+Verus checks the receipts and producer-first joins that this argument uses; [verus-tcb.md](verus-tcb.md#pessimistic-liveness-assumptions) lists the remaining assumptions and the written step.
 
 **Trust surface.**
 The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, async notifications, and store), which is trusted.

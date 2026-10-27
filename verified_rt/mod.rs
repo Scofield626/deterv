@@ -48,6 +48,14 @@
 //! theorem derives version/count and completion correspondence for arbitrary
 //! logs. Final store-value equality additionally needs the workload assumptions
 //! and semantic induction in `docs/task-semantics.md`.
+//!
+//! # Liveness
+//!
+//! Consider a coordinator that joins each task after its producers. Under
+//! assumptions A1–A5 in `docs/verus-tcb.md`, and if no task panics, every
+//! registered task completes and every coordinator call returns. Verus checks
+//! publication receipts, the ticketed wait, submission evidence, and
+//! producer-first joins; `docs/verus-tcb.md` states the remaining written step.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;

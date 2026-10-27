@@ -35,6 +35,10 @@ pub fn run_smoke_cli() {
             passed: smoke_async_shutdown(),
         },
         SmokeCaseResult {
+            name: "cross_worker_wakes",
+            passed: smoke_cross_worker_wakes(),
+        },
+        SmokeCaseResult {
             name: "pool_contract",
             passed: smoke_pool_contract(),
         },
@@ -521,6 +525,54 @@ fn smoke_async_shutdown() -> bool {
     }
     pool.shutdown();
     done.load(Ordering::SeqCst) == 64
+}
+
+/// Waiters and publishers on different workers finish before a deadline.
+/// This exercises the cross-thread `LocalSet` wakeup that assumptions A1 and A2 rely on.
+#[verifier::external]
+fn smoke_cross_worker_wakes() -> bool {
+    use crate::verified_rt::TrustedPool;
+    use std::time::Duration;
+
+    let (done, finished) = std::sync::mpsc::channel();
+    // A lost wakeup blocks a join forever, so the rounds run on another thread under a deadline.
+    std::thread::spawn(move || {
+        let pool = TrustedPool::new(4);
+        let ok = (0..200).all(|_| cross_worker_round(&pool));
+        pool.shutdown();
+        let _ = done.send(ok);
+    });
+    finished.recv_timeout(Duration::from_secs(60)) == Ok(true)
+}
+
+/// Submit 16 waiters, then their publishers, and join them all.
+#[verifier::external]
+fn cross_worker_round(pool: &crate::verified_rt::TrustedPool) -> bool {
+    use crate::verified_rt::pool::LocalFuture;
+    use std::sync::Arc;
+
+    let mut handles = Vec::new();
+    let mut publishers = Vec::new();
+    for _ in 0..16 {
+        let (cell, publish_cap, take_cap, permit) = new_test_cell();
+        let cell = Arc::new(cell);
+        let waiter = cell.clone();
+        handles.push(pool.submit(move || {
+            LocalFuture::new(async move {
+                let _ = waiter.wait_and_take(take_cap).await;
+            })
+        }));
+        publishers.push((cell, publish_cap, permit));
+    }
+    // Queue publications after the waiters so most wakes cross workers.
+    for (cell, publish_cap, permit) in publishers {
+        handles.push(pool.submit(move || {
+            LocalFuture::new(async move {
+                cell.publish_permit(publish_cap, permit);
+            })
+        }));
+    }
+    handles.into_iter().all(|handle| handle.join().is_ok())
 }
 
 /// Repeated bursts wake idle receivers on the shared Crossbeam queue.
