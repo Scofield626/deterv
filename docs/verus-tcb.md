@@ -367,7 +367,8 @@ The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the 
 
 Verus proves that, when no pool job panics and no input callback panics, `run_epoch` can return only `Ok`.
 The validator's loop invariant states that, under these hypotheses, the loop records no failure.
-The mutation `optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
+The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
+
 That `run_epoch` returns at all is a written argument from the assumptions below.
 Verus checks that its loop and the verified functions it calls terminate.
 The validator retries each stale task at most once, so an epoch of `n` tasks makes at most `2n` callback invocations.
@@ -386,7 +387,5 @@ Verus does not rule out a panic in verified code, for example through `reject_ac
 Such code still verifies, and a panic in the verified code of B1 or B4 makes the epoch return `Err`.
 As a runtime check, the smoke test in `tests/verified_runtime/optimistic.rs` runs this code, including a stale retry, and unwraps each epoch result.
 
-Under B1–B3 and B5, `run_epoch` returns unless verified code or a storage operation on the validator panics.
+Under B1–B3 and B5, `run_epoch` returns unless verified code or a storage operation on the validator panics outside `call_task`.
 This also relies on the written argument above that the validator holds the last `Arc`.
-When B1's `no_pool_job_panics` and B4 also hold, Verus proves that the result is `Ok`.
-A storage panic in a callback's read becomes an error, because `call_task` catches it.
