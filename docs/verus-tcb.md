@@ -372,14 +372,14 @@ The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task
 That `run_epoch` returns at all is a written argument from the assumptions below.
 Verus checks that its loop and the verified functions it calls terminate.
 The validator retries each stale task at most once, so an epoch of `n` tasks makes at most `2n` callback invocations.
-The remaining calls that can wait are joins, callback invocations, and storage operations.
+The remaining calls that can wait are joins, callback invocations, storage operations, and drops of callbacks, their outputs, and panic payloads.
 A speculation job has no `.await` and makes one callback invocation, so it completes under B2 and B3.
 
 | ID | Assumption | Boundary |
 |---|---|---|
 | B1 | The pool polls each speculation job of the epoch until it completes, and delivers its result to its join. For `Ok`: no pool job anywhere in the program panics (`no_pool_job_panics`). | `TrustedPool`, Tokio `LocalSet`, `PoolHandle::join`; verified job code (`submit_speculation`'s closure, `speculate_shared`, `speculate`) |
-| B2 | Each callback invocation returns or panics, without waiting for another task. | Application callbacks |
-| B3 | Each storage operation returns or panics. | `OptimisticCommitStore` implementation |
+| B2 | Each callback invocation returns or panics, without waiting for another task. Dropping a callback, its output, or a panic payload returns. | Application callbacks |
+| B3 | Each storage operation, including the drop of the store after an error, returns or panics. | `OptimisticCommitStore` implementation |
 | B4 | For `Ok`: no input callback panics (`does_not_panic`), including in its storage reads. | Application callbacks and storage reads; verified `ReadView::get` and `read_layered` |
 | B5 | The validator never runs on a pool worker. | Caller of `run_epoch` |
 
