@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -200,7 +200,6 @@
+@@ -210,7 +210,6 @@
  
              proof {
                  let ghost previous_committed = committed;
