@@ -123,10 +123,16 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Downstream callers: `spawn_task`.
 
 - `TrustedPool::submit_detached` (`assume_specification`)
-  Trusted predicate: requires the factory precondition.
+  Trusted predicate: requires the factory precondition and returns `Submitted` evidence.
+  Any value satisfying the evidence predicate satisfies the predicate of a future that the factory may return, as for `submit`.
   It provides no completion evidence.
   Justification: the same queue and local-executor implementation as joinable submission.
   Downstream callers: detached runtime scheduling.
+
+- `Submitted<T>` (`external_body`) and `predicate` (`uninterp spec`)
+  Trusted predicate: evidence that the pool accepted one detached factory; it carries no result.
+  Justification: only `submit_detached` creates it, so `spawn_task_impl` cannot skip submission.
+  Downstream callers: `spawn_task_impl`.
 
 - `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.

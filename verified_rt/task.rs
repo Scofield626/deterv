@@ -7,7 +7,7 @@ use super::authority_cell::{
     cell_ids, distinct_slots, AuthorityCell, PriorCell, PriorToken, Receipt,
 };
 use super::authority_protocol::AuthorityProtocol;
-use super::pool::{LocalFuture, PoolHandle, TrustedPool};
+use super::pool::{LocalFuture, PoolHandle, Submitted, TrustedPool};
 use super::state::{Authorities, TerminalPermits};
 use super::vdc::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
@@ -268,7 +268,7 @@ pub fn spawn_task<
             task_spec.view(),
         ),
 {
-    spawn_task_impl(
+    match spawn_task_impl(
         pool,
         store,
         vdc,
@@ -278,7 +278,10 @@ pub fn spawn_task<
         Tracked(authorities),
         body,
         false,
-    ).unwrap()
+    ) {
+        Spawned::Joinable(handle) => handle,
+        Spawned::Detached(_) => vstd::pervasive::unreached(),
+    }
 }
 
 /// Detached variant of [`spawn_task`].
@@ -555,6 +558,13 @@ proof fn collect_authority_handles(
     }
 }
 
+/// Submission evidence for one registered task.
+#[verifier::reject_recursive_types(T)]
+enum Spawned<T> {
+    Joinable(TaskHandle<T>),
+    Detached(Submitted<(T, Tracked<TaskCompletion>)>),
+}
+
 /// Share registration and worker construction; only result delivery differs.
 fn spawn_task_impl<
     S: CommitStore + 'static,
@@ -570,7 +580,7 @@ fn spawn_task_impl<
     Tracked(authorities): Tracked<&Authorities>,
     body: F,
     detached: bool,
-) -> (result: Option<TaskHandle<T>>)
+) -> (result: Spawned<T>)
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
@@ -610,9 +620,12 @@ fn spawn_task_impl<
             vdc_state.registered(),
             task_spec.view(),
         ),
+        // Both branches submit the worker, so the registered task can run.
         match result {
-            Some(handle) => !detached && handle.wf() && handle.task_id() == task.id(),
-            None => detached,
+            Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id(),
+            Spawned::Detached(submitted) => detached && forall|out: (T, Tracked<TaskCompletion>)|
+                #![trigger submitted.predicate(out)]
+                submitted.predicate(out) ==> out.1@.task_id() == task.id(),
         },
 {
     let task_id = task.get_id();
@@ -658,11 +671,10 @@ fn spawn_task_impl<
                 future.predicate(out) ==> out.1@.task_id() == task_id,
         { LocalFuture::new(run_registered_task(store, task_id, obj_versions, registration, body)) };
     if detached {
-        pool.submit_detached(worker);
-        None
+        Spawned::Detached(pool.submit_detached(worker))
     } else {
         let handle = pool.submit(worker);
-        Some(TaskHandle { handle, task_id: Ghost(task_id) })
+        Spawned::Joinable(TaskHandle { handle, task_id: Ghost(task_id) })
     }
 }
 

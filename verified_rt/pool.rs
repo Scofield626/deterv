@@ -9,6 +9,7 @@
 //! Performance comparisons therefore include scheduling differences between the
 //! verified and unverified pessimistic runtimes.
 use std::future::Future;
+use std::marker::PhantomData;
 use std::pin::Pin;
 
 use vstd::future::*;
@@ -57,6 +58,17 @@ impl<T> PoolHandle<T> {
     pub uninterp spec fn predicate(&self, value: T) -> bool;
 }
 
+/// Evidence that the pool accepted one detached factory; it carries no result.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+pub struct Submitted<T> {
+    _marker: PhantomData<T>,
+}
+
+impl<T> Submitted<T> {
+    pub uninterp spec fn predicate(&self, value: T) -> bool;
+}
+
 pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, factory: F) -> (handle:
     PoolHandle<T>) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: Send + 'static
     requires
@@ -70,9 +82,13 @@ pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, factor
 pub assume_specification<F, T>[ TrustedPool::submit_detached ](
     pool: &TrustedPool,
     factory: F,
-) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: 'static
+) -> (submitted: Submitted<T>) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: 'static
     requires
         factory.requires(()),
+    ensures
+        forall|value: T| #[trigger]
+            submitted.predicate(value) ==> exists|future: LocalFuture<T>|
+                factory.ensures((), future) && #[trigger] future.predicate(value),
 ;
 
 pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (result: Result<
@@ -124,7 +140,7 @@ impl TrustedPool {
         PoolHandle { rx }
     }
 
-    pub fn submit_detached<F, T>(&self, factory: F)
+    pub fn submit_detached<F, T>(&self, factory: F) -> Submitted<T>
     where
         F: FnOnce() -> LocalFuture<T> + Send + 'static,
         T: 'static,
@@ -132,6 +148,9 @@ impl TrustedPool {
         self.inner.execute(move || {
             tokio::task::spawn_local(async move { factory().future.await });
         });
+        Submitted {
+            _marker: PhantomData,
+        }
     }
 
     /// Drain the shared queue and local futures before joining the worker threads.
