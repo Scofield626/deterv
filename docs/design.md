@@ -237,7 +237,7 @@ tokenized_state_machine! { AuthorityProtocol {
     field phase: Phase,                      // Pending | Ready | Taken
     field authority: Option<Permit>,    // stored while phase == Ready
     field publish_cap: Option<()>,           // one-shot capability for publisher
-    field take_cap: Option<()>,              // one-shot capability for successor
+    field take_cap: Option<bool>,            // one-shot capability for successor; begin_wait clears the flag
 
     transition!{ publish(p: Permit) { /* Pending → Ready, store p */ } }
     transition!{ take() -> Permit    { /* Ready → Taken, yield authority */ } }
@@ -273,8 +273,11 @@ Harvest checks each permit against the authority ID and final version recorded i
 fn spawn_task(pool, store, vdc, task_spec, task_id,
     Tracked(vdc_state), Tracked(authorities), body)
 {
-    spawn_task_impl(pool, store, vdc, task_spec, task_id,
-        Tracked(vdc_state), Tracked(authorities), body, false).unwrap()
+    match spawn_task_impl(pool, store, vdc, task_spec, task_id,
+        Tracked(vdc_state), Tracked(authorities), body, false) {
+        Spawned::Joinable(handle) => handle,
+        Spawned::Detached(_) => unreached(),
+    }
 }
 
 // Worker (concurrent, parallel execution)
