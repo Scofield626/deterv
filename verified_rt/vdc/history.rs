@@ -54,7 +54,7 @@ pub open spec fn version_after(log: Seq<Transaction>, p: int, obj: ObjId) -> Seq
 
 /// A logged task's successor identities are the recorded cells of its successor slots.
 /// It depends only on the log and the cells, so operations that keep both keep it.
-pub open spec fn outputs_registered(
+pub open spec fn log_assigns_outputs(
     log: Seq<Transaction>,
     cells: IMap<ObjKey, InstanceId>,
     task_id: TaskId,
@@ -174,7 +174,7 @@ impl VdcState {
 
     /// Consume evidence produced after the worker applies effects and publishes.
     /// Its receipts become the coordinator's evidence that each successor cell was published.
-    /// Requiring input receipts here covers drivers that join without `join_with_state`.
+    /// Requiring input receipts here also orders completions that callers record without `join_with_state`.
     pub(crate) proof fn record_completion(
         tracked &mut self,
         tracked done: crate::verified_rt::task::TaskCompletion,
@@ -204,13 +204,13 @@ impl VdcState {
         task_id: TaskId,
         outputs: IMap<ObjKey, InstanceId>,
     ) -> bool {
-        outputs_registered(self.log(), self.cells(), task_id, outputs)
+        log_assigns_outputs(self.log(), self.cells(), task_id, outputs)
     }
 
     /// Every task whose outputs were registered in `prev` keeps them registered.
     pub open spec fn keeps_outputs(self, prev: VdcState) -> bool {
         forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
-            #![trigger outputs_registered(self.log(), self.cells(), t, outputs)]
+            #![trigger log_assigns_outputs(self.log(), self.cells(), t, outputs)]
             prev.registered_outputs(t, outputs) ==> self.registered_outputs(t, outputs)
     }
 

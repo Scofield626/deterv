@@ -211,8 +211,8 @@ tokenized_state_machine! { AuthorityProtocol {
 
     #[inductive(new)]
     fn new_inductive(post: Self, slot: (ObjId, SeqNum), auth_id: AuthorityId) {
-        // post: phase=Pending, publish_cap=Some, take_cap=Some, authority=None
-        // All four phase-shape invariants hold by direct evaluation.
+        // post: phase=Pending, published=false, publish_cap=Some, take_cap=Some(true), wait_ticket=None, authority=None
+        // The phase-shape invariants hold by direct evaluation.
         // wf_authority_content: None is Some ==> ...  (vacuously true) ✓
     }
 
