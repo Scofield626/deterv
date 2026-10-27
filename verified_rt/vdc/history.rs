@@ -238,8 +238,6 @@ impl VdcState {
                     (obj, self.registered()[obj]),
                 ),
     {
-        broadcast use vstd::seq::group_seq_axioms;
-
         let log = self.log;
         // The last accessor before `p` completed, and its successor slot is the version at `p`.
         assert forall|obj: ObjId| #[trigger]
@@ -676,9 +674,6 @@ impl Vdc {
             new_state.registered_outputs(task_id, cell_ids(next_cells)),
             new_state.keeps_outputs(old_state),
     {
-        broadcast use vstd::imap::group_imap_lemmas;
-        broadcast use vstd::seq::group_seq_axioms;
-
         let old_log = old_state.log;
         let new_log = new_state.log;
         let n = old_log.len() as int;

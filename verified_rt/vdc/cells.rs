@@ -181,11 +181,6 @@ impl Vdc {
             proof {
                 // Earlier successors belong to other objects, so this slot is new.
                 lemma_cell_ids_push(earlier, cell);
-                assert(state.cells().union_prefer_right(cell_ids(bundle.next_cells@))
-                    =~= state.cells().union_prefer_right(cell_ids(earlier)).insert(
-                    successor,
-                    cell.inst_id(),
-                ));
                 bundle.next_publish_caps.borrow_mut().tracked_push(publish_cap);
                 assert(inputs@.take(i + 1) == prefix.push((obj, version)));
                 lemma_access_set_push(prefix, (obj, version));
