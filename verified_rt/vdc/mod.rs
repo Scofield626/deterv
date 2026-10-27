@@ -19,7 +19,7 @@ mod history;
 mod registration;
 
 pub use controller::{VTaskId, Vdc};
-pub use history::{outputs_registered, version_after, VdcState};
+pub use history::VdcState;
 pub use registration::{
     obj_versions_access_set, obj_versions_match_registered_view, registered_version_from_view,
     registered_view_after_verified_rt_registration, TaskSpec,

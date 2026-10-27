@@ -11,9 +11,9 @@ use super::pool::{LocalFuture, PoolHandle, Submitted, TrustedPool};
 use super::state::{Authorities, TerminalPermits};
 use super::vdc::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
-    next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, outputs_registered,
-    prior_slot_seq, registered_view_after_verified_rt_registration, task_spec_well_formed,
-    TaskSpec, VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
+    next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
+    registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, VTaskId, Vdc,
+    VdcState, VerifiedRtExecHandleBundle,
 };
 use crate::framework::commit::{commit_effects, CommittedEffects};
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
@@ -288,12 +288,7 @@ pub fn spawn_task<
             vdc_state.registered(),
             task_spec.view(),
         ),
-        forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
-            #![trigger outputs_registered(vdc_state.log(), vdc_state.cells(), t, outputs)]
-            old(vdc_state).registered_outputs(t, outputs) ==> vdc_state.registered_outputs(
-                t,
-                outputs,
-            ),
+        vdc_state.keeps_outputs(*old(vdc_state)),
 {
     match spawn_task_impl(
         pool,
@@ -369,12 +364,7 @@ pub fn spawn_task_detached<
             vdc_state.registered(),
             task_spec.view(),
         ),
-        forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
-            #![trigger outputs_registered(vdc_state.log(), vdc_state.cells(), t, outputs)]
-            old(vdc_state).registered_outputs(t, outputs) ==> vdc_state.registered_outputs(
-                t,
-                outputs,
-            ),
+        vdc_state.keeps_outputs(*old(vdc_state)),
 {
     let _ = spawn_task_impl(
         pool,
@@ -658,12 +648,7 @@ fn spawn_task_impl<
             vdc_state.registered(),
             task_spec.view(),
         ),
-        forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
-            #![trigger outputs_registered(vdc_state.log(), vdc_state.cells(), t, outputs)]
-            old(vdc_state).registered_outputs(t, outputs) ==> vdc_state.registered_outputs(
-                t,
-                outputs,
-            ),
+        vdc_state.keeps_outputs(*old(vdc_state)),
         // Both branches submit the worker, so the registered task can run.
         match result {
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()

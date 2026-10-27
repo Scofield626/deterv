@@ -207,6 +207,13 @@ impl VdcState {
         outputs_registered(self.log(), self.cells(), task_id, outputs)
     }
 
+    /// Every task whose outputs were registered in `prev` keeps them registered.
+    pub open spec fn keeps_outputs(self, prev: VdcState) -> bool {
+        forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
+            #![trigger outputs_registered(self.log(), self.cells(), t, outputs)]
+            prev.registered_outputs(t, outputs) ==> self.registered_outputs(t, outputs)
+    }
+
     /// Each of the task's inputs above the initial version has a recorded receipt.
     pub open spec fn inputs_published(self, task_id: TaskId) -> bool {
         forall|p: int, obj: ObjId|
@@ -494,9 +501,7 @@ impl Vdc {
                 0 <= i < result.next_cells.len() ==> result.next_publish_caps@[i].instance_id()
                     == result.next_cells[i].inst_id(),
             state.registered_outputs(task.id(), cell_ids(result.next_cells@)),
-            forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
-                #![trigger outputs_registered(state.log(), state.cells(), t, outputs)]
-                old(state).registered_outputs(t, outputs) ==> state.registered_outputs(t, outputs),
+            state.keeps_outputs(*old(state)),
     {
         proof {
             use_type_invariant(task_spec);
@@ -669,11 +674,7 @@ impl Vdc {
         ensures
             new_state.receipts_wf(),
             new_state.registered_outputs(task_id, cell_ids(next_cells)),
-            forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>| #[trigger]
-                old_state.registered_outputs(t, outputs) ==> new_state.registered_outputs(
-                    t,
-                    outputs,
-                ),
+            new_state.keeps_outputs(old_state),
     {
         broadcast use vstd::imap::group_imap_lemmas;
         broadcast use vstd::seq::group_seq_axioms;
