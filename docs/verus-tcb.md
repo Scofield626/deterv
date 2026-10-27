@@ -215,7 +215,7 @@ Publication returns a `Receipt`: the `published` token that its atomic step mint
 A receipt records that the cell was published and its taker was signaled; it cannot create a permit.
 The taker awaits once: `begin_wait` issues the cell's single wait ticket, and `Wakeup::wait` consumes it.
 `take_published` then swaps the bit; a set bit runs the take transition, and a clear bit calls `lost_wakeup`.
-No verified function opts out of termination checking; `scripts/verus-check.sh` rejects `exec_allows_no_decreases_clause` in Rust sources outside `target/` and `third_party/`.
+No verified function opts out of termination checking; `scripts/verus-check.sh` rejects `exec_allows_no_decreases_clause` and `assume_termination` in Rust sources outside `target/` and `third_party/`.
 
 ### `verified_rt/vdc/`
 
