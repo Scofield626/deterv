@@ -78,7 +78,6 @@ impl Wakeup {
     }
 
     /// Requiring the `published` token orders publication before the wake.
-    #[verifier::external_body]
     pub(super) fn signal(
         &self,
         Tracked(published): Tracked<&AuthorityProtocol::published>,
@@ -88,8 +87,14 @@ impl Wakeup {
         ensures
             signaled@.id() == self.id(),
     {
+        self.notify();
+        Tracked(Signaled { id: self.id() })
+    }
+
+    /// Tokio wake; Verus cannot observe it, so it has no specification.
+    #[verifier::external_body]
+    fn notify(&self) {
         self.notify.notify_one();
-        Tracked::assume_new()
     }
 
     /// Consumes the cell's one ticket and completes only after `signal` (assumption A2).
