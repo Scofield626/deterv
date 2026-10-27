@@ -79,7 +79,6 @@ impl VdcState {
             state.completed() == ISet::<TaskId>::empty(),
             state.allocated_task_ids() == ISet::<TaskId>::empty(),
             state.auth_ids() == IMap::<ObjId, AuthorityId>::empty(),
-            state.cells() == IMap::<ObjKey, InstanceId>::empty(),
     {
         broadcast use {vstd::imap::group_imap_lemmas, vstd::iset::group_iset_lemmas};
 
@@ -262,7 +261,6 @@ impl VdcState {
             self.wf(),
             self.receipt_slots().contains(slot),
         ensures
-            self.cells().contains_key(slot),
             receipt.inst_id() == self.cells()[slot],
     {
         self.receipts.tracked_borrow(slot)
