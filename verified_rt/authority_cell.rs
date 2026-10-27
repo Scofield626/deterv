@@ -33,6 +33,12 @@ pub tracked struct Receipt {
 }
 
 impl Receipt {
+    /// The signal woke this cell's own wakeup.
+    #[verifier::type_invariant]
+    closed spec fn wf(self) -> bool {
+        self.signaled.id() == self.published.instance_id()
+    }
+
     /// The instance of the cell whose publication this receipt records.
     pub closed spec fn inst_id(self) -> InstanceId {
         self.published.instance_id()

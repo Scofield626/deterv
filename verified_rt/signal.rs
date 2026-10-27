@@ -46,10 +46,16 @@ impl TrustedNotify {
     }
 }
 
-/// Evidence that `Wakeup::signal` ran; only `signal` creates it.
-#[verifier::external_body]
+/// Evidence that `Wakeup::signal` ran on the wakeup of instance `id`.
+/// The private field makes `signal` its only creator.
 pub(super) tracked struct Signaled {
-    _private: (),
+    ghost id: InstanceId,
+}
+
+impl Signaled {
+    pub(super) closed spec fn id(&self) -> InstanceId {
+        self.id
+    }
 }
 
 /// Tokio notification for one authority cell; it grants no authority.
@@ -79,6 +85,8 @@ impl Wakeup {
     ) -> (signaled: Tracked<Signaled>)
         requires
             published.instance_id() == self.id(),
+        ensures
+            signaled@.id() == self.id(),
     {
         self.notify.notify_one();
         Tracked::assume_new()

@@ -178,7 +178,7 @@ These are safety contracts for completed runs, not verified scheduling or recove
   Trusted predicate: `new` consumes a `wakeup_cap` and records its instance as `id`.
   Each instance has one `wakeup_cap`, so it has at most one `Wakeup`.
   `signal` requires that instance's `published` token, so publication precedes the wake.
-  It returns `Signaled` evidence.
+  It returns `Signaled` evidence whose `id` is that instance.
   `wait` consumes the cell's one `wait_ticket` and returns a copy of the `published` token passed to `signal`.
   It completes only after `signal`; this ordering and its eventual completion form assumption A2.
   Justification: Tokio `Notify` performs the wake; notification delivery and executor scheduling remain progress assumptions.
@@ -194,10 +194,12 @@ These are safety contracts for completed runs, not verified scheduling or recove
   The `unpublished_take_panics` smoke case forges a `published` token and checks that a take with a clear bit panics.
   Downstream callers: `AuthorityCell::take_published`.
 
-- `Signaled` (`external_body` tracked struct)
-  Trusted predicate: only `Wakeup::signal` creates it.
+- `Signaled` (verified tracked struct with a private ghost `id`)
+  Trusted predicate: only `Wakeup::signal` creates it, and its `id` names the signaled wakeup's instance.
+  The private field keeps other modules from constructing it.
   Justification: it records an external effect that Verus cannot observe.
-  A receipt carries it; it grants no authority and feeds no safety contract.
+  A receipt's type invariant requires that `id` equal the published instance, so a receipt cannot carry another wakeup's signal.
+  It grants no authority and feeds no safety contract.
   Downstream callers: `AuthorityCell::publish_permit`.
 
 ### `verified_rt/authority_cell.rs`
