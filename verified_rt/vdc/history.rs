@@ -738,22 +738,6 @@ impl Vdc {
         ) by {
             let q = choose|q: int| 0 <= q < n && #[trigger] old_log[q].task_id == t;
             assert(new_log[q].task_id == t);
-            assert forall|slot: ObjKey| #[trigger]
-                outputs.contains_key(slot) implies new_state.cells.contains_key(slot)
-                && new_state.cells[slot] == outputs[slot] by {
-                assert(!cell_ids(next_cells).contains_key(slot));
-            }
-            assert forall|p: int, slot: ObjKey|
-                #![trigger new_log[p], outputs.contains_key(slot)]
-                0 <= p < new_log.len() && new_log[p].task_id == t implies (outputs.contains_key(
-                slot,
-            ) <==> new_log[p].access_set.contains(slot.0) && slot.1 == version_after(
-                new_log,
-                p + 1,
-                slot.0,
-            )) by {
-                assert(new_log[p] == old_log[p]);
-            }
         }
     }
 
