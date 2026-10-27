@@ -18,12 +18,12 @@ mod validation;
 mod workers;
 use commit::commit_writes;
 pub use speculation::{deterministic_optimistic_task, does_not_panic, read_set, ReadView};
-use speculation::{speculated, Execution, Speculation};
+use speculation::{speculate, speculated, Execution, Speculation};
 use std::sync::Arc;
 pub use store::InMemoryOptimisticStore;
 use validation::validate_reads;
 use vstd::prelude::*;
-use workers::{reclaim_store, retry_speculation, submit_epoch};
+use workers::{reclaim_store, submit_epoch};
 
 verus! {
 
@@ -268,7 +268,7 @@ fn accept_speculation<
     if validate_reads(epoch_local_committed, &speculation.reads) {
         return Ok(speculation);
     }
-    match retry_speculation(store, epoch_local_committed, callback, Ghost(task_id)) {
+    match speculate(store, Some(&*epoch_local_committed), callback, Ghost(task_id)) {
         (_, Some(replacement)) => Ok(replacement),
         (_, None) => Err("retry callback panicked".to_string()),
     }

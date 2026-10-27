@@ -27,7 +27,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Join speculation in input order and drive validation, retries, epoch-local commits, and the final merge with execution evidence |
-| `verified_optimistic_rt/workers.rs` | Submit speculation, rerun stale transactions on the validator, and recover exclusive storage ownership |
+| `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation.rs` | Speculate, track reads, preserve verified callback outputs, and state the callback contract |
 | `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |

@@ -5,7 +5,7 @@ diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 @@ -269,7 +269,7 @@
          return Ok(speculation);
      }
-     match retry_speculation(store, epoch_local_committed, callback, Ghost(task_id)) {
+     match speculate(store, Some(&*epoch_local_committed), callback, Ghost(task_id)) {
 -        (_, Some(replacement)) => Ok(replacement),
 +        (_, Some(mut replacement)) => { replacement.writes = speculation.writes; Ok(replacement) },
          (_, None) => Err("retry callback panicked".to_string()),
