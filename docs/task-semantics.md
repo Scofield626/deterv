@@ -101,6 +101,7 @@ Equal final access counts alone are insufficient.
 `StoreWitness` records the store identity, task ID, exact ordered writes, and the permits borrowed during application.
 `CommittedEffects` binds that witness to the advanced permits; release requires a match with the caller's intended store, task, and writes.
 The pessimistic worker checks this match before publishing successors, then consumes the witness to create an opaque `TaskCompletion`.
+That completion carries one publication receipt per successor cell.
 Empty-access tasks also require application evidence.
 The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
 The optimistic validator uses the input index as the task ID and applies writes through `StoreHandle<S, Optimistic>::write` instead.

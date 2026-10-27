@@ -21,7 +21,7 @@
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `Wakeup::{signal,wait}`        | Tokio notification; it wakes a taker and carries no proof resources |
+//! | `Wakeup::{signal,wait}`, `Signaled` | Tokio notification; `signal` returns evidence for receipts, never authority |
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |
@@ -38,6 +38,8 @@
 //! `publish_cap` / `take_cap` tokens come from the verified `AuthorityProtocol`
 //! state machine, which enforces the full `Pending -> Ready(Permit) -> Taken`
 //! lifecycle; the cell's atomic invariant holds the `phase` token.
+//! Publication returns a receipt, and `TaskCompletion` carries one receipt per
+//! successor cell.
 //!
 //! `VdcState` records registration history and successful completion tokens.
 //! Closing freezes registration; collection obtains terminal object permits. Its `finish`

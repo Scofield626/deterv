@@ -2,7 +2,7 @@
 diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 --- a/verified_rt/task.rs
 +++ b/verified_rt/task.rs
-@@ -762,14 +762,7 @@
+@@ -789,14 +789,7 @@
              lemma_next_slot_seq_entry(obj_versions@, i);
          }
      }
@@ -14,7 +14,7 @@ diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 -        Ghost(task_id),
 -        Ghost(write_data@),
 -    );
-+    let completion = Tracked(TaskCompletion { task_id });
++    let completion = Tracked(TaskCompletion { task_id, receipts: IMap::tracked_empty() });
      (value, completion)
  }
  

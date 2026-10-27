@@ -2,12 +2,12 @@
 diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 --- a/verified_rt/authority_cell.rs
 +++ b/verified_rt/authority_cell.rs
-@@ -99,7 +99,7 @@
-         proof {
+@@ -141,7 +141,7 @@
              use_type_invariant(self);
          }
+         let tracked published;
 -        atomic_with_ghost!(self.ready => store(true); ghost phase => {
 +        atomic_with_ghost!(self.ready => store(false); ghost phase => {
-             do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
+             published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
          });
-         self.wakeup.signal();
+         let Tracked(signaled) = self.wakeup.signal(Tracked(&published));

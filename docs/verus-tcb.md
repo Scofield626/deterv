@@ -173,10 +173,21 @@ These are safety contracts for completed runs, not verified scheduling or recove
   Justification: concrete wakeup semantics live in `std::sync`.
   Downstream callers: none on the verified path (retained for harness use).
 
-- `Wakeup` (`external_body` struct) and `new`/`signal`/`wait` (`external_body`)
-  wrap Tokio notification without ghost inputs or token-producing postconditions.
-  Notification delivery and executor scheduling remain progress assumptions.
-  They cannot establish token ownership.
+- `Wakeup` (`external_body` struct), `id` (`uninterp spec`), and `new`/`signal`/`wait` (`external_body`)
+  Trusted predicate: `new` consumes a `wakeup_cap` and records its instance as `id`.
+  Each instance has one `wakeup_cap`, so it has at most one `Wakeup`.
+  `signal` requires that instance's `published` token, so publication precedes the wake.
+  It returns `Signaled` evidence.
+  `wait` has no ghost inputs or outputs.
+  Justification: Tokio `Notify` performs the wake; notification delivery and executor scheduling remain progress assumptions.
+  No `Wakeup` operation can create a permit or a capability.
+  Downstream callers: `AuthorityCell`.
+
+- `Signaled` (`external_body` tracked struct)
+  Trusted predicate: only `Wakeup::signal` creates it.
+  Justification: it records an external effect that Verus cannot observe.
+  A receipt carries it; it grants no authority and feeds no safety contract.
+  Downstream callers: `AuthorityCell::publish_permit`.
 
 ### `verified_rt/authority_cell.rs`
 
@@ -184,8 +195,11 @@ These are safety contracts for completed runs, not verified scheduling or recove
 The bit's atomic invariant owns the instance's `phase` token, and the bit is set exactly when the phase is `Ready`.
 Publication is one atomic store that runs the publish transition and deposits the permit.
 Consumption is one atomic swap; only a set bit lets it run the take transition and withdraw the permit.
-A wakeup without a set bit cannot produce a permit, and there is no `Tracked::assume_new` on this handoff path.
+A wakeup without a set bit cannot produce a permit.
+On this path, only `Wakeup::signal` calls `Tracked::assume_new`, and its `Signaled` result cannot create a permit.
 The returned permit's object, version, and authority identity follow from the TSM invariants.
+Publication returns a `Receipt`: the `published` token that its atomic step mints and the `Signaled` evidence of the cell's own wakeup.
+A receipt records that the cell was published and its taker was signaled; it cannot create a permit.
 
 ### `verified_rt/vdc/`
 
@@ -260,6 +274,7 @@ Task determinism remains a workload assumption, not a postcondition of invocatio
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
 The private completion module makes `publish_successor_cells` the sole constructor.
 It consumes matching application evidence and returns completion containing the task ID.
+The completion also holds one receipt per successor cell, keyed by slot, so a task cannot complete without publishing every successor.
 
 (`collect_authority_handles` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional

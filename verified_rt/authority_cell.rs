@@ -5,9 +5,9 @@
 //!
 //! Publication is one atomic store that runs the publish transition and deposits the permit.
 //! Consumption is one atomic swap; only a set bit lets it run the take transition.
-//! Tokio wakeups carry no proof resources.
+//! Tokio wakeups grant no authority.
 use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
-use super::signal::Wakeup;
+use super::signal::{Signaled, Wakeup};
 use crate::framework::permissions::Permit;
 use crate::framework::types::*;
 use std::sync::Arc;
@@ -24,6 +24,36 @@ impl AtomicInvariantPredicate<InstanceId, bool, AuthorityProtocol::phase> for Ph
         &&& phase.instance_id() == id
         &&& ready == phase.value() is Ready
     }
+}
+
+/// Evidence that a cell's permit was published and its taker's wakeup was signaled.
+pub tracked struct Receipt {
+    tracked published: AuthorityProtocol::published,
+    tracked signaled: Signaled,
+}
+
+impl Receipt {
+    /// The instance of the cell whose publication this receipt records.
+    pub closed spec fn inst_id(self) -> InstanceId {
+        self.published.instance_id()
+    }
+}
+
+/// Each cell's instance id, keyed by its slot.
+pub open spec fn cell_ids(cells: Seq<Arc<AuthorityCell>>) -> vstd::imap::IMap<ObjKey, InstanceId> {
+    vstd::imap::IMap::new(
+        |slot: ObjKey| exists|i: int| 0 <= i < cells.len() && #[trigger] cells[i].slot() == slot,
+        |slot: ObjKey|
+            cells[choose|i: int|
+                0 <= i < cells.len() && #[trigger] cells[i].slot() == slot].inst_id(),
+    )
+}
+
+/// No two cells share a slot.
+pub open spec fn distinct_slots(cells: Seq<Arc<AuthorityCell>>) -> bool {
+    forall|j: int, k: int|
+        #![trigger cells[j].slot(), cells[k].slot()]
+        0 <= j < k < cells.len() ==> cells[j].slot() != cells[k].slot()
 }
 
 /// Per-slot one-shot authority-transfer cell.
@@ -51,11 +81,12 @@ impl AuthorityCell {
         self.inst@.auth_id()
     }
 
-    /// The atomic invariant holds this instance's phase token.
+    /// The atomic invariant holds this instance's phase token, and the wakeup serves this instance.
     #[verifier::type_invariant]
     closed spec fn wf(&self) -> bool {
         &&& self.ready.well_formed()
         &&& self.ready.constant() == self.inst@.id()
+        &&& self.wakeup.id() == self.inst@.id()
     }
 
     /// Create a fresh cell and return its two linear capabilities.
@@ -77,32 +108,44 @@ impl AuthorityCell {
             result.1@.instance_id() == result.0.inst_id(),
             result.2@.instance_id() == result.0.inst_id(),
     {
-        let tracked (inst, phase, pub_cap, take_cap) = new_authority_split((obj, seq_num), auth_id);
+        let tracked (inst, phase, pub_cap, take_cap, wakeup_cap) = new_authority_split(
+            (obj, seq_num),
+            auth_id,
+        );
         let ready = AtomicBool::new(Ghost(inst.id()), false, Tracked(phase));
-        let cell = AuthorityCell { ready, wakeup: Wakeup::new(), inst: Tracked(inst) };
+        let cell = AuthorityCell {
+            ready,
+            wakeup: Wakeup::new(Tracked(wakeup_cap)),
+            inst: Tracked(inst),
+        };
         (cell, Tracked(pub_cap), Tracked(take_cap))
     }
 
     /// Deposit the permit and set the ready bit in one atomic step, then wake the taker.
+    /// Task completion requires the returned receipt, so a worker cannot skip publication.
     pub fn publish_permit(
         &self,
         Tracked(publish_cap): Tracked<AuthorityProtocol::publish_cap>,
         Tracked(permit): Tracked<Permit>,
-    )
+    ) -> (receipt: Tracked<Receipt>)
         requires
             publish_cap.instance_id() == self.inst_id(),
             permit.wf(),
             permit.obj == self.slot().0,
             permit.version() == self.slot().1,
             permit.auth_id == self.auth_id(),
+        ensures
+            receipt@.inst_id() == self.inst_id(),
     {
         proof {
             use_type_invariant(self);
         }
+        let tracked published;
         atomic_with_ghost!(self.ready => store(true); ghost phase => {
-            do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
+            published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
         });
-        self.wakeup.signal();
+        let Tracked(signaled) = self.wakeup.signal(Tracked(&published));
+        Tracked(Receipt { published, signaled })
     }
 
     /// Await the predecessor publication, then withdraw the permit.

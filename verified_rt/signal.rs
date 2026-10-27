@@ -2,6 +2,7 @@
 //! `TrustedNotify` remains for existing harness callers.
 use std::sync::{Condvar, Mutex};
 
+use super::authority_protocol::AuthorityProtocol;
 use crate::framework::types::*;
 use vstd::prelude::*;
 
@@ -45,21 +46,42 @@ impl TrustedNotify {
     }
 }
 
-/// Runtime wakeups carry no proof resources or readiness guarantees.
+/// Evidence that `Wakeup::signal` ran; only `signal` creates it.
+#[verifier::external_body]
+pub(super) tracked struct Signaled {
+    _private: (),
+}
+
+/// Tokio notification for one authority cell; it grants no authority.
 #[verifier::external_body]
 pub(super) struct Wakeup {
     notify: tokio::sync::Notify,
 }
 
 impl Wakeup {
+    /// The authority-cell instance this wakeup serves.
+    pub uninterp spec fn id(&self) -> InstanceId;
+
+    /// Consuming the instance's only `wakeup_cap` gives each instance at most one `Wakeup`.
     #[verifier::external_body]
-    pub(super) fn new() -> Self {
+    pub(super) fn new(Tracked(cap): Tracked<AuthorityProtocol::wakeup_cap>) -> (wakeup: Self)
+        ensures
+            wakeup.id() == cap.instance_id(),
+    {
         Self { notify: tokio::sync::Notify::new() }
     }
 
+    /// Requiring the `published` token orders publication before the wake.
     #[verifier::external_body]
-    pub(super) fn signal(&self) {
+    pub(super) fn signal(
+        &self,
+        Tracked(published): Tracked<&AuthorityProtocol::published>,
+    ) -> (signaled: Tracked<Signaled>)
+        requires
+            published.instance_id() == self.id(),
+    {
         self.notify.notify_one();
+        Tracked::assume_new()
     }
 
     #[verifier::external_body]
