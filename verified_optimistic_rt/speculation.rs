@@ -195,21 +195,6 @@ impl<F, V, R> Speculation<F, V, R> {
         &&& self.writes@ == self.execution@.writes()
         &&& self.result == self.execution@.result()
     }
-
-    /// One invocation of `task` that read `values`.
-    #[verifier::prophetic]
-    pub(super) open spec fn from<S: OptimisticCommitStore<Value = V>>(
-        self,
-        task: F,
-        task_id: nat,
-        values: IMap<ObjId, V>,
-    ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
-        &&& self.wf()
-        &&& self.execution@.invoked::<S>()
-        &&& self.execution@.task() == task
-        &&& self.execution@.task_id() == task_id
-        &&& self.execution@.input_state() == values
-    }
 }
 
 /// Every call of `task` returns normally, including its storage reads through `ReadView::get`.
@@ -243,7 +228,14 @@ pub(super) open spec fn speculated<S: OptimisticCommitStore, F, R>(
 ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
     &&& out.0 == task
     &&& match out.1 {
-        Some(speculation) => speculation.from::<S>(task, task_id, values),
+        Some(speculation) => {
+            let e = speculation.execution@;
+            &&& speculation.wf()
+            &&& e.invoked::<S>()
+            &&& e.task() == task
+            &&& e.task_id() == task_id
+            &&& e.input_state() == values
+        },
         None => !does_not_panic(task),
     }
 }
