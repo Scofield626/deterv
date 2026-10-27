@@ -17,6 +17,7 @@
 //! | Ready   | None        | true      | Some     | Some(p)   |
 //! | Taken   | None        | true      | None     | None      |
 //!
+//! `begin_wait` clears the take flag and issues the cell's one wait ticket.
 //! The transitions, their wrappers, and the cell's atomic ready bit are verified.
 //! Tokio notification remains a trusted wakeup mechanism, with no authority to
 //! create permits. Scheduling and notification delivery are separate progress assumptions.
@@ -67,9 +68,14 @@ tokenized_state_machine! { AuthorityProtocol {
         #[sharding(option)]
         pub publish_cap: Option<()>,
 
-        /// One-shot take authority.  Starts `Some`; consumed by `take`.
+        /// One-shot take authority.  Starts `Some(true)`; `begin_wait` clears
+        /// the flag, and `take` consumes it.
         #[sharding(option)]
-        pub take_cap: Option<()>,
+        pub take_cap: Option<bool>,
+
+        /// The single permission to await this cell's wakeup.
+        #[sharding(option)]
+        pub wait_ticket: Option<()>,
 
         /// The single permission to create this cell's wakeup.
         #[sharding(option)]
@@ -88,7 +94,8 @@ tokenized_state_machine! { AuthorityProtocol {
             init authority   = Option::None;
             init published   = false;
             init publish_cap = Option::Some(());
-            init take_cap    = Option::Some(());
+            init take_cap    = Option::Some(true);
+            init wait_ticket = Option::None;
             init wakeup_cap  = Option::Some(());
         }
     }
@@ -115,6 +122,15 @@ tokenized_state_machine! { AuthorityProtocol {
         }
     }
 
+    /// The taker obtains its one wait ticket.
+    transition! {
+        begin_wait() {
+            remove take_cap -= Some(true);
+            add take_cap += Some(false);
+            add wait_ticket += Some(());
+        }
+    }
+
     /// Taker withdraws the permit.  Consumes the `take_cap` token.
     ///
     /// The `wf_phase_storage` invariant proves `authority is Some` given that
@@ -122,7 +138,7 @@ tokenized_state_machine! { AuthorityProtocol {
     transition! {
         take() {
             require pre.phase is Ready;
-            remove take_cap -= Some(());
+            remove take_cap -= Some(let _);
             update phase     = AuthorityPhase::Taken;
             withdraw authority -= Some(let p);
             // Expose the withdrawn permit's content to callers of the generated
@@ -133,6 +149,15 @@ tokenized_state_machine! { AuthorityProtocol {
             assert(p.obj == pre.slot.0);
             assert(p.version() == pre.slot.1);
             assert(p.auth_id == pre.auth_id);
+        }
+    }
+
+    /// A published cell whose permit is not taken is ready.
+    property! {
+        published_is_ready() {
+            have published >= true;
+            have take_cap >= Some(let _);
+            assert pre.phase is Ready;
         }
     }
 
@@ -150,6 +175,18 @@ tokenized_state_machine! { AuthorityProtocol {
     #[invariant]
     pub fn wf_take_phase(&self) -> bool {
         !(self.phase is Taken) <==> self.take_cap is Some
+    }
+
+    /// The published flag records that the slot left `Pending`.
+    #[invariant]
+    pub fn wf_published(&self) -> bool {
+        self.published <==> !(self.phase is Pending)
+    }
+
+    /// The ticket exists only after `begin_wait` clears the take flag.
+    #[invariant]
+    pub fn wf_ticket(&self) -> bool {
+        self.take_cap == Some(true) ==> self.wait_ticket is None
     }
 
     /// Storage agreement: authority is present iff the slot is ready.
@@ -190,6 +227,10 @@ tokenized_state_machine! { AuthorityProtocol {
         //   follows from transition requires ✓
     }
 
+    #[inductive(begin_wait)]
+    fn begin_wait_inductive(pre: Self, post: Self) {
+    }
+
     #[inductive(take)]
     fn take_inductive(pre: Self, post: Self) {
         // pre.phase=Ready, so pre.publish_cap is None, pre.take_cap is Some,
@@ -224,6 +265,7 @@ pub proof fn new_authority_split(slot: (ObjId, SeqNum), auth_id: AuthorityId) ->
         result.1.value() is Pending,
         result.2.instance_id() == result.0.id(),
         result.3.instance_id() == result.0.id(),
+        result.3.value(),
         result.4.instance_id() == result.0.id(),
 {
     let tracked (
@@ -232,6 +274,7 @@ pub proof fn new_authority_split(slot: (ObjId, SeqNum), auth_id: AuthorityId) ->
         Tracked(_published),
         Tracked(pub_cap_opt),
         Tracked(take_cap_opt),
+        Tracked(_wait_ticket),
         Tracked(wakeup_cap_opt),
     ) = AuthorityProtocol::Instance::new(slot, auth_id, Option::None);
     let tracked pub_cap = pub_cap_opt.tracked_unwrap();

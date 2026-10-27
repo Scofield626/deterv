@@ -1,0 +1,13 @@
+# expect: verified_rt/authority_cell.rs: precondition not satisfied
+diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
+--- a/verified_rt/authority_cell.rs
++++ b/verified_rt/authority_cell.rs
+@@ -176,6 +176,8 @@
+         }
+         let tracked (Tracked(cap), Tracked(ticket)) = self.inst.borrow().begin_wait(cap);
+         let Tracked(published) = self.wakeup.wait(Tracked(ticket)).await ;
++        let tracked (Tracked(cap), Tracked(ticket)) = self.inst.borrow().begin_wait(cap);
++        let Tracked(published) = self.wakeup.wait(Tracked(ticket)).await ;
+         self.take_published(Tracked(cap), Tracked(&published))
+     }
+ 

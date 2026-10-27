@@ -29,7 +29,7 @@ pub(super) struct AuthorityCellEntry {
 impl AuthorityCellEntry {
     #[verifier::type_invariant]
     pub(super) open spec fn wf(&self) -> bool {
-        self.take_cap@.instance_id() == self.cell.inst_id()
+        self.take_cap@.instance_id() == self.cell.inst_id() && self.take_cap@.value()
     }
 }
 
@@ -220,6 +220,7 @@ impl Vdc {
             result.0.slot() == (obj_id, seq_num),
             result.0.auth_id() == auth_ids[obj_id],
             result.1@.instance_id() == result.0.inst_id(),
+            result.1@.value(),
     {
         assert(self.pending().contains_key(obj_id));
         let AuthorityCellEntry { cell, take_cap } = self.claim_consumer((obj_id, seq_num));

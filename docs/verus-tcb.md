@@ -184,10 +184,20 @@ These are safety contracts for completed runs, not verified scheduling or recove
   Each instance has one `wakeup_cap`, so it has at most one `Wakeup`.
   `signal` requires that instance's `published` token, so publication precedes the wake.
   It returns `Signaled` evidence.
-  `wait` has no ghost inputs or outputs.
+  `wait` consumes the cell's one `wait_ticket` and returns a copy of the `published` token passed to `signal`.
+  It completes only after `signal`; this ordering and its eventual completion form assumption A2.
   Justification: Tokio `Notify` performs the wake; notification delivery and executor scheduling remain progress assumptions.
+  `wait` mints one persistent `published` token, which grants no authority.
   No `Wakeup` operation can create a permit or a capability.
   Downstream callers: `AuthorityCell`.
+
+- `lost_wakeup` (`external_body`)
+  Trusted predicate: requires `false` and panics.
+  Justification: the post-wake take calls it when the real ready bit is clear.
+  Verus proves that branch unreachable from the token that `wait` returns, so only liveness relies on A2.
+  A broken wakeup therefore panics instead of producing a permit.
+  The `unpublished_take_panics` smoke case forges a `published` token and checks that a take with a clear bit panics.
+  Downstream callers: `AuthorityCell::take_published`.
 
 - `Signaled` (`external_body` tracked struct)
   Trusted predicate: only `Wakeup::signal` creates it.
@@ -202,10 +212,13 @@ The bit's atomic invariant owns the instance's `phase` token, and the bit is set
 Publication is one atomic store that runs the publish transition and deposits the permit.
 Consumption is one atomic swap; only a set bit lets it run the take transition and withdraw the permit.
 A wakeup without a set bit cannot produce a permit.
-On this path, only `Wakeup::signal` calls `Tracked::assume_new`, and its `Signaled` result cannot create a permit.
+On this path, only `Wakeup::signal` and `Wakeup::wait` call `Tracked::assume_new`; neither result can create a permit.
 The returned permit's object, version, and authority identity follow from the TSM invariants.
 Publication returns a `Receipt`: the `published` token that its atomic step mints and the `Signaled` evidence of the cell's own wakeup.
 A receipt records that the cell was published and its taker was signaled; it cannot create a permit.
+The taker awaits once: `begin_wait` issues the cell's single wait ticket, and `Wakeup::wait` consumes it.
+`take_published` then swaps the bit; a set bit runs the take transition, and a clear bit calls `lost_wakeup`.
+No verified function opts out of termination checking; `scripts/verus-check.sh` rejects `exec_allows_no_decreases_clause` in Rust sources outside `target/` and `third_party/`.
 
 ### `verified_rt/vdc/`
 

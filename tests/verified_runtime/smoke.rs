@@ -27,6 +27,10 @@ pub fn run_smoke_cli() {
             passed: smoke_async_pending_wait(),
         },
         SmokeCaseResult {
+            name: "unpublished_take_panics",
+            passed: smoke_unpublished_take_panics(),
+        },
+        SmokeCaseResult {
             name: "async_shutdown",
             passed: smoke_async_shutdown(),
         },
@@ -472,6 +476,17 @@ fn smoke_async_pending_wait() -> bool {
     }
     cell.publish_permit(publish_cap, permit);
     matches!(waiting.as_mut().poll(&mut context), Poll::Ready(_))
+}
+
+/// A take with a clear ready bit panics, even with a forged `published` token.
+/// Verus proves this branch unreachable, so only this case checks the guard.
+#[verifier::external]
+fn smoke_unpublished_take_panics() -> bool {
+    let (cell, _publish_cap, take_cap, _permit) = new_test_cell();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _ = cell.take_published(take_cap, Tracked::assume_new());
+    }))
+    .is_err()
 }
 
 /// Shutdown drains detached and dropped-handle tasks, including suspended futures.

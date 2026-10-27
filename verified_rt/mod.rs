@@ -21,7 +21,8 @@
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `Wakeup::{signal,wait}`, `Signaled` | Tokio notification; `signal` returns evidence for receipts, never authority |
+//! | `Wakeup::{signal,wait}`, `Signaled` | Tokio notification; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token (A2) |
+//! | `lost_wakeup`                  | Panics if a wake arrives without publication; Verus proves it unreachable under A2 |
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |
@@ -34,7 +35,7 @@
 //! First registration transfers them directly; each worker's `publish_permit` runs the
 //! verified `do_publish` in the atomic store that sets the cell's ready bit, and
 //! `wait_and_take` runs the verified `do_take` in the atomic swap that clears it
-//! (its permit content proven from `wf_authority_content` — no `assume_new`).
+//! (its permit content proven from `wf_authority_content`, not from the wakeup).
 //! `publish_cap` / `take_cap` tokens come from the verified `AuthorityProtocol`
 //! state machine, which enforces the full `Pending -> Ready(Permit) -> Taken`
 //! lifecycle; the cell's atomic invariant holds the `phase` token.

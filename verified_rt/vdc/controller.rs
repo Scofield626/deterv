@@ -66,6 +66,7 @@ impl Vdc {
             self.pending() == old(self).pending().remove(slot.0),
             entry.cell == old(self).pending()[slot.0],
             entry.take_cap@.instance_id() == entry.cell.inst_id(),
+            entry.take_cap@.value(),
     {
         let ghost before = self.pending();
         proof {

@@ -7,7 +7,7 @@
 //! Consumption is one atomic swap; only a set bit lets it run the take transition.
 //! Tokio wakeups grant no authority.
 use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
-use super::signal::{Signaled, Wakeup};
+use super::signal::{lost_wakeup, Signaled, Wakeup};
 use crate::framework::permissions::Permit;
 use crate::framework::types::*;
 use std::sync::Arc;
@@ -36,6 +36,14 @@ impl Receipt {
     /// The instance of the cell whose publication this receipt records.
     pub closed spec fn inst_id(self) -> InstanceId {
         self.published.instance_id()
+    }
+
+    /// The `published` token, which lets `take_published` take the permit without a wakeup.
+    pub proof fn published(tracked &self) -> (tracked published: &AuthorityProtocol::published)
+        ensures
+            published.instance_id() == self.inst_id(),
+    {
+        &self.published
     }
 }
 
@@ -107,6 +115,7 @@ impl AuthorityCell {
             result.0.auth_id() == auth_id,
             result.1@.instance_id() == result.0.inst_id(),
             result.2@.instance_id() == result.0.inst_id(),
+            result.2@.value(),
     {
         let tracked (inst, phase, pub_cap, take_cap, wakeup_cap) = new_authority_split(
             (obj, seq_num),
@@ -148,13 +157,13 @@ impl AuthorityCell {
         Tracked(Receipt { published, signaled })
     }
 
-    /// Await the predecessor publication, then withdraw the permit.
-    /// Its postconditions follow from the SM invariants; no `assume_new`.
-    #[verifier::exec_allows_no_decreases_clause]
+    /// Await the predecessor publication once, then withdraw the permit.
+    /// The permit's content follows from the SM invariants, not from the wakeup.
     pub async fn wait_and_take(&self, take_cap: Tracked<AuthorityProtocol::take_cap>) -> (result:
         Tracked<Permit>)
         requires
             take_cap@.instance_id() == self.inst_id(),
+            take_cap@.value(),
         ensures
             result@.wf(),
             result@.obj == self.slot().0,
@@ -162,27 +171,47 @@ impl AuthorityCell {
             result@.auth_id == self.auth_id(),
     {
         let Tracked(cap) = take_cap;
-        let tracked mut cap = Some(cap);
-        loop
-            invariant
-                cap matches Some(c) && c.instance_id() == self.inst_id(),
-        {
-            self.wakeup.wait().await ;
-            proof {
-                use_type_invariant(self);
-            }
-            let tracked mut permit = None;
-            // Only a set bit lets the swap run the take transition.
-            let ready =
-                atomic_with_ghost!(self.ready => swap(false); update prev -> next; ghost phase => {
-                if prev {
-                    permit = Some(do_take(self.inst.borrow(), &mut phase, cap.tracked_take()));
-                }
-            });
-            if ready {
-                return Tracked(permit.tracked_unwrap());
-            }
+        proof {
+            use_type_invariant(self);
         }
+        let tracked (Tracked(cap), Tracked(ticket)) = self.inst.borrow().begin_wait(cap);
+        let Tracked(published) = self.wakeup.wait(Tracked(ticket)).await ;
+        self.take_published(Tracked(cap), Tracked(&published))
+    }
+
+    /// Withdraw a published permit with one atomic swap.
+    /// The swap runs the take transition only if it saw the ready bit;
+    /// the `published` token proves that it did.
+    pub fn take_published(
+        &self,
+        Tracked(cap): Tracked<AuthorityProtocol::take_cap>,
+        Tracked(published): Tracked<&AuthorityProtocol::published>,
+    ) -> (result: Tracked<Permit>)
+        requires
+            cap.instance_id() == self.inst_id(),
+            published.instance_id() == self.inst_id(),
+        ensures
+            result@.wf(),
+            result@.obj == self.slot().0,
+            result@.version() == self.slot().1,
+            result@.auth_id == self.auth_id(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let tracked mut permit = None;
+        let ready =
+            atomic_with_ghost!(self.ready => swap(false); update prev -> next; ghost phase => {
+            self.inst.borrow().published_is_ready(&phase, published, &cap);
+            if prev {
+                permit = Some(do_take(self.inst.borrow(), &mut phase, cap));
+            }
+        });
+        // Safety rests on the real bit; Verus proves this branch unreachable under A2.
+        if !ready {
+            lost_wakeup();
+        }
+        Tracked(permit.tracked_unwrap())
     }
 }
 
@@ -217,7 +246,7 @@ impl PriorCell {
             (Self::Initial(ids), PriorToken::Initial(permit)) => permit.wf() && permit.obj == ids@.0
                 && permit.version().value == INITIAL_VERSION && permit.auth_id == ids@.1,
             (Self::Predecessor(cell), PriorToken::Predecessor(cap)) => cap.instance_id()
-                == cell.inst_id(),
+                == cell.inst_id() && cap.value(),
             _ => false,
         }
     }

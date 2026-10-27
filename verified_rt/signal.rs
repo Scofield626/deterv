@@ -84,10 +84,29 @@ impl Wakeup {
         Tracked::assume_new()
     }
 
+    /// Consumes the cell's one ticket and completes only after `signal` (assumption A2).
+    /// The returned token is a copy of the one passed to `signal`.
     #[verifier::external_body]
-    pub(super) async fn wait(&self) {
+    pub(super) async fn wait(&self, ticket: Tracked<AuthorityProtocol::wait_ticket>) -> (published:
+        Tracked<AuthorityProtocol::published>)
+        requires
+            ticket@.instance_id() == self.id(),
+        ensures
+            published@.instance_id() == self.id(),
+    {
         self.notify.notified().await ;
+        Tracked::assume_new()
     }
+}
+
+/// Reached only if a wakeup completes without publication, which A2 excludes.
+/// Panicking keeps such a wakeup from producing a permit.
+#[verifier::external_body]
+pub(super) fn lost_wakeup() -> !
+    requires
+        false,
+{
+    panic!("authority cell woke without publication")
 }
 
 } // verus!
