@@ -94,7 +94,7 @@ pub open spec fn deterministic_optimistic_task<S: OptimisticCommitStore, F, R>(
 }
 
 /// A retry can change reads, writes, and result without changing the transaction identity.
-/// Only `speculate` constructs this evidence, binding all three to one verified callback invocation.
+/// Only `speculate` constructs this evidence, binding all three to the invocation that `call_task` reports.
 /// Private fields prevent the validator from relabeling or mixing initial and retry outputs.
 pub(super) tracked struct Execution<F, V, R> {
     ghost task: F,
@@ -217,15 +217,17 @@ impl<F, V, R> Speculation<F, V, R> {
 pub uninterp spec fn does_not_panic<F>(task: F) -> bool;
 
 /// Run one callback invocation; a panic, including one in a storage read, becomes `None`.
+/// `Some` states only what Verus derives for a direct call, which passes a reborrow of `view`.
 #[verifier::external_body]
 fn call_task<S: OptimisticCommitStore, T, F: Fn(&mut ReadView<S>) -> T>(
     task: &F,
     view: &mut ReadView<S>,
 ) -> (out: Option<T>)
     requires
-        task.requires((view,)),
+        forall|r: &mut ReadView<S>| #[trigger] task.requires((r,)),
     ensures
-        out matches Some(output) ==> task.ensures((view,), output),
+        out matches Some(output) ==> exists|r: &mut ReadView<S>| #[trigger]
+            task.ensures((r,), output) && *r == *old(view) && *final(r) == *final(view),
         does_not_panic(*task) ==> out is Some,
 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(view))).ok()

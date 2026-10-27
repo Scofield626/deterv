@@ -336,7 +336,7 @@ Each job drops its `Arc` clone before its result exists, and the validator keeps
 Verus does not check that the validator holds the last `Arc`; this is a written argument.
 Callback invocation requires each callback's precondition for every `ReadView`.
 `call_task` in `verified_optimistic_rt/speculation.rs` is a trusted adapter that runs one invocation under `catch_unwind`.
-When the callback returns, `call_task` returns its output with the callback's postcondition.
+When the callback returns, `call_task` returns its output with the postcondition that Verus derives for a direct call.
 After a panic, including a panic in a storage read through the view, it returns `None`.
 `does_not_panic(task)` (`uninterp spec`) states that every call of `task` returns normally; then `call_task` returns `Some`.
 Such a call also runs the verified `ReadView::get` and `read_layered`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
