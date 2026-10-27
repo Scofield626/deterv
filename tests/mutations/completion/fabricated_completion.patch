@@ -2,14 +2,13 @@
 diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 --- a/verified_rt/task.rs
 +++ b/verified_rt/task.rs
-@@ -787,15 +787,7 @@
+@@ -762,14 +762,7 @@
              lemma_next_slot_seq_entry(obj_versions@, i);
          }
      }
 -    let completion = publish_successor_cells(
 -        &next_cells,
 -        Tracked(publish_caps),
--        Tracked(phases),
 -        committed,
 -        Ghost(store.id()),
 -        Ghost(task_id),

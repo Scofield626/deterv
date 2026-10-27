@@ -10,7 +10,7 @@
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
 //! | `authority_cell` | Internal per-slot authority-transfer substrate |
-//! | `signal`  | `TrustedNotify` + `GhostOneShot<G>` (legacy blocking signal / async ghost channel) |
+//! | `signal`  | `TrustedNotify` + `Wakeup` (legacy blocking signal / Tokio wakeup for authority cells) |
 //! | `vdc`     | `Vdc` (`HashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
@@ -21,7 +21,7 @@
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `GhostOneShot::{send,wait}`    | cross-thread relay of the one `phase` token (Tokio notification permit); the **only** handoff-content trust |
+//! | `Wakeup::{signal,wait}`        | Tokio notification; it wakes a taker and carries no proof resources |
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |
@@ -32,12 +32,12 @@
 //! per-object ghost permits via `AtomicInvariant`/`GhostVar` (verified).
 //! Setup retains initial permissions in the coordinator's tracked state.
 //! First registration transfers them directly; each worker's `publish_permit` runs the
-//! verified `do_publish` + relays the `Ready` phase token through
-//! `GhostOneShot`, and `wait_and_take` runs the verified `do_take` withdraw
+//! verified `do_publish` in the atomic store that sets the cell's ready bit, and
+//! `wait_and_take` runs the verified `do_take` in the atomic swap that clears it
 //! (its permit content proven from `wf_authority_content` — no `assume_new`).
-//! `publish_cap` / `take_cap` / `phase` tokens come from the verified
-//! `AuthorityProtocol` state machine, which enforces the full
-//! `Pending -> Ready(Permit) -> Taken` lifecycle.
+//! `publish_cap` / `take_cap` tokens come from the verified `AuthorityProtocol`
+//! state machine, which enforces the full `Pending -> Ready(Permit) -> Taken`
+//! lifecycle; the cell's atomic invariant holds the `phase` token.
 //!
 //! `VdcState` records registration history and successful completion tokens.
 //! Closing freezes registration; collection obtains terminal object permits. Its `finish`
@@ -46,7 +46,7 @@
 //! and semantic induction in `docs/task-semantics.md`.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
-mod authority_protocol;
+pub(crate) mod authority_protocol;
 pub mod pool;
 pub mod signal;
 mod state;

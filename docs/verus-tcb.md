@@ -150,8 +150,8 @@ These are safety contracts for completed runs, not verified scheduling or recove
 - `TrustedNotify` (`external_body`)
   Trusted predicate: owns one concrete blocking one-shot signal.
   Justification: backed by `std::sync::Mutex` and `Condvar`.
-  Downstream callers: none on the verified path (post-Option B,
-  `AuthorityCell` uses `GhostOneShot`; retained for harness use).
+  Downstream callers: none on the verified path (`AuthorityCell` uses `Wakeup`;
+  retained for harness use).
 
 - `TrustedNotify::slot` (`uninterp spec`)
   Trusted predicate: names the `(ObjId, SeqNum)` slot tracked by the signal.
@@ -178,18 +178,13 @@ These are safety contracts for completed runs, not verified scheduling or recove
   Notification delivery and executor scheduling remain progress assumptions.
   They cannot establish token ownership.
 
-`GhostOneShot` and its constructor, publication, atomic claim, and async wait are verified.
-Its atomic invariant stores an actual tracked payload exactly when the readiness bit is set.
-Publication deposits the payload; an atomic swap clears the bit and withdraws that payload.
-A wakeup without a successful claim cannot produce a token.
-There is no `Tracked::assume_new` on this handoff path.
-The generic relay may lose an overwritten payload; `AuthorityCell` enforces one publication through its TSM capability.
-
 ### `verified_rt/authority_cell.rs`
 
-`AuthorityCell` is a verified struct wrapping the TSM instance and `GhostOneShot<phase>`.
-Publication deposits the permit in TSM storage and transfers the resulting `Ready` phase token into the relay.
-Consumption retrieves that token through the atomic claim and executes the TSM withdrawal.
+`AuthorityCell` is a verified struct holding the TSM instance, an atomic ready bit, and a `Wakeup`.
+The bit's atomic invariant owns the instance's `phase` token, and the bit is set exactly when the phase is `Ready`.
+Publication is one atomic store that runs the publish transition and deposits the permit.
+Consumption is one atomic swap; only a set bit lets it run the take transition and withdraw the permit.
+A wakeup without a set bit cannot produce a permit, and there is no `Tracked::assume_new` on this handoff path.
 The returned permit's object, version, and authority identity follow from the TSM invariants.
 
 ### `verified_rt/vdc/`
@@ -236,7 +231,7 @@ Verified history updates then establish agreement for the complete task.
 `create_successor` and `claim_consumer` are verified map operations under the key-model assumption above.
 Their contracts establish the exact insertion or removal in the map's cell view.
 An entry's type invariant binds its owned take capability to its cell's TSM instance.
-Creation retains that capability and returns the publisher's tokens.
+Creation retains that capability and returns the publish capability.
 Claiming removes the entry and transfers the existing capability, without minting a replacement.
 `Vdc::cells_match` connects the concrete map to registered versions, setup authorities, and terminal claims.
 Construction establishes this invariant; registration and collection preserve it.

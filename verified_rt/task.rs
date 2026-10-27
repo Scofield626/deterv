@@ -45,7 +45,6 @@ impl TaskCompletion {
 pub(super) fn publish_successor_cells<V>(
     cells: &Vec<Arc<AuthorityCell>>,
     Tracked(publish_caps_in): Tracked<Seq<AuthorityProtocol::publish_cap>>,
-    Tracked(phases_in): Tracked<Seq<AuthorityProtocol::phase>>,
     committed: CommittedEffects<V>,
     Ghost(store_id): Ghost<int>,
     Ghost(task_id): Ghost<TaskId>,
@@ -54,16 +53,10 @@ pub(super) fn publish_successor_cells<V>(
     requires
         committed.matches(store_id, task_id, writes),
         cells.len() == publish_caps_in.len(),
-        cells.len() == phases_in.len(),
         cells.len() == committed.permits().view().len(),
         forall|i: int|
             #![trigger publish_caps_in[i].instance_id()]
             0 <= i < cells.len() ==> publish_caps_in[i].instance_id() == cells@[i].inst_id(),
-        forall|i: int|
-            #![trigger phases_in[i].instance_id()]
-            #![trigger phases_in[i].value()]
-            0 <= i < cells.len() ==> phases_in[i].instance_id() == cells@[i].inst_id()
-                && phases_in[i].value() is Pending,
         forall|i: int|
             #![auto]
             0 <= i < cells.len() ==> committed.permits().view()[i].obj == cells@[i].slot().0
@@ -78,7 +71,6 @@ pub(super) fn publish_successor_cells<V>(
         Ghost(writes),
     );
     let tracked mut publish_caps = publish_caps_in;
-    let tracked mut phases = phases_in;
     let PermitList { len: _, permits: Tracked(mut permit_seq) } = advanced;
     let cell_len = cells.len();
     broadcast use group_seq_lemmas;
@@ -90,18 +82,11 @@ pub(super) fn publish_successor_cells<V>(
             remaining <= cell_len,
             cell_len == cells.len(),
             publish_caps.len() == remaining,
-            phases.len() == remaining,
             permit_seq.len() == remaining,
             forall|j: int|
                 #![auto]
                 0 <= j < publish_caps.len() ==> publish_caps[j].instance_id()
                     == cells@[j].inst_id(),
-            forall|j: int|
-                #![trigger phases[j].instance_id()]
-                0 <= j < phases.len() ==> phases[j].instance_id() == cells@[j].inst_id(),
-            forall|j: int|
-                #![trigger phases[j].value()]
-                0 <= j < phases.len() ==> phases[j].value() is Pending,
             forall|j: int|
                 #![auto]
                 0 <= j < permit_seq.len() ==> permit_seq[j].wf() && permit_seq[j].obj
@@ -110,9 +95,8 @@ pub(super) fn publish_successor_cells<V>(
         decreases remaining,
     {
         let tracked cap = publish_caps.tracked_pop();
-        let tracked phase = phases.tracked_pop();
         let tracked permit = permit_seq.tracked_pop();
-        cells[remaining - 1].publish_permit(Tracked(cap), Tracked(phase), Tracked(permit));
+        cells[remaining - 1].publish_permit(Tracked(cap), Tracked(permit));
         remaining -= 1;
     }
     Tracked(TaskCompletion { task_id: witness.task_id() })
@@ -446,14 +430,6 @@ impl TaskRegistration {
             0 <= i < self.exec_bundle.next_cells.len()
                 ==> self.exec_bundle.next_publish_caps@[i].instance_id()
                 == self.exec_bundle.next_cells[i].inst_id()
-        &&& self.exec_bundle.next_phases@.len() == self.exec_bundle.next_cells.len()
-        &&& forall|i: int|
-            #![trigger self.exec_bundle.next_phases@[i].instance_id()]
-            #![trigger self.exec_bundle.next_phases@[i].value()]
-            0 <= i < self.exec_bundle.next_cells.len()
-                ==> self.exec_bundle.next_phases@[i].instance_id()
-                == self.exec_bundle.next_cells[i].inst_id()
-                && self.exec_bundle.next_phases@[i].value() is Pending
     }
 }
 
@@ -688,7 +664,6 @@ async fn run_registered_task<
         prior_take_caps: Tracked(mut take_caps),
         initial_permits: Tracked(mut initial_permits),
         next_publish_caps: Tracked(publish_caps),
-        next_phases: Tracked(phases),
     } = exec_bundle;
 
     // Acquire permits in reverse order, then prepend each to preserve task order.
@@ -790,7 +765,6 @@ async fn run_registered_task<
     let completion = publish_successor_cells(
         &next_cells,
         Tracked(publish_caps),
-        Tracked(phases),
         committed,
         Ghost(store.id()),
         Ghost(task_id),

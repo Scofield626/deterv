@@ -364,11 +364,6 @@ impl Vdc {
                 #![auto]
                 0 <= i < result.next_cells.len() ==> result.next_publish_caps@[i].instance_id()
                     == result.next_cells[i].inst_id(),
-            result.next_phases@.len() == result.next_cells.len(),
-            forall|i: int|
-                #![auto]
-                0 <= i < result.next_cells.len() ==> result.next_phases@[i].instance_id()
-                    == result.next_cells[i].inst_id() && result.next_phases@[i].value() is Pending,
     {
         proof {
             use_type_invariant(task_spec);
@@ -384,7 +379,6 @@ impl Vdc {
             prior_take_caps: Tracked(prior_take_caps),
             initial_permits: _,
             next_publish_caps: Tracked(next_publish_caps),
-            next_phases: Tracked(next_phases),
         } = self.claim_task_cells(task_spec, Tracked(&*state));
         proof {
             assert forall|i: int|
@@ -504,7 +498,6 @@ impl Vdc {
             prior_take_caps: Tracked(prior_take_caps),
             initial_permits: Tracked(initial_permits),
             next_publish_caps: Tracked(next_publish_caps),
-            next_phases: Tracked(next_phases),
         }
     }
 

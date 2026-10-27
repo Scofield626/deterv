@@ -17,7 +17,7 @@
 //! | 1     | None        | Some     | Some(p)    |
 //! | 2     | None        | None     | None       |
 //!
-//! The transitions, their wrappers, and the atomic phase-token relay are verified.
+//! The transitions, their wrappers, and the cell's atomic ready bit are verified.
 //! Tokio notification remains a trusted wakeup mechanism, with no authority to
 //! create tokens. Scheduling and notification delivery are separate progress assumptions.
 use verus_state_machines_macros::tokenized_state_machine;
@@ -90,14 +90,15 @@ tokenized_state_machine! { AuthorityProtocol {
     /// Publisher deposits the permit.  Consumes the `publish_cap` token.
     transition! {
         publish(p: Permit) {
+            // The publish capability proves the slot is still pending.
+            remove publish_cap -= Some(());
+            assert pre.phase is Pending;
             // Permit must be well-formed and match this slot.
-            require pre.phase is Pending;
             require p.wf();
             require p.obj    == pre.slot.0;
             require p.version() == pre.slot.1;
             require p.auth_id   == pre.auth_id;
 
-            remove publish_cap -= Some(());
             update phase        = AuthorityPhase::Ready;
             deposit authority   += Some(p);
         }
@@ -192,18 +193,12 @@ tokenized_state_machine! { AuthorityProtocol {
 
 verus! {
 
-// ===========================================================================
-// Option B: split instance / phase, with phase routed as a first-class token.
-// ===========================================================================
-//
-// The `Instance` handle is duplicable and constant — it stays in the cell.
-// The `phase` token is linear (exactly one) and must MOVE from publisher to
-// taker; it travels through a `GhostOneShot<phase>`.  `do_publish` / `do_take`
-// drive the real SM transitions taking `phase` as an *argument* (not `&mut
-// self`), so the cell can run them from `&self` while the single phase token
-// flows through the channel.
-/// Create a fresh protocol instance with the `phase` token returned separately
-/// (so it can be routed independently of the cell).
+// The `Instance` handle is duplicable and constant; it stays in the cell.
+// The linear `phase` token stays in the cell's atomic invariant.
+// `do_publish` / `do_take` take `phase` as an argument, so the cell can run
+// them from `&self` inside its atomic steps.
+/// Create a fresh protocol instance with the `phase` token returned separately,
+/// so the cell can store it in its atomic invariant.
 pub proof fn new_authority_split(slot: (ObjId, SeqNum), auth_id: AuthorityId) -> (tracked result: (
     AuthorityProtocol::Instance,
     AuthorityProtocol::phase,
@@ -236,7 +231,6 @@ pub proof fn do_publish(
 )
     requires
         old(phase).instance_id() == inst.id(),
-        old(phase).value() is Pending,
         publish_cap.instance_id() == inst.id(),
         permit.wf(),
         permit.obj == inst.slot().0,
@@ -249,27 +243,28 @@ pub proof fn do_publish(
     inst.publish(permit, phase, permit, publish_cap);
 }
 
-/// Taker withdraw, driven from a shared `&Instance`.  Consumes the `Ready`
-/// `phase` token and the one-shot `take_cap`, and withdraws the deposited
+/// Taker withdraw, driven from a shared `&Instance`.  Moves the `phase` token
+/// from `Ready` to `Taken`, consumes the one-shot `take_cap`, and withdraws the deposited
 /// `Permit`.  The returned permit's well-formedness, slot, version, and
 /// authority id are *proven* from the SM `wf_authority_content` invariant.
 pub proof fn do_take(
     tracked inst: &AuthorityProtocol::Instance,
-    tracked phase: AuthorityProtocol::phase,
+    tracked phase: &mut AuthorityProtocol::phase,
     tracked take_cap: AuthorityProtocol::take_cap,
 ) -> (tracked permit: Permit)
     requires
-        phase.instance_id() == inst.id(),
-        phase.value() is Ready,
+        old(phase).instance_id() == inst.id(),
+        old(phase).value() is Ready,
         take_cap.instance_id() == inst.id(),
     ensures
+        phase.instance_id() == inst.id(),
+        phase.value() is Taken,
         permit.wf(),
         permit.obj == inst.slot().0,
         permit.version() == inst.slot().1,
         permit.auth_id == inst.auth_id(),
 {
-    let tracked mut phase = phase;
-    inst.take(&mut phase, take_cap)
+    inst.take(phase, take_cap)
 }
 
 } // verus!

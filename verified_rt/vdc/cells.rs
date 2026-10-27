@@ -40,9 +40,6 @@ pub(crate) struct VerifiedRtExecHandleBundle {
     pub prior_take_caps: Tracked<Seq<Option<AuthorityProtocol::take_cap>>>,
     pub initial_permits: Tracked<IMap<ObjId, Permit>>,
     pub next_publish_caps: Tracked<Seq<AuthorityProtocol::publish_cap>>,
-    /// Phase tokens in successor-cell order, paired with `next_publish_caps`.
-    /// Publication changes each phase from Pending to Ready and sends it through the cell's `GhostOneShot`.
-    pub next_phases: Tracked<Seq<AuthorityProtocol::phase>>,
 }
 
 impl VerifiedRtExecHandleBundle {
@@ -56,7 +53,6 @@ impl VerifiedRtExecHandleBundle {
         &&& self.next_cells.len() == inputs.len()
         &&& self.prior_take_caps@.len() == inputs.len()
         &&& self.next_publish_caps@.len() == inputs.len()
-        &&& self.next_phases@.len() == inputs.len()
         &&& forall|i: int|
             #![trigger self.prior_cells[i]]
             #![trigger self.next_cells[i]]
@@ -71,8 +67,6 @@ impl VerifiedRtExecHandleBundle {
                 &&& self.next_cells[i].slot() == (inputs[i].0, inputs[i].1.next_spec())
                 &&& self.next_cells[i].auth_id() == auth_ids[inputs[i].0]
                 &&& self.next_publish_caps@[i].instance_id() == self.next_cells[i].inst_id()
-                &&& self.next_phases@[i].instance_id() == self.next_cells[i].inst_id()
-                &&& self.next_phases@[i].value() is Pending
             }
     }
 }
@@ -120,7 +114,6 @@ impl Vdc {
             prior_take_caps: Tracked(Seq::tracked_empty()),
             initial_permits: Tracked(IMap::tracked_empty()),
             next_publish_caps: Tracked(Seq::tracked_empty()),
-            next_phases: Tracked(Seq::tracked_empty()),
         };
         let mut i = 0usize;
         while i < inputs.len()
@@ -175,14 +168,13 @@ impl Vdc {
                 }
             }
             let successor = (obj, version.next_exec());
-            let (cell, Tracked(publish_cap), Tracked(phase)) = self.create_successor(
+            let (cell, Tracked(publish_cap)) = self.create_successor(
                 successor,
                 Ghost(auth_ids[obj]),
             );
             bundle.next_cells.push(cell);
             proof {
                 bundle.next_publish_caps.borrow_mut().tracked_push(publish_cap);
-                bundle.next_phases.borrow_mut().tracked_push(phase);
                 assert(inputs@.take(i + 1) == prefix.push((obj, version)));
                 lemma_access_set_push(prefix, (obj, version));
             }

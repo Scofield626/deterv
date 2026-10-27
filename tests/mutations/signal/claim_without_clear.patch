@@ -1,13 +1,13 @@
-# expect: verified_rt/signal.rs: Cannot show invariant holds at end of block
-diff --git a/verified_rt/signal.rs b/verified_rt/signal.rs
---- a/verified_rt/signal.rs
-+++ b/verified_rt/signal.rs
-@@ -127,7 +127,7 @@
-         }
-         let tracked result;
-         let ready =
--            atomic_with_ghost!(self.ready => swap(false); ghost payload => {
-+            atomic_with_ghost!(self.ready => swap(true); ghost payload => {
-             result = payload;
-             payload = None;
-         });
+# expect: verified_rt/authority_cell.rs: Cannot show invariant holds at end of block
+diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
+--- a/verified_rt/authority_cell.rs
++++ b/verified_rt/authority_cell.rs
+@@ -131,7 +131,7 @@
+             let tracked mut permit = None;
+             // Only a set bit lets the swap run the take transition.
+             let ready =
+-                atomic_with_ghost!(self.ready => swap(false); update prev -> next; ghost phase => {
++                atomic_with_ghost!(self.ready => swap(true); update prev -> next; ghost phase => {
+                 if prev {
+                     permit = Some(do_take(self.inst.borrow(), &mut phase, cap.tracked_take()));
+                 }

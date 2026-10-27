@@ -1,7 +1,7 @@
 //! Controller construction and task-ID allocation for one execution run.
+use crate::framework::fxhash::FxBuildHasher;
 use crate::verified_rt::authority_cell::AuthorityCell;
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
-use crate::framework::fxhash::FxBuildHasher;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -83,11 +83,7 @@ impl Vdc {
 
     /// Create one handoff and retain its consumer capability until the next claim.
     pub(super) fn create_successor(&mut self, slot: ObjKey, auth_id: Ghost<AuthorityId>) -> (result:
-        (
-        Arc<AuthorityCell>,
-        Tracked<AuthorityProtocol::publish_cap>,
-        Tracked<AuthorityProtocol::phase>,
-    ))
+        (Arc<AuthorityCell>, Tracked<AuthorityProtocol::publish_cap>))
         requires
             !old(self).pending().contains_key(slot.0),
         ensures
@@ -96,11 +92,9 @@ impl Vdc {
             result.0.slot() == slot,
             result.0.auth_id() == auth_id@,
             result.1@.instance_id() == result.0.inst_id(),
-            result.2@.instance_id() == result.0.inst_id(),
-            result.2@.value() is Pending,
     {
         let ghost before = self.pending();
-        let (cell, publish_cap, phase, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
+        let (cell, publish_cap, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
         let cell = Arc::new(cell);
         proof {
             // Trust ObjId's derived Hash, Eq, and Clone implementations; see docs/verus-tcb.md.
@@ -109,7 +103,7 @@ impl Vdc {
         }
         self.map.insert(slot.0, AuthorityCellEntry { cell: cell.clone(), take_cap });
         assert(self.pending() =~= before.insert(slot.0, cell));
-        (cell, publish_cap, phase)
+        (cell, publish_cap)
     }
 
     /// Exactly the latest unclaimed handoff for each registered object.

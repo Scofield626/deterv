@@ -23,8 +23,8 @@ pub fn run_smoke_cli() {
             passed: smoke_async_handoff(),
         },
         SmokeCaseResult {
-            name: "async_cancel_wait",
-            passed: smoke_async_cancel_wait(),
+            name: "async_pending_wait",
+            passed: smoke_async_pending_wait(),
         },
         SmokeCaseResult {
             name: "async_shutdown",
@@ -378,14 +378,25 @@ fn smoke_signal_wakeup() -> bool {
     waiter.join().is_ok()
 }
 
+/// A fresh cell with its capabilities and a matching permit to publish.
 #[verifier::external_body]
-fn new_test_channel() -> crate::verified_rt::signal::GhostOneShot<u64> {
-    crate::verified_rt::signal::GhostOneShot::new(Ghost(|value: u64| value == 7))
-}
-
-#[verifier::external_body]
-fn send_test_token(channel: &crate::verified_rt::signal::GhostOneShot<u64>) {
-    channel.send(Tracked(7u64));
+fn new_test_cell() -> (
+    crate::verified_rt::authority_cell::AuthorityCell,
+    Tracked<crate::verified_rt::authority_protocol::AuthorityProtocol::publish_cap>,
+    Tracked<crate::verified_rt::authority_protocol::AuthorityProtocol::take_cap>,
+    Tracked<crate::framework::permissions::Permit>,
+) {
+    let tracked (_authority, permit) = crate::framework::permissions::init_obj_invariant(
+        obj_id(0),
+        seq_num(2),
+        0,
+    );
+    let (cell, publish_cap, take_cap) = crate::verified_rt::authority_cell::AuthorityCell::new(
+        obj_id(0),
+        seq_num(2),
+        Ghost(permit.auth_id),
+    );
+    (cell, publish_cap, take_cap, Tracked(permit))
 }
 
 } // verus!
@@ -422,14 +433,15 @@ fn smoke_async_handoff() -> bool {
     use std::sync::Arc;
 
     let pool = TrustedPool::new(1);
-    let channel = Arc::new(new_test_channel());
-    let receiver = channel.clone();
+    let (cell, publish_cap, take_cap, permit) = new_test_cell();
+    let cell = Arc::new(cell);
+    let receiver = cell.clone();
     let started = Arc::new(AtomicBool::new(false));
     let waiting_started = started.clone();
     let waiting = pool.submit(move || {
         LocalFuture::new(async move {
             waiting_started.store(true, Ordering::SeqCst);
-            let _ = receiver.wait().await;
+            let _ = receiver.wait_and_take(take_cap).await;
             7u64
         })
     });
@@ -438,7 +450,7 @@ fn smoke_async_handoff() -> bool {
             while !started.load(Ordering::SeqCst) {
                 tokio::task::yield_now().await;
             }
-            send_test_token(&channel);
+            cell.publish_permit(publish_cap, permit);
         })
     });
     let result = waiting.join() == Ok(7) && publishing.join().is_ok();
@@ -446,26 +458,20 @@ fn smoke_async_handoff() -> bool {
     result
 }
 
-/// Cancellation before delivery preserves the notification; successful receipt consumes it.
+/// A wait that polls before publication stays pending, then completes after it.
 #[verifier::external]
-fn smoke_async_cancel_wait() -> bool {
+fn smoke_async_pending_wait() -> bool {
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
 
-    let channel = new_test_channel();
+    let (cell, publish_cap, take_cap, permit) = new_test_cell();
     let mut context = Context::from_waker(Waker::noop());
-    let mut cancelled = Box::pin(channel.wait());
-    if !matches!(cancelled.as_mut().poll(&mut context), Poll::Pending) {
+    let mut waiting = Box::pin(cell.wait_and_take(take_cap));
+    if !matches!(waiting.as_mut().poll(&mut context), Poll::Pending) {
         return false;
     }
-    drop(cancelled);
-    send_test_token(&channel);
-    let mut receiver = Box::pin(channel.wait());
-    if !matches!(receiver.as_mut().poll(&mut context), Poll::Ready(_)) {
-        return false;
-    }
-    let mut duplicate = Box::pin(channel.wait());
-    matches!(duplicate.as_mut().poll(&mut context), Poll::Pending)
+    cell.publish_permit(publish_cap, permit);
+    matches!(waiting.as_mut().poll(&mut context), Poll::Ready(_))
 }
 
 /// Shutdown drains detached and dropped-handle tasks, including suspended futures.
@@ -479,18 +485,19 @@ fn smoke_async_shutdown() -> bool {
     let pool = TrustedPool::new(1);
     let done = Arc::new(AtomicUsize::new(0));
     for _ in 0..64 {
-        let channel = Arc::new(new_test_channel());
-        let receiver = channel.clone();
+        let (cell, publish_cap, take_cap, permit) = new_test_cell();
+        let cell = Arc::new(cell);
+        let receiver = cell.clone();
         let done = done.clone();
         pool.submit_detached(move || {
             LocalFuture::new(async move {
-                let _ = receiver.wait().await;
+                let _ = receiver.wait_and_take(take_cap).await;
                 done.fetch_add(1, Ordering::SeqCst);
             })
         });
         drop(pool.submit(move || {
             LocalFuture::new(async move {
-                send_test_token(&channel);
+                cell.publish_permit(publish_cap, permit);
             })
         }));
     }
