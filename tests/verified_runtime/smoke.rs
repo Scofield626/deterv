@@ -223,8 +223,12 @@ pub fn smoke_linear_chain() -> (ok: bool) {
     let joined = h1.join_with_state(Tracked(&mut vdc_state)).is_ok() && h2.join_with_state(
         Tracked(&mut vdc_state),
     ).is_ok() && h3.join_with_state(Tracked(&mut vdc_state)).is_ok();
-    // The last join recorded the final receipt, so collection does not wait.
+    // A failed join can leave successors pending, so skip collection and pool shutdown.
+    if !joined {
+        return false;
+    }
     let tracked mut terminal_permits = crate::verified_rt::TerminalPermits::empty();
+    // The last join recorded the final receipt, so collection does not wait.
     crate::verified_rt::collect_terminal_permit(
         &mut vdc,
         obj,
@@ -234,7 +238,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
     );
     let store_ok = store.read(&obj) == Some(3);
     pool.shutdown();
-    joined && store_ok
+    store_ok
 }
 
 #[verifier::external_body]
