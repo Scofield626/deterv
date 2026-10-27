@@ -131,8 +131,8 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 
 - `Submitted<T>` (`external_body`) and `predicate` (`uninterp spec`)
   Trusted predicate: evidence that the pool accepted one detached factory; it carries no result.
-  Justification: only `submit_detached` creates it, so `spawn_task_impl` cannot skip submission.
-  Downstream callers: `spawn_task_impl`.
+  Justification: only `submit_detached` creates it, so neither `spawn_task_impl` nor `spawn_task_detached` can skip submission.
+  Downstream callers: `spawn_task_impl`, `spawn_task_detached`.
 
 - `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.

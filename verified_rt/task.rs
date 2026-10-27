@@ -324,7 +324,7 @@ pub fn spawn_task_detached<
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
     body: F,
-)
+) -> (submitted: Submitted<(T, Tracked<TaskCompletion>)>)
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
@@ -365,8 +365,11 @@ pub fn spawn_task_detached<
             task_spec.view(),
         ),
         vdc_state.keeps_outputs(*old(vdc_state)),
+        // The pool accepted this task's worker.
+        forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+            submitted.predicate(out) ==> out.1@.task_id() == task.id(),
 {
-    let _ = spawn_task_impl(
+    match spawn_task_impl(
         pool,
         store,
         vdc,
@@ -376,7 +379,10 @@ pub fn spawn_task_detached<
         Tracked(authorities),
         body,
         true,
-    );
+    ) {
+        Spawned::Detached(submitted) => submitted,
+        Spawned::Joinable(_) => vstd::pervasive::unreached(),
+    }
 }
 
 /// Collect one object's final permit after the controller closes.
