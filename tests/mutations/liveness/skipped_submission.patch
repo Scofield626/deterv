@@ -2,12 +2,12 @@
 diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 --- a/verified_rt/task.rs
 +++ b/verified_rt/task.rs
-@@ -671,7 +671,7 @@
-                 future.predicate(out) ==> out.1@.task_id() == task_id,
+@@ -718,7 +718,7 @@
+                     == outputs,
          { LocalFuture::new(run_registered_task(store, task_id, obj_versions, registration, body)) };
      if detached {
 -        Spawned::Detached(pool.submit_detached(worker))
 +        Spawned::Detached(Submitted { _marker: std::marker::PhantomData })
      } else {
          let handle = pool.submit(worker);
-         Spawned::Joinable(TaskHandle { handle, task_id: Ghost(task_id) })
+         Spawned::Joinable(TaskHandle { handle, task_id: Ghost(task_id), outputs: Ghost(outputs) })

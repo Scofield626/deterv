@@ -94,7 +94,10 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             },
             forall|j: int|
                 0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].task_id()
-                    == state.log()[j].task_id,
+                    == state.log()[j].task_id && state.registered_outputs(
+                    handles@[j].task_id(),
+                    handles@[j].outputs(),
+                ),
         decreases count - i,
     {
         let input = SeqNum { value: INITIAL_VERSION + i };
@@ -196,13 +199,14 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     proof {
         vdc.close(&mut state);
     }
+    // Join in log order: the joined prefix's receipts cover the next task's inputs.
+    let ghost mut joined: int = 0;
     while handles.len() > 0
         invariant
             count < MAX_VERSION - INITIAL_VERSION,
             state.wf(),
             vdc.cells_match(state),
             state.auth_ids().dom() == ISet::<ObjId>::empty().insert(x).insert(y),
-            state.completed().subset_of(log_task_ids(log)),
             state.is_closed(),
             state.log() == log,
             state.claimed_terminal_objects() == ISet::<ObjId>::empty(),
@@ -214,26 +218,32 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                     SeqNum { value: (INITIAL_VERSION + count) as u64 },
                 ).insert(y, SeqNum { value: (INITIAL_VERSION + count) as u64 })
             },
-            handles.len() <= log.len(),
+            0 <= joined,
+            joined + handles.len() == log.len(),
             forall|j: int|
                 0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].task_id()
-                    == log[j].task_id,
-            forall|j: int|
-                handles.len() <= j < log.len() ==> state.completed().contains(
-                    #[trigger] log[j].task_id,
+                    == log[joined + j].task_id && state.registered_outputs(
+                    handles@[j].task_id(),
+                    handles@[j].outputs(),
                 ),
+            forall|j: int|
+                0 <= j < joined ==> state.completed().contains(#[trigger] log[j].task_id),
         decreases handles.len(),
     {
-        let handle = match handles.pop() {
-            Some(handle) => handle,
-            None => return false,
-        };
+        let handle = handles.remove(0);
         proof {
-            assert(log_task_ids(log).contains(handle.task_id()));
+            state.lemma_prefix_published(joined);
         }
         if let Err(_) = handle.join_with_state(Tracked(&mut state)) {
             return false;
         }
+        proof {
+            joined = joined + 1;
+        }
+    }
+    // Every task joined, so each final version has the receipt that collection requires.
+    proof {
+        state.lemma_prefix_published(log.len() as int);
     }
     let tracked mut terminal_permits = TerminalPermits::empty();
     if count > 0 {

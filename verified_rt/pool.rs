@@ -102,18 +102,6 @@ pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (
         },
 ;
 
-/// Drive terminal permit collection on the coordinator, never on a worker.
-#[verifier::external_body]
-pub fn block_on<F: Future>(future: F) -> (result: F::Output)
-    ensures
-        future.awaited(),
-        result == future@,
-{
-    tokio::runtime::Builder::new_current_thread().build().expect(
-        "failed to create coordinator runtime",
-    ).block_on(future)
-}
-
 } // verus!
 #[verifier::external]
 impl TrustedPool {

@@ -64,6 +64,29 @@ pub open spec fn distinct_slots(cells: Seq<Arc<AuthorityCell>>) -> bool {
         0 <= j < k < cells.len() ==> cells[j].slot() != cells[k].slot()
 }
 
+/// Appending a cell with a fresh slot adds exactly its identity.
+pub proof fn lemma_cell_ids_push(cells: Seq<Arc<AuthorityCell>>, cell: Arc<AuthorityCell>)
+    requires
+        distinct_slots(cells),
+        forall|j: int| 0 <= j < cells.len() ==> #[trigger] cells[j].slot() != cell.slot(),
+    ensures
+        cell_ids(cells.push(cell)) == cell_ids(cells).insert(cell.slot(), cell.inst_id()),
+{
+    let pushed = cells.push(cell);
+    assert forall|slot: ObjKey| #[trigger]
+        cell_ids(pushed).contains_key(slot) <==> cell_ids(cells).insert(
+            cell.slot(),
+            cell.inst_id(),
+        ).contains_key(slot) by {
+        if slot == cell.slot() {
+            assert(pushed[cells.len() as int].slot() == slot);
+        } else if cell_ids(cells).contains_key(slot) {
+            let j = choose|j: int| 0 <= j < cells.len() && #[trigger] cells[j].slot() == slot;
+            assert(pushed[j].slot() == slot);
+        }
+    }
+}
+
 /// Per-slot one-shot authority-transfer cell.
 pub struct AuthorityCell {
     ready: AtomicBool<InstanceId, AuthorityProtocol::phase, PhasePredicate>,

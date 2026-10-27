@@ -211,20 +211,23 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         move |_store| ((), vec![(obj, 3)]),
     );
 
-    // Claim every cell before the first publication; all remaining ownership is in task Arcs.
+    // Close registration before the first publication; the chain then completes in log order.
     proof {
         vdc.close(&mut vdc_state);
     }
-    let ghost auth_ids = vdc_state.auth_ids();
-    let (terminal, cap) = vdc.take_terminal_cell(
+    release.send(()).expect("first publisher is waiting");
+    let joined = h1.join_with_state(Tracked(&mut vdc_state)).is_ok() && h2.join_with_state(
+        Tracked(&mut vdc_state),
+    ).is_ok() && h3.join_with_state(Tracked(&mut vdc_state)).is_ok();
+    // The last join recorded the final receipt, so collection does not wait.
+    let tracked mut terminal_permits = crate::verified_rt::TerminalPermits::empty();
+    crate::verified_rt::collect_terminal_permit(
+        &mut vdc,
         obj,
         seq_num(5),
-        Ghost(auth_ids),
         Tracked(&mut vdc_state),
+        Tracked(&mut terminal_permits),
     );
-    release.send(()).expect("first publisher is waiting");
-    let _ = crate::verified_rt::pool::block_on(terminal.wait_and_take(cap));
-    let joined = h1.join().is_ok() && h2.join().is_ok() && h3.join().is_ok();
     let store_ok = store.read(&obj) == Some(3);
     pool.shutdown();
     joined && store_ok

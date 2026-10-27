@@ -11,9 +11,9 @@ use super::pool::{LocalFuture, PoolHandle, Submitted, TrustedPool};
 use super::state::{Authorities, TerminalPermits};
 use super::vdc::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
-    next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
-    registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, VTaskId, Vdc,
-    VdcState, VerifiedRtExecHandleBundle,
+    next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, outputs_registered,
+    prior_slot_seq, registered_view_after_verified_rt_registration, task_spec_well_formed,
+    TaskSpec, VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
 };
 use crate::framework::commit::{commit_effects, CommittedEffects};
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
@@ -51,6 +51,16 @@ impl TaskCompletion {
             |slot: ObjKey| self.receipts.contains_key(slot),
             |slot: ObjKey| self.receipts[slot].inst_id(),
         )
+    }
+
+    /// Hand the receipts to the coordinator's history.
+    pub(crate) proof fn into_receipts(tracked self) -> (tracked receipts: IMap<ObjKey, Receipt>)
+        ensures
+            receipts.dom() == self.outputs().dom(),
+            forall|slot: ObjKey| #[trigger]
+                receipts.contains_key(slot) ==> receipts[slot].inst_id() == self.outputs()[slot],
+    {
+        self.receipts
     }
 }
 
@@ -141,6 +151,8 @@ verus! {
 pub struct TaskHandle<T> {
     handle: PoolHandle<(T, Tracked<TaskCompletion>)>,
     task_id: Ghost<TaskId>,
+    /// The task's successor cells, whose receipts its completion carries.
+    outputs: Ghost<IMap<ObjKey, InstanceId>>,
 }
 
 impl<T> TaskHandle<T> {
@@ -148,9 +160,14 @@ impl<T> TaskHandle<T> {
         self.task_id@
     }
 
+    pub closed spec fn outputs(&self) -> IMap<ObjKey, InstanceId> {
+        self.outputs@
+    }
+
     pub closed spec fn wf(&self) -> bool {
         forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
-            self.handle.predicate(out) ==> out.1@.task_id() == self.task_id()
+            self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.outputs()
+                == self.outputs()
     }
 
     pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
@@ -158,7 +175,7 @@ impl<T> TaskHandle<T> {
             self.wf(),
         ensures
             match result {
-                Ok(out) => out.1@.task_id() == self.task_id(),
+                Ok(out) => out.1@.task_id() == self.task_id() && out.1@.outputs() == self.outputs(),
                 Err(_) => true,
             },
     {
@@ -166,6 +183,7 @@ impl<T> TaskHandle<T> {
     }
 
     /// Retain successful completion in the controller's existing proof state.
+    /// Receipts for the inputs show that each producer published first.
     pub fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result: Result<
         T,
         String,
@@ -173,9 +191,11 @@ impl<T> TaskHandle<T> {
         requires
             self.wf(),
             old(state).wf(),
-            log_task_ids(old(state).log()).contains(self.task_id()),
+            old(state).registered_outputs(self.task_id(), self.outputs()),
+            old(state).inputs_published(self.task_id()),
         ensures
             state.wf(),
+            state.cells() == old(state).cells(),
             state.is_closed() == old(state).is_closed(),
             state.claimed_terminal_objects() == old(state).claimed_terminal_objects(),
             state.registered() == old(state).registered(),
@@ -251,6 +271,7 @@ pub fn spawn_task<
         vdc.next_id() == old(vdc).next_id(),
         result.wf(),
         result.task_id() == task.id(),
+        vdc_state.registered_outputs(task.id(), result.outputs()),
         vdc_state.wf(),
         !vdc_state.is_closed(),
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
@@ -267,6 +288,12 @@ pub fn spawn_task<
             vdc_state.registered(),
             task_spec.view(),
         ),
+        forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
+            #![trigger outputs_registered(vdc_state.log(), vdc_state.cells(), t, outputs)]
+            old(vdc_state).registered_outputs(t, outputs) ==> vdc_state.registered_outputs(
+                t,
+                outputs,
+            ),
 {
     match spawn_task_impl(
         pool,
@@ -342,6 +369,12 @@ pub fn spawn_task_detached<
             vdc_state.registered(),
             task_spec.view(),
         ),
+        forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
+            #![trigger outputs_registered(vdc_state.log(), vdc_state.cells(), t, outputs)]
+            old(vdc_state).registered_outputs(t, outputs) ==> vdc_state.registered_outputs(
+                t,
+                outputs,
+            ),
 {
     let _ = spawn_task_impl(
         pool,
@@ -357,6 +390,7 @@ pub fn spawn_task_detached<
 }
 
 /// Collect one object's final permit after the controller closes.
+/// The recorded receipt proves publication, so the take does not wait.
 /// The controller's recorded authority identity binds the permit to this run.
 pub fn collect_terminal_permit(
     vdc: &mut Vdc,
@@ -374,6 +408,7 @@ pub fn collect_terminal_permit(
         old(vdc_state).registered()[obj] == terminal,
         old(vdc_state).auth_ids().contains_key(obj),
         old(vdc_state).terminal_matches(*old(terminal_permits)),
+        old(vdc_state).receipt_slots().contains((obj, terminal)),
     ensures
         vdc.cells_match(*vdc_state),
         vdc.next_id() == old(vdc).next_id(),
@@ -384,6 +419,8 @@ pub fn collect_terminal_permit(
         vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
         vdc_state.completed() == old(vdc_state).completed(),
         vdc_state.auth_ids() == old(vdc_state).auth_ids(),
+        vdc_state.cells() == old(vdc_state).cells(),
+        vdc_state.receipt_slots() == old(vdc_state).receipt_slots(),
         vdc_state.claimed_terminal_objects() == old(vdc_state).claimed_terminal_objects().insert(
             obj,
         ),
@@ -401,7 +438,8 @@ pub fn collect_terminal_permit(
         Ghost(auth_ids),
         Tracked(vdc_state),
     );
-    let Tracked(permit) = super::pool::block_on(cell.wait_and_take(take_cap));
+    let tracked receipt = vdc_state.tracked_receipt((obj, terminal));
+    let Tracked(permit) = cell.take_published(take_cap, Tracked(receipt.published()));
     proof {
         terminal_permits.permits.tracked_insert(obj, permit);
         assert forall|o: ObjId| #[trigger] terminal_permits.permits.contains_key(o) implies {
@@ -620,9 +658,16 @@ fn spawn_task_impl<
             vdc_state.registered(),
             task_spec.view(),
         ),
+        forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
+            #![trigger outputs_registered(vdc_state.log(), vdc_state.cells(), t, outputs)]
+            old(vdc_state).registered_outputs(t, outputs) ==> vdc_state.registered_outputs(
+                t,
+                outputs,
+            ),
         // Both branches submit the worker, so the registered task can run.
         match result {
-            Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id(),
+            Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
+                && vdc_state.registered_outputs(task.id(), handle.outputs()),
             Spawned::Detached(submitted) => detached && forall|out: (T, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
@@ -664,17 +709,19 @@ fn spawn_task_impl<
             lemma_next_slot_seq_entry(task_spec.view(), i);
         }
     }
+    let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
         ensures
             forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
-                future.predicate(out) ==> out.1@.task_id() == task_id,
+                future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.outputs()
+                    == outputs,
         { LocalFuture::new(run_registered_task(store, task_id, obj_versions, registration, body)) };
     if detached {
         Spawned::Detached(pool.submit_detached(worker))
     } else {
         let handle = pool.submit(worker);
-        Spawned::Joinable(TaskHandle { handle, task_id: Ghost(task_id) })
+        Spawned::Joinable(TaskHandle { handle, task_id: Ghost(task_id), outputs: Ghost(outputs) })
     }
 }
 
@@ -694,6 +741,7 @@ async fn run_registered_task<
         registration.wf(obj_versions@),
     ensures
         result.1@.task_id() == task_id,
+        result.1@.outputs() == cell_ids(registration.exec_bundle.next_cells@),
 {
     let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
         registration;

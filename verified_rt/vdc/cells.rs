@@ -11,7 +11,9 @@ use super::registration::{
 };
 use crate::framework::permissions::Permit;
 use crate::framework::types::*;
-use crate::verified_rt::authority_cell::{AuthorityCell, PriorCell, PriorToken};
+use crate::verified_rt::authority_cell::{
+    cell_ids, lemma_cell_ids_push, AuthorityCell, PriorCell, PriorToken,
+};
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -97,6 +99,7 @@ impl Vdc {
                 ),
                 state.auth_ids(),
                 ISet::empty(),
+                state.cells().union_prefer_right(cell_ids(result.next_cells@)),
             ),
             self.next_id() == old(self).next_id(),
             result.matches(task_spec.view(), state.auth_ids()),
@@ -138,6 +141,7 @@ impl Vdc {
                     ),
                     auth_ids,
                     ISet::empty(),
+                    state.cells().union_prefer_right(cell_ids(bundle.next_cells@)),
                 ),
             decreases inputs.len() - i,
         {
@@ -168,12 +172,20 @@ impl Vdc {
                 }
             }
             let successor = (obj, version.next_exec());
+            let ghost earlier = bundle.next_cells@;
             let (cell, Tracked(publish_cap)) = self.create_successor(
                 successor,
                 Ghost(auth_ids[obj]),
             );
             bundle.next_cells.push(cell);
             proof {
+                // Earlier successors belong to other objects, so this slot is new.
+                lemma_cell_ids_push(earlier, cell);
+                assert(state.cells().union_prefer_right(cell_ids(bundle.next_cells@))
+                    =~= state.cells().union_prefer_right(cell_ids(earlier)).insert(
+                    successor,
+                    cell.inst_id(),
+                ));
                 bundle.next_publish_caps.borrow_mut().tracked_push(publish_cap);
                 assert(inputs@.take(i + 1) == prefix.push((obj, version)));
                 lemma_access_set_push(prefix, (obj, version));
@@ -219,8 +231,10 @@ impl Vdc {
             ),
             result.0.slot() == (obj_id, seq_num),
             result.0.auth_id() == auth_ids[obj_id],
+            result.0.inst_id() == old(state).cells()[(obj_id, seq_num)],
             result.1@.instance_id() == result.0.inst_id(),
-            result.1@.value(),
+            state.cells() == old(state).cells(),
+            state.receipt_slots() == old(state).receipt_slots(),
     {
         assert(self.pending().contains_key(obj_id));
         let AuthorityCellEntry { cell, take_cap } = self.claim_consumer((obj_id, seq_num));

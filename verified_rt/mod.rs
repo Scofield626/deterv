@@ -42,8 +42,9 @@
 //! Publication returns a receipt, and `TaskCompletion` carries one receipt per
 //! successor cell.
 //!
-//! `VdcState` records registration history and successful completion tokens.
-//! Closing freezes registration; collection obtains terminal object permits. Its `finish`
+//! `VdcState` records registration history, each created cell's identity, and the
+//! receipts of joined tasks. Closing freezes registration; collection takes each
+//! terminal permit with its recorded receipt, without waiting. Its `finish`
 //! theorem derives version/count and completion correspondence for arbitrary
 //! logs. Final store-value equality additionally needs the workload assumptions
 //! and semantic induction in `docs/task-semantics.md`.

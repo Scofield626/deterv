@@ -107,12 +107,13 @@ impl Vdc {
         (cell, publish_cap)
     }
 
-    /// Exactly the latest unclaimed handoff for each registered object.
+    /// Exactly the latest unclaimed handoff for each registered object, with its recorded identity.
     pub open spec fn pending_matches(
         &self,
         versions: IMap<ObjId, SeqNum>,
         auth_ids: IMap<ObjId, AuthorityId>,
         claimed: ISet<ObjId>,
+        ids: IMap<ObjKey, InstanceId>,
     ) -> bool {
         forall|obj: ObjId|
             #![trigger self.pending().contains_key(obj)]
@@ -123,12 +124,19 @@ impl Vdc {
                     &&& auth_ids.contains_key(obj)
                     &&& self.pending()[obj].slot() == (obj, versions[obj])
                     &&& self.pending()[obj].auth_id() == auth_ids[obj]
+                    &&& ids.contains_key((obj, versions[obj]))
+                    &&& self.pending()[obj].inst_id() == ids[(obj, versions[obj])]
                 }
             }
     }
 
     pub open spec fn cells_match(&self, state: VdcState) -> bool {
-        self.pending_matches(state.registered(), state.auth_ids(), state.claimed_terminal_objects())
+        self.pending_matches(
+            state.registered(),
+            state.auth_ids(),
+            state.claimed_terminal_objects(),
+            state.cells(),
+        )
     }
 
     /// Concrete entries projected to their shared handoff cells.
@@ -200,6 +208,7 @@ impl Vdc {
             state.log() == old(state).log(),
             state.completed() == old(state).completed(),
             state.auth_ids() == old(state).auth_ids(),
+            state.cells() == old(state).cells(),
             match result {
                 Some(task) => !old(state).allocated_task_ids().contains(task.id())
                     && state.allocated_task_ids() == old(state).allocated_task_ids().insert(

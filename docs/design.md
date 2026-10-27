@@ -313,7 +313,7 @@ The framework guarantees safety (if all tasks commit, the result is deterministi
 For the pessimistic runtime, progress follows from a structural argument: dependencies only point backward in the reference total order, so the wait graph is acyclic by construction.
 A task waits only on signals from predecessors that are strictly earlier in the reference order; those predecessors in turn wait only on their own earlier predecessors.
 No cycle is possible, but progress also requires that tasks complete successfully: a rejected or panicking task may hold permits and strand successors.
-Closing prevents registration without waiting for workers; terminal permission collection can block until publication.
+Closing prevents registration without waiting for workers; terminal collection takes each final permit with its recorded receipt, so it does not block.
 
 **Trust surface.**
 The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, async notifications, and store), which is trusted.

@@ -140,11 +140,6 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Dropping a handle detaches its task rather than aborting it.
   Downstream callers: verified `TaskHandle` join methods.
 
-- `block_on` (`external_body`)
-  Trusted predicate: returns the supplied future's completed output.
-  Justification: a coordinator-local Tokio runtime polls it to completion.
-  Downstream callers: terminal-permit collection; workers never use this blocking adapter.
-
 Explicit pool shutdown drains the queue and local tasks before joining worker threads.
 It can wait indefinitely after a predecessor fails or abandons its permits.
 Pool destruction without explicit shutdown does not promise completion.
@@ -266,12 +261,13 @@ Their contracts establish the exact insertion or removal in the map's cell view.
 An entry's type invariant binds its owned take capability to its cell's TSM instance.
 Creation retains that capability and returns the publish capability.
 Claiming removes the entry and transfers the existing capability, without minting a replacement.
-`Vdc::cells_match` connects the concrete map to registered versions, setup authorities, and terminal claims.
+`Vdc::cells_match` connects the concrete map to registered versions, setup authorities, terminal claims, and each pending cell's recorded identity.
 Construction establishes this invariant; registration and collection preserve it.
 
 `take_terminal_cell` verifies that closed registration has the object's final cell and removes its consumer capability.
-It updates `claimed_terminal_objects` in checked proof code before waiting for publication.
-`collect_terminal_permit` then waits for publication and obtains the actual permit through the verified handoff.
+It updates `claimed_terminal_objects` in checked proof code.
+`collect_terminal_permit` requires the receipt that the last accessor's join recorded.
+The receipt proves that the ready bit is set, so one atomic swap takes the permit without waiting.
 Repeated claims for the same object are rejected.
 
 ### `verified_rt/state.rs`
@@ -280,6 +276,11 @@ Repeated claims for the same object are rejected.
 controller's private registration history and checks terminal ownership against
 registered versions and authorities. Successful joins record completion tokens
 in the same state, including for tasks with no access slots.
+
+`VdcState` also records each created cell's instance id and the receipts that joined tasks return.
+A completion enters `VdcState` only through `record_completion`, which requires receipts for the task's inputs above the initial version.
+`join_with_state` passes this requirement on, so producers join first.
+`lemma_prefix_published` shows that these receipts exist once every earlier task in the log has completed.
 
 Both spawn variants record tasks in the controller's registration history.
 Detached submission returns no handle or completion token to the caller, so it cannot by itself supply the completion evidence required by `finish`.
@@ -323,7 +324,7 @@ reasoning. The exception is `run_refinement_chain` and its `run_refinement_e2e`
 entry: allocation, spawning, joins, closure, terminal collection, and loop invariants are verified. Only
 `e2e_pool_store` construction is trusted and it has no ghost postconditions.
 
-The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, records their successful joins, and collects the final permits before calling `finish`.
+The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, joins them in log order, and collects the final permits before calling `finish`.
 It also includes a task with no accesses, whose completion must still be recorded.
 The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.

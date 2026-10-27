@@ -6,10 +6,65 @@ pub mod verified_rt;
 use framework::spec::sequential::log_task_ids;
 use framework::types::ObjId;
 use verified_rt::vdc::VdcState;
-use verified_rt::TerminalPermits;
+use verified_rt::{TaskHandle, TerminalPermits};
 use vstd::prelude::*;
 
 verus! {
+
+// After its producer completes, the registration lemma supplies the task's input receipts.
+pub fn join_after_producer(handle: TaskHandle<()>, Tracked(state): Tracked<&mut VdcState>)
+    requires
+        handle.wf(),
+        old(state).wf(),
+        old(state).log().len() == 2,
+        old(state).log()[1].task_id == handle.task_id(),
+        old(state).registered_outputs(handle.task_id(), handle.outputs()),
+        old(state).completed().contains(old(state).log()[0].task_id),
+{
+    proof {
+        state.lemma_prefix_published(1);
+    }
+    let _ = handle.join_with_state(Tracked(state));
+}
+
+// Without the producer's completion, the task's input receipt is missing.
+#[cfg(reject_join_before_producer)]
+pub fn join_before_producer(
+    handle: TaskHandle<()>,
+    Tracked(state): Tracked<&mut VdcState>,
+    obj: ObjId,
+)
+    requires
+        handle.wf(),
+        old(state).wf(),
+        old(state).log().len() == 2,
+        old(state).log()[0].access_set.contains(obj),
+        old(state).log()[1].access_set.contains(obj),
+        old(state).log()[1].task_id == handle.task_id(),
+        old(state).registered_outputs(handle.task_id(), handle.outputs()),
+        !old(state).completed().contains(old(state).log()[0].task_id),
+{
+    let _ = handle.join_with_state(Tracked(state));
+}
+
+// Recording a completion directly also needs the task's input receipts.
+#[cfg(reject_record_before_producer)]
+pub proof fn record_before_producer(
+    tracked state: &mut VdcState,
+    tracked done: verified_rt::TaskCompletion,
+    obj: ObjId,
+)
+    requires
+        old(state).wf(),
+        old(state).log().len() == 2,
+        old(state).log()[0].access_set.contains(obj),
+        old(state).log()[1].access_set.contains(obj),
+        old(state).log()[1].task_id == done.task_id(),
+        old(state).registered_outputs(done.task_id(), done.outputs()),
+        !old(state).completed().contains(old(state).log()[0].task_id),
+{
+    state.record_completion(done);
+}
 
 // Collecting every object's final permit does not certify empty-footprint task completion.
 #[cfg(reject_missing_completion)]
