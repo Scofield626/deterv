@@ -119,8 +119,8 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 - `no_pool_job_panics` (`uninterp spec`)
   Trusted predicate: no job submitted to any pool in the program panics, including its factory, its future, and the pool code that runs them.
   Jobs include verified code, such as `speculate`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
-  Verus never proves it; it appears only as a hypothesis of success clauses, so no safety contract depends on it.
-  Downstream callers: `PoolHandle::join` and the success clause of `run_epoch`.
+  Verus never proves it; success clauses use it as a hypothesis, and `run_epoch_to_completion` requires it to establish `run_epoch`'s success.
+  Downstream callers: `PoolHandle::join`, `run_epoch`, and `run_epoch_to_completion`.
 
 - `TrustedPool::submit` (`assume_specification`)
   Trusted predicate: requires the factory precondition and binds successful handle results to a future satisfying the factory postcondition.
@@ -136,7 +136,7 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 
 - `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.
-  If `no_pool_job_panics()` holds, the result is `Ok`.
+  If `no_pool_job_panics()` holds and the join returns, the result is `Ok`.
   Justification: consuming the result receiver returns a future's output at most once.
   Workers drive each `LocalSet` until its tasks complete and never abort a job, so an error means that the job's factory or future panicked.
   Dropping a handle detaches its task rather than aborting it.
@@ -151,7 +151,7 @@ Explicit pool shutdown drains the queue and local tasks before joining worker th
 It can wait indefinitely after a predecessor fails or abandons its permits.
 Pool destruction without explicit shutdown does not promise completion.
 The final theorem requires successful completion evidence and terminal permits; neither cancellation nor a failed join supplies them.
-Apart from the `no_pool_job_panics` clause of `join`, these are safety contracts for completed runs, not verified scheduling or recovery guarantees.
+These are safety contracts for completed runs, not verified scheduling or recovery guarantees.
 
 ### `verified_rt/signal.rs`
 
@@ -343,7 +343,9 @@ After a panic, including a panic in a storage read through the view, it returns 
 `does_not_panic(task)` (`uninterp spec`) states that no call of `task` panics; a returning `call_task` then returns `Some`.
 Callback termination is a separate assumption.
 Such a call also runs the verified `ReadView::get` and `read_layered`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
-Verus never proves `does_not_panic`; like `no_pool_job_panics`, it appears only as a hypothesis of success clauses.
+Verus never proves `does_not_panic`; success clauses use it as a hypothesis.
+`run_epoch_to_completion` requires both no-panic predicates to establish `run_epoch`'s success.
+`run_epoch`'s completion contract on `Ok` and `EpochOutput::lemma_serial_results` do not depend on either predicate.
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
 `ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the callback left behind.
 No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
