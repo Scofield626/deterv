@@ -198,12 +198,18 @@ fn releases_storage() {
             drops: drops.clone(),
             failure,
         };
-        let tasks = (0..2)
+        let later_calls = Arc::new(AtomicUsize::new(0));
+        let tasks = (0..3)
             .map(|index| {
+                let later_calls = later_calls.clone();
                 move |view: &mut ReadView<DropStore>| {
                     let x = ObjId { id: 0 };
                     if index == 0 {
                         return (0, vec![(x, 1)]);
+                    }
+                    if index == 2 {
+                        later_calls.fetch_add(1, Ordering::SeqCst);
+                        return (2, vec![(ObjId { id: 1 }, 2)]);
                     }
                     let value = view.get(x).unwrap_or(0);
                     assert!(
@@ -218,17 +224,17 @@ fn releases_storage() {
                 }
             })
             .collect();
+        // Epoch-local commits fail, possibly while later tasks still speculate.
+        let mut epoch_local_committed = StoreHandle::new_optimistic(DropStore {
+            inner: InMemoryOptimisticStore::new(),
+            drops: Arc::new(AtomicUsize::new(0)),
+            failure: if failure == Failure::Commit {
+                failure
+            } else {
+                Failure::None
+            },
+        });
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            // Epoch-local commits fail, possibly while task 1 still speculates.
-            let mut epoch_local_committed = StoreHandle::new_optimistic(DropStore {
-                inner: InMemoryOptimisticStore::new(),
-                drops: Arc::new(AtomicUsize::new(0)),
-                failure: if failure == Failure::Commit {
-                    failure
-                } else {
-                    Failure::None
-                },
-            });
             run_epoch(
                 StoreHandle::new_optimistic(store),
                 &mut epoch_local_committed,
@@ -237,9 +243,16 @@ fn releases_storage() {
             )
         }));
         match failure {
-            Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1]),
+            Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1, 2]),
             Failure::Commit | Failure::Merge => assert!(outcome.is_err()),
-            _ => assert!(outcome.unwrap().is_err()),
+            _ => {
+                assert!(outcome.unwrap().is_err());
+                // Returning Err must drain later jobs without committing their writes.
+                assert_eq!(later_calls.load(Ordering::SeqCst), 1);
+                assert_eq!(drops.load(Ordering::SeqCst), 1);
+                assert_eq!(epoch_local_committed.read(&ObjId { id: 0 }), Some(1));
+                assert_eq!(epoch_local_committed.read(&ObjId { id: 1 }), None);
+            }
         }
         // A storage panic can leave speculation running until the pool drains.
         pool.shutdown();
