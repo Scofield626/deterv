@@ -10,8 +10,8 @@ use framework::spec::task::*;
 use framework::store::{Optimistic, StoreHandle};
 use framework::types::*;
 use verified_optimistic_rt::{
-    deterministic_optimistic_task, does_not_panic, read_set, run_epoch, EpochOutput,
-    InMemoryOptimisticStore, ReadView,
+    deterministic_optimistic_task, does_not_panic, read_set, run_epoch, run_epoch_to_completion,
+    EpochOutput, InMemoryOptimisticStore, ReadView,
 };
 use verified_rt::pool::no_pool_job_panics;
 use verified_rt::TrustedPool;
@@ -111,8 +111,8 @@ type Reader<'a> = ReadView<'a, St>;
 
 type Output = (Option<u64>, Vec<(ObjId, u64)>);
 
-/// A returning epoch succeeds and has serial results under the separate success and task contracts.
-/// This applies to any finite input, including no tasks; eventual return remains a written argument.
+/// The production composition theorem exposes completion and serial results for arbitrary finite input.
+/// Omitting either no-panic premise must fail, including when task semantics are supplied.
 pub fn conditional_serial_completion<F: Fn(&mut Reader) -> Output + Send + 'static>(
     pool: &TrustedPool,
     store: StoreHandle<St, Optimistic>,
@@ -146,13 +146,7 @@ pub fn conditional_serial_completion<F: Fn(&mut Reader) -> Output + Send + 'stat
         ),
         final(epoch_local_committed).values() == IMap::<ObjId, u64>::empty(),
 {
-    let ghost input = tasks@;
-    let ghost initial = store.values();
-    let output = run_epoch(store, epoch_local_committed, pool, tasks).unwrap();
-    proof {
-        output.lemma_serial_results(input, initial, semantics);
-    }
-    output
+    run_epoch_to_completion(store, epoch_local_committed, pool, tasks, Ghost(semantics))
 }
 
 /// Return the current value of `x`, then overwrite it with 7.

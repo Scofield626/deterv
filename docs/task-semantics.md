@@ -146,6 +146,9 @@ Results and values are compared with spec equality, so their types need structur
 Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for the callbacks' specifications.
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
 A verified caller invokes `output.lemma_serial_results(tasks, initial, semantics)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
+Alternatively, `run_epoch_to_completion` composes the success and serial-result contracts in production.
+It requires the no-panic hypotheses and deterministic task contracts, calls `run_epoch`, and applies `lemma_serial_results` to its successful output.
+Its returning output completes every input task, has serial results and storage values, and leaves the epoch-local committed store empty.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and `deterministic_optimistic_task` supply the contract and read-coverage premises.
 The validator invariant supplies input agreement, because each committed read observed the value left by the preceding commits.
@@ -163,6 +166,7 @@ Join completion follows from runnable-job execution and result delivery.
 With the deterministic-task, no-bypass, and faithful-storage assumptions, it commits each task once in input order and returns serial results and storage values.
 It makes at most two callback invocations per task: one speculation and, only when stale, one retry against the stable committed prefix.
 The finite eventuality argument and invocation bound are written arguments; Verus checks the prefix steps and their composition with serial results on return.
+The executable theorem `run_epoch_to_completion` exposes that composition; it does not prove eventual return.
 Reclaiming the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.
 The [optimistic liveness section](verus-tcb.md#optimistic-liveness) states the conditional theorem and separates these assumptions from the checked contracts.
 
