@@ -156,6 +156,14 @@ When validation fails, a retry against the committed prefix replaces all specula
 It derives that the second task reads the first task's write and that storage holds the last write.
 
 Verus also proves that, when no pool job panics and no input callback panics, `run_epoch` can return only `Ok`.
-That it returns at all rests on the [optimistic liveness assumptions](verus-tcb.md#optimistic-liveness).
+These claims require all `run_epoch` preconditions, including an initially empty epoch-local committed store.
+The private `commit_next` contract proves that each successful step extends the committed prefix by exactly one and preserves its earlier executions and results.
+With the documented fairness, termination, and normal-completion assumptions, these no-panic hypotheses imply eventual `Ok`.
+Join completion follows from runnable-job execution and result delivery.
+With the deterministic-task, no-bypass, and faithful-storage assumptions, it commits each task once in input order and returns serial results and storage values.
+It makes at most two callback invocations per task: one speculation and, only when stale, one retry against the stable committed prefix.
+The finite eventuality argument and invocation bound are written arguments; Verus checks the prefix steps and their composition with serial results on return.
+Reclaiming the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.
+The [optimistic liveness section](verus-tcb.md#optimistic-liveness) states the conditional theorem and separates these assumptions from the checked contracts.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

@@ -197,7 +197,8 @@ impl<F, V, R> Speculation<F, V, R> {
     }
 }
 
-/// Every call of `task` returns normally, including its storage reads through `ReadView::get`.
+/// No call of `task` panics, including its storage reads through `ReadView::get`.
+/// Callback termination is a separate liveness assumption.
 /// Verified view code can still panic; Verus never proves this no-panic assumption for a successful epoch.
 pub uninterp spec fn does_not_panic<F>(task: F) -> bool;
 

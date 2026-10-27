@@ -9,7 +9,7 @@
 use crate::framework::spec::task::{values_after, values_agree_on, TaskOutput};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
-use crate::verified_rt::pool::{no_pool_job_panics, TrustedPool};
+use crate::verified_rt::pool::{no_pool_job_panics, PoolHandle, TrustedPool};
 mod commit;
 mod refinement;
 mod speculation;
@@ -189,42 +189,89 @@ pub fn run_epoch<
             ),
             committed_executions::<S, F, R>(committed, input, results@, initial.values()),
     {
-        let joined = job.join();
-        let mut next = None;
         if failure.is_none() {
-            let ghost task = input[i as int];
-            match accept_speculation(
-                joined,
+            match commit_next(
+                job,
                 &shared,
                 epoch_local_committed,
-                Ghost(task),
-                Ghost(i as nat),
+                &mut results,
+                Tracked(&mut committed),
+                Ghost(input),
             ) {
-                Ok(speculation) => next = Some(speculation),
+                Ok(()) => i += 1,
                 Err(error) => failure = Some(error),
             }
-        }
-        if let Some(speculation) = next {
-            let Speculation { writes, result, execution, .. } = speculation;
-            commit_writes(Ghost(initial), epoch_local_committed, i as TaskId, writes);
-
-            proof {
-                let ghost previous_committed = committed;
-                committed.tracked_push(execution.get());
-                assert(committed_outputs(committed).drop_last() =~= committed_outputs(
-                    previous_committed,
-                ));
-                assert forall|j: int| 0 <= j <= i implies #[trigger] committed.take(j)
-                    == previous_committed.take(j) by {}
-            }
-            results.push(result);
-            i += 1;
+        } else {
+            let _ = job.join();
         }
     }
     if let Some(error) = failure {
         return Err(error);
     }
     Ok(finish_epoch(shared, epoch_local_committed, results, Tracked(committed), Ghost(input)))
+}
+
+/// Join the next task, accept or retry it once, and extend the committed prefix by one.
+/// Under the no-panic hypotheses, returning preserves earlier commits and advances the prefix.
+fn commit_next<S: OptimisticCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)>(
+    job: PoolHandle<(F, Option<Speculation<F, S::Value, R>>)>,
+    store: &StoreHandle<S, Optimistic>,
+    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
+    results: &mut Vec<R>,
+    Tracked(committed): Tracked<&mut Seq<Execution<F, S::Value, R>>>,
+    Ghost(tasks): Ghost<Seq<F>>,
+) -> (out: Result<(), String>)
+    requires
+        old(results).len() < tasks.len(),
+        committed_executions::<S, F, R>(*old(committed), tasks, old(results)@, store.values()),
+        store.layered_values(*old(epoch_local_committed)) == apply_committed(
+            store.values(),
+            *old(committed),
+        ),
+        forall|joined: (F, Option<Speculation<F, S::Value, R>>)| #[trigger]
+            job.predicate(joined) ==> speculated::<S, F, R>(
+                joined,
+                tasks[old(results).len() as int],
+                old(results).len() as nat,
+                store.values(),
+            ),
+        forall|view: &mut ReadView<S>| #[trigger]
+            tasks[old(results).len() as int].requires((view,)),
+    ensures
+        no_pool_job_panics() && does_not_panic(tasks[old(results).len() as int]) ==> out is Ok,
+        results.len() == old(results).len() + if out is Ok {
+            1int
+        } else {
+            0int
+        },
+        results@.take(old(results).len() as int) == old(results)@,
+        committed.take(old(committed).len() as int) == *old(committed),
+        committed_executions::<S, F, R>(*committed, tasks, results@, store.values()),
+        store.layered_values(*epoch_local_committed) == apply_committed(store.values(), *committed),
+        out is Err ==> epoch_local_committed.values() == old(epoch_local_committed).values(),
+{
+    let i = results.len();
+    let speculation = match accept_speculation(
+        job.join(),
+        store,
+        epoch_local_committed,
+        Ghost(tasks[i as int]),
+        Ghost(i as nat),
+    ) {
+        Ok(speculation) => speculation,
+        Err(error) => return Err(error),
+    };
+    let Speculation { writes, result, execution, .. } = speculation;
+    commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
+    proof {
+        let ghost previous_committed = *committed;
+        committed.tracked_push(execution.get());
+        assert(committed_outputs(*committed).drop_last() =~= committed_outputs(previous_committed));
+        assert forall|j: int| 0 <= j <= i implies #[trigger] committed.take(j)
+            == previous_committed.take(j) by {}
+    }
+    results.push(result);
+    Ok(())
 }
 
 /// Keep a joined speculation if no commit this epoch wrote an object it read; otherwise retry it.
@@ -298,7 +345,7 @@ fn finish_epoch<
         out.result_values().len() == tasks.len(),
         epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
 {
-    // All workers have joined, so the validator owns the store and can merge into it.
+    // The last-owner argument is outside Verus; see `reclaim_store` and the TCB inventory.
     let mut store = reclaim_store(shared);
     store.merge(epoch_local_committed);
     EpochOutput { store, results, committed: Tracked(committed) }

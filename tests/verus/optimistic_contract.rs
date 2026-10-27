@@ -7,10 +7,11 @@ pub mod verified_optimistic_rt;
 pub mod verified_rt;
 
 use framework::spec::task::*;
-use framework::store::StoreHandle;
+use framework::store::{Optimistic, StoreHandle};
 use framework::types::*;
 use verified_optimistic_rt::{
-    does_not_panic, read_set, run_epoch, InMemoryOptimisticStore, ReadView,
+    deterministic_optimistic_task, does_not_panic, read_set, run_epoch, EpochOutput,
+    InMemoryOptimisticStore, ReadView,
 };
 use verified_rt::pool::no_pool_job_panics;
 use verified_rt::TrustedPool;
@@ -109,6 +110,50 @@ type St = InMemoryOptimisticStore<u64>;
 type Reader<'a> = ReadView<'a, St>;
 
 type Output = (Option<u64>, Vec<(ObjId, u64)>);
+
+/// A returning epoch succeeds and has serial results under the separate success and task contracts.
+/// This applies to any finite input, including no tasks; eventual return remains a written argument.
+pub fn conditional_serial_completion<F: Fn(&mut Reader) -> Output + Send + 'static>(
+    pool: &TrustedPool,
+    store: StoreHandle<St, Optimistic>,
+    epoch_local_committed: &mut StoreHandle<St, Optimistic>,
+    tasks: Vec<F>,
+    Ghost(semantics): Ghost<Seq<TaskSemantics<u64, Option<u64>>>>,
+) -> (output: EpochOutput<St, Option<u64>, F>)
+    requires
+        !cfg!(reject_optimistic_pool_success) ==> no_pool_job_panics(),
+        forall|j: int|
+            0 <= j < tasks.len() && !cfg!(reject_optimistic_callback_success) ==> does_not_panic(
+                #[trigger] tasks@[j],
+            ),
+        old(epoch_local_committed).values() == IMap::<ObjId, u64>::empty(),
+        semantics.len() == tasks.len(),
+        forall|j: int|
+            0 <= j < tasks.len() ==> #[trigger] deterministic_optimistic_task::<St, F, Option<u64>>(
+                tasks@[j],
+                semantics[j],
+            ),
+        forall|j: int, view: &mut Reader|
+            0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
+    ensures
+        output.completed(tasks@, store.values()),
+        output.result_values() == sequential_outputs(store.values(), semantics).map_values(
+            |o: TaskOutput<u64, Option<u64>>| o.result,
+        ),
+        output.storage_values() == values_after(
+            store.values(),
+            sequential_outputs(store.values(), semantics),
+        ),
+        final(epoch_local_committed).values() == IMap::<ObjId, u64>::empty(),
+{
+    let ghost input = tasks@;
+    let ghost initial = store.values();
+    let output = run_epoch(store, epoch_local_committed, pool, tasks).unwrap();
+    proof {
+        output.lemma_serial_results(input, initial, semantics);
+    }
+    output
+}
 
 /// Return the current value of `x`, then overwrite it with 7.
 pub open spec fn overwrite(values: IMap<ObjId, u64>, x: ObjId) -> TaskOutput<u64, Option<u64>> {
