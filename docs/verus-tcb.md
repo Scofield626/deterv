@@ -151,7 +151,7 @@ Explicit pool shutdown drains the queue and local tasks before joining worker th
 It can wait indefinitely after a predecessor fails or abandons its permits.
 Pool destruction without explicit shutdown does not promise completion.
 The final theorem requires successful completion evidence and terminal permits; neither cancellation nor a failed join supplies them.
-These are safety contracts for completed runs, not verified scheduling or recovery guarantees.
+Apart from the `no_pool_job_panics` clause of `join`, these are safety contracts for completed runs, not verified scheduling or recovery guarantees.
 
 ### `verified_rt/signal.rs`
 
@@ -383,7 +383,7 @@ A speculation job has no `.await` and makes one callback invocation, so it compl
 | B4 | For `Ok`: no input callback panics (`does_not_panic`), including in its storage reads. | Application callbacks and storage reads; verified `ReadView::get` and `read_layered` |
 | B5 | The validator never runs on a pool worker. | Caller of `run_epoch` |
 
-Verus does not rule out a panic in verified code, for example through `reject_access()` or `Vec::with_capacity(usize::MAX)`.
+Verus does not rule out a panic in verified code, for example through `Vec::with_capacity(usize::MAX)` or the `Vec::push` in `ReadView::get`.
 Such code still verifies, and a panic in the verified code of B1 or B4 makes the epoch return `Err`.
 As a runtime check, the smoke test in `tests/verified_runtime/optimistic.rs` runs this code, including a stale retry, and unwraps each epoch result.
 

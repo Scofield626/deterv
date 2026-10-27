@@ -156,6 +156,7 @@ When validation fails, a retry against the committed prefix replaces all specula
 `EpochOutput::results` and `into_store` expose the values the theorem describes, so verified callers can chain epochs.
 `serial_results` in `tests/verus/optimistic_contract.rs` discharges the contract for a verified callback that reads and overwrites one object.
 It derives that the second task reads the first task's write and that storage holds the last write.
+
 Verus also proves that, when no pool job panics and no input callback panics, `run_epoch` can return only `Ok`.
 That it returns at all rests on the [optimistic liveness assumptions](verus-tcb.md#optimistic-liveness).
 
