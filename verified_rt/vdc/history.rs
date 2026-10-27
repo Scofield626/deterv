@@ -682,6 +682,14 @@ impl Vdc {
         let new_log = new_state.log;
         let n = old_log.len() as int;
         let access = obj_versions_access_set(view);
+        // The new task is last, and its id is fresh.
+        assert(new_log[n].task_id == task_id);
+        assert(!log_task_ids(old_log).contains(task_id)) by {
+            if log_task_ids(old_log).contains(task_id) {
+                let q = choose|q: int| 0 <= q < n && #[trigger] old_log[q].task_id == task_id;
+                assert(new_log[q].task_id == new_log[n].task_id);
+            }
+        }
         // Each new slot is its object's next version, beyond every recorded cell.
         assert forall|slot: ObjKey| #[trigger]
             cell_ids(next_cells).contains_key(slot) implies access.contains(slot.0)
@@ -721,11 +729,37 @@ impl Vdc {
             ) {
                 let i = choose|i: int| 0 <= i < view.len() && #[trigger] view[i].0 == slot.0;
                 lemma_registered_match_entry_at_or_after_initial(old_state.registered, view, i);
-                assert(access_count(new_log, slot.0) == access_count(old_log, slot.0) + 1);
+                assert(access_count(new_log, slot.0) == access_count(old_log, slot.0) + 1) by {
+                    assert(new_log.drop_last() == old_log);
+                }
                 assert(next_cells[i].slot() == slot);
             }
         }
-        // Earlier tasks' outputs and receipts follow from the unchanged prefixes.
+        // Earlier tasks precede the new entry, so their outputs stay registered.
+        assert forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>| #[trigger]
+            old_state.registered_outputs(t, outputs) implies new_state.registered_outputs(
+            t,
+            outputs,
+        ) by {
+            let q = choose|q: int| 0 <= q < n && #[trigger] old_log[q].task_id == t;
+            assert(new_log[q].task_id == t);
+            assert forall|slot: ObjKey| #[trigger]
+                outputs.contains_key(slot) implies new_state.cells.contains_key(slot)
+                && new_state.cells[slot] == outputs[slot] by {
+                assert(!cell_ids(next_cells).contains_key(slot));
+            }
+            assert forall|p: int, slot: ObjKey|
+                #![trigger new_log[p], outputs.contains_key(slot)]
+                0 <= p < new_log.len() && new_log[p].task_id == t implies (outputs.contains_key(
+                slot,
+            ) <==> new_log[p].access_set.contains(slot.0) && slot.1 == version_after(
+                new_log,
+                p + 1,
+                slot.0,
+            )) by {
+                assert(new_log[p] == old_log[p]);
+            }
+        }
     }
 
     /// End registration permanently before extracting any terminal capability.
