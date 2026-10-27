@@ -360,5 +360,33 @@ Callbacks must support execution at epoch start and during retries, read only th
 Worker and retry failures join every speculation before returning.
 Every error drops storage and leaves the committed prefix in the epoch-local committed store; storage panics have no rollback guarantee.
 A storage panic on the validator can also unwind before later speculations join; those jobs finish on the pool and then release the store.
-Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`; eventual completion remains outside the checked theorem.
+Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`.
 The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.
+
+#### Optimistic liveness
+
+Verus proves that, when no pool job panics and no input callback panics, `run_epoch` can return only `Ok`.
+The validator's loop invariant states that, under these hypotheses, the loop records no failure.
+The mutation `optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
+That `run_epoch` returns at all is a written argument from the assumptions below.
+Verus checks that its loop and the verified functions it calls terminate.
+The validator retries each stale task at most once, so an epoch of `n` tasks makes at most `2n` callback invocations.
+The remaining calls that can wait are joins, callback invocations, and storage operations.
+A speculation job has no `.await` and makes one callback invocation, so it completes under B2 and B3.
+
+| ID | Assumption | Boundary |
+|---|---|---|
+| B1 | The pool polls each speculation job of the epoch until it completes, and delivers its result to its join. For `Ok`: no pool job anywhere in the program panics (`no_pool_job_panics`). | `TrustedPool`, Tokio `LocalSet`, `PoolHandle::join`; verified job code (`submit_speculation`'s closure, `speculate_shared`, `speculate`) |
+| B2 | Each callback invocation returns or panics, without waiting for another task. | Application callbacks |
+| B3 | Each storage operation returns or panics. | `OptimisticCommitStore` implementation |
+| B4 | For `Ok`: no input callback panics (`does_not_panic`), including in its storage reads. | Application callbacks and storage reads; verified `ReadView::get` and `read_layered` |
+| B5 | The validator never runs on a pool worker. | Caller of `run_epoch` |
+
+Verus does not rule out a panic in verified code, for example through `reject_access()` or `Vec::with_capacity(usize::MAX)`.
+Such code still verifies, and a panic in the verified code of B1 or B4 makes the epoch return `Err`.
+As a runtime check, the smoke test in `tests/verified_runtime/optimistic.rs` runs this code, including a stale retry, and unwraps each epoch result.
+
+Under B1–B3 and B5, `run_epoch` returns unless verified code or a storage operation on the validator panics.
+This also relies on the written argument above that the validator holds the last `Arc`.
+When B1's `no_pool_job_panics` and B4 also hold, Verus proves that the result is `Ok`.
+A storage panic in a callback's read becomes an error, because `call_task` catches it.
