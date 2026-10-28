@@ -2,6 +2,8 @@
 //!
 //! Jobs run directly on a worker. Async adapters can spawn local futures there;
 //! those futures stay on that worker and drain after the input queue closes.
+//! A worker waiting for jobs can catch a job's wakeup while one of its local
+//! futures runs, so a long local future delays that job until it yields.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
@@ -115,6 +117,7 @@ impl Drop for WorkerPool {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+    use std::time::Duration;
 
     #[test]
     fn local_future_runs_before_next_job() {
@@ -135,26 +138,30 @@ mod tests {
     }
 
     #[test]
-    fn blocking_jobs_wake_idle_workers() {
-        // Each job blocks until all run, so a wakeup held by a busy worker strands one.
-        const WORKERS: usize = 8;
-        for _ in 0..200 {
-            let mut pool = WorkerPool::new(WORKERS, None);
-            let gate = Arc::new(std::sync::Barrier::new(WORKERS));
-            let (done, finished) = mpsc::channel();
-            for _ in 0..WORKERS {
-                let (gate, done) = (gate.clone(), done.clone());
-                pool.execute(move || {
-                    gate.wait();
-                    done.send(()).unwrap();
-                });
-            }
-            for _ in 0..WORKERS {
-                finished
-                    .recv_timeout(std::time::Duration::from_secs(5))
-                    .expect("a queued job was stranded");
-            }
-            pool.shutdown();
-        }
+    fn busy_worker_passes_wakeup_to_idle_worker() {
+        // Tokio wakes the oldest registration; arrange for it to be the busy worker's.
+        let mut pool = WorkerPool::new(2, None);
+        let settle = || thread::sleep(Duration::from_millis(50));
+        settle();
+        let (started, first_started) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let (finished, first_finished) = mpsc::channel();
+        // The first job blocks until the third job runs.
+        pool.execute(move || {
+            started.send(()).unwrap();
+            gate.recv().unwrap();
+            let _ = finished.send(());
+        });
+        first_started.recv().unwrap();
+        // The other worker runs the second job, then registers after the busy worker.
+        let (ran, second_ran) = mpsc::channel();
+        pool.execute(move || ran.send(()).unwrap());
+        second_ran.recv().unwrap();
+        settle();
+        pool.execute(move || release.send(()).unwrap());
+        first_finished
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the idle worker never woke for the queued job");
+        pool.shutdown();
     }
 }
