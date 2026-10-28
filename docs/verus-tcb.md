@@ -67,8 +67,7 @@ An auditor reads these items as well:
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` value and read views.
 - `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
 
-Role-based modules expose these boundaries; this inventory records mixed-file contracts that the count omits.
-Private types stay with their constructors and closed views, even when that requires a mixed file.
+A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
 
 The list omits other controller contracts, such as `Vdc::with_capacity`, `next_task_id_with_state`, and `close`.
 It also omits `Vdc::cells_match`, `VdcState::registered_outputs`, and the `TaskHandle` views, which the listed `spawn_task` contract establishes.

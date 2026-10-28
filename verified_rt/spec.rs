@@ -8,7 +8,7 @@ use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit};
 use crate::framework::spec::sequential::ExecutionState;
 use crate::framework::types::*;
 use vstd::imap::{group_imap_lemmas, IMap};
-use vstd::iset::{group_iset_lemmas, ISet};
+use vstd::iset::group_iset_lemmas;
 use vstd::prelude::*;
 
 verus! {

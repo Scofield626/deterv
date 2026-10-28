@@ -36,7 +36,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Public epoch output, its private completion evidence, and the final merge that constructs it |
-| `verified_optimistic_rt/spec.rs` | Committed-execution predicates shared by validation and serial refinement |
+| `verified_optimistic_rt/spec.rs` | Committed-execution predicates shared by the validator and serial refinement |
 | `verified_optimistic_rt/validator.rs` | Join speculation in input order and drive validation, retries, and epoch-local commits |
 | `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation/mod.rs` | Speculate through the trusted `call_task`, track reads, and preserve callback outputs as execution evidence |
@@ -61,7 +61,7 @@ The [refinement implementation plan](refinement-plan.md) records the GSM design,
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.
 Each runtime's `refinement.rs` connects its execution evidence to the shared reference model.
-The optimistic epoch output stays with its constructor and closed views in `mod.rs`; the validator uses its completion contract.
+The optimistic epoch output stays with its constructor and closed views in `mod.rs`; `run_epoch` gets completion from the `finish_epoch` contract.
 
 This layout separates responsibilities; it does not classify whole directories as trusted or verified.
 For example, `framework/store.rs` contains both trusted storage operations and verified access checks.
