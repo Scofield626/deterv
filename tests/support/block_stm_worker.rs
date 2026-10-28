@@ -16,7 +16,7 @@ impl CommitStore for Store {
 fn upstream_scheduler_drives_parallel_counter_blocks() {
     for workers in [1, 2, 4] {
         let tasks: Vec<_> = (0..128).map(|i| (1000 - i, ())).collect();
-        let data = BlockStmData::new(tasks.len());
+        let mut data = BlockStmData::new(tasks.len());
         let scheduler = Scheduler::new(tasks.len() as u32);
         let counters = BlockStmCounters::default();
         std::thread::scope(|scope| {
@@ -51,7 +51,7 @@ fn upstream_scheduler_drives_parallel_counter_blocks() {
             assert_eq!(stats.aborts, 0);
             assert_eq!(stats.dependency_waits, 0);
         }
-        for (index, (value, writes)) in data.into_outputs().into_iter().enumerate() {
+        for (index, (value, writes)) in data.take_outputs().into_iter().enumerate() {
             assert_eq!(value, 11 + index as u64);
             assert_eq!(writes, [(ObjId::new(0), value)]);
         }

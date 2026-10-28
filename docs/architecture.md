@@ -96,6 +96,7 @@ A successful epoch leaves the epoch-local committed store empty, so neither runn
 Both runners make the same storage calls to validate and commit each transaction.
 The Block-STM runner replays the same blocks through `BlockStmRuntime` over one `InMemoryOptimisticStore`.
 Its reads wait on unresolved earlier writers instead of failing validation later.
+It applies accepted writes after each block, whereas the optimistic runners commit during speculation and merge at epoch end.
 The comparison links the unverified runtimes from the Cargo library with the `aptos-block-stm` feature, so it needs the Aptos submodule.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
 

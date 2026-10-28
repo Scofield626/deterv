@@ -52,7 +52,7 @@ impl<V> BlockStmReads<V> {
 
 type RecordedOutput<V, O> = Option<(O, Vec<(ObjId, V)>)>;
 // One instance per batch/epoch, shared by its workers and reused across transaction retries.
-// Inputs and outputs have one slot per transaction; into_outputs consumes this instance after execution.
+// Inputs and outputs have one slot per transaction; take_outputs empties the output slots after execution.
 pub(super) struct BlockStmData<V, O> {
     versions: VersionedData<ObjId, StoredValue<V>>,
     // Keep the same per-transaction padded read-set slots as TxnLastInputOutput.
@@ -191,10 +191,10 @@ impl<V: Clone + PartialEq + Send + Sync, O> BlockStmData<V, O> {
         }
     }
 
-    pub fn into_outputs(self) -> Vec<(O, Vec<(ObjId, V)>)> {
+    pub fn take_outputs(&mut self) -> Vec<(O, Vec<(ObjId, V)>)> {
         self.outputs
-            .into_iter()
-            .map(|slot| slot.into_inner().into_inner().expect("accepted output"))
+            .iter_mut()
+            .map(|slot| slot.get_mut().take().expect("accepted output"))
             .collect()
     }
 }
