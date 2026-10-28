@@ -8,6 +8,7 @@
 //!
 //! Pure runtime substrate: this module carries no proof obligations and is
 //! marked `#[verifier::external]` at its declaration site so Verus ignores it.
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use core::hash::{BuildHasher, Hasher};
 
 const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;

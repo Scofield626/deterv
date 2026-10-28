@@ -24,10 +24,13 @@
 //! |--------------------------------|---------------------------------------|
 //! | `Wakeup::{new,signal,wait}`, `Receipt` | Tokio notification; `new` binds the wakeup to its cell's instance; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token (A2) |
 //! | `lost_wakeup`                  | Panics if a wake arrives without publication; proving this panic cannot occur uses A2; the real bit guards permit withdrawal |
-//! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` — controller cap/cell bookkeeping |
-//! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
-//! | `store::reject_access`         | Unconditional panic on invalid access |
+//! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` and the assumed `ObjId` key model |
+//! | `TrustedPool`, `PoolHandle`, `LocalFuture`, `block_on` | Tokio local executors + `std::thread` |
+//! | `InMemoryStore`                | Sample `CommitStore` implementation   |
 //! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
+//!
+//! `framework/store.rs` holds the trusted store operations, including `StoreWitness` and `reject_access`.
+//! `docs/verus-tcb.md` lists every trusted item.
 //!
 //! Workers call `commit_effects` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances

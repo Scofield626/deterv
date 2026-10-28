@@ -8,6 +8,7 @@
 //! futures. It has no Verus restriction and uses Tokio's scheduler directly.
 //! Performance comparisons therefore include scheduling differences between the
 //! verified and unverified pessimistic runtimes.
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;

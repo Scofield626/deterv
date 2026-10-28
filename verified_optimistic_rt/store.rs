@@ -2,6 +2,7 @@
 //!
 //! Each sharded `HashMap` entry holds one object's value.
 //! These plain Rust operations are trusted through the contracts on `StoreHandle<S, Optimistic>`.
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
 

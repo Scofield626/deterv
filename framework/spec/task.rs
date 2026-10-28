@@ -1,4 +1,5 @@
 //! Task value semantics, independent of a scheduler or storage implementation.
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 

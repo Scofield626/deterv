@@ -2,6 +2,7 @@
 //!
 //! These types model the behavior of external types (ObjectID, SequenceNumber)
 //! that are used in the dependency controller.
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use vstd::prelude::*;
 
 verus! {

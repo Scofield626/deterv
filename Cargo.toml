@@ -12,6 +12,10 @@ path = "lib.rs"
 default = ["aptos-block-stm"]
 aptos-block-stm = ["dep:anyhow", "dep:aptos-dashmap", "dep:claims", "dep:concurrent-queue", "dep:crossbeam-utils", "dep:equivalent", "dep:parking_lot"]
 
+# Verus sets `verus_keep_ghost`; shared files use it to mark trusted code.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
+
 [dependencies]
 anyhow = { version = "1", optional = true }
 aptos-dashmap = { package = "dashmap", version = "=7.0.0-rc2", optional = true, features = ["inline-more"] }

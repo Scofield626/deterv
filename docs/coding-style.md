@@ -79,6 +79,8 @@ story that captures the real property.
   into proof-heavy modules.
 - If something cannot be verified directly, prefer a small trusted shell around
   a verified core rather than spreading assumptions through the codebase.
+- Give each wholly trusted file `#![cfg_attr(verus_keep_ghost, verus::trusted)]`; `scripts/verus-line-count.sh` must pass.
+  Do not add item-level `verus::trusted` markers or `$line_count$` comments; list trusted spec in mixed files in the [trust inventory](verus-tcb.md#counting-trusted-lines) instead.
 
 ## Anti-Patterns
 

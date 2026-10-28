@@ -20,7 +20,7 @@ The unverified implementations support testing and comparison; they have no Veru
 
 ```text
 framework/                 Shared models and proof components
-verified_rt/               Pessimistic runtime and its proofs
+verified_rt/               Pessimistic runtime, its proofs, and the pool wrapper both verified runtimes use
 verified_optimistic_rt/     Optimistic runtime and its proofs
 unverified_rt/             Unverified pessimistic, optimistic, and Block-STM runtimes
 shared/                    Storage interfaces and worker pool
@@ -87,13 +87,14 @@ Use `cargo test --no-default-features` to test without the Aptos source.
 
 ```bash
 scripts/verus-check.sh  # Verify the framework and both verified runtimes
-scripts/verus-test.sh   # Run verified runtime tests, rejection checks, and mutation checks
+scripts/verus-test.sh   # Run verified runtime tests, rejection checks, mutation checks, and trusted-line checks
 cargo test             # Test the unverified runtimes
 ```
 
 Verification should report zero errors.
 The rejection checks confirm that invalid uses fail verification.
 The mutation checks reject omitted, substituted, or late store application and callers that rely only on version advancement.
+The trusted-line checks count [trusted code](docs/verus-tcb.md#counting-trusted-lines) and fail when external code sits outside a trusted file.
 
 ### Benchmark
 
