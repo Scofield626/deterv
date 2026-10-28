@@ -40,22 +40,12 @@ impl WorkerPool {
                         .expect("could not create worker executor");
                     let local = tokio::task::LocalSet::new();
                     local.spawn_local(async move {
-                        loop {
-                            let notified = work_available.notified();
-                            tokio::pin!(notified);
-                            // Register before checking the queue to avoid lost wakeups.
-                            notified.as_mut().enable();
-                            match receiver.try_recv() {
-                                Ok(job) => {
-                                    // A cancelled caller may leave a panicking output
-                                    // destructor for this worker to run.
-                                    let _ = catch_unwind(AssertUnwindSafe(job));
-                                    // Run ready local futures before taking another job.
-                                    tokio::task::yield_now().await;
-                                }
-                                Err(crossbeam_channel::TryRecvError::Empty) => notified.await,
-                                Err(crossbeam_channel::TryRecvError::Disconnected) => break,
-                            }
+                        while let Some(job) = next_job(&receiver, &work_available).await {
+                            // A cancelled caller may leave a panicking output
+                            // destructor for this worker to run.
+                            let _ = catch_unwind(AssertUnwindSafe(job));
+                            // Run ready local futures before taking another job.
+                            tokio::task::yield_now().await;
                         }
                     });
                     runtime.block_on(local);
@@ -95,6 +85,25 @@ impl WorkerPool {
     }
 }
 
+/// Wait for a job; `None` once the queue is closed and drained.
+async fn next_job(
+    receiver: &crossbeam_channel::Receiver<Job>,
+    work_available: &tokio::sync::Notify,
+) -> Option<Job> {
+    loop {
+        // Register before checking the queue to avoid lost wakeups. Returning drops
+        // the registration, which passes a wakeup it caught to another worker.
+        let notified = work_available.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        match receiver.try_recv() {
+            Ok(job) => return Some(job),
+            Err(crossbeam_channel::TryRecvError::Empty) => notified.await,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => return None,
+        }
+    }
+}
+
 impl Drop for WorkerPool {
     fn drop(&mut self) {
         // Preserve detached-task behavior. Owners that need to join call shutdown.
@@ -123,5 +132,29 @@ mod tests {
         let order: Vec<_> = order.iter().take(2).collect();
         assert_eq!(order, ["local future", "next job"]);
         pool.shutdown();
+    }
+
+    #[test]
+    fn blocking_jobs_wake_idle_workers() {
+        // Each job blocks until all run, so a wakeup held by a busy worker strands one.
+        const WORKERS: usize = 8;
+        for _ in 0..200 {
+            let mut pool = WorkerPool::new(WORKERS, None);
+            let gate = Arc::new(std::sync::Barrier::new(WORKERS));
+            let (done, finished) = mpsc::channel();
+            for _ in 0..WORKERS {
+                let (gate, done) = (gate.clone(), done.clone());
+                pool.execute(move || {
+                    gate.wait();
+                    done.send(()).unwrap();
+                });
+            }
+            for _ in 0..WORKERS {
+                finished
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .expect("a queued job was stranded");
+            }
+            pool.shutdown();
+        }
     }
 }
