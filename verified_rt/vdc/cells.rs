@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::controller::Vdc;
-use super::history::VdcState;
 use super::proof::{lemma_access_set_push, lemma_registered_match_entry_at_or_after_initial};
+use super::spec::VdcState;
 use super::spec::{
     obj_versions_access_set, obj_versions_match_registered_view,
     registered_view_after_verified_rt_registration_fn,

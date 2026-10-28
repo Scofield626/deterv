@@ -25,10 +25,10 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
 | `verified_rt/task/spawn.rs` | Register, execute, and commit each task, then publish its completion |
 | `verified_rt/vdc/controller.rs` | Controller construction, task-ID allocation, and cell creation |
-| `verified_rt/vdc/history.rs` | `VdcState`, verified registration history, completion accounting, and closure |
+| `verified_rt/vdc/history.rs` | Verified registration and closure steps that update `VdcState` |
 | `verified_rt/vdc/cells.rs` | Task handoff registration and terminal claims |
 | `verified_rt/vdc/task_spec.rs` | Task input validation |
-| `verified_rt/vdc/spec.rs` | Task-input, dependency-slot, and registered-view specifications |
+| `verified_rt/vdc/spec.rs` | Task-input, dependency-slot, and registered-view specifications; `VdcState` and its transitions |
 | `verified_rt/vdc/proof.rs` | Lemmas over the dependency-slot and registered-view specifications |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
