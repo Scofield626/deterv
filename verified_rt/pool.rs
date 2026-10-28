@@ -57,6 +57,11 @@ impl<T> PoolHandle<T> {
     pub uninterp spec fn predicate(&self, value: T) -> bool;
 }
 
+/// No job submitted to any pool panics, including its factory, its future, and the pool code that runs them.
+/// This assumption does not imply termination.
+/// Verified job code can still panic; Verus never proves this assumption behind a successful join.
+pub uninterp spec fn no_pool_job_panics() -> bool;
+
 pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, factory: F) -> (handle:
     PoolHandle<T>) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: Send + 'static
     requires
@@ -84,6 +89,7 @@ pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (
             Ok(value) => handle.predicate(value),
             Err(_) => true,
         },
+        no_pool_job_panics() ==> result is Ok,
 ;
 
 /// Drive terminal permit collection on the coordinator, never on a worker.

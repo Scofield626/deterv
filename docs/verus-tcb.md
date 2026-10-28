@@ -116,6 +116,12 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Justification: wraps the existing bounded Crossbeam result channel.
   Downstream callers: task joins.
 
+- `no_pool_job_panics` (`uninterp spec`)
+  Trusted predicate: no job submitted to any pool in the program panics, including its factory, its future, and the pool code that runs them.
+  Jobs include verified code, such as `speculate`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
+  Verus never proves it; success clauses use it as a hypothesis, and `run_epoch_to_completion` requires it to establish `run_epoch`'s success.
+  Downstream callers: `PoolHandle::join`, `run_epoch`, and `run_epoch_to_completion`.
+
 - `TrustedPool::submit` (`assume_specification`)
   Trusted predicate: requires the factory precondition and binds successful handle results to a future satisfying the factory postcondition.
   Each successful result must also satisfy that future's predicate.
@@ -130,9 +136,11 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 
 - `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.
+  If `no_pool_job_panics()` holds and the join returns, the result is `Ok`.
   Justification: consuming the result receiver returns a future's output at most once.
+  Workers drive each `LocalSet` until its tasks complete and never abort a job, so an error means that the job's factory or future panicked.
   Dropping a handle detaches its task rather than aborting it.
-  Downstream callers: verified `TaskHandle` join methods.
+  Downstream callers: verified `TaskHandle` join methods and the optimistic validator.
 
 - `block_on` (`external_body`)
   Trusted predicate: returns the supplied future's completed output.
@@ -323,8 +331,21 @@ Each entry holds one object's value.
 Every instance uses the same shard function, so a merge drains each epoch-local committed shard into the matching store shard.
 Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
 `reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
-It promises only that a successful unwrap returns the shared value; failure returns an error.
-Callback invocation is verified and requires each callback's precondition for every `ReadView`.
+It returns the shared value, and it panics if another owner remains.
+Each job drops its `Arc` clone before its join returns, and the validator keeps no other clone, so no other owner remains after the joins.
+Verus does not check that the validator holds the last `Arc`; this is a written argument.
+The adapter's postcondition describes the value after a normal return; it proves neither exclusive ownership nor absence of this panic.
+For example, an extra validator `Arc` clone would still verify but make reclamation panic.
+Callback invocation requires each callback's precondition for every `ReadView`.
+`call_task` in `verified_optimistic_rt/speculation.rs` is a trusted adapter that runs one invocation under `catch_unwind`.
+When the callback returns, `call_task` returns its output with the postcondition that Verus derives for a direct call.
+After a panic, including a panic in a storage read through the view, it returns `None`.
+`does_not_panic(task)` (`uninterp spec`) states that no call of `task` panics; a returning `call_task` then returns `Some`.
+Callback termination is a separate assumption.
+Such a call also runs the verified `ReadView::get` and `read_layered`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
+Verus never proves `does_not_panic`; success clauses use it as a hypothesis.
+`run_epoch_to_completion` requires both no-panic predicates to establish `run_epoch`'s success.
+`run_epoch`'s completion contract on `Ok` and `EpochOutput::lemma_serial_results` do not depend on either predicate.
 The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
 `ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the callback left behind.
 No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
@@ -335,7 +356,6 @@ The validator cannot change that evidence when it validates speculative output o
 Workers share the epoch-start store through `Arc`, and no commit changes it during speculation.
 The validator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
 A retry runs on the validator and reads the epoch-local committed store before the store.
-`catch_panic` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `catch_unwind`; it promises only that a successful result is the closure's return value.
 Each committed execution's read values must equal those left by the preceding commits.
 The success contract exposes committed task completion.
 It also states that final storage values result from applying the committed writes in input order.
@@ -344,6 +364,72 @@ Read-only and empty-access tasks have execution evidence even though they write 
 Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
 Worker and retry failures join every speculation before returning.
 Every error drops storage and leaves the committed prefix in the epoch-local committed store; storage panics have no rollback guarantee.
-A storage panic can also unwind before later speculations join; those jobs finish on the pool and then release the store.
-Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`; eventual completion remains outside the checked theorem.
+A storage panic on the validator can also unwind before later speculations join; those jobs finish on the pool and then release the store.
+Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`.
 The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.
+
+#### Optimistic liveness
+
+Verus proves that, when no pool job panics and no input callback panics, `run_epoch` can return only `Ok`.
+The private `commit_next` contract states the useful progress step: a successful returning call advances a committed prefix of length `i` to length `i + 1`.
+It consumes the next job handle, joins its speculation, validates or retries once, and commits the accepted execution.
+Under the no-panic hypotheses, a returning call is `Ok` and preserves earlier results and committed executions.
+It establishes input agreement and storage values for the extended prefix.
+On `Err`, it preserves the old prefix, results, and epoch-local committed store.
+The validator's loop composes these steps and drains later joins after a failure.
+The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
+The `missing_completion` mutation tests the step's prefix-advancement obligation.
+
+The production executable theorem `run_epoch_to_completion` in `verified_optimistic_rt/liveness.rs` composes completion with serial results for generic storage, results, and callbacks.
+It calls `run_epoch`, derives `Ok` from the no-panic hypotheses, and applies `EpochOutput::lemma_serial_results` using the deterministic task contracts.
+Its contract exposes completed tasks, exact serial results and storage values, and the emptied epoch-local committed store.
+The proof follows the production chain: `commit_next` advances each prefix, `run_epoch` composes those steps, and `finish_epoch` establishes completion.
+`lemma_serial_results` then establishes equality with serial execution, and `run_epoch_to_completion` exposes the combined contract to callers.
+This proves what a returning call produces; it does not prove eventual return or scheduling fairness.
+
+That `run_epoch` returns at all is a written argument from the assumptions below.
+The verified loops consume finite task, read, or write sequences.
+The validator retries each stale task at most once, so an epoch of `n` tasks makes at most `2n` callback invocations.
+This bound follows structurally from one submitted invocation and at most one retry per task; Verus does not maintain a global invocation counter.
+The remaining calls that can wait include submission, allocation, joins, callbacks, storage operations, and destruction.
+Destruction includes callbacks, their outputs, and panic payloads.
+Submission uses `try_send` on an unbounded queue, so it does not wait for speculation to finish.
+The pool sends one result per capacity-one channel, so delivery does not need an earlier receive.
+A speculation has no `.await` and makes one callback invocation; its callback, storage, and destruction calls terminate under B2 and B3.
+Absence of panic alone does not establish termination or fair execution.
+
+| ID | Assumption | Boundary |
+|---|---|---|
+| B1 | Fair execution gives each runnable speculation job and the validator execution steps, and delivers each completed result to its join. No other job on the pool blocks its worker thread indefinitely. For `Ok`: no pool job anywhere in the program panics (`no_pool_job_panics`). | `TrustedPool`, Tokio `LocalSet`, `PoolHandle::join`; verified job code (`submit_speculation`'s closure, `speculate_shared`, `speculate`); other jobs that share the pool |
+| B2 | Each callback invocation returns or panics, without waiting for another task. Dropping a callback, its output, or a panic payload returns. | Application callbacks; destructors of the callback result type `R` and the store value type `S::Value`; panic payloads of callbacks and storage reads |
+| B3 | Each storage operation, including the drop of the store after an error, returns or panics. | `OptimisticCommitStore` implementation |
+| B4 | For `Ok`: no input callback panics (`does_not_panic`), including in its storage reads. | Application callbacks and storage reads; verified `ReadView::get` and `read_layered` |
+| B5 | The validator never runs on a pool worker. `PoolHandle::join` blocks the calling thread, so a validator on the only worker of `pool` would wait for speculation jobs that never run. | Caller of `run_epoch` |
+| B6 | For `Ok`: submission, allocation, trusted storage operations, and destructors outside `call_task` finish normally. Reclamation has only the validator's remaining `Arc`, as argued above. | `TrustedPool::submit` and `WorkerPool::execute`; trusted storage operations; `reclaim_store`; allocation and destruction |
+
+Verus does not rule out a panic in verified code, for example through `Vec::with_capacity(usize::MAX)` or the `Vec::push` in `ReadView::get`.
+Such code still verifies, and a panic in the verified code of B1 or B4 makes the epoch return `Err`.
+As a runtime check, the smoke test in `tests/verified_runtime/optimistic.rs` runs this code, including a stale retry, and unwraps each epoch result.
+
+Under B1's no-panic pool hypothesis, joins do not panic; their eventual return follows from runnable-job execution and result delivery.
+B6 supplies normal completion of the surrounding submission, allocation, storage, and destruction operations.
+Reclamation also relies on the written last-owner argument above; its ownership condition is not a verified precondition of `reclaim_store`.
+
+The conditional completion theorem is therefore: for a finite epoch of `n` tasks, assume all `run_epoch` preconditions and B1–B6.
+The preconditions require an empty epoch-local committed store and each callback's precondition for every `ReadView`.
+Then `run_epoch` eventually returns `Ok`.
+If those callbacks also satisfy `deterministic_optimistic_task`, the no-bypass restriction, and faithful storage, results and final storage equal serial execution.
+Every task commits once in input order, and the epoch makes at most `2n` callback invocations.
+
+The written induction starts with the empty committed prefix.
+At prefix `i < n`, B1 schedules the next speculation; B2 and B3 make its callback, storage, and destruction calls terminate.
+B6 covers the surrounding allocation and submission operations.
+B1 then delivers the completed result, so the next join returns.
+Validation either accepts its initial invocation or runs one terminating retry against the stable prefix.
+No commit races with that retry, so it needs no further validation.
+The verified `commit_next` contract then advances the prefix to `i + 1` without changing earlier commits.
+After `n` steps, all handles have joined; the last-owner argument and B6 permit reclamation and merging to finish normally.
+The verified `finish_epoch` contract establishes `completed`, and `EpochOutput::lemma_serial_results` gives the serial results and storage values.
+For `n = 0`, the empty epoch-local committed store makes finalization preserve the initial values.
+`conditional_serial_completion` in `tests/verus/optimistic_contract.rs` consumes the production `run_epoch_to_completion` contract for arbitrary finite input, including empty input.
+The eventuality induction, fairness, and last-owner argument remain outside Verus; no temporal logic or additional trusted annotation is introduced.

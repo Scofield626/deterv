@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -65,11 +65,6 @@
+@@ -66,11 +66,6 @@
              &&& e.task() == tasks[j]
              &&& e.task_id() == j
              &&& e.result() == results[j]

@@ -1,12 +1,18 @@
-# expect: verified_optimistic_rt/mod.rs: invariant not satisfied at end of loop body
+# expect: verified_optimistic_rt/mod.rs: postcondition not satisfied
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -200,7 +200,6 @@
+@@ -275,13 +275,6 @@
+     commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
  
-             proof {
-                 let ghost previous_committed = committed;
--                committed.tracked_push(execution.get());
-                 assert(committed_outputs(committed).drop_last() =~= committed_outputs(
-                     previous_committed,
-                 ));
+     // Extend execution evidence and results together, preserving every earlier prefix.
+-    proof {
+-        let ghost previous_committed = *committed;
+-        committed.tracked_push(execution.get());
+-        assert(committed_outputs(*committed).drop_last() =~= committed_outputs(previous_committed));
+-        assert forall|j: int| 0 <= j <= i implies #[trigger] committed.take(j)
+-            == previous_committed.take(j) by {}
+-    }
+     results.push(result);
+     Ok(())
+ }

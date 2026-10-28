@@ -1,9 +1,8 @@
-//! Worker submission, validator retries, and storage ownership for optimistic epochs.
+//! Worker submission and storage ownership for optimistic epochs.
 //!
 //! Initial tasks share the epoch-start store, which no commit changes before the epoch ends.
-//! A retry runs on the validator and reads the epoch-local committed store first.
 //! `reclaim_store` is the trusted adapter that returns exclusive ownership after workers join.
-use super::speculation::{speculate, ReadView, Speculation};
+use super::speculation::{speculate, speculated, ReadView, Speculation};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
@@ -18,28 +17,36 @@ pub(super) fn submit_epoch<
     R: Send + 'static,
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
 >(store: &Arc<StoreHandle<S, Optimistic>>, pool: &TrustedPool, tasks: Vec<F>) -> (jobs: Vec<
-    PoolHandle<(F, Speculation<F, S::Value, R>)>,
+    PoolHandle<(F, Option<Speculation<F, S::Value, R>>)>,
 >) where S::Value: 'static
     requires
         forall|j: int, view: &mut ReadView<S>|
             0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
     ensures
         jobs.len() == tasks.len(),
-        forall|j: int, out: (F, Speculation<F, S::Value, R>)|
-            0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == tasks@[j]
-                && out.1.from::<S>(tasks@[j], j as nat, (**store).values()),
+        forall|j: int, out: (F, Option<Speculation<F, S::Value, R>>)|
+            0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, F, R>(
+                out,
+                tasks@[j],
+                j as nat,
+                (**store).values(),
+            ),
 {
     let ghost input = tasks@;
-    let mut jobs: Vec<PoolHandle<(F, Speculation<F, S::Value, R>)>> = Vec::new();
+    let mut jobs: Vec<PoolHandle<(F, Option<Speculation<F, S::Value, R>>)>> = Vec::new();
     for task in submit: tasks.into_iter()
         invariant
             jobs.len() == submit.index(),
             submit.seq() == input,
             forall|j: int, view: &mut ReadView<S>|
                 0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
-            forall|j: int, out: (F, Speculation<F, S::Value, R>)|
-                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> out.0 == input[j]
-                    && out.1.from::<S>(input[j], j as nat, (**store).values()),
+            forall|j: int, out: (F, Option<Speculation<F, S::Value, R>>)|
+                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, F, R>(
+                    out,
+                    input[j],
+                    j as nat,
+                    (**store).values(),
+                ),
     {
         jobs.push(submit_speculation(store, pool, task, Ghost(jobs.len() as nat)));
     }
@@ -56,23 +63,20 @@ fn submit_speculation<
     pool: &TrustedPool,
     task: F,
     Ghost(task_id): Ghost<nat>,
-) -> (job: PoolHandle<(F, Speculation<F, S::Value, R>)>) where S::Value: 'static
+) -> (job: PoolHandle<(F, Option<Speculation<F, S::Value, R>>)>) where S::Value: 'static
     requires
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
-        forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
-            job.predicate(out) ==> out.0 == task && out.1.from::<S>(
-                task,
-                task_id,
-                (**store).values(),
-            ),
+        forall|out: (F, Option<Speculation<F, S::Value, R>>)| #[trigger]
+            job.predicate(out) ==> speculated::<S, F, R>(out, task, task_id, (**store).values()),
 {
     let shared = store.clone();
     pool.submit(
-        move || -> (future: LocalFuture<(F, Speculation<F, S::Value, R>)>)
+        move || -> (future: LocalFuture<(F, Option<Speculation<F, S::Value, R>>)>)
             ensures
-                forall|out: (F, Speculation<F, S::Value, R>)| #[trigger]
-                    future.predicate(out) ==> out.0 == task && out.1.from::<S>(
+                forall|out: (F, Option<Speculation<F, S::Value, R>>)| #[trigger]
+                    future.predicate(out) ==> speculated::<S, F, R>(
+                        out,
                         task,
                         task_id,
                         (**store).values(),
@@ -89,74 +93,27 @@ async fn speculate_shared<
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
 >(store: Arc<StoreHandle<S, Optimistic>>, task: F, task_id: Ghost<nat>) -> (out: (
     F,
-    Speculation<F, S::Value, R>,
+    Option<Speculation<F, S::Value, R>>,
 ))
     requires
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
-        out.0 == task,
-        out.1.from::<S>(task, task_id@, (*store).values()),
+        speculated::<S, F, R>(out, task, task_id@, (*store).values()),
 {
     speculate(&store, None, task, task_id)
 }
 
-/// Rerun a stale transaction on the validator against this epoch's commits.
-pub(super) fn retry_speculation<
-    S: OptimisticCommitStore,
-    R,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(
-    store: &StoreHandle<S, Optimistic>,
-    epoch_local_committed: &StoreHandle<S, Optimistic>,
-    task: F,
-    Ghost(task_id): Ghost<nat>,
-) -> (out: Result<(F, Speculation<F, S::Value, R>), String>)
-    requires
-        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-    ensures
-        out is Ok ==> out->Ok_0.1.from::<S>(
-            task,
-            task_id,
-            store.layered_values(*epoch_local_committed),
-        ),
-{
-    catch_panic(
-        move || -> (out: (F, Speculation<F, S::Value, R>))
-            requires
-                forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
-            ensures
-                out.1.from::<S>(task, task_id, store.layered_values(*epoch_local_committed)),
-            { speculate(store, Some(epoch_local_committed), task, Ghost(task_id)) },
-    )
-}
-
-/// A panicking retry becomes an error, as a panicking pool job does.
-#[verifier::external_body]
-fn catch_panic<T, F: FnOnce() -> T>(f: F) -> (out: Result<T, String>)
-    requires
-        f.requires(()),
-    ensures
-        out is Ok ==> f.ensures((), out->Ok_0),
-{
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(
-        |panic|
-            format!(
-                "retry callback panicked: {}",
-                panic.downcast_ref::<&str>().copied().or_else(
-                    || panic.downcast_ref::<String>().map(String::as_str),
-                ).unwrap_or("non-string payload"),
-            ),
-    )
-}
-
 /// Recover exclusive ownership after all worker handles have joined.
+/// Each job drops its `Arc` clone before its join returns, and the validator keeps no other clone.
+/// Another owner is a runtime bug that Verus does not check, so this panics.
+/// The postcondition describes a normal return; it does not prove the last-owner condition or exclude this panic.
 /// The pinned vstd lacks a specification for `Arc::try_unwrap`.
 #[verifier::external_body]
-pub(super) fn reclaim_store<S>(shared: Arc<S>) -> (out: Result<S, String>)
+pub(super) fn reclaim_store<S>(shared: Arc<S>) -> (store: S)
     ensures
-        out is Ok ==> out->Ok_0 == *shared,
+        store == *shared,
 {
-    Arc::try_unwrap(shared).map_err(|_| "storage still shared after joining workers".to_string())
+    Arc::try_unwrap(shared).ok().expect("storage still shared after joining workers")
 }
 
 } // verus!
