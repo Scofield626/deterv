@@ -207,3 +207,54 @@ pub fn run_round_unverified_optimistic(
         },
     )
 }
+
+/// Aptos Block-STM over the same blocks; reads wait on unresolved earlier writers.
+pub fn run_round_block_stm(
+    objects: usize,
+    workers: usize,
+    spin_iters: u64,
+    lat_stride: u64,
+    block_size: usize,
+    requests: &[Vec<(u64, u64)>],
+    arrivals_ns: &[u64],
+) -> RoundStats {
+    use std::convert::Infallible;
+    use unverified_rt::block_stm::{
+        executor_fn, AttemptResult, BlockStmReadView, BlockStmRuntime, ReadError,
+    };
+    use unverified_rt::ObjId;
+
+    type Store = InMemoryOptimisticStore<()>;
+    let mut runtime = BlockStmRuntime::new(
+        Store::with_capacity(objects),
+        workers.try_into().unwrap(),
+        || {
+            executor_fn(
+                move |request: &Vec<(u64, u64)>,
+                      view: &mut BlockStmReadView<'_, Store>|
+                      -> AttemptResult<(), (), Infallible> {
+                    let writes = request
+                        .iter()
+                        .map(|(id, _)| {
+                            let object = ObjId::new(*id);
+                            view.get(object)?;
+                            Ok((object, ()))
+                        })
+                        .collect::<Result<_, ReadError>>()?;
+                    calibrated_work(spin_iters);
+                    Ok(((), writes))
+                },
+            )
+        },
+    );
+    run_epochs(
+        lat_stride,
+        block_size,
+        requests,
+        arrivals_ns,
+        |requests| (0..).zip(requests.iter().cloned()).collect(),
+        |tasks| {
+            runtime.run_block(tasks).expect("Block-STM block failed");
+        },
+    )
+}

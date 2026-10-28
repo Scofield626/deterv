@@ -25,6 +25,9 @@ pub struct BlockStmOutput<O> {
 pub struct BlockStmRuntime<S: CommitStore, E> {
     store: Arc<S>,
     pool: WorkerPool,
+    // Frees each successful block's version map and read sets off the caller's path, like Aptos's DEFAULT_DROPPER.
+    // One thread suffices because blocks run one at a time.
+    dropper: WorkerPool,
     executors: Vec<E>,
     usable: bool,
 }
@@ -51,6 +54,7 @@ impl<S: CommitStore, E> BlockStmRuntime<S, E> {
         Self {
             store: Arc::new(store),
             pool,
+            dropper: WorkerPool::new(1, None),
             executors,
             usable: true,
         }
@@ -186,10 +190,11 @@ where
     fn apply_outputs(
         &self,
         tasks: &[(TaskID, E::Transaction)],
-        data: BlockStmData<S::Value, E::Output>,
+        mut data: BlockStmData<S::Value, E::Output>,
         stats: BlockStmStats,
     ) -> BlockStmOutput<E::Output> {
-        let outputs = data.into_outputs();
+        let outputs = data.take_outputs();
+        self.dropper.execute(move || drop(data));
         let start = Instant::now();
         let mut results = Vec::with_capacity(outputs.len());
         for ((id, _), (output, writes)) in tasks.iter().zip(outputs) {
@@ -208,5 +213,6 @@ where
 impl<S: CommitStore, E> Drop for BlockStmRuntime<S, E> {
     fn drop(&mut self) {
         self.pool.shutdown();
+        self.dropper.shutdown();
     }
 }

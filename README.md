@@ -99,10 +99,11 @@ The mutation checks reject omitted, substituted, or late store application and c
 
 ```bash
 scripts/verus-bench.sh --help    # Verified pessimistic runtime throughput
-scripts/verus-compare.sh --help  # Compare pessimistic and optimistic runtimes
+scripts/verus-compare.sh --help  # Compare pessimistic, optimistic, and Block-STM runtimes
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
 
-The comparison runs verified and unverified pessimistic and optimistic implementations by default.
-Use `--runtimes` to select implementations and `--epoch-sizes` to set optimistic batch sizes.
+The comparison runs verified and unverified pessimistic and optimistic implementations, and Block-STM, by default.
+It needs the Aptos submodule.
+Use `--runtimes` to select implementations and `--epoch-sizes` to set optimistic epoch and Block-STM block sizes.
 See [benchmark details](docs/architecture.md#tests-and-benchmarks) for workloads and timing.

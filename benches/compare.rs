@@ -1,9 +1,9 @@
-//! Compare verified and unverified pessimistic and optimistic runtimes over one pre-generated
-//! workload, with calibrated per-task work and tail-latency capture.
+//! Compare verified and unverified pessimistic and optimistic runtimes, and Aptos Block-STM,
+//! over one pre-generated workload, with calibrated per-task work and tail-latency capture.
 //!
-//! The runtimes live in one binary (the unverified runtime is pulled in as an
-//! external module so Verus does not try to verify tokio). Compiled via
-//! `scripts/verus-compare.sh`.
+//! The runtimes live in one binary. The unverified runtimes link from the Cargo library,
+//! which builds the generated Aptos sources and keeps them and tokio out of Verus.
+//! Compiled via `scripts/verus-compare.sh`.
 //!
 //! Methodology mirrors tokio-boc: pre-generated replayable request stream,
 //! calibrated spin emulating real work, per-task latency, throughput.
@@ -23,9 +23,7 @@ mod runner;
 #[path = "support/workload.rs"]
 mod workload;
 
-#[verifier::external]
-#[path = "../unverified_rt/mod.rs"]
-pub mod unverified_rt;
+use deterv::unverified_rt;
 
 // Every runtime in this binary uses jemalloc.
 // The dispatcher allocates task state, and worker threads free it.
@@ -48,7 +46,9 @@ use std::process;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use optimistic::{run_round_unverified_optimistic, run_round_verified_optimistic};
+use optimistic::{
+    run_round_block_stm, run_round_unverified_optimistic, run_round_verified_optimistic,
+};
 use runner::run_round_verified;
 use workload::{
     calibrate_spin_iters, calibrated_work, generate_workload, measure_work, median_stats,
@@ -64,6 +64,7 @@ enum Runtime {
     Unverified,
     VerifiedOptimistic,
     UnverifiedOptimistic,
+    BlockStm,
 }
 
 impl Runtime {
@@ -73,11 +74,15 @@ impl Runtime {
             Self::Unverified => "unverified",
             Self::VerifiedOptimistic => "verified-optimistic",
             Self::UnverifiedOptimistic => "unverified-optimistic",
+            Self::BlockStm => "block-stm",
         }
     }
 
     fn optimistic(self) -> bool {
-        matches!(self, Self::VerifiedOptimistic | Self::UnverifiedOptimistic)
+        matches!(
+            self,
+            Self::VerifiedOptimistic | Self::UnverifiedOptimistic | Self::BlockStm
+        )
     }
 }
 
@@ -127,6 +132,7 @@ impl Config {
                 Runtime::Unverified,
                 Runtime::VerifiedOptimistic,
                 Runtime::UnverifiedOptimistic,
+                Runtime::BlockStm,
             ],
         }
     }
@@ -205,6 +211,7 @@ fn parse_config() -> Config {
                         "unverified" => Runtime::Unverified,
                         "verified-optimistic" => Runtime::VerifiedOptimistic,
                         "unverified-optimistic" => Runtime::UnverifiedOptimistic,
+                        "block-stm" => Runtime::BlockStm,
                         _ => die(&format!("unknown runtime: {name} (see --help)")),
                     })
                     .collect();
@@ -240,7 +247,7 @@ fn print_help() {
     println!("  --workers <n>         Worker threads          (default 16)");
     println!("  --requests <n>        Requests per round      (default 1000000)");
     println!(
-        "  --epoch-sizes <list>  Max requests per optimistic epoch (default 1000,10000,100000)"
+        "  --epoch-sizes <list>  Max requests per optimistic epoch or block (default 1000,10000,100000)"
     );
     println!("  --objs-per-req <n>    Objects per request     (default 10)");
     println!("  --obj-store-size <n>  Object id namespace     (default 10000000)");
@@ -250,9 +257,7 @@ fn print_help() {
     println!("  --dists <list>        uniform,zipf-0.5,...    (default uniform,zipf-0.5,zipf-0.75,zipf-0.9)");
     println!("  --rates <list>        offered req/s (Poisson) (default 50000,100000,200000)");
     println!("  --lat-stride <n>      sample 1 in n latencies (default 100; 1 = all)");
-    println!(
-        "  --runtimes <list>     verified,unverified,verified-optimistic,unverified-optimistic"
-    );
+    println!("  --runtimes <list>     verified,unverified,verified-optimistic,unverified-optimistic,block-stm");
     println!("                        (default all; verified/unverified are pessimistic)");
 }
 
@@ -467,6 +472,15 @@ fn main() {
                             &arrivals,
                         ),
                         Runtime::UnverifiedOptimistic => run_round_unverified_optimistic(
+                            workload.touched_objs.len(),
+                            cfg.workers,
+                            spin_iters,
+                            cfg.lat_stride,
+                            epoch_size.unwrap(),
+                            &workload.requests,
+                            &arrivals,
+                        ),
+                        Runtime::BlockStm => run_round_block_stm(
                             workload.touched_objs.len(),
                             cfg.workers,
                             spin_iters,
