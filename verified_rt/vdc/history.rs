@@ -52,22 +52,6 @@ pub open spec fn version_after(log: Seq<Transaction>, p: int, obj: ObjId) -> Seq
     SeqNum { value: (INITIAL_VERSION + access_count(log.take(p), obj)) as u64 }
 }
 
-/// A logged task's successor identities are the recorded cells of its successor slots.
-/// It depends only on the log and the cells, so operations that keep both keep it.
-pub open spec fn log_assigns_outputs(
-    log: Seq<Transaction>,
-    cells: IMap<ObjKey, InstanceId>,
-    task_id: TaskId,
-    outputs: IMap<ObjKey, InstanceId>,
-) -> bool {
-    &&& log_task_ids(log).contains(task_id)
-    &&& outputs.submap_of(cells)
-    &&& forall|p: int, slot: ObjKey|
-        #![trigger log[p], outputs.contains_key(slot)]
-        0 <= p < log.len() && log[p].task_id == task_id ==> (outputs.contains_key(slot)
-            <==> log[p].access_set.contains(slot.0) && slot.1 == version_after(log, p + 1, slot.0))
-}
-
 impl VdcState {
     pub(super) proof fn empty() -> (tracked state: Self)
         ensures
@@ -203,13 +187,23 @@ impl VdcState {
         task_id: TaskId,
         outputs: IMap<ObjKey, InstanceId>,
     ) -> bool {
-        log_assigns_outputs(self.log(), self.cells(), task_id, outputs)
+        &&& log_task_ids(self.log()).contains(task_id)
+        &&& outputs.submap_of(self.cells())
+        &&& forall|p: int, slot: ObjKey|
+            #![trigger self.log()[p], outputs.contains_key(slot)]
+            0 <= p < self.log().len() && self.log()[p].task_id == task_id ==> (outputs.contains_key(
+                slot,
+            ) <==> self.log()[p].access_set.contains(slot.0) && slot.1 == version_after(
+                self.log(),
+                p + 1,
+                slot.0,
+            ))
     }
 
     /// Every task whose outputs were registered in `prev` keeps them registered.
     pub open spec fn keeps_outputs(self, prev: VdcState) -> bool {
         forall|t: TaskId, outputs: IMap<ObjKey, InstanceId>|
-            #![trigger log_assigns_outputs(self.log(), self.cells(), t, outputs)]
+            #![trigger self.registered_outputs(t, outputs)]
             prev.registered_outputs(t, outputs) ==> self.registered_outputs(t, outputs)
     }
 

@@ -188,7 +188,7 @@ These are safety contracts for completed runs, not verified scheduling or recove
   Trusted predicate: `new` consumes a `wakeup_cap` and records its instance as `id`.
   Each instance has one `wakeup_cap`, so it has at most one `Wakeup`.
   `signal` requires that instance's `published` token, so publication precedes the wake.
-  It returns `Signaled` evidence whose `id` is that instance.
+  It returns a `Receipt` containing that token, so the receipt names the signaled instance.
   `wait` consumes the cell's one `wait_ticket` and returns a copy of the `published` token passed to `signal`.
   It completes only after `signal`; this ordering and its eventual completion form assumption A2.
   Justification: Tokio `Notify` performs the wake; notification delivery and executor scheduling remain progress assumptions.
@@ -205,13 +205,12 @@ These are safety contracts for completed runs, not verified scheduling or recove
   The `unpublished_take_panics` smoke case forges a `published` token and checks that a take with a clear bit panics.
   Downstream callers: `AuthorityCell::take_published`.
 
-- `Signaled` (verified tracked struct with a private ghost `id`)
-  Trusted predicate: only `Wakeup::signal` creates it, and its `id` names the signaled wakeup's instance.
+- `Receipt` (verified tracked struct with a private publication token)
+  Trusted predicate: only `Wakeup::signal` creates it, after signaling the wakeup that matches the supplied token.
   The private field keeps other modules from constructing it.
   Justification: it records an external effect that Verus cannot observe.
-  A receipt's type invariant requires that `id` equal the published instance, so a receipt cannot carry another wakeup's signal.
-  It grants no authority and feeds no safety contract.
-  Downstream callers: `AuthorityCell::publish_permit`.
+  Its instance identity comes directly from the publication token.
+  Downstream callers: `AuthorityCell::publish_permit` and terminal-permit collection.
 
 ### `verified_rt/authority_cell.rs`
 
@@ -220,9 +219,9 @@ The bit's atomic invariant owns the instance's `phase` token, and the bit is set
 Publication is one atomic store that runs the publish transition and deposits the permit.
 Consumption is one atomic swap; only a set bit lets it run the take transition and withdraw the permit.
 A wakeup without a set bit cannot produce a permit.
-On this path, only `Wakeup::signal` and `Wakeup::wait` call `Tracked::assume_new`; neither result can create a permit.
+On this path, only `Wakeup::wait` calls `Tracked::assume_new`; its result cannot create a permit.
 The returned permit's object, version, and authority identity follow from the TSM invariants.
-Publication returns a `Receipt`: the `published` token created by its atomic publication step and the `Signaled` evidence of the cell's own wakeup.
+Publication returns a `Receipt` that holds the atomic publication token and can only be created by signaling the cell's own wakeup.
 A receipt records that the cell was published and its taker was signaled; it cannot create a permit.
 The taker awaits once: `begin_wait` issues the cell's single wait ticket, and `Wakeup::wait` consumes it.
 `take_published` then swaps the bit; a set bit runs the take transition, and a clear bit calls `lost_wakeup`.

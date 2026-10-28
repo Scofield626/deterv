@@ -1,12 +1,12 @@
-# expect: verified_rt/authority_cell.rs: constructed value may fail to meet its declared type invariant
+# expect: verified_rt/authority_cell.rs: postcondition not satisfied
 diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 --- a/verified_rt/authority_cell.rs
 +++ b/verified_rt/authority_cell.rs
-@@ -182,7 +182,19 @@
+@@ -156,7 +156,19 @@
          atomic_with_ghost!(self.ready => store(true); ghost phase => {
              published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
          });
--        let Tracked(signaled) = self.wakeup.signal(Tracked(&published));
+-        self.wakeup.signal(Tracked(published))
 +        let tracked (_inv, decoy_permit) = crate::framework::permissions::init_obj_invariant(
 +            self.slot().0,
 +            SeqNum { value: INITIAL_VERSION },
@@ -19,7 +19,7 @@ diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 +        );
 +        let tracked decoy_published = do_publish(&decoy_inst, &mut decoy_phase, decoy_cap, decoy_permit);
 +        let decoy = Wakeup::new(Tracked(decoy_wakeup_cap));
-+        let Tracked(signaled) = decoy.signal(Tracked(&decoy_published));
-         Tracked(Receipt { published, signaled })
++        decoy.signal(Tracked(decoy_published))
      }
  
+     /// Await the predecessor publication once, then withdraw the permit.

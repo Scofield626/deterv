@@ -46,15 +46,23 @@ impl TrustedNotify {
     }
 }
 
-/// Evidence that `Wakeup::signal` ran on the wakeup of instance `id`.
-/// The private field makes `signal` its only creator.
-pub(super) tracked struct Signaled {
-    ghost id: InstanceId,
+/// Evidence that a cell's permit was published and its own wakeup was signaled.
+/// Only `Wakeup::signal` constructs a receipt, using that cell's publication token.
+pub(crate) tracked struct Receipt {
+    tracked published: AuthorityProtocol::published,
 }
 
-impl Signaled {
-    pub(super) closed spec fn id(&self) -> InstanceId {
-        self.id
+impl Receipt {
+    pub closed spec fn inst_id(self) -> InstanceId {
+        self.published.instance_id()
+    }
+
+    /// Borrow the publication token for a take that does not wait.
+    pub proof fn published(tracked &self) -> (tracked published: &AuthorityProtocol::published)
+        ensures
+            published.instance_id() == self.inst_id(),
+    {
+        &self.published
     }
 }
 
@@ -81,15 +89,15 @@ impl Wakeup {
     #[verifier::external_body]
     pub(super) fn signal(
         &self,
-        Tracked(published): Tracked<&AuthorityProtocol::published>,
-    ) -> (signaled: Tracked<Signaled>)
+        Tracked(published): Tracked<AuthorityProtocol::published>,
+    ) -> (receipt: Tracked<Receipt>)
         requires
             published.instance_id() == self.id(),
         ensures
-            signaled@.id() == self.id(),
+            receipt@.inst_id() == self.id(),
     {
         self.notify.notify_one();
-        Tracked::assume_new()
+        Tracked(Receipt { published })
     }
 
     /// Consumes the cell's one ticket and completes only after `signal` (assumption A2).

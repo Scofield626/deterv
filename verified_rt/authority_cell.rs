@@ -7,7 +7,8 @@
 //! Consumption is one atomic swap; only a set bit lets it run the take transition.
 //! Tokio wakeups grant no authority.
 use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
-use super::signal::{lost_wakeup, Signaled, Wakeup};
+pub(crate) use super::signal::Receipt;
+use super::signal::{lost_wakeup, Wakeup};
 use crate::framework::permissions::Permit;
 use crate::framework::types::*;
 use std::sync::Arc;
@@ -23,33 +24,6 @@ impl AtomicInvariantPredicate<InstanceId, bool, AuthorityProtocol::phase> for Ph
     open spec fn atomic_inv(id: InstanceId, ready: bool, phase: AuthorityProtocol::phase) -> bool {
         &&& phase.instance_id() == id
         &&& ready == phase.value() is Ready
-    }
-}
-
-/// Evidence that a cell's permit was published and its taker's wakeup was signaled.
-pub tracked struct Receipt {
-    tracked published: AuthorityProtocol::published,
-    tracked signaled: Signaled,
-}
-
-impl Receipt {
-    /// The signal woke this cell's own wakeup.
-    #[verifier::type_invariant]
-    closed spec fn wf(self) -> bool {
-        self.signaled.id() == self.published.instance_id()
-    }
-
-    /// The instance of the cell whose publication this receipt records.
-    pub closed spec fn inst_id(self) -> InstanceId {
-        self.published.instance_id()
-    }
-
-    /// The `published` token, which lets `take_published` take the permit without a wakeup.
-    pub proof fn published(tracked &self) -> (tracked published: &AuthorityProtocol::published)
-        ensures
-            published.instance_id() == self.inst_id(),
-    {
-        &self.published
     }
 }
 
@@ -182,8 +156,7 @@ impl AuthorityCell {
         atomic_with_ghost!(self.ready => store(true); ghost phase => {
             published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
         });
-        let Tracked(signaled) = self.wakeup.signal(Tracked(&published));
-        Tracked(Receipt { published, signaled })
+        self.wakeup.signal(Tracked(published))
     }
 
     /// Await the predecessor publication once, then withdraw the permit.

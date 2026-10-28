@@ -2,12 +2,12 @@
 diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 --- a/verified_rt/authority_cell.rs
 +++ b/verified_rt/authority_cell.rs
-@@ -182,7 +182,7 @@
+@@ -156,7 +156,7 @@
          atomic_with_ghost!(self.ready => store(true); ghost phase => {
              published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
          });
--        let Tracked(signaled) = self.wakeup.signal(Tracked(&published));
-+        let tracked signaled = Signaled { id: self.inst_id() };
-         Tracked(Receipt { published, signaled })
+-        self.wakeup.signal(Tracked(published))
++        Tracked(Receipt { published })
      }
  
+     /// Await the predecessor publication once, then withdraw the permit.

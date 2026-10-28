@@ -2,7 +2,7 @@
 diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 --- a/verified_rt/authority_cell.rs
 +++ b/verified_rt/authority_cell.rs
-@@ -141,7 +141,7 @@
+@@ -153,7 +153,7 @@
              use_type_invariant(self);
          }
          let tracked published;
@@ -10,4 +10,4 @@ diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 +        atomic_with_ghost!(self.ready => no_op(); ghost phase => {
              published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
          });
-         let Tracked(signaled) = self.wakeup.signal(Tracked(&published));
+         self.wakeup.signal(Tracked(published))
