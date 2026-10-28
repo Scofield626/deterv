@@ -53,7 +53,7 @@ An auditor reads these items as well:
 - `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, and the store identity and value views.
 - `framework/gsm.rs`: `well_formed` and `head`, which `VdcState::finish` names.
 - `verified_rt/state.rs`: the statement of `VdcState::finish`, `final_state`, `terminal_matches`, and the `TerminalPermits` views.
-- `verified_rt/vdc/history.rs`: `VdcState::wf` and the accessors that `finish` names.
+- `verified_rt/vdc/spec.rs`: `VdcState::wf` and the accessors that `finish` names.
 - `verified_rt/task/mod.rs`: the contracts of `spawn_task`, `join_with_state`, and `collect_terminal_permit`, which define the log, completed tasks, and terminal permits.
 - `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the statement of `finish_run`.
@@ -274,11 +274,11 @@ Single-run use remains a scope restriction, not a verified singleton property.
 The API does not verify isolation between runs or reject mixing their histories and completion evidence.
 
 `controller.rs` contains construction and task-ID allocation.
-`history.rs` contains `VdcState` and verified registration, completion accounting, and closure.
+`history.rs` contains the verified registration and closure steps that update `VdcState`.
 `controller.rs` also verifies cell creation and consumer-capability removal.
 `cells.rs` verifies task handoff registration and terminal claims.
 `task_spec.rs` contains task-input validation.
-`spec.rs` contains the task-input, dependency-slot, and registered-view specifications, and `proof.rs` contains their lemmas.
+`spec.rs` contains the task-input, dependency-slot, and registered-view specifications, plus `VdcState` and its transitions; `proof.rs` contains the lemmas.
 `register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
 Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
 

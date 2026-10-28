@@ -1,5 +1,5 @@
 //! Lemmas over the task-input, dependency-slot, and registered-view specifications.
-use super::history::VdcState;
+use super::spec::VdcState;
 use super::spec::{
     first_occurrence_map, first_seq_for_obj, next_slot_seq, obj_versions_access_set,
     obj_versions_match_registered_view, prior_slot_seq, registered_version_from_view,

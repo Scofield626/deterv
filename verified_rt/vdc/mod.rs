@@ -8,10 +8,10 @@
 //! appear in the public `spawn_task` contract.
 //!
 //! - `controller.rs`: construction and task-ID allocation
-//! - `history.rs`: `VdcState` and the verified registration, completion, and closure steps that change it
+//! - `history.rs`: verified registration and closure steps that update `VdcState`
 //! - `cells.rs`: verified handoff registration and terminal claims
 //! - `task_spec.rs`: validated task input
-//! - `spec.rs`: task-input, dependency-slot, and registered-view specifications
+//! - `spec.rs`: task-input, dependency-slot, and registered-view specifications, and `VdcState` with its transitions
 //! - `proof.rs`: lemmas over those specifications
 #![deny(unsafe_code)]
 
@@ -23,7 +23,7 @@ mod spec;
 mod task_spec;
 
 pub use controller::{VTaskId, Vdc};
-pub use history::VdcState;
+pub use spec::VdcState;
 pub use spec::{
     obj_versions_access_set, obj_versions_match_registered_view, registered_version_from_view,
     registered_view_after_verified_rt_registration,

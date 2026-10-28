@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::cells::AuthorityCellEntry;
-use super::history::VdcState;
+use super::spec::VdcState;
 use crate::framework::spec::sequential::Transaction;
 use crate::framework::types::*;
 use vstd::imap::IMap;
