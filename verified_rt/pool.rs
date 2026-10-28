@@ -58,8 +58,9 @@ impl<T> PoolHandle<T> {
     pub uninterp spec fn predicate(&self, value: T) -> bool;
 }
 
-/// No job submitted to any pool panics, including its factory, future, and the pool code that runs them.
-/// This assumption does not imply termination; verified job code can still panic.
+/// No job submitted to any pool panics, including its factory, its future, and the pool code that runs them.
+/// This assumption does not imply termination.
+/// Verified job code can still panic; Verus never proves this assumption behind a successful join.
 pub uninterp spec fn no_pool_job_panics() -> bool;
 
 /// Evidence that the pool accepted one detached factory; it carries no result.

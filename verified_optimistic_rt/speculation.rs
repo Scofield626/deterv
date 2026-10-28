@@ -2,6 +2,7 @@
 //! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
 //! The validator checks the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output and read sequence to the storage it read.
+//! `call_task` is the trusted adapter that turns a callback panic into `None`.
 // Postconditions name a `&mut` argument's entry value with `old` and its exit value with `final`.
 #![verifier::deprecated_postcondition_mut_ref_style(false)]
 
@@ -93,7 +94,7 @@ pub open spec fn deterministic_optimistic_task<S: OptimisticCommitStore, F, R>(
 }
 
 /// A retry can change reads, writes, and result without changing the transaction identity.
-/// Only `speculate` constructs this evidence, binding all three to one verified callback invocation.
+/// Only `speculate` constructs this evidence, binding all three to the invocation that `call_task` reports.
 /// Private fields prevent the validator from relabeling or mixing initial and retry outputs.
 pub(super) tracked struct Execution<F, V, R> {
     ghost task: F,
@@ -194,25 +195,54 @@ impl<F, V, R> Speculation<F, V, R> {
         &&& self.writes@ == self.execution@.writes()
         &&& self.result == self.execution@.result()
     }
+}
 
-    /// One invocation of `task` that read `values`.
-    #[verifier::prophetic]
-    pub(super) open spec fn from<S: OptimisticCommitStore<Value = V>>(
-        self,
-        task: F,
-        task_id: nat,
-        values: IMap<ObjId, V>,
-    ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>) {
-        &&& self.wf()
-        &&& self.execution@.invoked::<S>()
-        &&& self.execution@.task() == task
-        &&& self.execution@.task_id() == task_id
-        &&& self.execution@.input_state() == values
+/// No call of `task` panics, including its storage reads through `ReadView::get`.
+/// Callback termination is a separate liveness assumption.
+/// Verified view code can still panic; Verus never proves this no-panic assumption for a successful epoch.
+pub uninterp spec fn does_not_panic<F>(task: F) -> bool;
+
+/// Run one callback invocation; a panic, including one in a storage read, becomes `None`.
+/// `Some` states only what Verus derives for a direct call, which passes a reborrow of `view`.
+#[verifier::external_body]
+fn call_task<S: OptimisticCommitStore, T, F: Fn(&mut ReadView<S>) -> T>(
+    task: &F,
+    view: &mut ReadView<S>,
+) -> (out: Option<T>)
+    requires
+        forall|r: &mut ReadView<S>| #[trigger] task.requires((r,)),
+    ensures
+        out matches Some(output) ==> exists|r: &mut ReadView<S>| #[trigger]
+            task.ensures((r,), output) && *r == *old(view) && *final(r) == *final(view),
+        does_not_panic(*task) ==> out is Some,
+{
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(view))).ok()
+}
+
+/// `task` came back with one invocation that read `values`, or with none after it panicked.
+#[verifier::prophetic]
+pub(super) open spec fn speculated<S: OptimisticCommitStore, F, R>(
+    out: (F, Option<Speculation<F, S::Value, R>>),
+    task: F,
+    task_id: nat,
+    values: IMap<ObjId, S::Value>,
+) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
+    &&& out.0 == task
+    &&& match out.1 {
+        Some(speculation) => {
+            let e = speculation.execution@;
+            &&& speculation.wf()
+            &&& e.invoked::<S>()
+            &&& e.task() == task
+            &&& e.task_id() == task_id
+            &&& e.input_state() == values
+        },
+        None => !does_not_panic(task),
     }
 }
 
 /// Speculate with a fresh read sequence, including on retry.
-/// Return the task for possible retry.
+/// Return the task for possible retry, and no speculation if the callback panicked.
 pub(super) fn speculate<
     S: OptimisticCommitStore,
     R,
@@ -222,17 +252,19 @@ pub(super) fn speculate<
     epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
     task: F,
     task_id: Ghost<nat>,
-) -> (out: (F, Speculation<F, S::Value, R>))
+) -> (out: (F, Option<Speculation<F, S::Value, R>>))
     requires
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
-        out.0 == task,
-        out.1.from::<S>(task, task_id@, view_values(*store, epoch_local_committed)),
+        speculated::<S, F, R>(out, task, task_id@, view_values(*store, epoch_local_committed)),
 {
     // Run the callback on a fresh view; `fresh` keeps the entry state for the proof below.
     let mut view = ReadView::<S> { store, epoch_local_committed, reads: Vec::new() };
     let ghost fresh = view;
-    let output = task(&mut view);
+    let output = match call_task(&task, &mut view) {
+        Some(output) => output,
+        None => return (task, None),
+    };
 
     // Package the reads and output as execution evidence.
     // The proof uses `fresh` for inputs and the final view only for its reads, never for its store.
@@ -253,7 +285,7 @@ pub(super) fn speculate<
             task.ensures((v,), output) && *v == fresh && *final(v) == view;
         assert(execution.task.ensures((v,), output));
     }
-    (task, Speculation { reads, writes, result, execution: Tracked(execution) })
+    (task, Some(Speculation { reads, writes, result, execution: Tracked(execution) }))
 }
 
 } // verus!

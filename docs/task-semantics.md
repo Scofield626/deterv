@@ -131,7 +131,7 @@ After an error, the epoch-local committed store keeps the committed prefix, and 
 The validator joins speculations in input order and commits each one while later speculations still run.
 Commits go to the epoch-local committed store, so speculation keeps reading the unchanged epoch-start store.
 A retry runs on the validator, reads the epoch-local committed store before the store, and finishes before its commit.
-After the last join, the validator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store; failure returns an error.
+After the last join, the validator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store; `reclaim_store` panics if another owner remains.
 A read is stale exactly when an earlier commit in this epoch wrote its object, that is, when the epoch-local committed store holds that object.
 Validation requires that no read is stale.
 A stale read discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
@@ -151,6 +151,9 @@ Results and values are compared with spec equality, so their types need structur
 Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for the callbacks' specifications.
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
 A verified caller invokes `output.lemma_serial_results(tasks, initial, semantics)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
+Alternatively, `run_epoch_to_completion` composes the success and serial-result contracts in production.
+It requires the no-panic hypotheses and deterministic task contracts, calls `run_epoch`, and applies `lemma_serial_results` to its successful output.
+Its returning output completes every input task, has serial results and storage values, and leaves the epoch-local committed store empty.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and `deterministic_optimistic_task` supply the contract and read-coverage premises.
 The validator invariant supplies input agreement, because each committed read observed the value left by the preceding commits.
@@ -159,6 +162,17 @@ When validation fails, a retry against the committed prefix replaces all specula
 `EpochOutput::results` and `into_store` expose the values the theorem describes, so verified callers can chain epochs.
 `serial_results` in `tests/verus/optimistic_contract.rs` discharges the contract for a verified callback that reads and overwrites one object.
 It derives that the second task reads the first task's write and that storage holds the last write.
-Eventual completion remains outside the theorem.
+
+Verus also proves that, when no pool job panics and no input callback panics, `run_epoch` can return only `Ok`.
+These claims require all `run_epoch` preconditions, including an initially empty epoch-local committed store.
+The private `commit_next` contract proves that each successful step extends the committed prefix by exactly one and preserves its earlier executions and results.
+With the documented fairness, termination, and normal-completion assumptions, these no-panic hypotheses imply eventual `Ok`.
+Join completion follows from runnable-job execution and result delivery.
+With the deterministic-task, no-bypass, and faithful-storage assumptions, it commits each task once in input order and returns serial results and storage values.
+It makes at most two callback invocations per task: one speculation and, only when stale, one retry against the stable committed prefix.
+The finite eventuality argument and invocation bound are written arguments; Verus checks the prefix steps and their composition with serial results on return.
+The executable theorem `run_epoch_to_completion` exposes that composition; it does not prove eventual return.
+Reclaiming the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.
+The [optimistic liveness section](verus-tcb.md#optimistic-liveness) states the conditional theorem and separates these assumptions from the checked contracts.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

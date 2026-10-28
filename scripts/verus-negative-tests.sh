@@ -125,4 +125,14 @@ fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
 echo "reject_uncleared_epoch_local_committed: rejected"
 
+for case in reject_optimistic_pool_success reject_optimistic_callback_success; do
+    if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected at the successful-result precondition"
+done
+
 run_verus --crate-type lib tests/verus/optimistic_read_set.rs
