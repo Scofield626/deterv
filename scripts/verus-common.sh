@@ -33,7 +33,9 @@ prepare_verus_deps() {
 }
 
 run_verus() {
-    if ! "$VERUS" --version | grep -Fq "Version: $VERUS_VERSION"; then
+    local version_output
+    # Capture all output; `grep -q` can close the pipe early and fail under pipefail.
+    if ! version_output="$("$VERUS" --version)" || [[ "$version_output" != *"Version: $VERUS_VERSION"* ]]; then
         echo "error: use Verus $VERUS_VERSION (set VERUS to its executable path)" >&2
         return 1
     fi
