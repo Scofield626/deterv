@@ -7,7 +7,7 @@ use super::authority_cell::{
     cell_ids, distinct_slots, AuthorityCell, PriorCell, PriorToken, Receipt,
 };
 use super::authority_protocol::AuthorityProtocol;
-use super::pool::{LocalFuture, PoolHandle, Submitted, TrustedPool};
+use super::pool::{no_pool_job_panics, LocalFuture, PoolHandle, Submitted, TrustedPool};
 use super::state::{Authorities, TerminalPermits};
 use super::vdc::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
@@ -174,6 +174,7 @@ impl<T> TaskHandle<T> {
         requires
             self.wf(),
         ensures
+            no_pool_job_panics() ==> result is Ok,
             match result {
                 Ok(out) => out.1@.task_id() == self.task_id() && out.1@.outputs() == self.outputs(),
                 Err(_) => true,
@@ -194,6 +195,7 @@ impl<T> TaskHandle<T> {
             old(state).registered_outputs(self.task_id(), self.outputs()),
             old(state).inputs_published(self.task_id()),
         ensures
+            no_pool_job_panics() ==> result is Ok,
             state.wf(),
             state.cells() == old(state).cells(),
             state.is_closed() == old(state).is_closed(),

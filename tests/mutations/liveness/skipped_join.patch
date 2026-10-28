@@ -1,0 +1,21 @@
+# expect: verified_rt/task.rs: postcondition not satisfied
+--- a/verified_rt/task.rs
++++ b/verified_rt/task.rs
+@@ -209,16 +209,7 @@
+                 Err(_) => old(state).completed(),
+             },
+     {
+-        match self.join_with_completion() {
+-            Ok((value, completion)) => {
+-                let Tracked(done) = completion;
+-                proof {
+-                    state.record_completion(done);
+-                }
+-                Ok(value)
+-            },
+-            Err(error) => Err(error),
+-        }
++        Err("skipped join".to_string())
+     }
+ 
+     /// Convenience join for callers that do not retain proof of completion.

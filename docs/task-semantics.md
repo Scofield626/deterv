@@ -109,6 +109,10 @@ Mutation checks reject omitted, substituted, or late application and reject call
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
 
+The production `finish_run` composes producer-first joins and terminal collection with `VdcState::finish` under the no-panic pool hypothesis.
+Its returning result certifies all registered task IDs and serial object versions; it does not establish equality of callback results or storage values.
+The [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions) supply the separate eventual-return argument.
+
 ## Optimistic epochs
 
 The optimistic runtime records dynamic reads through `ReadView::get` instead of requiring a declared access set.

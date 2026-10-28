@@ -49,7 +49,8 @@ echo "unpermitted write: rejected"
 
 run_verus --crate-type lib tests/verus/completion.rs
 for case in reject_missing_completion reject_foreign_terminal reject_wrong_terminal_version \
-    reject_join_before_producer reject_record_before_producer; do
+    reject_join_before_producer reject_record_before_producer \
+    reject_pessimistic_pool_success reject_run_handle_coverage reject_run_terminal_coverage; do
     if run_verus --crate-type lib tests/verus/completion.rs \
         --cfg "$case" >"$output" 2>&1; then
         echo "error: $case unexpectedly verified" >&2

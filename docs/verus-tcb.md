@@ -136,7 +136,11 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 
 - `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.
+  If `no_pool_job_panics()` holds and the join returns, its result is `Ok`.
+  This uninterpreted predicate excludes panics in every pool job, including factories, futures, and pool code; Verus does not prove it.
+  It does not imply termination.
   Justification: consuming the result receiver returns a future's output at most once.
+  Workers drain their local tasks without cancelling jobs, so a returned error means the factory or future panicked.
   Dropping a handle detaches its task rather than aborting it.
   Downstream callers: verified `TaskHandle` join methods.
 
@@ -189,7 +193,8 @@ These are safety contracts for completed runs, not verified scheduling or recove
 - `lost_wakeup` (`external_body`)
   Trusted predicate: requires `false` and panics.
   Justification: the post-wake take calls it when the real ready bit is clear.
-  Verus proves that branch unreachable from the token that `wait` returns, so only liveness relies on A2.
+  Verus proves that branch unreachable using the token that `wait` returns, so proving that this panic cannot occur depends on A2.
+  Permit withdrawal remains guarded by the real bit and the authority-cell invariant.
   A broken wakeup therefore panics instead of producing a permit.
   The `unpublished_take_panics` smoke case forges a `published` token and checks that a take with a clear bit panics.
   Downstream callers: `AuthorityCell::take_published`.
@@ -327,25 +332,39 @@ reasoning. The exception is `run_refinement_chain` and its `run_refinement_e2e`
 entry: allocation, spawning, joins, closure, terminal collection, and loop invariants are verified. Only
 `e2e_pool_store` construction is trusted and it has no ghost postconditions.
 
-The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, joins them in log order, and collects the final permits before calling `finish`.
-It also includes a task with no accesses, whose completion must still be recorded.
+The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, then calls the production `finish_run` composition.
+It also includes a task with no accesses, whose completion must still be recorded; the harness separately exercises a run with no tasks.
 The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
 
 ## Pessimistic liveness assumptions
 
+`finish_run` in `verified_rt/liveness.rs` is the production composition theorem for a finite registered run.
+It requires log-ordered handles for every registered task and a list containing each registered object's terminal slot exactly once.
+Handles and controller state must belong to the same execution run, following the existing single-controller scope.
+This API restriction is assumed; the contracts do not prove the origin of empty-access handles.
+It closes registration, joins each task after deriving its input receipts from the completed prefix, and collects every terminal permit.
+The no-panic pool hypothesis makes each returning join successful; the function then applies `VdcState::finish`.
+Its returning output certifies completion of every registered task and object versions equal to `sequential_execution`.
+It also returns the task results in join order, but does not prove equality of result values or storage values with serial execution.
+Those value claims still need the separate task-semantic argument.
+`completed_run` in `tests/verus/completion.rs` consumes the production contract for arbitrary finite input.
+Negative callers omit the no-panic hypothesis, a task handle, or terminal-object coverage; mutations skip a join or terminal collection.
+Verus checks this returning-result composition; eventual return remains the written argument below.
+
 Consider a verified coordinator that registers tasks, closes the controller, joins each task with `join_with_state` after its producers, and collects every final permit.
-Assume A1–A5 below, and assume that no task panics.
+Assume A1–A6 below, including `no_pool_job_panics()`.
 Then every registered task completes, and every call that the coordinator makes returns.
 Every join returns `Ok`, so the coordinator holds every premise of `VdcState::finish`.
 
 | ID | Assumption | Boundary |
 |---|---|---|
-| A1 | The pool runs every submitted job, polls every woken future on its worker, and delivers each result to its join | `TrustedPool`, `PoolHandle::join`, Tokio `LocalSet` |
+| A1 | The pool runs every submitted job, polls every woken future on its worker, and delivers each result to its join. No pool job panics (`no_pool_job_panics`) | `TrustedPool`, `PoolHandle::join`, Tokio `LocalSet` |
 | A2 | A `Wakeup::wait` completes only after `signal` on the same wakeup, which makes the publication visible to the waiter. After that signal, the wait completes and its executor polls it again | `Wakeup`, Tokio `Notify`, the worker executor |
 | A3 | Storage operations return | User-provided `CommitStore` |
 | A4 | Task bodies return without blocking on other tasks | Application code |
 | A5 | The coordinator never runs on a pool worker | Coordinator code, whose `join` calls block their thread |
+| A6 | Submission, allocation, notification, and destruction finish normally | Pool submission, allocations, wakeups, and destructors of storage, callbacks and their captured values, task results, and store values |
 
 Verus checks the following.
 Each task completion carries one receipt per successor cell, and each receipt comes from the cell's atomic publication and a signal of its wakeup.
@@ -360,11 +379,11 @@ One step remains a written argument: a joined task finishes once its inputs are 
 The worker awaits only the predecessor cells from its registration; Verus does not track which cells a future awaits.
 Its future suspends only at its input waits; its other steps are the body, storage operations, and verified code with checked termination.
 Each wait returns by A2, whose ordering makes the swap see the set bit, so `lost_wakeup` does not run.
-The body returns by A4, storage by A3, and publication never blocks.
+The body returns by A4 and storage by A3; A6 covers surrounding allocation, publication, and destruction.
 A1 starts the future and delivers its result.
 
 This claim excludes two cases.
-A task that panics never publishes, so later tasks on its objects and their joins wait forever.
+A task that panics before publishing can leave later tasks on its objects and their joins waiting forever.
 Detached tasks return no completion evidence, so their receipts never reach `VdcState`, and later tasks that read their outputs cannot be joined with `join_with_state`.
 
 `Cargo.toml` pins Tokio 1.50.0 because A1 and A2 rely on its cross-thread `LocalSet` wakeup.

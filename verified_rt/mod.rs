@@ -16,13 +16,14 @@
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `state`   | `Authorities` and `TerminalPermits`                  |
 //! | `task`    | `spawn_task` orchestration       |
+//! | `liveness` | `finish_run` composes joins, terminal collection, and completion |
 //!
 //! # Trust surface
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
 //! | `Wakeup::{new,signal,wait}`, `Signaled` | Tokio notification; `new` binds the wakeup to its cell's instance; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token (A2) |
-//! | `lost_wakeup`                  | Panics if a wake arrives without publication; Verus proves it unreachable from the `published` token, so only liveness relies on A2 |
+//! | `lost_wakeup`                  | Panics if a wake arrives without publication; proving this panic cannot occur uses A2; the real bit guards permit withdrawal |
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |
@@ -52,13 +53,17 @@
 //! # Liveness
 //!
 //! Consider a coordinator that joins each task after its producers. Under
-//! assumptions A1–A5 in `docs/verus-tcb.md`, and if no task panics, every
+//! assumptions A1–A6 in `docs/verus-tcb.md`, including no pool-job panics, every
 //! registered task completes and every coordinator call returns. Verus checks
 //! publication receipts, the ticketed wait, submission evidence, and
-//! producer-first joins; `docs/verus-tcb.md` states the remaining written step.
+//! producer-first joins. `finish_run` composes them with `VdcState::finish` for
+//! arbitrary finite registered runs; its returning output certifies task completion
+//! and serial object versions. `docs/verus-tcb.md` states the remaining written
+//! eventual-return argument.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;
+mod liveness;
 pub mod pool;
 pub mod signal;
 mod state;
@@ -66,6 +71,7 @@ pub mod store;
 pub mod task;
 pub mod vdc;
 
+pub use liveness::finish_run;
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
 pub use state::{Authorities, TerminalPermits};

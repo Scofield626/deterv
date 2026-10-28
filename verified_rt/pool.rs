@@ -58,6 +58,10 @@ impl<T> PoolHandle<T> {
     pub uninterp spec fn predicate(&self, value: T) -> bool;
 }
 
+/// No job submitted to any pool panics, including its factory, future, and the pool code that runs them.
+/// This assumption does not imply termination; verified job code can still panic.
+pub uninterp spec fn no_pool_job_panics() -> bool;
+
 /// Evidence that the pool accepted one detached factory; it carries no result.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(T)]
@@ -100,6 +104,7 @@ pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (
             Ok(value) => handle.predicate(value),
             Err(_) => true,
         },
+        no_pool_job_panics() ==> result is Ok,
 ;
 
 } // verus!
