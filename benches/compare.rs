@@ -1,8 +1,9 @@
 //! Compare verified and unverified pessimistic and optimistic runtimes, and Aptos Block-STM,
 //! over one pre-generated workload, with calibrated per-task work and tail-latency capture.
 //!
-//! The runtimes live in one binary (the unverified runtimes link from the Cargo library
-//! so Verus does not try to verify tokio). Compiled via `scripts/verus-compare.sh`.
+//! The runtimes live in one binary. The unverified runtimes link from the Cargo library,
+//! which builds the generated Aptos sources and keeps them and tokio out of Verus.
+//! Compiled via `scripts/verus-compare.sh`.
 //!
 //! Methodology mirrors tokio-boc: pre-generated replayable request stream,
 //! calibrated spin emulating real work, per-task latency, throughput.

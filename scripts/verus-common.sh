@@ -19,7 +19,7 @@ prepare_verus_deps() {
 
     local rel="$VERUS_DEPS_TARGET_DIR/release"
     # The Block-STM feature also builds dashmap 7; select dashmap 6 by its source path.
-    DASHMAP_RLIB="$(grep -l 'dashmap-6\.' "$rel"/deps/libdashmap-*.rlib | head -1)"
+    DASHMAP_RLIB="$(grep -l 'dashmap-6\.' "$rel"/deps/libdashmap-*.rlib | head -1 || true)"
     TOKIO_RLIB="$(find "$rel" -name 'libtokio-*.rlib' | head -1)"
     CROSSBEAM_RLIB="$(find "$rel" -name 'libcrossbeam_channel-*.rlib' | head -1)"
     JEMALLOC_RLIB="$(find "$rel" -name 'libtikv_jemallocator-*.rlib' | head -1)"

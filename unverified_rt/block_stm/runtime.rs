@@ -25,7 +25,8 @@ pub struct BlockStmOutput<O> {
 pub struct BlockStmRuntime<S: CommitStore, E> {
     store: Arc<S>,
     pool: WorkerPool,
-    // Frees each block's version map and read sets off the caller's path, like Aptos's DEFAULT_DROPPER.
+    // Frees each successful block's version map and read sets off the caller's path, like Aptos's DEFAULT_DROPPER.
+    // One thread suffices because blocks run one at a time.
     dropper: WorkerPool,
     executors: Vec<E>,
     usable: bool,
@@ -53,7 +54,7 @@ impl<S: CommitStore, E> BlockStmRuntime<S, E> {
         Self {
             store: Arc::new(store),
             pool,
-            dropper: WorkerPool::new(8, None),
+            dropper: WorkerPool::new(1, None),
             executors,
             usable: true,
         }

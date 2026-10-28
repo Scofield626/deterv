@@ -2,7 +2,6 @@
 
 set -euo pipefail
 
-# Block-STM runs from the Cargo library, which needs the Aptos submodule.
 VERUS_DEPS_FEATURES=aptos-block-stm
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 

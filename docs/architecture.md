@@ -94,11 +94,12 @@ Both optimistic runners use `InMemoryOptimisticStore`, with capacity reserved fo
 Each runner commits into a second, empty `InMemoryOptimisticStore`, its epoch-local committed store, and merges it into the store when an epoch ends.
 A successful epoch leaves the epoch-local committed store empty, so neither runner clears storage between epochs.
 Both runners make the same storage calls to validate and commit each transaction.
-The Block-STM runner replays the same blocks through `BlockStmRuntime` over one `InMemoryOptimisticStore`.
-Its reads wait on unresolved earlier writers instead of failing validation later.
-It applies accepted writes after each block, whereas the optimistic runners commit during speculation and merge at epoch end.
-The comparison links the unverified runtimes from the Cargo library with the `aptos-block-stm` feature, so it needs the Aptos submodule.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
+The Block-STM runner replays the same blocks through `BlockStmRuntime` over one `InMemoryOptimisticStore`.
+Its reads wait on unresolved earlier writers, then validation aborts and re-executes any stale reader.
+It applies accepted writes after each block, whereas the optimistic runners commit during speculation and merge at epoch end.
+Each optimistic runtime uses one helper thread beside its workers: the validator on the calling thread, or Block-STM's dropper thread.
+The comparison links the unverified runtimes from the Cargo library with the `aptos-block-stm` feature, so it needs the Aptos submodule.
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.
 The `suite.rs` test entry is deliberately not named `main.rs`: Cargo auto-discovers a test directory containing `main.rs`, while this suite requires the Verus toolchain.

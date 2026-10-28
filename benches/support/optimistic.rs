@@ -233,7 +233,6 @@ pub fn run_round_block_stm(
                 move |request: &Vec<(u64, u64)>,
                       view: &mut BlockStmReadView<'_, Store>|
                       -> AttemptResult<(), (), Infallible> {
-                    // A dependency halt must stop the attempt before its work.
                     let writes = request
                         .iter()
                         .map(|(id, _)| {
