@@ -1,13 +1,13 @@
-# expect: verified_rt/signal.rs: Cannot show invariant holds at end of block
-diff --git a/verified_rt/signal.rs b/verified_rt/signal.rs
---- a/verified_rt/signal.rs
-+++ b/verified_rt/signal.rs
-@@ -110,7 +110,7 @@
-         proof {
+# expect: verified_rt/authority_cell.rs: Cannot show invariant holds at end of block
+diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
+--- a/verified_rt/authority_cell.rs
++++ b/verified_rt/authority_cell.rs
+@@ -153,7 +153,7 @@
              use_type_invariant(self);
          }
--        atomic_with_ghost!(self.ready => store(true); ghost payload => {
-+        atomic_with_ghost!(self.ready => store(false); ghost payload => {
-             payload = Some(token);
+         let tracked published;
+-        atomic_with_ghost!(self.ready => store(true); ghost phase => {
++        atomic_with_ghost!(self.ready => store(false); ghost phase => {
+             published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
          });
-         self.wakeup.signal();
+         self.wakeup.signal(Tracked(published))

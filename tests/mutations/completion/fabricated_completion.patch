@@ -2,20 +2,19 @@
 diff --git a/verified_rt/task.rs b/verified_rt/task.rs
 --- a/verified_rt/task.rs
 +++ b/verified_rt/task.rs
-@@ -787,15 +787,7 @@
-             lemma_next_slot_seq_entry(obj_versions@, i);
+@@ -842,14 +842,7 @@
+             assert(next_cells@[i].slot() == next_slot_seq(obj_versions@)[i]);
          }
      }
 -    let completion = publish_successor_cells(
 -        &next_cells,
 -        Tracked(publish_caps),
--        Tracked(phases),
 -        committed,
 -        Ghost(store.id()),
 -        Ghost(task_id),
 -        Ghost(write_data@),
 -    );
-+    let completion = Tracked(TaskCompletion { task_id });
++    let completion = Tracked(TaskCompletion { task_id, receipts: IMap::tracked_empty() });
      (value, completion)
  }
  

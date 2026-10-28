@@ -11,7 +11,7 @@
 //!      - refinement         — abstraction, determinism theorem
 //!
 //!   2. Verified runtime (verified_rt/)
-//!      - signal         — GhostOneShot (Tokio notification and tracked-token relay)
+//!      - signal         — trusted Tokio wakeup for authority cells
 //!      - vdc            — Vdc (DashMap sharded dependency controller)
 //!      - pool           — TrustedPool, PoolHandle (worker-local Tokio executors)
 //!      - task           — spawn_task (pool-based lifecycle)

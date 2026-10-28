@@ -237,7 +237,7 @@ tokenized_state_machine! { AuthorityProtocol {
     field phase: Phase,                      // Pending | Ready | Taken
     field authority: Option<Permit>,    // stored while phase == Ready
     field publish_cap: Option<()>,           // one-shot capability for publisher
-    field take_cap: Option<()>,              // one-shot capability for successor
+    field take_cap: Option<bool>,            // one-shot capability for successor; begin_wait clears the flag
 
     transition!{ publish(p: Permit) { /* Pending → Ready, store p */ } }
     transition!{ take() -> Permit    { /* Ready → Taken, yield authority */ } }
@@ -273,8 +273,11 @@ Harvest checks each permit against the authority ID and final version recorded i
 fn spawn_task(pool, store, vdc, task_spec, task_id,
     Tracked(vdc_state), Tracked(authorities), body)
 {
-    spawn_task_impl(pool, store, vdc, task_spec, task_id,
-        Tracked(vdc_state), Tracked(authorities), body, false).unwrap()
+    match spawn_task_impl(pool, store, vdc, task_spec, task_id,
+        Tracked(vdc_state), Tracked(authorities), body, false) {
+        Spawned::Joinable(handle) => handle,
+        Spawned::Detached(_) => unreached(),
+    }
 }
 
 // Worker (concurrent, parallel execution)
@@ -313,13 +316,14 @@ The framework guarantees safety (if all tasks commit, the result is deterministi
 For the pessimistic runtime, progress follows from a structural argument: dependencies only point backward in the reference total order, so the wait graph is acyclic by construction.
 A task waits only on signals from predecessors that are strictly earlier in the reference order; those predecessors in turn wait only on their own earlier predecessors.
 No cycle is possible, but progress also requires that tasks complete successfully: a rejected or panicking task may hold permits and strand successors.
-Closing prevents registration without waiting for workers; terminal permission collection can block until publication.
+Closing prevents registration without waiting for workers; terminal collection takes each final permit with its recorded receipt, so it does not block.
+Verus checks the receipts and producer-first joins that this argument uses; [verus-tcb.md](verus-tcb.md#pessimistic-liveness-assumptions) lists the remaining assumptions and the written step.
 
 **Trust surface.**
 The verification boundary separates four layers: (1) the framework contract and refinement theorem (fully verified), (2) the pessimistic authority-cell protocol (fully verified), (3) the per-object concurrent commit mechanism (fully verified), and (4) the exec substrate (thread pool, async notifications, and store), which is trusted.
 The trusted substrate consists of `external_body` wrappers around standard concurrency primitives (`std::thread`, `crossbeam-channel`, Tokio) and the user-provided `CommitStore`.
 Controller registration verifies its standard-library map operations against vstd's collection specifications and assumes the `ObjId` key model.
-The phase-token relay verifies atomic ownership transfer; notification only wakes a consumer and cannot create a token.
+The authority cell's atomic ready bit owns the phase token; notification only wakes a consumer and cannot create a permit or a capability.
 This follows the standard Verus systems pattern: verify the ghost protocol end-to-end, trust the OS and concurrency substrate.
 See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 

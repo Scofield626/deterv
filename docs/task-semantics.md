@@ -101,12 +101,17 @@ Equal final access counts alone are insufficient.
 `StoreWitness` records the store identity, task ID, exact ordered writes, and the permits borrowed during application.
 `CommittedEffects` binds that witness to the advanced permits; release requires a match with the caller's intended store, task, and writes.
 The pessimistic worker checks this match before publishing successors, then consumes the witness to create an opaque `TaskCompletion`.
+That completion carries one publication receipt per successor cell.
 Empty-access tasks also require application evidence.
 The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
 The optimistic validator uses the input index as the task ID and applies writes through `StoreHandle<S, Optimistic>::write` instead.
 Mutation checks reject omitted, substituted, or late application and reject callers that rely only on the version contract.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
+
+`finish_run` composes producer-first joins and terminal collection with `VdcState::finish` under the no-panic pool hypothesis.
+Its returning result certifies all registered task IDs and serial object versions; it does not establish equality of callback results or storage values.
+The [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions) supply the separate eventual-return argument.
 
 ## Optimistic epochs
 
@@ -146,7 +151,7 @@ Results and values are compared with spec equality, so their types need structur
 Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for the callbacks' specifications.
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
 A verified caller invokes `output.lemma_serial_results(tasks, initial, semantics)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
-Alternatively, `run_epoch_to_completion` composes the success and serial-result contracts in production.
+Alternatively, `run_epoch_to_completion` composes the success and serial-result contracts in the runtime API.
 It requires the no-panic hypotheses and deterministic task contracts, calls `run_epoch`, and applies `lemma_serial_results` to its successful output.
 Its returning output completes every input task, has serial results and storage values, and leaves the epoch-local committed store empty.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.

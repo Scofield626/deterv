@@ -1,9 +1,9 @@
-//! Dependency signals: an async ghost-token relay and a legacy blocking harness signal.
-//! `AuthorityCell` uses `GhostOneShot`; `TrustedNotify` remains for existing harness callers.
+//! Trusted wakeups: the Tokio notification used by `AuthorityCell` and a legacy blocking harness signal.
+//! `TrustedNotify` remains for existing harness callers.
 use std::sync::{Condvar, Mutex};
 
+use super::authority_protocol::AuthorityProtocol;
 use crate::framework::types::*;
-use vstd::atomic_ghost::*;
 use vstd::prelude::*;
 
 verus! {
@@ -46,107 +46,83 @@ impl TrustedNotify {
     }
 }
 
-/// Runtime wakeups carry no proof resources or readiness guarantees.
+/// Evidence that a cell's permit was published and its own wakeup was signaled.
+/// Only `Wakeup::signal` constructs a receipt, using that cell's publication token.
+pub(crate) tracked struct Receipt {
+    tracked published: AuthorityProtocol::published,
+}
+
+impl Receipt {
+    pub closed spec fn inst_id(self) -> InstanceId {
+        self.published.instance_id()
+    }
+
+    /// Borrow the publication token for a take that does not wait.
+    pub proof fn published(tracked &self) -> (tracked published: &AuthorityProtocol::published)
+        ensures
+            published.instance_id() == self.inst_id(),
+    {
+        &self.published
+    }
+}
+
+/// Tokio notification for one authority cell; it grants no authority.
 #[verifier::external_body]
-struct Wakeup {
+pub(super) struct Wakeup {
     notify: tokio::sync::Notify,
 }
 
 impl Wakeup {
+    /// The authority-cell instance this wakeup serves.
+    pub uninterp spec fn id(&self) -> InstanceId;
+
+    /// Consuming the instance's only `wakeup_cap` gives each instance at most one `Wakeup`.
     #[verifier::external_body]
-    fn new() -> Self {
+    pub(super) fn new(Tracked(cap): Tracked<AuthorityProtocol::wakeup_cap>) -> (wakeup: Self)
+        ensures
+            wakeup.id() == cap.instance_id(),
+    {
         Self { notify: tokio::sync::Notify::new() }
     }
 
+    /// Requiring the `published` token orders publication before the wake.
     #[verifier::external_body]
-    fn signal(&self) {
-        self.notify.notify_one();
-    }
-
-    #[verifier::external_body]
-    async fn wait(&self) {
-        self.notify.notified().await ;
-    }
-}
-
-struct RelayPredicate;
-
-impl<G> AtomicInvariantPredicate<spec_fn(G) -> bool, bool, Option<G>> for RelayPredicate {
-    open spec fn atomic_inv(pred: spec_fn(G) -> bool, ready: bool, payload: Option<G>) -> bool {
-        &&& ready == payload.is_some()
-        &&& payload matches Some(token) ==> pred(token)
-    }
-}
-
-/// Transfers an owned token through an atomic slot; notifications only wake the consumer.
-/// Authority-cell capabilities restrict each cell to one send and one take.
-#[verifier::reject_recursive_types(G)]
-pub struct GhostOneShot<G> {
-    ready: AtomicBool<spec_fn(G) -> bool, Option<G>, RelayPredicate>,
-    wakeup: Wakeup,
-}
-
-impl<G> GhostOneShot<G> {
-    pub closed spec fn pred(&self) -> spec_fn(G) -> bool {
-        self.ready.constant()
-    }
-
-    #[verifier::type_invariant]
-    closed spec fn wf(&self) -> bool {
-        self.ready.well_formed()
-    }
-
-    pub fn new(Ghost(pred): Ghost<spec_fn(G) -> bool>) -> (result: Self)
-        ensures
-            result.pred() == pred,
-    {
-        Self { ready: AtomicBool::new(Ghost(pred), false, Tracked(None)), wakeup: Wakeup::new() }
-    }
-
-    pub fn send(&self, Tracked(token): Tracked<G>)
+    pub(super) fn signal(
+        &self,
+        Tracked(published): Tracked<AuthorityProtocol::published>,
+    ) -> (receipt: Tracked<Receipt>)
         requires
-            (self.pred())(token),
+            published.instance_id() == self.id(),
+        ensures
+            receipt@.inst_id() == self.id(),
     {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(self.ready => store(true); ghost payload => {
-            payload = Some(token);
-        });
-        self.wakeup.signal();
+        self.notify.notify_one();
+        Tracked(Receipt { published })
     }
 
-    /// Only the successful atomic claim can withdraw the publisher's token.
-    fn try_take(&self) -> (result: (bool, Tracked<Option<G>>))
+    /// Consumes the cell's one ticket and completes only after `signal` (assumption A2).
+    /// The returned token is a copy of the one passed to `signal`.
+    #[verifier::external_body]
+    pub(super) async fn wait(&self, ticket: Tracked<AuthorityProtocol::wait_ticket>) -> (published:
+        Tracked<AuthorityProtocol::published>)
+        requires
+            ticket@.instance_id() == self.id(),
         ensures
-            result.0 == result.1@.is_some(),
-            result.1@ matches Some(token) ==> (self.pred())(token),
+            published@.instance_id() == self.id(),
     {
-        proof {
-            use_type_invariant(self);
-        }
-        let tracked result;
-        let ready =
-            atomic_with_ghost!(self.ready => swap(false); ghost payload => {
-            result = payload;
-            payload = None;
-        });
-        (ready, Tracked(result))
+        self.notify.notified().await ;
+        Tracked::assume_new()
     }
+}
 
-    #[verifier::exec_allows_no_decreases_clause]
-    pub async fn wait(&self) -> (result: Tracked<G>)
-        ensures
-            (self.pred())(result@),
-    {
-        loop {
-            self.wakeup.wait().await ;
-            let (ready, Tracked(payload)) = self.try_take();
-            if ready {
-                return Tracked(payload.tracked_unwrap());
-            }
-        }
-    }
+/// Reached only if a wakeup completes without publication, which A2 excludes.
+/// Panicking keeps such a wakeup from producing a permit.
+#[verifier::external_body]
+pub(super) fn lost_wakeup() -> !
+    requires
+        false,
+{
+    panic!("authority cell woke without publication")
 }
 
 } // verus!

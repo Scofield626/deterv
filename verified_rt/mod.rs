@@ -10,18 +10,20 @@
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
 //! | `authority_cell` | Internal per-slot authority-transfer substrate |
-//! | `signal`  | `TrustedNotify` + `GhostOneShot<G>` (legacy blocking signal / async ghost channel) |
+//! | `signal`  | `TrustedNotify` + `Wakeup` (legacy blocking signal / Tokio wakeup for authority cells) |
 //! | `vdc`     | `Vdc` (`HashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `state`   | `Authorities` and `TerminalPermits`                  |
 //! | `task`    | `spawn_task` orchestration       |
+//! | `liveness` | `finish_run` composes joins, terminal collection, and completion |
 //!
 //! # Trust surface
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `GhostOneShot::{send,wait}`    | cross-thread relay of the one `phase` token (Tokio notification permit); the **only** handoff-content trust |
+//! | `Wakeup::{new,signal,wait}`, `Receipt` | Tokio notification; `new` binds the wakeup to its cell's instance; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token (A2) |
+//! | `lost_wakeup`                  | Panics if a wake arrives without publication; proving this panic cannot occur uses A2; the real bit guards permit withdrawal |
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` — controller cap/cell bookkeeping |
 //! | `TrustedPool` worker loop      | Tokio local executors + `std::thread`   |
 //! | `store::reject_access`         | Unconditional panic on invalid access |
@@ -32,21 +34,36 @@
 //! per-object ghost permits via `AtomicInvariant`/`GhostVar` (verified).
 //! Setup retains initial permissions in the coordinator's tracked state.
 //! First registration transfers them directly; each worker's `publish_permit` runs the
-//! verified `do_publish` + relays the `Ready` phase token through
-//! `GhostOneShot`, and `wait_and_take` runs the verified `do_take` withdraw
-//! (its permit content proven from `wf_authority_content` — no `assume_new`).
-//! `publish_cap` / `take_cap` / `phase` tokens come from the verified
-//! `AuthorityProtocol` state machine, which enforces the full
-//! `Pending -> Ready(Permit) -> Taken` lifecycle.
+//! verified `do_publish` in the atomic store that sets the cell's ready bit, and
+//! `wait_and_take` runs the verified `do_take` in the atomic swap that clears it
+//! (its permit content proven from `wf_authority_content`, not from the wakeup).
+//! `publish_cap` / `take_cap` tokens come from the verified `AuthorityProtocol`
+//! state machine, which enforces the full `Pending -> Ready(Permit) -> Taken`
+//! lifecycle; the cell's atomic invariant holds the `phase` token.
+//! Publication returns a receipt, and `TaskCompletion` carries one receipt per
+//! successor cell.
 //!
-//! `VdcState` records registration history and successful completion tokens.
-//! Closing freezes registration; collection obtains terminal object permits. Its `finish`
+//! `VdcState` records registration history, each created cell's identity, and the
+//! receipts of joined tasks. Closing freezes registration; collection takes each
+//! terminal permit with its recorded receipt, without waiting. Its `finish`
 //! theorem derives version/count and completion correspondence for arbitrary
 //! logs. Final store-value equality additionally needs the workload assumptions
 //! and semantic induction in `docs/task-semantics.md`.
+//!
+//! # Liveness
+//!
+//! Consider a coordinator that joins each task after its producers. Under
+//! assumptions A1–A6 in `docs/verus-tcb.md`, including no pool-job panics, every
+//! registered task completes and every coordinator call returns. Verus checks
+//! publication receipts, the ticketed wait, submission evidence, and
+//! producer-first joins. `finish_run` composes them with `VdcState::finish` for
+//! arbitrary finite registered runs; its returning output certifies task completion
+//! and serial object versions. `docs/verus-tcb.md` states the remaining written
+//! eventual-return argument.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
-mod authority_protocol;
+pub(crate) mod authority_protocol;
+mod liveness;
 pub mod pool;
 pub mod signal;
 mod state;
@@ -54,6 +71,7 @@ pub mod store;
 pub mod task;
 pub mod vdc;
 
+pub use liveness::finish_run;
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
 pub use state::{Authorities, TerminalPermits};

@@ -9,6 +9,7 @@
 //! Performance comparisons therefore include scheduling differences between the
 //! verified and unverified pessimistic runtimes.
 use std::future::Future;
+use std::marker::PhantomData;
 use std::pin::Pin;
 
 use vstd::future::*;
@@ -62,6 +63,17 @@ impl<T> PoolHandle<T> {
 /// Verified job code can still panic; Verus never proves this assumption behind a successful join.
 pub uninterp spec fn no_pool_job_panics() -> bool;
 
+/// Evidence that the pool accepted one detached factory; it carries no result.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+pub struct Submitted<T> {
+    _marker: PhantomData<T>,
+}
+
+impl<T> Submitted<T> {
+    pub uninterp spec fn predicate(&self, value: T) -> bool;
+}
+
 pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, factory: F) -> (handle:
     PoolHandle<T>) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: Send + 'static
     requires
@@ -75,9 +87,13 @@ pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, factor
 pub assume_specification<F, T>[ TrustedPool::submit_detached ](
     pool: &TrustedPool,
     factory: F,
-) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: 'static
+) -> (submitted: Submitted<T>) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: 'static
     requires
         factory.requires(()),
+    ensures
+        forall|value: T| #[trigger]
+            submitted.predicate(value) ==> exists|future: LocalFuture<T>|
+                factory.ensures((), future) && #[trigger] future.predicate(value),
 ;
 
 pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (result: Result<
@@ -91,18 +107,6 @@ pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (
         },
         no_pool_job_panics() ==> result is Ok,
 ;
-
-/// Drive terminal permit collection on the coordinator, never on a worker.
-#[verifier::external_body]
-pub fn block_on<F: Future>(future: F) -> (result: F::Output)
-    ensures
-        future.awaited(),
-        result == future@,
-{
-    tokio::runtime::Builder::new_current_thread().build().expect(
-        "failed to create coordinator runtime",
-    ).block_on(future)
-}
 
 } // verus!
 #[verifier::external]
@@ -130,7 +134,7 @@ impl TrustedPool {
         PoolHandle { rx }
     }
 
-    pub fn submit_detached<F, T>(&self, factory: F)
+    pub fn submit_detached<F, T>(&self, factory: F) -> Submitted<T>
     where
         F: FnOnce() -> LocalFuture<T> + Send + 'static,
         T: 'static,
@@ -138,6 +142,9 @@ impl TrustedPool {
         self.inner.execute(move || {
             tokio::task::spawn_local(async move { factory().future.await });
         });
+        Submitted {
+            _marker: PhantomData,
+        }
     }
 
     /// Drain the shared queue and local futures before joining the worker threads.

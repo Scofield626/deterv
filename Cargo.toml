@@ -23,11 +23,12 @@ parking_lot = { version = "0.12", optional = true }
 crossbeam-channel = "0.5"
 dashmap = "6"
 tikv-jemallocator = "0.7"
-tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros"] }
+# Liveness assumptions A1 and A2 rely on this exact Tokio version (keep both pins equal); see docs/verus-tcb.md.
+tokio = { version = "=1.50.0", features = ["sync", "rt-multi-thread", "macros"] }
 
 [dev-dependencies]
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros", "time", "test-util"] }
+tokio = { version = "=1.50.0", features = ["sync", "rt-multi-thread", "macros", "time", "test-util"] }
 
 [build-dependencies]
 sha2 = "0.10"
