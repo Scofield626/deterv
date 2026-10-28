@@ -1,8 +1,8 @@
-# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
-diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
---- a/verified_optimistic_rt/speculation.rs
-+++ b/verified_optimistic_rt/speculation.rs
-@@ -271,7 +271,7 @@
+# expect: verified_optimistic_rt/speculation/mod.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation/mod.rs b/verified_optimistic_rt/speculation/mod.rs
+--- a/verified_optimistic_rt/speculation/mod.rs
++++ b/verified_optimistic_rt/speculation/mod.rs
+@@ -220,7 +220,7 @@
      let (result, writes) = output;
      let tracked execution = Execution {
          task,

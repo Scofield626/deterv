@@ -4,11 +4,12 @@ use std::vec::Vec;
 
 use super::controller::Vdc;
 use super::history::VdcState;
-use super::registration::{
-    lemma_access_set_push, lemma_registered_match_entry_at_or_after_initial,
+use super::proof::{lemma_access_set_push, lemma_registered_match_entry_at_or_after_initial};
+use super::spec::{
     obj_versions_access_set, obj_versions_match_registered_view,
-    registered_view_after_verified_rt_registration_fn, TaskSpec,
+    registered_view_after_verified_rt_registration_fn,
 };
+use super::task_spec::TaskSpec;
 use crate::framework::permissions::Permit;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{

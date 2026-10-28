@@ -54,13 +54,14 @@ An auditor reads these items as well:
 - `framework/gsm.rs`: `well_formed` and `head`, which `VdcState::finish` names.
 - `verified_rt/state.rs`: the statement of `VdcState::finish`, `final_state`, `terminal_matches`, and the `TerminalPermits` views.
 - `verified_rt/vdc/history.rs`: `VdcState::wf` and the accessors that `finish` names.
-- `verified_rt/task.rs`: the contracts of `spawn_task`, `join_with_state`, and `collect_terminal_permit`, which define the log, completed tasks, and terminal permits.
+- `verified_rt/task/mod.rs`: the contracts of `spawn_task`, `join_with_state`, and `collect_terminal_permit`, which define the log, completed tasks, and terminal permits.
 - `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the statement of `finish_run`.
 - `verified_optimistic_rt/mod.rs`: the `run_epoch` contract and the `EpochOutput` completion, result, and storage views.
 - `verified_optimistic_rt/liveness.rs`: the statement of `run_epoch_to_completion`.
 - `verified_optimistic_rt/refinement.rs`: the statement of `EpochOutput::lemma_serial_results`.
-- `verified_optimistic_rt/speculation.rs`: `deterministic_optimistic_task`, the read-set and view definitions it uses, and the `does_not_panic` assumption.
+- `verified_optimistic_rt/speculation/spec.rs`: `deterministic_optimistic_task`, the read-set and view definitions it uses, and the `does_not_panic` assumption.
+- `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` value and read views.
 - `framework/spec/task.rs`: the statement of `lemma_task_value_refinement`, which the file-level count already includes.
 
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
@@ -273,10 +274,11 @@ Single-run use remains a scope restriction, not a verified singleton property.
 The API does not verify isolation between runs or reject mixing their histories and completion evidence.
 
 `controller.rs` contains construction and task-ID allocation.
-`history.rs` contains verified registration, completion accounting, and closure.
+`history.rs` contains `VdcState` and verified registration, completion accounting, and closure.
 `controller.rs` also verifies cell creation and consumer-capability removal.
 `cells.rs` verifies task handoff registration and terminal claims.
-`registration.rs` contains task-input validation and slot specifications.
+`task_spec.rs` contains task-input validation.
+`spec.rs` contains the task-input, dependency-slot, and registered-view specifications, and `proof.rs` contains their lemmas.
 `register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
 Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
 
@@ -336,13 +338,13 @@ Both spawn variants record tasks in the controller's registration history.
 Detached submission returns no handle or completion token to the caller, so it cannot by itself supply the completion evidence required by `finish`.
 Callers supply input versions matching the controller's registered versions when spawning, and the final registered versions when collecting terminal permits.
 
-### `verified_rt/task.rs`
+### `verified_rt/task/`
 
 The worker verifies invocation of the task body against its closure precondition.
 Task determinism remains a workload assumption, not a postcondition of invocation.
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
-The private completion module makes `publish_successor_cells` the sole constructor.
+The private completion module, `task/completion.rs`, makes `publish_successor_cells` the sole constructor.
 It consumes matching application evidence and returns completion containing the task ID.
 The completion also holds one receipt per successor cell, keyed by slot, so a task cannot complete without publishing every successor.
 
@@ -379,7 +381,7 @@ It also includes a task with no accesses, whose completion must still be recorde
 The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
 
-### `verified_optimistic_rt/mod.rs`, `speculation.rs`, and `workers.rs`
+### `verified_optimistic_rt/mod.rs`, `speculation/`, and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Optimistic>`, not `StoreWitness` or `commit_effects`.
@@ -396,7 +398,7 @@ Verus does not check that the validator holds the last `Arc`; this is a written 
 The adapter's postcondition describes the value after a normal return; it proves neither exclusive ownership nor absence of this panic.
 For example, an extra validator `Arc` clone would still verify but make reclamation panic.
 Callback invocation requires each callback's precondition for every `ReadView`.
-`call_task` in `verified_optimistic_rt/speculation.rs` is a trusted adapter that runs one invocation under `catch_unwind`.
+`call_task` in `verified_optimistic_rt/speculation/mod.rs` is a trusted adapter that runs one invocation under `catch_unwind`.
 When the callback returns, `call_task` returns its output with the postcondition that Verus derives for a direct call.
 After a panic, including a panic in a storage read through the view, it returns `None`.
 `does_not_panic(task)` (`uninterp spec`) states that no call of `task` panics; a returning `call_task` then returns `Some`.

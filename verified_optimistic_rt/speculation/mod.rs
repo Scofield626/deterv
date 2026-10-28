@@ -3,31 +3,22 @@
 //! The validator checks the reads before committing the writes and returning the result.
 //! Execution evidence binds a callback's complete output and read sequence to the storage it read.
 //! `call_task` is the trusted adapter that turns a callback panic into `None`.
+//!
+//! - `spec.rs`: the callback contract, the no-panic assumption, and the read-set and view definitions they use
+//! - `proof.rs`: recorded execution evidence satisfies that contract
 // Postconditions name a `&mut` argument's entry value with `old` and its exit value with `final`.
 #![verifier::deprecated_postcondition_mut_ref_style(false)]
 
-use crate::framework::spec::task::{reads_determine_output, TaskSemantics};
+mod proof;
+mod spec;
+
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
+use spec::view_values;
+pub use spec::{deterministic_optimistic_task, does_not_panic, read_set};
 use vstd::prelude::*;
 
 verus! {
-
-/// Objects named by a read sequence.
-pub open spec fn read_set(reads: Seq<ObjId>) -> ISet<ObjId> {
-    ISet::new(|obj: ObjId| exists|i: int| 0 <= i < reads.len() && #[trigger] reads[i] == obj)
-}
-
-/// Values a view reads; a retry also sees objects this epoch committed in `epoch_local_committed`.
-pub(super) open spec fn view_values<S: OptimisticCommitStore>(
-    store: StoreHandle<S, Optimistic>,
-    epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
-) -> IMap<ObjId, S::Value> {
-    match epoch_local_committed {
-        Some(epoch_local_committed) => store.layered_values(*epoch_local_committed),
-        None => store.values(),
-    }
-}
 
 /// Read access for one callback invocation, with a fresh read sequence.
 /// Each read records its object, including repeated reads and absent objects.
@@ -77,22 +68,6 @@ impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
     }
 }
 
-/// Callback contract: from a fresh view, the callback returns `semantics` of the view's values.
-/// Its read set must cover every object that output depends on, including branch-dependent reads.
-/// Verus checks it for verified callbacks; otherwise it is the deterministic-task assumption.
-#[verifier::prophetic]
-pub open spec fn deterministic_optimistic_task<S: OptimisticCommitStore, F, R>(
-    task: F,
-    semantics: TaskSemantics<S::Value, R>,
-) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
-    forall|view: &mut ReadView<S>, out: (R, Vec<(ObjId, S::Value)>)| #[trigger]
-        task.ensures((view,), out) && view.reads().len() == 0 ==> {
-            &&& semantics(view.values()).result == out.0
-            &&& semantics(view.values()).writes == out.1@
-            &&& reads_determine_output(semantics, view.values(), read_set(final(view).reads()))
-        }
-}
-
 /// A retry can change reads, writes, and result without changing the transaction identity.
 /// Only `speculate` constructs this evidence, binding all three to the invocation that `call_task` reports.
 /// Private fields prevent the validator from relabeling or mixing initial and retry outputs.
@@ -127,30 +102,6 @@ impl<F, V, R> Execution<F, V, R> {
                 &&& output.0 == self.result
                 &&& output.1@ == self.writes
             }
-    }
-
-    /// The recorded attempt's output and read set match `semantics` at its input values.
-    pub(super) proof fn lemma_matches_semantics<S: OptimisticCommitStore<Value = V>>(
-        self,
-        semantics: TaskSemantics<V, R>,
-    ) where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>)
-        requires
-            self.invoked::<S>(),
-            deterministic_optimistic_task::<S, F, R>(self.task(), semantics),
-        ensures
-            semantics(self.input_state()).result == self.result(),
-            semantics(self.input_state()).writes == self.writes(),
-            reads_determine_output(semantics, self.input_state(), read_set(self.reads())),
-    {
-        let (view, output) = choose|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|
-            {
-                &&& #[trigger] self.task.ensures((view,), output)
-                &&& view.values() == self.input_state
-                &&& view.reads() == Seq::<ObjId>::empty()
-                &&& final(view).reads() == self.reads
-                &&& output.0 == self.result
-                &&& output.1@ == self.writes
-            };
     }
 
     // Open contracts expose these identity facts without exposing private fields.
@@ -196,11 +147,6 @@ impl<F, V, R> Speculation<F, V, R> {
         &&& self.result == self.execution@.result()
     }
 }
-
-/// No call of `task` panics, including its storage reads through `ReadView::get`.
-/// Callback termination is a separate liveness assumption.
-/// Verified view code can still panic; Verus never proves this no-panic assumption for a successful epoch.
-pub uninterp spec fn does_not_panic<F>(task: F) -> bool;
 
 /// Run one callback invocation; a panic, including one in a storage read, becomes `None`.
 /// `Some` states only what Verus derives for a direct call, which passes a reborrow of `view`.

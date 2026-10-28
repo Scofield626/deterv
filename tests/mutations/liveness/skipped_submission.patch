@@ -1,8 +1,8 @@
-# expect: verified_rt/task.rs: disallowed: constructor for an opaque datatype
-diff --git a/verified_rt/task.rs b/verified_rt/task.rs
---- a/verified_rt/task.rs
-+++ b/verified_rt/task.rs
-@@ -718,7 +718,7 @@
+# expect: verified_rt/task/spawn.rs: disallowed: constructor for an opaque datatype
+diff --git a/verified_rt/task/spawn.rs b/verified_rt/task/spawn.rs
+--- a/verified_rt/task/spawn.rs
++++ b/verified_rt/task/spawn.rs
+@@ -179,7 +179,7 @@
                      == outputs,
          { LocalFuture::new(run_registered_task(store, task_id, obj_versions, registration, body)) };
      if detached {

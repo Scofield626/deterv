@@ -1,8 +1,8 @@
-# expect: verified_rt/task.rs: invariant not satisfied at end of loop body
-diff --git a/verified_rt/task.rs b/verified_rt/task.rs
---- a/verified_rt/task.rs
-+++ b/verified_rt/task.rs
-@@ -120,10 +120,6 @@
+# expect: verified_rt/task/completion.rs: invariant not satisfied at end of loop body
+diff --git a/verified_rt/task/completion.rs b/verified_rt/task/completion.rs
+--- a/verified_rt/task/completion.rs
++++ b/verified_rt/task/completion.rs
+@@ -111,10 +111,6 @@
      {
          let tracked cap = publish_caps.tracked_pop();
          let tracked permit = permit_seq.tracked_pop();
