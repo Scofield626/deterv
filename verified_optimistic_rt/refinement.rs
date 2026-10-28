@@ -5,9 +5,10 @@
 //! `lemma_task_value_refinement`, for callbacks that satisfy `deterministic_optimistic_task`.
 use super::speculation::{deterministic_optimistic_task, read_set, Execution, ReadView};
 use super::{committed_executions, committed_outputs, EpochOutput};
+use crate::framework::proof::task::lemma_task_value_refinement;
 use crate::framework::spec::task::{
-    execution_outputs, lemma_task_value_refinement, reads_determine_output, sequential_outputs,
-    values_after, values_agree_on, TaskExecution, TaskOutput, TaskSemantics,
+    execution_outputs, reads_determine_output, sequential_outputs, values_after, values_agree_on,
+    TaskExecution, TaskOutput, TaskSemantics,
 };
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::*;

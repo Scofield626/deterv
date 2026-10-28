@@ -4,10 +4,12 @@ use std::sync::Arc;
 use super::vdc::VdcState;
 use crate::framework::gsm;
 use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit};
-use crate::framework::refinement::{head_matches_access_counts, lemma_runtime_refines_sequential};
+use crate::framework::proof::refinement::{
+    head_matches_access_counts, lemma_runtime_refines_sequential,
+};
+use crate::framework::proof::sequential::lemma_sequential_execution_well_formed;
 use crate::framework::spec::sequential::{
-    access_count, lemma_sequential_execution_well_formed, log_task_ids, log_well_formed,
-    sequential_execution, ExecutionState, Transaction,
+    access_count, log_task_ids, log_well_formed, sequential_execution, ExecutionState, Transaction,
 };
 use crate::framework::spec::versions::head_version;
 use crate::framework::types::*;

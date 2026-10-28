@@ -1,6 +1,7 @@
 #[path = "../../framework/mod.rs"]
 pub mod framework;
 
+use framework::proof::sequential::{lemma_last_accessor, lemma_seq_exec_version_is_access_count};
 use framework::spec::sequential::*;
 use framework::types::*;
 use vstd::prelude::*;
