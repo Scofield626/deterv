@@ -111,7 +111,7 @@ type Reader<'a> = ReadView<'a, St>;
 
 type Output = (Option<u64>, Vec<(ObjId, u64)>);
 
-/// The production composition theorem exposes completion and serial results for arbitrary finite input.
+/// The runtime completion theorem exposes completion and serial results for arbitrary finite input.
 /// Omitting either no-panic premise must fail, including when task semantics are supplied.
 pub fn conditional_serial_completion<F: Fn(&mut Reader) -> Output + Send + 'static>(
     pool: &TrustedPool,

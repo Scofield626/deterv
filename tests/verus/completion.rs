@@ -12,7 +12,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The production theorem completes arbitrary finite logs, including empty input.
+/// The runtime completion theorem covers arbitrary finite logs, including empty input.
 /// Missing success or coverage premises must fail at its call.
 pub fn completed_run<T>(
     vdc: &mut Vdc,

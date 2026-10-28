@@ -209,7 +209,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         terminals.push((x, terminal));
         terminals.push((y, terminal));
     }
-    // Production composition joins every task, collects every terminal permit, and applies finish.
+    // `finish_run` joins every task, collects every terminal permit, and applies finish.
 
     proof {
         assert forall|obj: ObjId| #[trigger] state.registered().contains_key(obj) implies exists|

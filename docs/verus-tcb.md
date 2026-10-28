@@ -42,7 +42,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
   Application witnesses preserve this identity until release checks the intended store.
 
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
-  Trusted predicate: applies concrete writes to the runtime store **and mints a
+  Trusted predicate: applies concrete writes to the runtime store **and creates a
   `Tracked<StoreWitness<S::Value>>` (via `Tracked::assume_new` inside this
   trusted body) whose `store_map()` maps each written object to the supplied
   value**. This postcondition is the value-refinement trust boundary: the
@@ -64,7 +64,7 @@ For the pessimistic runtime, these assumptions introduce no new trusted annotati
 - `StoreWitness<V>` (`external_body` tracked struct) and its metadata accessors
   (`uninterp spec`)
   Trusted predicate: a ghost token attesting to store contents after a write;
-  only minted by `apply`.
+  created only by `apply`.
   Downstream callers: `CommittedEffects::release` and pessimistic successor publication.
   These verified consumers require application evidence; a version-only contract is insufficient.
 
@@ -192,7 +192,7 @@ These are safety contracts for completed runs, not verified scheduling or recove
   `wait` consumes the cell's one `wait_ticket` and returns a copy of the `published` token passed to `signal`.
   It completes only after `signal`; this ordering and its eventual completion form assumption A2.
   Justification: Tokio `Notify` performs the wake; notification delivery and executor scheduling remain progress assumptions.
-  `wait` mints one persistent `published` token, which grants no authority.
+  `wait` returns one persistent `published` token, which grants no authority.
   No `Wakeup` operation can create a permit or a capability.
   Downstream callers: `AuthorityCell`.
 
@@ -222,7 +222,7 @@ Consumption is one atomic swap; only a set bit lets it run the take transition a
 A wakeup without a set bit cannot produce a permit.
 On this path, only `Wakeup::signal` and `Wakeup::wait` call `Tracked::assume_new`; neither result can create a permit.
 The returned permit's object, version, and authority identity follow from the TSM invariants.
-Publication returns a `Receipt`: the `published` token that its atomic step mints and the `Signaled` evidence of the cell's own wakeup.
+Publication returns a `Receipt`: the `published` token created by its atomic publication step and the `Signaled` evidence of the cell's own wakeup.
 A receipt records that the cell was published and its taker was signaled; it cannot create a permit.
 The taker awaits once: `begin_wait` issues the cell's single wait ticket, and `Wakeup::wait` consumes it.
 `take_published` then swaps the bit; a set bit runs the take transition, and a clear bit calls `lost_wakeup`.
@@ -273,7 +273,7 @@ Verified history updates then establish agreement for the complete task.
 Their contracts establish the exact insertion or removal in the map's cell view.
 An entry's type invariant binds its owned take capability to its cell's TSM instance.
 Creation retains that capability and returns the publish capability.
-Claiming removes the entry and transfers the existing capability, without minting a replacement.
+Claiming removes the entry and transfers the existing capability, without creating a replacement.
 `Vdc::cells_match` connects the concrete map to registered versions, setup authorities, terminal claims, and each pending cell's recorded identity.
 Construction establishes this invariant; registration and collection preserve it.
 
@@ -338,14 +338,14 @@ reasoning. The exception is `run_refinement_chain` and its `run_refinement_e2e`
 entry: allocation, spawning, joins, closure, terminal collection, and loop invariants are verified. Only
 `e2e_pool_store` construction is trusted and it has no ghost postconditions.
 
-The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, then calls the production `finish_run` composition.
+The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, then calls `finish_run`.
 It also includes a task with no accesses, whose completion must still be recorded; the harness separately exercises a run with no tasks.
 The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
 
 ## Pessimistic liveness assumptions
 
-`finish_run` in `verified_rt/liveness.rs` is the production composition theorem for a finite registered run.
+`finish_run` in `verified_rt/liveness.rs` provides the runtime completion theorem for a finite registered run.
 It requires log-ordered handles for every registered task and a list containing each registered object's terminal slot exactly once.
 Handles and controller state must belong to the same execution run, following the existing single-controller scope.
 This API restriction is assumed; the contracts do not prove the origin of empty-access handles.
@@ -354,7 +354,7 @@ The no-panic pool hypothesis makes each returning join successful; the function 
 Its returning output certifies completion of every registered task and object versions equal to `sequential_execution`.
 It also returns the task results in join order, but does not prove equality of result values or storage values with serial execution.
 Those value claims still need the separate task-semantic argument.
-`completed_run` in `tests/verus/completion.rs` consumes the production contract for arbitrary finite input.
+`completed_run` in `tests/verus/completion.rs` uses the `finish_run` contract for arbitrary finite input.
 Negative callers omit the no-panic hypothesis, a task handle, or terminal-object coverage; mutations skip a join or terminal collection.
 Verus checks this returning-result composition; eventual return remains the written argument below.
 
@@ -468,10 +468,10 @@ The validator's loop composes these steps and drains later joins after a failure
 The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
 The `missing_completion` mutation tests the step's prefix-advancement obligation.
 
-The production executable theorem `run_epoch_to_completion` in `verified_optimistic_rt/liveness.rs` composes completion with serial results for generic storage, results, and callbacks.
+The runtime completion theorem `run_epoch_to_completion` in `verified_optimistic_rt/liveness.rs` composes completion with serial results for generic storage, results, and callbacks.
 It calls `run_epoch`, derives `Ok` from the no-panic hypotheses, and applies `EpochOutput::lemma_serial_results` using the deterministic task contracts.
 Its contract exposes completed tasks, exact serial results and storage values, and the emptied epoch-local committed store.
-The proof follows the production chain: `commit_next` advances each prefix, `run_epoch` composes those steps, and `finish_epoch` establishes completion.
+The proof follows the runtime calls: `commit_next` advances each prefix, `run_epoch` composes those steps, and `finish_epoch` establishes completion.
 `lemma_serial_results` then establishes equality with serial execution, and `run_epoch_to_completion` exposes the combined contract to callers.
 This proves what a returning call produces; it does not prove eventual return or scheduling fairness.
 
@@ -519,5 +519,5 @@ The verified `commit_next` contract then advances the prefix to `i + 1` without 
 After `n` steps, all handles have joined; the last-owner argument and B6 permit reclamation and merging to finish normally.
 The verified `finish_epoch` contract establishes `completed`, and `EpochOutput::lemma_serial_results` gives the serial results and storage values.
 For `n = 0`, the empty epoch-local committed store makes finalization preserve the initial values.
-`conditional_serial_completion` in `tests/verus/optimistic_contract.rs` consumes the production `run_epoch_to_completion` contract for arbitrary finite input, including empty input.
+`conditional_serial_completion` in `tests/verus/optimistic_contract.rs` uses the `run_epoch_to_completion` contract for arbitrary finite input, including empty input.
 The eventuality induction, fairness, and last-owner argument remain outside Verus; no temporal logic or additional trusted annotation is introduced.

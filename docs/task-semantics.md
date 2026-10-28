@@ -109,7 +109,7 @@ Mutation checks reject omitted, substituted, or late application and reject call
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
 
-The production `finish_run` composes producer-first joins and terminal collection with `VdcState::finish` under the no-panic pool hypothesis.
+`finish_run` composes producer-first joins and terminal collection with `VdcState::finish` under the no-panic pool hypothesis.
 Its returning result certifies all registered task IDs and serial object versions; it does not establish equality of callback results or storage values.
 The [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions) supply the separate eventual-return argument.
 
@@ -151,7 +151,7 @@ Results and values are compared with spec equality, so their types need structur
 Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for the callbacks' specifications.
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
 A verified caller invokes `output.lemma_serial_results(tasks, initial, semantics)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
-Alternatively, `run_epoch_to_completion` composes the success and serial-result contracts in production.
+Alternatively, `run_epoch_to_completion` composes the success and serial-result contracts in the runtime API.
 It requires the no-panic hypotheses and deterministic task contracts, calls `run_epoch`, and applies `lemma_serial_results` to its successful output.
 Its returning output completes every input task, has serial results and storage values, and leaves the epoch-local committed store empty.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
