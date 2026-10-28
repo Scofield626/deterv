@@ -52,19 +52,23 @@ An auditor reads these items as well:
 
 - `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, and the store identity and value views.
 - `framework/gsm.rs`: `well_formed` and `head`, which `VdcState::finish` names.
-- `verified_rt/state.rs`: the statement of `VdcState::finish`, `final_state`, `terminal_matches`, and the `TerminalPermits` views.
+- `verified_rt/spec.rs`: `final_state`, `terminal_matches`, and the `TerminalPermits` views.
+- `verified_rt/refinement.rs`: the statement of `VdcState::finish`.
 - `verified_rt/vdc/spec.rs`: `VdcState::wf` and the accessors that `finish` names.
 - `verified_rt/task/mod.rs`: the contracts of `spawn_task`, `join_with_state`, and `collect_terminal_permit`, which define the log, completed tasks, and terminal permits.
 - `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the statement of `finish_run`.
-- `verified_optimistic_rt/mod.rs`: the `run_epoch` contract and the `EpochOutput` completion, result, and storage views.
+- `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, result, and storage views.
+- `verified_optimistic_rt/spec.rs`: the committed-execution predicates used by completion and serial refinement.
+- `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
 - `verified_optimistic_rt/liveness.rs`: the statement of `run_epoch_to_completion`.
 - `verified_optimistic_rt/refinement.rs`: the statement of `EpochOutput::lemma_serial_results`.
 - `verified_optimistic_rt/speculation/spec.rs`: `deterministic_optimistic_task`, the read-set and view definitions it uses, and the `does_not_panic` assumption.
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` value and read views.
 - `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
 
-A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
+Role-based modules expose these boundaries; this inventory records mixed-file contracts that the count omits.
+Private types stay with their constructors and closed views, even when that requires a mixed file.
 
 The list omits other controller contracts, such as `Vdc::with_capacity`, `next_task_id_with_state`, and `close`.
 It also omits `Vdc::cells_match`, `VdcState::registered_outputs`, and the `TaskHandle` views, which the listed `spawn_task` contract establishes.
@@ -322,7 +326,7 @@ It updates `claimed_terminal_objects` in checked proof code.
 The receipt proves that the ready bit is set, so one atomic swap takes the permit without waiting.
 Repeated claims for the same object are rejected.
 
-### `verified_rt/state.rs`
+### `verified_rt/refinement.rs`
 
 `VdcState::finish` has no trusted body. It derives access counts from the
 controller's private registration history and checks terminal ownership against
@@ -382,7 +386,7 @@ It also includes a task with no accesses, whose completion must still be recorde
 The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
 
-### `verified_optimistic_rt/mod.rs`, `speculation/`, and `workers.rs`
+### `verified_optimistic_rt/validator.rs`, `mod.rs`, `speculation/`, and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Optimistic>`, not `StoreWitness` or `commit_effects`.

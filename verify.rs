@@ -17,10 +17,12 @@
 //!      - vdc            — Vdc (dependency controller over HashMap with FxBuildHasher)
 //!      - pool           — TrustedPool, PoolHandle (worker-local Tokio executors)
 //!      - task           — spawn_task (pool-based lifecycle)
+//!      - spec / refinement — terminal-permit views and final version equality
 //!      - liveness       — finish_run (run completion and serial versions)
 //!
 //!   3. Optimistic runtime (verified_optimistic_rt/)
 //!      - run_epoch      — speculate, validate, retry, and commit in input order
+//!      - spec / refinement — committed-execution predicates and serial results
 //!      - liveness       — run_epoch_to_completion (epoch completion and serial results)
 //!
 //! docs/verus-tcb.md lists the trusted code; scripts/verus-line-count.sh counts it.

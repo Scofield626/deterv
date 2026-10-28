@@ -3,8 +3,9 @@
 //! `run_epoch` returns committed-execution evidence as `EpochOutput::completed`.
 //! `EpochOutput::lemma_serial_results` turns that evidence into the premises of the shared
 //! `lemma_task_value_refinement`, for callbacks that satisfy `deterministic_optimistic_task`.
+use super::spec::{committed_executions, committed_outputs};
 use super::speculation::{deterministic_optimistic_task, read_set, Execution, ReadView};
-use super::{committed_executions, committed_outputs, EpochOutput};
+use super::EpochOutput;
 use crate::framework::proof::task::lemma_task_value_refinement;
 use crate::framework::spec::task::{
     execution_outputs, reads_determine_output, sequential_outputs, values_after, values_agree_on,

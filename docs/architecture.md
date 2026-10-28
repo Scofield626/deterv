@@ -20,7 +20,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, checked task facade, and local application witness |
-| `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
+| `verified_rt/spec.rs` | Shared authority handles, terminal permits, and the views used by refinement |
+| `verified_rt/refinement.rs` | Derive sequential versions and task completion from registration history and terminal permits |
 | `verified_rt/liveness.rs` | Compose producer-first joins and terminal collection with the final refinement proof |
 | `verified_rt/task/mod.rs` | Public spawn, join, and terminal-collection contracts |
 | `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
@@ -34,7 +35,9 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/proof.rs` | Lemmas over the dependency-slot and registered-view specifications |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
-| `verified_optimistic_rt/mod.rs` | Join speculation in input order and drive validation, retries, epoch-local commits, and the final merge with execution evidence |
+| `verified_optimistic_rt/mod.rs` | Public epoch output, its private completion evidence, and the final merge that constructs it |
+| `verified_optimistic_rt/spec.rs` | Committed-execution predicates shared by validation and serial refinement |
+| `verified_optimistic_rt/validator.rs` | Join speculation in input order and drive validation, retries, and epoch-local commits |
 | `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation/mod.rs` | Speculate through the trusted `call_task`, track reads, and preserve callback outputs as execution evidence |
 | `verified_optimistic_rt/speculation/spec.rs` | The callback contract, the no-panic assumption, and the read-set and view definitions |
@@ -57,6 +60,8 @@ The [refinement implementation plan](refinement-plan.md) records the GSM design,
 `framework/proof/` proves the model lemmas and conditional version and value refinement.
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.
+Each runtime's `refinement.rs` connects its execution evidence to the shared reference model.
+The optimistic epoch output stays with its constructor and closed views in `mod.rs`; the validator uses its completion contract.
 
 This layout separates responsibilities; it does not classify whole directories as trusted or verified.
 For example, `framework/store.rs` contains both trusted storage operations and verified access checks.
