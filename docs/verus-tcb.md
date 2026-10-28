@@ -142,7 +142,8 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Justification: the wrapper delegates thread creation, queue wakeups, and shutdown to `shared/worker_pool.rs`, included as an `external` module.
   Workers share the existing Crossbeam queue and each drives a Tokio `LocalSet`.
   The optimistic runtime reuses this implementation through its own submission and completion adapter.
-  A Tokio notification wakes idle queue receivers; registration precedes the queue check to prevent lost wakeups.
+  A Tokio notification wakes idle queue receivers; registration precedes the queue check and ends before the job runs to prevent lost wakeups.
+  A worker waiting for jobs can still catch a wakeup while one of its local futures runs, which delays that job until the future yields.
   Closing the queue wakes all receivers, and awaiting each `LocalSet` drains its tasks.
   Factories cross threads with `Send`; futures remain on the thread that constructs them.
   This avoids [Verus issue #2323](https://github.com/verus-lang/verus/issues/2323) without disabling lifetime checks.
