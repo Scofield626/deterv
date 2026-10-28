@@ -19,10 +19,11 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, checked task facade, and local application witness |
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
+| `verified_rt/liveness.rs` | Compose producer-first joins and terminal collection with the final refinement proof |
 | `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
-| `verified_rt/vdc/controller.rs` | Controller construction and task-ID allocation |
+| `verified_rt/vdc/controller.rs` | Controller construction, task-ID allocation, and cell creation |
 | `verified_rt/vdc/history.rs` | Verified registration history, completion accounting, and closure |
-| `verified_rt/vdc/cells.rs` | Trusted cell creation and capability claims |
+| `verified_rt/vdc/cells.rs` | Task handoff registration and terminal claims |
 | `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
@@ -30,10 +31,12 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation.rs` | Speculate through the trusted `call_task`, track reads, preserve callback outputs, and state the callback contract |
 | `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |
+| `verified_optimistic_rt/liveness.rs` | Compose epoch completion with serial results |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
 | `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store |
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value entry per object |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
+| `shared/commit_store.rs` | `CommitStore` and `OptimisticCommitStore` traits shared by the runtimes |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
 
@@ -49,6 +52,7 @@ Runtime proofs stay with the components whose ownership rules they enforce.
 This layout separates responsibilities; it does not classify whole directories as trusted or verified.
 For example, `framework/store.rs` contains both trusted storage operations and verified access checks.
 The trust inventory identifies the assumptions used by verified callers.
+A file-level `verus::trusted` attribute classifies wholly trusted files instead; `scripts/verus-line-count.sh` reports the resulting [trusted lines](verus-tcb.md#counting-trusted-lines) per file.
 
 ## Tests and benchmarks
 

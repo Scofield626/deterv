@@ -5,6 +5,7 @@
 //!
 //! Uses the same `advance_head` operation as the ghost state boundary,
 //! making the abstraction a direct projection.
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use super::versions::{advance_head, head_version};
 use crate::framework::types::*;
 use vstd::imap::IMap;

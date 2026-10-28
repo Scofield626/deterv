@@ -1,3 +1,4 @@
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use super::types::ObjId;
 
 /// User-implemented storage operations.

@@ -16,3 +16,4 @@ compile_verus_bin benches/compare.rs compare
 
 "$ROOT/scripts/verus-negative-tests.sh"
 "$ROOT/scripts/verus-mutation-tests.sh"
+"$ROOT/scripts/verus-line-count.sh"

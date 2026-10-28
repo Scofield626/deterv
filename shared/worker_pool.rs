@@ -2,6 +2,7 @@
 //!
 //! Jobs run directly on a worker. Async adapters can spawn local futures there;
 //! those futures stay on that worker and drain after the input queue closes.
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
