@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::pool::{no_pool_job_panics, PoolHandle, Submitted, TrustedPool};
-use super::state::{Authorities, TerminalPermits};
+use super::spec::{Authorities, TerminalPermits};
 use super::vdc::{
     obj_versions_access_set, obj_versions_match_registered_view,
     registered_view_after_verified_rt_registration, TaskSpec, VTaskId, Vdc, VdcState,

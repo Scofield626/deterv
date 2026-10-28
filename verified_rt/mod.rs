@@ -14,7 +14,8 @@
 //! | `vdc`     | `Vdc` (`HashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
-//! | `state`   | `Authorities` and `TerminalPermits`                  |
+//! | `spec`   | `Authorities`, `TerminalPermits`, and their refinement views |
+//! | `refinement` | `VdcState::finish` connects completion to sequential versions |
 //! | `task`    | `spawn_task` orchestration       |
 //! | `liveness` | `finish_run` composes joins, terminal collection, and completion |
 //!
@@ -68,8 +69,9 @@ pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;
 mod liveness;
 pub mod pool;
+mod refinement;
 pub mod signal;
-mod state;
+mod spec;
 pub mod store;
 pub mod task;
 pub mod vdc;
@@ -77,7 +79,7 @@ pub mod vdc;
 pub use liveness::finish_run;
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
-pub use state::{Authorities, TerminalPermits};
+pub use spec::{Authorities, TerminalPermits};
 pub use store::InMemoryStore;
 pub use task::{
     collect_terminal_permit, spawn_task, spawn_task_detached, TaskCompletion, TaskHandle,

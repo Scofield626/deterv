@@ -1,7 +1,7 @@
 # expect: verified_optimistic_rt/refinement.rs: assertion failed
-diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
---- a/verified_optimistic_rt/mod.rs
-+++ b/verified_optimistic_rt/mod.rs
+diff --git a/verified_optimistic_rt/spec.rs b/verified_optimistic_rt/spec.rs
+--- a/verified_optimistic_rt/spec.rs
++++ b/verified_optimistic_rt/spec.rs
 @@ -66,11 +66,6 @@
              &&& e.task() == tasks[j]
              &&& e.task_id() == j

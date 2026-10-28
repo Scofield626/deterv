@@ -17,7 +17,7 @@ use crate::framework::store::{
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, PriorCell, PriorToken};
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
-use crate::verified_rt::state::Authorities;
+use crate::verified_rt::spec::Authorities;
 use crate::verified_rt::vdc::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
     next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
