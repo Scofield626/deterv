@@ -113,7 +113,7 @@ pub open spec fn log_well_formed(log: Seq<Transaction>) -> bool {
 ///
 /// After running `log`, the committed version of `obj` is
 /// `INITIAL_VERSION + access_count(log, obj)` (see
-/// [`lemma_seq_exec_version_is_access_count`](crate::framework::proof::sequential::lemma_seq_exec_version_is_access_count)).
+/// `proof::sequential::lemma_seq_exec_version_is_access_count`).
 pub open spec fn access_count(log: Seq<Transaction>, obj: ObjId) -> nat
     decreases log.len(),
 {

@@ -62,7 +62,7 @@ An auditor reads these items as well:
 - `verified_optimistic_rt/refinement.rs`: the statement of `EpochOutput::lemma_serial_results`.
 - `verified_optimistic_rt/speculation/spec.rs`: `deterministic_optimistic_task`, the read-set and view definitions it uses, and the `does_not_panic` assumption.
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` value and read views.
-- `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`; its proof is verified, and its statement is audited separately from the file-level count.
+- `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
 
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
 
