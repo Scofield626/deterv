@@ -2,10 +2,10 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -263,13 +263,6 @@
-     };
-     let Speculation { writes, result, execution, .. } = speculation;
+@@ -275,13 +275,6 @@
      commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
+ 
+     // Extend execution evidence and results together, preserving every earlier prefix.
 -    proof {
 -        let ghost previous_committed = *committed;
 -        committed.tracked_push(execution.get());

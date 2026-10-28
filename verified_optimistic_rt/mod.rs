@@ -225,11 +225,13 @@ fn commit_next<S: OptimisticCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(
 ) -> (out: Result<(), String>)
     requires
         old(results).len() < tasks.len(),
+        // Results, execution evidence, and storage describe the same committed prefix.
         committed_executions::<S, F, R>(*old(committed), tasks, old(results)@, store.values()),
         store.layered_values(*old(epoch_local_committed)) == apply_committed(
             store.values(),
             *old(committed),
         ),
+        // The next job belongs to the next input task, which can run again on retry.
         forall|joined: (F, Option<Speculation<F, S::Value, R>>)| #[trigger]
             job.predicate(joined) ==> speculated::<S, F, R>(
                 joined,
@@ -241,17 +243,21 @@ fn commit_next<S: OptimisticCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(
             tasks[old(results).len() as int].requires((view,)),
     ensures
         no_pool_job_panics() && does_not_panic(tasks[old(results).len() as int]) ==> out is Ok,
+        // A successful step adds one result; failure preserves the prefix length.
         results.len() == old(results).len() + if out is Ok {
             1int
         } else {
             0int
         },
+        // Earlier results and executions stay unchanged, and the extended prefix remains valid.
         results@.take(old(results).len() as int) == old(results)@,
         committed.take(old(committed).len() as int) == *old(committed),
         committed_executions::<S, F, R>(*committed, tasks, results@, store.values()),
         store.layered_values(*epoch_local_committed) == apply_committed(store.values(), *committed),
         out is Err ==> epoch_local_committed.values() == old(epoch_local_committed).values(),
 {
+    // Join and validate the next speculation, retrying once if its reads are stale.
+    // Failure returns before storage, results, or execution evidence change.
     let i = results.len();
     let speculation = match accept_speculation(
         job.join(),
@@ -263,8 +269,12 @@ fn commit_next<S: OptimisticCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(
         Ok(speculation) => speculation,
         Err(error) => return Err(error),
     };
+
+    // Apply the accepted invocation's writes to the epoch-local committed store.
     let Speculation { writes, result, execution, .. } = speculation;
     commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
+
+    // Extend execution evidence and results together, preserving every earlier prefix.
     proof {
         let ghost previous_committed = *committed;
         committed.tracked_push(execution.get());
