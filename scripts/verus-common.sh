@@ -14,14 +14,16 @@ prepare_verus_deps() {
     # Release rlibs are also fine for verification-only linking via run_verus.
     (
         cd "$ROOT" || exit
-        CARGO_TARGET_DIR="$VERUS_DEPS_TARGET_DIR" cargo +"$VERUS_RUST_TOOLCHAIN" build --locked --no-default-features --lib --release --quiet
+        CARGO_TARGET_DIR="$VERUS_DEPS_TARGET_DIR" cargo +"$VERUS_RUST_TOOLCHAIN" build --locked --no-default-features ${VERUS_DEPS_FEATURES:+--features "$VERUS_DEPS_FEATURES"} --lib --release --quiet
     )
 
     local rel="$VERUS_DEPS_TARGET_DIR/release"
-    DASHMAP_RLIB="$(find "$rel" -name 'libdashmap-*.rlib' | head -1)"
+    # The Block-STM feature also builds dashmap 7; select dashmap 6 by its source path.
+    DASHMAP_RLIB="$(grep -l 'dashmap-6\.' "$rel"/deps/libdashmap-*.rlib | head -1)"
     TOKIO_RLIB="$(find "$rel" -name 'libtokio-*.rlib' | head -1)"
     CROSSBEAM_RLIB="$(find "$rel" -name 'libcrossbeam_channel-*.rlib' | head -1)"
     JEMALLOC_RLIB="$(find "$rel" -name 'libtikv_jemallocator-*.rlib' | head -1)"
+    DETERV_RLIB="$rel/libdeterv.rlib"
     DEPS_DIR="$(dirname "$DASHMAP_RLIB")"
 
     if [[ -z "$DASHMAP_RLIB" || -z "$TOKIO_RLIB" || -z "$CROSSBEAM_RLIB" || -z "$JEMALLOC_RLIB" ]]; then
@@ -43,6 +45,7 @@ run_verus() {
             --extern tokio="$TOKIO_RLIB" \
             --extern crossbeam_channel="$CROSSBEAM_RLIB" \
             --extern tikv_jemallocator="$JEMALLOC_RLIB" \
+            --extern deterv="$DETERV_RLIB" \
             -L dependency="$DEPS_DIR" \
             "$@"
     )

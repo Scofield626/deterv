@@ -61,8 +61,8 @@ The trust inventory identifies the assumptions used by verified callers.
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
 | `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, or completion | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
 | `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
-| `benches/compare.rs` | Offered-load comparison of verified and unverified pessimistic and optimistic runtimes | `scripts/verus-compare.sh` |
-| `benches/support/optimistic.rs` | Epoch adapters for the existing generated accesses, arrival schedule, and timing | Included by the comparison benchmark |
+| `benches/compare.rs` | Offered-load comparison of verified and unverified pessimistic and optimistic runtimes, and Block-STM | `scripts/verus-compare.sh` |
+| `benches/support/optimistic.rs` | Epoch and Block-STM block adapters for the existing generated accesses, arrival schedule, and timing | Included by the comparison benchmark |
 | `benches/support/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
 | `tests/support/runtime.rs` | Shared synchronous setup and submission helpers | Included by tests and benchmarks |
 
@@ -94,6 +94,9 @@ Both optimistic runners use `InMemoryOptimisticStore`, with capacity reserved fo
 Each runner commits into a second, empty `InMemoryOptimisticStore`, its epoch-local committed store, and merges it into the store when an epoch ends.
 A successful epoch leaves the epoch-local committed store empty, so neither runner clears storage between epochs.
 Both runners make the same storage calls to validate and commit each transaction.
+The Block-STM runner replays the same blocks through `BlockStmRuntime` over one `InMemoryOptimisticStore`.
+Its reads wait on unresolved earlier writers instead of failing validation later.
+The comparison links the unverified runtimes from the Cargo library with the `aptos-block-stm` feature, so it needs the Aptos submodule.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.
