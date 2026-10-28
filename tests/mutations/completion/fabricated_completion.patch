@@ -1,8 +1,8 @@
-# expect: verified_rt/task.rs: disallowed: constructor for an opaque datatype
-diff --git a/verified_rt/task.rs b/verified_rt/task.rs
---- a/verified_rt/task.rs
-+++ b/verified_rt/task.rs
-@@ -842,14 +842,7 @@
+# expect: verified_rt/task/spawn.rs: disallowed: constructor for an opaque datatype
+diff --git a/verified_rt/task/spawn.rs b/verified_rt/task/spawn.rs
+--- a/verified_rt/task/spawn.rs
++++ b/verified_rt/task/spawn.rs
+@@ -312,14 +312,7 @@
              assert(next_cells@[i].slot() == next_slot_seq(obj_versions@)[i]);
          }
      }

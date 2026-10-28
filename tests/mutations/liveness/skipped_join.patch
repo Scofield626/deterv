@@ -1,7 +1,8 @@
-# expect: verified_rt/task.rs: postcondition not satisfied
---- a/verified_rt/task.rs
-+++ b/verified_rt/task.rs
-@@ -209,16 +209,7 @@
+# expect: verified_rt/task/mod.rs: postcondition not satisfied
+diff --git a/verified_rt/task/mod.rs b/verified_rt/task/mod.rs
+--- a/verified_rt/task/mod.rs
++++ b/verified_rt/task/mod.rs
+@@ -91,16 +91,7 @@
                  Err(_) => old(state).completed(),
              },
      {

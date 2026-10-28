@@ -20,16 +20,23 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
 | `verified_rt/liveness.rs` | Compose producer-first joins and terminal collection with the final refinement proof |
-| `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
+| `verified_rt/task/mod.rs` | Public spawn, join, and terminal-collection contracts |
+| `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
+| `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
+| `verified_rt/task/spawn.rs` | Register, execute, and commit each task, then publish its completion |
 | `verified_rt/vdc/controller.rs` | Controller construction, task-ID allocation, and cell creation |
-| `verified_rt/vdc/history.rs` | Verified registration history, completion accounting, and closure |
+| `verified_rt/vdc/history.rs` | `VdcState`, verified registration history, completion accounting, and closure |
 | `verified_rt/vdc/cells.rs` | Task handoff registration and terminal claims |
-| `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
+| `verified_rt/vdc/task_spec.rs` | Task input validation |
+| `verified_rt/vdc/spec.rs` | Task-input, dependency-slot, and registered-view specifications |
+| `verified_rt/vdc/proof.rs` | Lemmas over the dependency-slot and registered-view specifications |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Join speculation in input order and drive validation, retries, epoch-local commits, and the final merge with execution evidence |
 | `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
-| `verified_optimistic_rt/speculation.rs` | Speculate through the trusted `call_task`, track reads, preserve callback outputs, and state the callback contract |
+| `verified_optimistic_rt/speculation/mod.rs` | Speculate through the trusted `call_task`, track reads, and preserve callback outputs as execution evidence |
+| `verified_optimistic_rt/speculation/spec.rs` | The callback contract, the no-panic assumption, and the read-set and view definitions |
+| `verified_optimistic_rt/speculation/proof.rs` | Show that execution evidence satisfies the callback contract |
 | `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |
 | `verified_optimistic_rt/liveness.rs` | Compose epoch completion with serial results |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
@@ -126,7 +133,8 @@ The organization audit removed the following duplication:
   Its current scope is described in [unverified runtime notes](unverified-runtime.md).
 
 The runtime directories remain separate because their scheduling and build models differ.
-`task.rs` retains the worker and completion constructor together so its private completion-token boundary remains auditable; splitting it merely by line count would spread that boundary across modules.
+`task/completion.rs` keeps the private completion token and its sole constructor together, so that boundary stays auditable in one file.
+The worker in `task/spawn.rs` cannot construct the token; the `fabricated_completion` mutation checks this.
 The authority protocol and concrete cell remain separate because their proof and substrate roles differ.
 
 Superseded implementation plans and progress records are preserved under `docs/archive/`.

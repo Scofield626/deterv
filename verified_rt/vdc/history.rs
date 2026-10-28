@@ -4,17 +4,20 @@ use std::vec::Vec;
 
 use super::cells::VerifiedRtExecHandleBundle;
 use super::controller::{VTaskId, Vdc};
-use super::registration::{
+use super::proof::{
     lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry,
     lemma_prior_slot_seq_entry_obj, lemma_registered_match_entry_at_or_after_initial,
-    next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
-    registered_version_from_view, registered_view_after_verified_rt_registration,
-    registered_view_after_verified_rt_registration_fn, task_spec_well_formed, TaskSpec,
 };
+use super::spec::{
+    next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
+    registered_view_after_verified_rt_registration,
+    registered_view_after_verified_rt_registration_fn, task_spec_well_formed,
+};
+use super::task_spec::TaskSpec;
 use crate::framework::permissions::Permit;
 use crate::framework::spec::sequential::{
-    access_count, last_accessor, lemma_last_accessor, lemma_seq_exec_version_is_access_count,
-    log_task_ids, log_well_formed, sequential_execution, Transaction,
+    access_count, last_accessor, lemma_last_accessor, log_task_ids, log_well_formed,
+    sequential_execution, Transaction,
 };
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, AuthorityCell, Receipt};
@@ -130,25 +133,6 @@ impl VdcState {
             self.initial_permits.contains_key(obj) ==> self.initial_permits[obj].wf()
                 && self.initial_permits[obj].obj == obj && self.initial_permits[obj].version().value
                 == INITIAL_VERSION && self.initial_permits[obj].auth_id == self.auth_ids()[obj]
-    }
-
-    /// The next registered access consumes the reference prefix's version.
-    pub(crate) proof fn lemma_registered_input_version(self, obj: ObjId)
-        requires
-            self.wf(),
-        ensures
-            registered_version_from_view(self.registered(), obj) == sequential_execution(
-                self.log(),
-            ).get_version(obj),
-            match crate::framework::spec::sequential::last_accessor(self.log(), obj) {
-                None => registered_version_from_view(self.registered(), obj).value
-                    == INITIAL_VERSION,
-                Some(p) => registered_version_from_view(self.registered(), obj).value
-                    == INITIAL_VERSION + access_count(self.log().take(p), obj) + 1,
-            },
-    {
-        lemma_last_accessor(self.log(), obj);
-        lemma_seq_exec_version_is_access_count(self.log(), obj);
     }
 
     pub closed spec fn completed(self) -> ISet<TaskId> {

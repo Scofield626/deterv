@@ -8,27 +8,35 @@
 //! appear in the public `spawn_task` contract.
 //!
 //! - `controller.rs`: construction and task-ID allocation
-//! - `history.rs`: verified registration, completion history, and closure
+//! - `history.rs`: `VdcState` and the verified registration, completion, and closure steps that change it
 //! - `cells.rs`: verified handoff registration and terminal claims
-//! - `registration.rs`: pure list/slot modeling for registrations
+//! - `task_spec.rs`: validated task input
+//! - `spec.rs`: task-input, dependency-slot, and registered-view specifications
+//! - `proof.rs`: lemmas over those specifications
 #![deny(unsafe_code)]
 
 mod cells;
 mod controller;
 mod history;
-mod registration;
+mod proof;
+mod spec;
+mod task_spec;
 
 pub use controller::{VTaskId, Vdc};
 pub use history::VdcState;
-pub use registration::{
+pub use spec::{
     obj_versions_access_set, obj_versions_match_registered_view, registered_version_from_view,
-    registered_view_after_verified_rt_registration, TaskSpec,
+    registered_view_after_verified_rt_registration,
 };
+pub use task_spec::TaskSpec;
 
 pub(crate) use cells::VerifiedRtExecHandleBundle;
-pub(crate) use registration::{
-    first_seq_for_obj, lemma_next_slot_seq_entry, lemma_next_slot_seq_len,
-    lemma_prior_slot_seq_entry_obj, lemma_registered_match_entry_at_or_after_initial,
-    lemma_registered_view_after_verified_rt_registration_fn, next_slot_seq, prior_slot_seq,
+pub(crate) use proof::{
+    lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
+    lemma_registered_match_entry_at_or_after_initial,
+    lemma_registered_view_after_verified_rt_registration_fn,
+};
+pub(crate) use spec::{
+    first_seq_for_obj, next_slot_seq, prior_slot_seq,
     registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
 };
