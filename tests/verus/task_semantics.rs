@@ -4,6 +4,7 @@ pub mod framework;
 
 use framework::commit::{commit_effects, permits_match_invariants};
 use framework::permissions::{ObjInvariant, PermitList};
+use framework::proof::task::lemma_task_value_refinement;
 use framework::spec::task::*;
 use framework::store::{CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use framework::types::{ObjId, TaskId};

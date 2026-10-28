@@ -10,7 +10,7 @@
 //!      - gsm                — object-version protocol
 //!      - permissions / commit
 //!                           — per-object concurrent commit API
-//!      - refinement         — final version equality from counts and completion
+//!      - proof              — model lemmas and version/value refinement
 //!
 //!   2. Pessimistic runtime (verified_rt/)
 //!      - signal         — trusted Tokio wakeup for authority cells

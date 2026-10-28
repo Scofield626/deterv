@@ -6,9 +6,10 @@ use super::spec::{
     registered_view_after_verified_rt_registration,
     registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
 };
-use crate::framework::spec::sequential::{
-    access_count, lemma_last_accessor, lemma_seq_exec_version_is_access_count, sequential_execution,
+use crate::framework::proof::sequential::{
+    lemma_last_accessor, lemma_seq_exec_version_is_access_count,
 };
+use crate::framework::spec::sequential::{access_count, sequential_execution};
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::prelude::*;

@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use super::proof::lemma_registered_match_entry_at_or_after_initial;
 use crate::framework::permissions::Permit;
+use crate::framework::proof::sequential::lemma_last_accessor;
 use crate::framework::spec::sequential::{
-    access_count, last_accessor, lemma_last_accessor, log_task_ids, log_well_formed, Transaction,
+    access_count, last_accessor, log_task_ids, log_well_formed, Transaction,
 };
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, AuthorityCell, Receipt};

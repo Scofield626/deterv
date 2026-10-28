@@ -11,13 +11,15 @@ Test and benchmark binaries include those same source modules; they do not conta
 |---|---|
 | `framework/types.rs` | Object, version, task, and authority-identity types |
 | `framework/spec/versions.rs` | Current object version and version advancement |
-| `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
-| `framework/spec/task.rs` | Ordered write application, task value contracts, sequential outputs, and conditional value refinement |
+| `framework/spec/sequential.rs` | Reference-log accesses and sequential execution |
+| `framework/spec/task.rs` | Ordered write application, task value contracts, and sequential outputs |
+| `framework/proof/sequential.rs` | Lemmas about sequential versions, task completion, and predecessor accesses |
+| `framework/proof/task.rs` | Conditional value refinement from invocation contracts and read agreement |
+| `framework/proof/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, checked task facade, and local application witness |
-| `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
 | `verified_rt/liveness.rs` | Compose producer-first joins and terminal collection with the final refinement proof |
 | `verified_rt/task/mod.rs` | Public spawn, join, and terminal-collection contracts |
@@ -51,8 +53,8 @@ The [design book](design.md) explains the access-permit mechanism and store API.
 See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
 The [refinement implementation plan](refinement-plan.md) records the GSM design, implementation stages, and acceptance criteria.
 
-`framework/spec/` defines the sequential reference model and keeps its local lemmas nearby.
-`framework/refinement.rs` proves final version and task-completion equality against that model.
+`framework/spec/` defines sequential versions, task value semantics, and reference outputs without importing their proofs.
+`framework/proof/` proves the model lemmas and conditional version and value refinement.
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.
 
