@@ -3,11 +3,11 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use framework::spec::sequential::{log_task_ids, sequential_execution};
-use framework::types::{ObjId, SeqNum};
+use framework::spec::sequential::{log_task_ids, sequential_execution, Transaction};
+use framework::types::{ObjId, SeqNum, TaskId};
 use verified_rt::pool::no_pool_job_panics;
 use verified_rt::vdc::VdcState;
-use verified_rt::{finish_run, TaskHandle, TerminalPermits, Vdc};
+use verified_rt::{finish_run, frontier, TaskHandle, TerminalPermits, Vdc};
 use vstd::prelude::*;
 
 verus! {
@@ -66,6 +66,18 @@ pub fn join_after_producer(handle: TaskHandle<()>, Tracked(state): Tracked<&mut 
         state.lemma_prefix_published(1);
     }
     let _ = handle.join_with_state(Tracked(state));
+}
+
+/// Task IDs are positions plus one: with T5 done before T4, the frontier stays at T4 (position 3), then skips to T6.
+pub proof fn frontier_skips_done_tasks() {
+    let log = Seq::new(
+        6,
+        |i: int| Transaction { task_id: (i + 1) as TaskId, access_set: ISet::empty() },
+    );
+    let done = ISet::empty().insert(1).insert(2).insert(3).insert(5);
+    reveal_with_fuel(frontier, 6);
+    assert(frontier(log, done) == 3);
+    assert(frontier(log, done.insert(4)) == 5);
 }
 
 // Without the producer's completion, the task's input receipt is missing.

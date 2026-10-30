@@ -22,7 +22,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, checked task facade, and local application witness |
 | `verified_rt/spec.rs` | Shared authority handles, terminal permits, and the views used by refinement |
 | `verified_rt/refinement.rs` | Derive sequential versions and task completion from registration history and terminal permits |
-| `verified_rt/liveness.rs` | Compose producer-first joins and terminal collection with the final refinement proof |
+| `verified_rt/liveness.rs` | Join tasks under a frontier invariant, then compose terminal collection with the final refinement proof |
 | `verified_rt/task/mod.rs` | Public spawn, join, and terminal-collection contracts |
 | `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
 | `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
