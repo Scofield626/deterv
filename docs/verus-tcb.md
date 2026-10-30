@@ -505,7 +505,7 @@ The eventuality induction, fairness, and last-owner argument remain outside Veru
 It requires log-ordered handles for every registered task and a list containing each registered object's terminal slot exactly once.
 Handles and controller state must belong to the same execution run, following the existing single-controller scope.
 This API restriction is assumed; the contracts do not prove the origin of empty-access handles.
-It closes registration, joins each task after deriving its input receipts from the completed prefix, and collects every terminal permit.
+It closes registration, joins tasks in log order under a frontier invariant, and collects every terminal permit.
 The no-panic pool hypothesis makes each returning join successful; the function then applies `VdcState::finish`.
 Its returning output certifies completion of every registered task and object versions equal to `sequential_execution`.
 It also returns the task results in join order, but does not prove equality of result values or storage values with serial execution.
@@ -528,6 +528,25 @@ Every join returns `Ok`, so the coordinator holds every premise of `VdcState::fi
 | A5 | The coordinator never runs on a pool worker | Coordinator code, whose `join` calls block their thread |
 | A6 | Submission, allocation, notification, and destruction finish normally | Pool submission, allocations, wakeups, and destructors of storage, callbacks and their captured values, task results, and store values |
 
+The argument reduces completion of the whole log to progress of one task, the frontier.
+`frontier(log, done)` is the earliest log position whose task is not in `done`, or the log length when every task is done.
+`lemma_frontier_monotone` shows that a growing done set never moves the frontier back, and that completing the frontier task moves it forward.
+Workers can complete tasks out of order, so one completion can move the frontier past several positions.
+For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6.
+`frontier_skips_done_tasks` in `tests/verus/completion.rs` checks this example at 0-based positions 3 and 5.
+`finish_run` applies these lemmas to the recorded completed set `state.completed()`, which each join extends by the joined task.
+
+Frontier progress states that the frontier task eventually completes.
+Verus checks its first part: every task up to and including the frontier has a receipt for each input above the initial version.
+We call `q` the level of a cell produced by the task at position `q`.
+`lemma_producer_level` shows that each input's producer, the last earlier task that accesses its object, has a lower level than its consumer.
+That producer precedes the frontier, so it has completed, and `lemma_prefix_published` finds its receipt.
+The second part, that a task with published inputs finishes, is the written argument below, under A1–A6.
+
+The `finish_run` join loop is the induction.
+Its checked invariant keeps the join index at or below the frontier of the recorded completed set.
+Each join records the joined task, so after one join per logged task every task has completed.
+
 Verus checks the following.
 Each task completion carries one receipt per successor cell, and each receipt comes from the cell's atomic publication and a signal of its wakeup.
 Each cell's TSM instance has one `wakeup_cap`, which `Wakeup::new` consumes, so the taker awaits the wakeup that publication signals.
@@ -538,6 +557,7 @@ Recording a completion requires receipts for the task's input slots, and `lemma_
 Terminal collection does not block.
 
 One step remains a written argument: a joined task finishes once its inputs are published and signaled.
+This is the second part of frontier progress; `join_with_state` requires the receipts, so the step applies to every joined task.
 The worker awaits only the predecessor cells from its registration; Verus does not track which cells a future awaits.
 Its future suspends only at its input waits; its other steps are the body, storage operations, and verified code with checked termination.
 Each wait returns by A2, whose ordering makes the swap see the set bit, so `lost_wakeup` does not run.
