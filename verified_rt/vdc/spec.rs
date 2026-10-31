@@ -174,6 +174,24 @@ pub open spec fn version_after(log: Seq<Transaction>, p: int, obj: ObjId) -> Seq
     SeqNum { value: (INITIAL_VERSION + access_count(log.take(p), obj)) as u64 }
 }
 
+/// A cell produced by the task at `q` has level `q`.
+/// Each input of the task at `p` comes from its producer `q < p`, the last earlier accessor, at the version it reads.
+pub proof fn lemma_producer_level(log: Seq<Transaction>, p: int, obj: ObjId) -> (q: int)
+    requires
+        0 <= p <= log.len(),
+        access_count(log.take(p), obj) > 0,
+    ensures
+        0 <= q < p,
+        log[q].access_set.contains(obj),
+        version_after(log, q + 1, obj) == version_after(log, p, obj),
+{
+    let q = last_accessor(log.take(p), obj)->Some_0;
+    lemma_last_accessor(log.take(p), obj);
+    assert(log.take(p).take(q) =~= log.take(q));
+    assert(log.take(q + 1).drop_last() =~= log.take(q));
+    q
+}
+
 impl VdcState {
     pub(super) proof fn empty() -> (tracked state: Self)
         ensures
@@ -625,16 +643,12 @@ impl VdcState {
                 ),
     {
         let log = self.log;
-        // The last accessor before `p` completed, and its successor slot is the version at `p`.
+        // Each input's producer lies below `p`, so it completed and published that version.
         assert forall|obj: ObjId| #[trigger]
             access_count(log.take(p), obj) > 0 implies self.receipts.contains_key(
             (obj, version_after(log, p, obj)),
         ) by {
-            let prefix = log.take(p);
-            lemma_last_accessor(prefix, obj);
-            let q = last_accessor(prefix, obj)->Some_0;
-            assert(prefix.take(q) =~= log.take(q));
-            assert(log.take(q + 1).drop_last() =~= log.take(q));
+            lemma_producer_level(log, p, obj);
         }
         // After the whole log, that version is the registered one.
         if p == log.len() {

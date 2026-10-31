@@ -1,12 +1,50 @@
-//! Compose producer-first joins and terminal collection with the completion theorem.
+//! Join tasks under a frontier invariant, then collect terminal permits for the completion theorem.
 //! Eventual return also needs the scheduling and termination assumptions in `docs/verus-tcb.md`.
 use super::pool::no_pool_job_panics;
 use super::{collect_terminal_permit, TaskHandle, TerminalPermits, Vdc, VdcState};
-use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
+use crate::framework::spec::sequential::{log_task_ids, sequential_execution, Transaction};
 use crate::framework::types::*;
 use vstd::prelude::*;
 
 verus! {
+
+/// The earliest log position whose task is not in `done`, or `log.len()` when all are done.
+pub open spec fn frontier(log: Seq<Transaction>, done: ISet<TaskId>) -> int
+    decreases log.len(),
+{
+    if log.len() > 0 && done.contains(log[0].task_id) {
+        1 + frontier(log.drop_first(), done)
+    } else {
+        0
+    }
+}
+
+/// Every task before the frontier is done, and the task at the frontier is not.
+pub proof fn lemma_frontier(log: Seq<Transaction>, done: ISet<TaskId>)
+    ensures
+        0 <= frontier(log, done) <= log.len(),
+        forall|q: int| 0 <= q < frontier(log, done) ==> done.contains(#[trigger] log[q].task_id),
+        frontier(log, done) < log.len() ==> !done.contains(log[frontier(log, done)].task_id),
+    decreases log.len(),
+{
+    if log.len() > 0 && done.contains(log[0].task_id) {
+        lemma_frontier(log.drop_first(), done);
+        assert(forall|q: int| 0 < q < log.len() ==> #[trigger] log[q] == log.drop_first()[q - 1]);
+    }
+}
+
+/// A growing done set never moves the frontier back; completing the frontier task moves it forward.
+pub proof fn lemma_frontier_monotone(log: Seq<Transaction>, done: ISet<TaskId>, later: ISet<TaskId>)
+    requires
+        done.subset_of(later),
+    ensures
+        frontier(log, done) <= frontier(log, later),
+        frontier(log, done) < log.len() && later.contains(log[frontier(log, done)].task_id)
+            ==> frontier(log, later) > frontier(log, done),
+{
+    lemma_frontier(log, done);
+    lemma_frontier(log, later);
+}
 
 /// Complete a registered run, joining tasks in log order and collecting every terminal permit.
 /// The returning result certifies all task IDs and serial object versions, not store values.
@@ -64,9 +102,10 @@ pub fn finish_run<T>(
     let ghost jobs = handles@;
     proof {
         vdc.close(state);
+        lemma_frontier(log, state.completed());
     }
 
-    // Each completed prefix supplies the next task's input receipts.
+    // Frontier induction: each join moves the frontier past the joined task.
     let mut results = Vec::new();
     for handle in join: handles.into_iter()
         invariant
@@ -88,21 +127,23 @@ pub fn finish_run<T>(
                     jobs[i].task_id(),
                     jobs[i].outputs(),
                 ),
-            forall|i: int|
-                0 <= i < join.index() ==> state.completed().contains(#[trigger] log[i].task_id),
+            join.index() <= frontier(log, state.completed()),
     {
+        let ghost before = state.completed();
         proof {
+            // Frontier progress, checked part: every earlier task completed, so this task's inputs have receipts.
+            lemma_frontier(log, state.completed());
             state.lemma_prefix_published(join.index());
         }
         results.push(handle.join_with_state(Tracked(state)).unwrap());
+        proof {
+            // Recording the joined task keeps the join index at or below the frontier.
+            lemma_frontier_monotone(log, before, state.completed());
+        }
     }
     proof {
-        assert(state.completed() =~= log_task_ids(log)) by {
-            assert forall|id: TaskId| #[trigger]
-                log_task_ids(log).contains(id) implies state.completed().contains(id) by {
-                let i = choose|i: int| 0 <= i < log.len() && (#[trigger] log[i]).task_id == id;
-            }
-        }
+        lemma_frontier(log, state.completed());
+        assert(state.completed() =~= log_task_ids(log));
         state.lemma_prefix_published(log.len() as int);
     }
 

@@ -76,7 +76,7 @@ pub mod store;
 pub mod task;
 pub mod vdc;
 
-pub use liveness::finish_run;
+pub use liveness::{finish_run, frontier};
 pub use pool::{PoolHandle, TrustedPool};
 pub use signal::TrustedNotify;
 pub use spec::{Authorities, TerminalPermits};
