@@ -1,8 +1,9 @@
 //! Benchmark scheduling over the actual verified runtime.
-use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
+use super::runtime::{init_runtime, obj_id, seq_num, spawn_task, DirectStore};
 use super::workload::{calibrated_work, spin_until, CachePadded, Completion};
+use crate::framework::store::TaskStore;
 use crate::framework::types::{ObjId, SeqNum};
-use crate::verified_rt::{self, TaskHandle, TaskSpec};
+use crate::verified_rt::{self, InMemoryStore, TaskHandle, TaskSpec};
 use std::sync::Arc;
 use std::time::Instant;
 use std::vec::Vec;
@@ -67,17 +68,21 @@ pub(crate) fn run_throughput_round(
 /// arrival time to work completion (coordinated-omission-free), so a system
 /// that cannot keep up shows growing tails rather than hiding the backlog.
 ///
-/// Returns `(per_task_latencies_ns, wall_nanos)`; the caller turns these into
-/// percentiles via `bench_support::summarize`.
+/// `make_body(i)` builds request `i`'s store access, run before the calibrated work.
+/// Returns `(per_task_latencies_ns, wall_nanos, final_store)`; the caller turns
+/// latencies into percentiles via `bench_support::summarize`.
 #[verifier::external_body]
-pub fn run_round_verified(
+pub fn run_round_verified<M, B>(
     workers: usize,
     spin_iters: u64,
     lat_stride: u64,
     touched_objs: &Vec<u64>,
     requests: &Vec<Vec<(u64, u64)>>,
     arrivals_ns: &Vec<u64>,
-) -> (out: (Vec<u64>, u64))
+    mut make_body: M,
+) -> (out: (Vec<u64>, u64, Arc<DirectStore>)) where
+    M: FnMut(usize) -> B,
+    B: FnOnce(&TaskStore<InMemoryStore<u64>>) -> Vec<(ObjId, u64)> + Send + 'static,
     requires
         workers > 0,
 {
@@ -104,17 +109,18 @@ pub fn run_round_verified(
         (0..n_samples).map(|_| CachePadded::new()).collect(),
     );
 
+    // Access sets are built before timing; validating them is the runtime's cost.
+    let mut specs = requests.iter().map(
+        |request| request.iter().map(|(obj, seq)| (obj_id(*obj), seq_num(*seq))).collect(),
+    ).collect::<Vec<Vec<(ObjId, SeqNum)>>>().into_iter();
+
     let start = Instant::now();
 
     let mut idx: usize = 0;
-    for request in requests {
+    while let Some(obj_versions) = specs.next() {
         // Pace this submission to the Poisson arrival schedule.
         spin_until(start, arrivals_ns[idx]);
         let sched = arrivals_ns[idx];
-
-        let obj_versions: Vec<(ObjId, SeqNum)> = request.iter().map(
-            |(obj, seq)| (obj_id(*obj), seq_num(*seq)),
-        ).collect();
 
         // Only sampled tasks carry the latency-recording closure capture.
         let sample = idx % stride == 0;
@@ -124,6 +130,7 @@ pub fn run_round_verified(
             None
         };
         let completion_body = completion.clone();
+        let body = make_body(idx);
         let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
         let task = vdc.next_task_id_with_state(Tracked(&mut vdc_state)).expect(
             "task IDs exhausted",
@@ -137,15 +144,16 @@ pub fn run_round_verified(
             Tracked(&mut vdc_state),
             Tracked(&authorities),
             Ghost::assume_new(),
-            move |_store|
+            move |store|
                 {
+                    let writes = body(store);
                     calibrated_work(spin_iters);
                     if let Some((lat, slot)) = lat {
                         let done = start.elapsed().as_nanos() as u64;
                         lat[slot].store(done.saturating_sub(sched));
                     }
                     completion_body.complete_one();
-                    ((), Vec::new())
+                    ((), writes)
                 },
         );
         idx += 1;
@@ -158,7 +166,7 @@ pub fn run_round_verified(
     let wall = start.elapsed();
 
     let latencies_ns: Vec<u64> = latencies.iter().map(|a| a.load()).collect();
-    (latencies_ns, wall.as_nanos() as u64)
+    (latencies_ns, wall.as_nanos() as u64, store)
 }
 
 } // verus!

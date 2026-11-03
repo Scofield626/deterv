@@ -112,8 +112,9 @@ impl Lcg {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 
+    /// Uniform in [0, upper), from the high bits: an LCG's low bits have short periods.
     pub fn gen_range(&mut self, upper: u64) -> u64 {
-        self.next_u64() % upper
+        ((self.next_u64() as u128 * upper as u128) >> 64) as u64
     }
 }
 
@@ -201,6 +202,11 @@ impl Dist {
             Dist::Zipf(theta) => format!("zipf-{theta:.2}"),
         }
     }
+}
+
+pub fn die(msg: &str) -> ! {
+    eprintln!("{msg}");
+    std::process::exit(2);
 }
 
 /// YCSB-style Zipfian generator over ids [0, n).

@@ -1,7 +1,7 @@
 //! Optimistic adapters for the existing offered-load comparison.
 //! Timing and workload setup remain outside Verus verification.
 use super::workload::{calibrated_work, spin_until, summarize, RoundStats};
-use crate::framework::store::StoreHandle;
+use crate::framework::store::{Optimistic, StoreHandle};
 use crate::framework::types::ObjId;
 use crate::unverified_rt;
 use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore, ReadView};
@@ -30,12 +30,12 @@ fn execute<O>(
 
 /// An epoch API takes a fixed batch, so each epoch starts after its last request arrives.
 /// Latency runs from a request's arrival until its epoch returns results.
-fn run_epochs<T>(
+pub fn run_epochs<Q, T>(
     lat_stride: u64,
     epoch_size: usize,
-    requests: &[Vec<(u64, u64)>],
+    requests: &[Q],
     arrivals_ns: &[u64],
-    mut prepare: impl FnMut(&[Vec<(u64, u64)>]) -> T,
+    mut prepare: impl FnMut(&[Q]) -> T,
     mut run: impl FnMut(T),
 ) -> RoundStats {
     let start = Instant::now();
@@ -68,65 +68,90 @@ pub fn run_round_verified_optimistic(
     requests: &[Vec<(u64, u64)>],
     arrivals_ns: &[u64],
 ) -> RoundStats {
-    let pool = TrustedPool::new(workers);
-    let mut store = Some(StoreHandle::new_optimistic(
+    run_verified_epochs(
         InMemoryOptimisticStore::with_capacity(objects),
-    ));
-    // run_epoch requires an empty epoch-local committed store and leaves it empty on success.
+        workers,
+        lat_stride,
+        epoch_size,
+        requests,
+        arrivals_ns,
+        |request| {
+            let request = request.clone();
+            move |view: &mut ReadView<InMemoryOptimisticStore<()>>| {
+                let writes = execute(
+                    &request,
+                    spin_iters,
+                    |id| ObjId { id },
+                    |object| {
+                        view.get(*object);
+                    },
+                );
+                ((), writes)
+            }
+        },
+    )
+    .0
+}
+
+/// Replay `requests` in epochs; returns the stats, the final store, and the task results.
+pub fn run_verified_epochs<Q, V, R, F>(
+    store: InMemoryOptimisticStore<V>,
+    workers: usize,
+    lat_stride: u64,
+    epoch_size: usize,
+    requests: &[Q],
+    arrivals_ns: &[u64],
+    task: impl Fn(&Q) -> F,
+) -> (
+    RoundStats,
+    StoreHandle<InMemoryOptimisticStore<V>, Optimistic>,
+    Vec<R>,
+)
+where
+    V: Copy + Send + Sync + 'static,
+    R: Send + 'static,
+    F: Fn(&mut ReadView<InMemoryOptimisticStore<V>>) -> (R, Vec<(ObjId, V)>) + Send + 'static,
+{
+    let pool = TrustedPool::new(workers);
+    let mut store = Some(StoreHandle::new_optimistic(store));
     let mut epoch_local_committed = StoreHandle::new_optimistic(InMemoryOptimisticStore::new());
+    let mut results = Vec::with_capacity(requests.len());
     let stats = run_epochs(
         lat_stride,
         epoch_size,
         requests,
         arrivals_ns,
-        |requests| {
-            requests
-                .iter()
-                .cloned()
-                .map(|request| {
-                    move |view: &mut ReadView<InMemoryOptimisticStore<()>>| {
-                        let writes = execute(
-                            &request,
-                            spin_iters,
-                            |id| ObjId { id },
-                            |object| {
-                                view.get(*object);
-                            },
-                        );
-                        ((), writes)
-                    }
-                })
-                .collect::<Vec<_>>()
-        },
+        |requests| requests.iter().map(&task).collect::<Vec<_>>(),
         |tasks| {
-            let output = run_epoch(
+            let mut output = run_epoch(
                 store.take().unwrap(),
                 &mut epoch_local_committed,
                 &pool,
                 tasks,
             )
             .expect("verified optimistic epoch failed");
+            results.append(&mut output.results);
             store = Some(output.into_store());
         },
     );
     pool.shutdown();
-    stats
+    (stats, store.unwrap(), results)
 }
 
 // Reuse the existing store implementation across the two object-ID types.
-impl unverified_rt::CommitStore for InMemoryOptimisticStore<()> {
-    type Value = ();
+impl<V: Copy + Send + Sync> unverified_rt::CommitStore for InMemoryOptimisticStore<V> {
+    type Value = V;
 
-    fn store_read(&self, object: &unverified_rt::ObjId) -> Option<()> {
+    fn store_read(&self, object: &unverified_rt::ObjId) -> Option<V> {
         crate::framework::store::CommitStore::store_read(self, &ObjId { id: object.id })
     }
 
-    fn store_apply(&self, task_id: unverified_rt::TaskID, writes: &[(unverified_rt::ObjId, ())]) {
-        for (object, ()) in writes {
+    fn store_apply(&self, task_id: unverified_rt::TaskID, writes: &[(unverified_rt::ObjId, V)]) {
+        for &(object, v) in writes {
             crate::framework::store::CommitStore::store_apply(
                 self,
                 task_id,
-                &[(ObjId { id: object.id }, ())],
+                &[(ObjId { id: object.id }, v)],
             );
         }
     }

@@ -348,6 +348,22 @@ fn access_index(access: &Vec<(ObjId, SeqNum)>, obj: &ObjId) -> (index: Option<us
             None => !write_data_objs(access@).contains(*obj),
         },
 {
+    // Binary search finds `obj` when `access` is sorted by id; otherwise scan.
+    let (mut lo, mut hi) = (0, access.len());
+    while lo < hi
+        invariant
+            lo <= hi <= access.len(),
+        decreases hi - lo,
+    {
+        let mid = lo + (hi - lo) / 2;
+        if access[mid].0.id == obj.id {
+            return Some(mid);
+        } else if access[mid].0.id < obj.id {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
     let mut i = 0;
     while i < access.len()
         invariant
