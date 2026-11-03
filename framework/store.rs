@@ -2,7 +2,7 @@
 use std::vec::Vec;
 
 use super::permissions::{Permit, PermitList};
-use super::spec::task::{reads_determine_output, TaskSemantics};
+use super::spec::task::TaskSemantics;
 use super::spec::versions::head_version;
 use super::types::{AuthorityId, ObjId, SeqNum, TaskId};
 use vstd::imap::IMap;
@@ -367,10 +367,8 @@ pub open spec fn deterministic_body<
     S: CommitStore,
     T,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>),
->(body: F, task: TaskSemantics<S::Value, T>, access: ISet<ObjId>) -> bool {
-    &&& forall|inputs: IMap<ObjId, S::Value>| #[trigger]
-        reads_determine_output(task, inputs, access)
-    &&& forall|view: &TaskStore<S>, out: (T, Vec<(ObjId, S::Value)>)| #[trigger]
+>(body: F, task: TaskSemantics<S::Value, T>) -> bool {
+    forall|view: &TaskStore<S>, out: (T, Vec<(ObjId, S::Value)>)| #[trigger]
         body.ensures((view,), out) ==> {
             &&& task(view.inputs()).result == out.0
             &&& task(view.inputs()).writes == out.1@

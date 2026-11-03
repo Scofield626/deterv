@@ -8,6 +8,6 @@ diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
              copy_spec(view.inputs(), source, destination).writes == out.1@,
 -        { copy(view.read(&source), destination) };
 +        { copy(view.read(&destination), destination) };
-     let ghost task = |values| copy_spec(values, source, destination);
-     proof {
-         assert forall|inputs: IMap<ObjId, u64>| #[trigger]
+     assert(deterministic_body(body, |values| copy_spec(values, source, destination)));
+ }
+ 

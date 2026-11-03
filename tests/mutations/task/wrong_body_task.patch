@@ -2,12 +2,10 @@
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -129,7 +129,7 @@
-             lemma_copy_reads(inputs, source, destination);
-         }
-     }
--    assert(deterministic_body(body, task, iset![source]));
-+    assert(deterministic_body(body, |values| copy_spec(values, source, source), iset![source]));
+@@ -123,5 +123,5 @@
+             copy_spec(view.inputs(), source, destination).writes == out.1@,
+         { copy(view.read(&source), destination) };
+-    assert(deterministic_body(body, |values| copy_spec(values, source, destination)));
++    assert(deterministic_body(body, |values| copy_spec(values, source, source)));
  }
  
- /// Two dependent tasks use the same theorem, including absent sources and aliased objects.

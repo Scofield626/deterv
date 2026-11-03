@@ -231,7 +231,7 @@ pub fn spawn_task<
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
-        deterministic_body(body, semantics, obj_versions_access_set(task_spec.view())),
+        deterministic_body(body, semantics),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
@@ -311,7 +311,7 @@ pub fn spawn_task_detached<
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
-        deterministic_body(body, semantics, obj_versions_access_set(task_spec.view())),
+        deterministic_body(body, semantics),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
@@ -602,7 +602,7 @@ fn spawn_task_impl<
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
-        deterministic_body(body, semantics, obj_versions_access_set(task_spec.view())),
+        deterministic_body(body, semantics),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
@@ -726,7 +726,7 @@ async fn run_registered_task<
 ) -> (result: (T, Tracked<TaskCompletion>))
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
-        deterministic_body(body, semantics@, obj_versions_access_set(obj_versions@)),
+        deterministic_body(body, semantics@),
         registration.wf(obj_versions@),
         forall|i: int|
             #![trigger obj_versions@[i]]

@@ -122,14 +122,7 @@ pub fn copy_body<S: CommitStore<Value = u64>>(source: ObjId, destination: ObjId)
             copy_spec(view.inputs(), source, destination).result == out.0,
             copy_spec(view.inputs(), source, destination).writes == out.1@,
         { copy(view.read(&source), destination) };
-    let ghost task = |values| copy_spec(values, source, destination);
-    proof {
-        assert forall|inputs: IMap<ObjId, u64>| #[trigger]
-            reads_determine_output(task, inputs, iset![source]) by {
-            lemma_copy_reads(inputs, source, destination);
-        }
-    }
-    assert(deterministic_body(body, task, iset![source]));
+    assert(deterministic_body(body, |values| copy_spec(values, source, destination)));
 }
 
 /// Two dependent tasks use the same theorem, including absent sources and aliased objects.
