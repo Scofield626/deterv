@@ -14,7 +14,8 @@ use super::vdc::{
     registered_view_after_verified_rt_registration, TaskSpec, VTaskId, Vdc, VdcState,
 };
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
-use crate::framework::store::{CommitStore, ReadWrite, StoreHandle, TaskStore};
+use crate::framework::spec::task::TaskSemantics;
+use crate::framework::store::{deterministic_body, CommitStore, ReadWrite, StoreHandle, TaskStore};
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -25,7 +26,7 @@ mod spec;
 
 pub use completion::TaskCompletion;
 use spawn::{spawn_task_impl, Spawned};
-pub use spec::{authority_ids, genesis_auth_ids_agree, task_authority_handles};
+pub use spec::{authority_ids, genesis_auth_ids_agree, task_authority_handles, task_inputs};
 
 verus! {
 
@@ -35,6 +36,7 @@ pub struct TaskHandle<T> {
     task_id: Ghost<TaskId>,
     /// The task's successor cells, whose receipts its completion carries.
     outputs: Ghost<IMap<ObjKey, InstanceId>>,
+    result: Ghost<T>,
 }
 
 impl<T> TaskHandle<T> {
@@ -46,10 +48,15 @@ impl<T> TaskHandle<T> {
         self.outputs@
     }
 
+    /// The task specification's result on the task's inputs.
+    pub closed spec fn result(&self) -> T {
+        self.result@
+    }
+
     pub closed spec fn wf(&self) -> bool {
         forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.outputs()
-                == self.outputs()
+                == self.outputs() && out.0 == self.result()
     }
 
     pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
@@ -58,7 +65,8 @@ impl<T> TaskHandle<T> {
         ensures
             no_pool_job_panics() ==> result is Ok,
             match result {
-                Ok(out) => out.1@.task_id() == self.task_id() && out.1@.outputs() == self.outputs(),
+                Ok(out) => out.1@.task_id() == self.task_id() && out.1@.outputs() == self.outputs()
+                    && out.0 == self.result(),
                 Err(_) => true,
             },
     {
@@ -90,6 +98,7 @@ impl<T> TaskHandle<T> {
                 Ok(_) => old(state).completed().insert(self.task_id()),
                 Err(_) => old(state).completed(),
             },
+            result is Ok ==> result->Ok_0 == self.result(),
     {
         match self.join_with_completion() {
             Ok((value, completion)) => {
@@ -107,6 +116,8 @@ impl<T> TaskHandle<T> {
     pub fn join(self) -> (result: Result<T, String>)
         requires
             self.wf(),
+        ensures
+            result is Ok ==> result->Ok_0 == self.result(),
     {
         match self.join_with_completion() {
             Ok((value, _)) => Ok(value),
@@ -128,11 +139,13 @@ pub fn spawn_task<
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
+    Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
     body: F,
 ) -> (result: TaskHandle<T>)
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
+        deterministic_body(body, semantics),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
@@ -155,6 +168,9 @@ pub fn spawn_task<
         vdc.next_id() == old(vdc).next_id(),
         result.wf(),
         result.task_id() == task.id(),
+        result.result() == semantics(
+            task_inputs(*store, authorities.handles, task_spec.view()),
+        ).result,
         vdc_state.registered_outputs(task.id(), result.outputs()),
         vdc_state.wf(),
         !vdc_state.is_closed(),
@@ -182,6 +198,7 @@ pub fn spawn_task<
         task,
         Tracked(vdc_state),
         Tracked(authorities),
+        Ghost(semantics),
         body,
         false,
     ) {
@@ -207,11 +224,13 @@ pub fn spawn_task_detached<
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
+    Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
     body: F,
 ) -> (submitted: Submitted<(T, Tracked<TaskCompletion>)>)
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
+        deterministic_body(body, semantics),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
@@ -261,6 +280,7 @@ pub fn spawn_task_detached<
         task,
         Tracked(vdc_state),
         Tracked(authorities),
+        Ghost(semantics),
         body,
         true,
     ) {

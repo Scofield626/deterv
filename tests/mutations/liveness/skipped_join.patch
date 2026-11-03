@@ -2,9 +2,9 @@
 diff --git a/verified_rt/task/mod.rs b/verified_rt/task/mod.rs
 --- a/verified_rt/task/mod.rs
 +++ b/verified_rt/task/mod.rs
-@@ -91,16 +91,7 @@
-                 Err(_) => old(state).completed(),
+@@ -100,16 +100,7 @@
              },
+             result is Ok ==> result->Ok_0 == self.result(),
      {
 -        match self.join_with_completion() {
 -            Ok((value, completion)) => {

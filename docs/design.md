@@ -160,10 +160,11 @@ struct StoreHandle<S, Mode> { inner: S }
 struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
     access: &'a Vec<(ObjId, SeqNum)>,
+    permits: Tracked<&'a Seq<Permit>>, // held for each declared object
 }
 
 impl<'a, S: CommitStore> TaskStore<'a, S> {
-    fn read(&self, obj: &ObjId) -> Option<S::Value>; // checks declared access
+    fn read(&self, obj: &ObjId) -> Option<S::Value>; // checks declared access; returns inputs().get(obj)
     // No apply method: the body returns writes as data
 }
 
@@ -172,6 +173,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         permits: Tracked<&PermitList>)
         -> Tracked<StoreWitness<S::Value>>;
     fn read(&self, obj: &ObjId) -> Option<S::Value>;
+    fn read_held(&self, obj: &ObjId, permit: Tracked<&Permit>) -> Option<S::Value>;
 }
 ```
 

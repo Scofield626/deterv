@@ -2,10 +2,11 @@
 use std::sync::Arc;
 
 use crate::framework::permissions::ObjInvariant;
+use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{AuthorityCell, PriorCell};
 use crate::verified_rt::vdc::{
-    next_slot_seq, obj_versions_access_set, prior_slot_seq, task_spec_well_formed, VdcState,
+    first_occurrence_map, next_slot_seq, obj_versions_access_set, prior_slot_seq, task_spec_well_formed, VdcState,
     VerifiedRtExecHandleBundle,
 };
 use vstd::imap::IMap;
@@ -65,6 +66,15 @@ pub open spec fn authority_ids(authority_handles: IMap<ObjId, Arc<ObjInvariant>>
         |obj: ObjId| authority_handles.contains_key(obj),
         |obj: ObjId| authority_handles[obj].constant().1,
     )
+}
+
+/// Each declared object's value at its input version, from the object's authority.
+pub open spec fn task_inputs<S: CommitStore>(
+    store: StoreHandle<S, ReadWrite>,
+    authority_handles: IMap<ObjId, Arc<ObjInvariant>>,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+) -> IMap<ObjId, S::Value> {
+    store.values_at(authority_ids(authority_handles), first_occurrence_map(obj_versions))
 }
 
 /// Each accessed object uses the authority recorded when the controller was initialized.

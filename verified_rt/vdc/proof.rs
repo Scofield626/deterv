@@ -61,25 +61,35 @@ pub(crate) proof fn lemma_registered_match_entry_at_or_after_initial(
         obj_versions[i].1.value >= INITIAL_VERSION,
 {
     let obj = obj_versions[i].0;
-    assert(obj_versions_access_set(obj_versions).contains(obj)) by {
-        assert(exists|j: int| 0 <= j < obj_versions.len() && #[trigger] obj_versions[j].0 == obj);
-    }
+    lemma_first_occurrence_entry(obj_versions, i);
     assert(first_occurrence_map(obj_versions)[obj] == registered_version_from_view(
         registered,
         obj,
     ));
-    assert(first_occurrence_map(obj_versions)[obj] == obj_versions[i].1) by {
-        assert(first_seq_for_obj(obj_versions, obj) == obj_versions[i].1) by {
-            assert(0 <= i < obj_versions.len() && obj_versions[i].0 == obj);
-            assert forall|j: int| #![auto] 0 <= j < i implies obj_versions[j].0 != obj by {
-                assert(obj_versions[j].0.id != obj_versions[i].0.id);
-            }
-        }
-    }
     if registered.contains_key(obj) {
         assert(registered_version_from_view(registered, obj) == registered[obj]);
     } else {
         assert(registered_version_from_view(registered, obj).value == INITIAL_VERSION);
+    }
+}
+
+/// With unique objects, each entry is its object's first occurrence.
+pub(crate) proof fn lemma_first_occurrence_entry(obj_versions: Seq<(ObjId, SeqNum)>, i: int)
+    requires
+        unique_obj_ids(obj_versions),
+        0 <= i < obj_versions.len(),
+    ensures
+        first_occurrence_map(obj_versions).contains_key(obj_versions[i].0),
+        first_occurrence_map(obj_versions)[obj_versions[i].0] == obj_versions[i].1,
+{
+    let obj = obj_versions[i].0;
+    assert(obj_versions_access_set(obj_versions).contains(obj)) by {
+        assert(exists|j: int| 0 <= j < obj_versions.len() && #[trigger] obj_versions[j].0 == obj);
+    }
+    assert(first_seq_for_obj(obj_versions, obj) == obj_versions[i].1) by {
+        assert forall|j: int| #![auto] 0 <= j < i implies obj_versions[j].0 != obj by {
+            assert(obj_versions[j].0.id != obj_versions[i].0.id);
+        }
     }
 }
 

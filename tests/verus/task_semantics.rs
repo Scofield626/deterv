@@ -3,10 +3,12 @@
 pub mod framework;
 
 use framework::commit::{commit_effects, permits_match_invariants};
-use framework::permissions::{ObjInvariant, PermitList};
+use framework::permissions::{ObjInvariant, Permit, PermitList};
 use framework::proof::task::lemma_task_value_refinement;
 use framework::spec::task::*;
-use framework::store::{CommitStore, ReadWrite, StoreHandle, StoreWitness};
+use framework::store::{
+    deterministic_body, CommitStore, ReadWrite, StoreHandle, StoreWitness, TaskStore,
+};
 use framework::types::{ObjId, TaskId};
 use std::sync::Arc;
 use vstd::prelude::*;
@@ -59,17 +61,19 @@ fn copy(value: Option<u64>, destination: ObjId) -> (output: (u64, Vec<(ObjId, u6
     (result, writes)
 }
 
-/// Commit and release tie the specified writes to the evidence a worker holds.
+/// The read ties the input to storage; commit and release tie the writes to the evidence a worker holds.
 /// Input agreement with earlier tasks is a separate runtime obligation.
 pub fn copy_and_commit<S: CommitStore<Value = u64>>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: TaskId,
     source: ObjId,
     destination: ObjId,
+    source_permit: Tracked<&Permit>,
     invariants: Tracked<&Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
 ) -> (out: (u64, Tracked<StoreWitness<u64>>, Ghost<TaskExecution<u64, u64>>))
     requires
+        source_permit@.obj == source,
         permits.wf(),
         permits.objs().contains(destination),
         permits.no_overflow(),
@@ -82,12 +86,17 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
             out.2@.reads,
         ),
         out.2@.reads == ISet::empty().insert(source),
+        out.2@.inputs.get(source) == store.value_at(
+            source_permit@.auth_id,
+            source,
+            source_permit@.version(),
+        ),
         out.2@.output.result == out.0,
         out.2@.output.writes == out.1@.writes(),
         out.1@.matches(store.id(), task_id, out.2@.output.writes),
         out.1@.store_map().get(destination) == Some(out.0),
 {
-    let value = store.read(&source);
+    let value = store.read_held(&source, source_permit);
     let ghost inputs = match value {
         Some(value) => IMap::empty().insert(source, value),
         None => IMap::empty(),
@@ -105,6 +114,16 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
         assert(writes@[0] == (destination, result));
     }
     (result, witness, Ghost(execution))
+}
+
+/// A body that reads through its task facade discharges the deterministic-task contract.
+pub fn copy_body<S: CommitStore<Value = u64>>(source: ObjId, destination: ObjId) {
+    let body = move |view: &TaskStore<S>| -> (out: (u64, Vec<(ObjId, u64)>))
+        ensures
+            copy_spec(view.inputs(), source, destination).result == out.0,
+            copy_spec(view.inputs(), source, destination).writes == out.1@,
+        { copy(view.read(&source), destination) };
+    assert(deterministic_body(body, |values| copy_spec(values, source, destination)));
 }
 
 /// Two dependent tasks use the same theorem, including absent sources and aliased objects.

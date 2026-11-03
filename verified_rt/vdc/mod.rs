@@ -25,15 +25,15 @@ mod task_spec;
 pub use controller::{VTaskId, Vdc};
 pub use spec::VdcState;
 pub use spec::{
-    obj_versions_access_set, obj_versions_match_registered_view, registered_version_from_view,
-    registered_view_after_verified_rt_registration,
+    first_occurrence_map, obj_versions_access_set, obj_versions_match_registered_view,
+    registered_version_from_view, registered_view_after_verified_rt_registration,
 };
 pub use task_spec::TaskSpec;
 
 pub(crate) use cells::VerifiedRtExecHandleBundle;
 pub(crate) use proof::{
-    lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
-    lemma_registered_match_entry_at_or_after_initial,
+    lemma_first_occurrence_entry, lemma_next_slot_seq_entry, lemma_next_slot_seq_len,
+    lemma_prior_slot_seq_entry_obj, lemma_registered_match_entry_at_or_after_initial,
     lemma_registered_view_after_verified_rt_registration_fn,
 };
 pub(crate) use spec::{

@@ -4,23 +4,25 @@ use std::vec::Vec;
 
 use super::completion::{publish_successor_cells, TaskCompletion};
 use super::spec::{
-    authority_ids, genesis_auth_ids_agree, task_authority_handles, TaskRegistration,
+    authority_ids, genesis_auth_ids_agree, task_authority_handles, task_inputs, TaskRegistration,
 };
 use super::TaskHandle;
 use crate::framework::commit::commit_effects;
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
+use crate::framework::spec::task::TaskSemantics;
 use crate::framework::store::{
-    reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
-    TaskStore,
+    deterministic_body, reject_access, write_data_objs, writes_within_access, CommitStore,
+    ReadWrite, StoreHandle, TaskStore,
 };
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, PriorCell, PriorToken};
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
 use crate::verified_rt::spec::Authorities;
 use crate::verified_rt::vdc::{
-    lemma_next_slot_seq_entry, lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj,
-    next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
+    first_occurrence_map, lemma_first_occurrence_entry, lemma_next_slot_seq_entry,
+    lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj, next_slot_seq,
+    obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
     registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, VTaskId, Vdc,
     VdcState, VerifiedRtExecHandleBundle,
 };
@@ -82,12 +84,14 @@ pub(super) fn spawn_task_impl<
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
+    Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
     body: F,
     detached: bool,
 ) -> (result: Spawned<T>)
     requires
         old(vdc).cells_match(*old(vdc_state)),
         forall|view: &TaskStore<S>| body.requires((view,)),
+        deterministic_body(body, semantics),
         old(vdc_state).wf(),
         !old(vdc_state).is_closed(),
         old(vdc_state).allocated_task_ids().contains(task.id()),
@@ -128,7 +132,8 @@ pub(super) fn spawn_task_impl<
         // Both branches submit the worker, so the registered task can run.
         match result {
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
-                && vdc_state.registered_outputs(task.id(), handle.outputs()),
+                && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.result()
+                == semantics(task_inputs(*store, authorities.handles, task_spec.view())).result,
             Spawned::Detached(submitted) => detached && forall|out: (T, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
@@ -171,18 +176,38 @@ pub(super) fn spawn_task_impl<
         }
     }
     let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
+    let ghost result = semantics(task_inputs(*store, authorities.handles, task_spec.view())).result;
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
         ensures
             forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
                 future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.outputs()
-                    == outputs,
-        { LocalFuture::new(run_registered_task(store, task_id, obj_versions, registration, body)) };
+                    == outputs && out.0 == result,
+        {
+            LocalFuture::new(
+                run_registered_task(
+                    store,
+                    task_id,
+                    obj_versions,
+                    registration,
+                    Ghost(auth_ids),
+                    Ghost(semantics),
+                    body,
+                ),
+            )
+        };
     if detached {
         Spawned::Detached(pool.submit_detached(worker))
     } else {
         let handle = pool.submit(worker);
-        Spawned::Joinable(TaskHandle { handle, task_id: Ghost(task_id), outputs: Ghost(outputs) })
+        Spawned::Joinable(
+            TaskHandle {
+                handle,
+                task_id: Ghost(task_id),
+                outputs: Ghost(outputs),
+                result: Ghost(result),
+            },
+        )
     }
 }
 
@@ -195,14 +220,24 @@ async fn run_registered_task<
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
     registration: TaskRegistration,
+    auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
+    semantics: Ghost<TaskSemantics<S::Value, T>>,
     body: F,
 ) -> (result: (T, Tracked<TaskCompletion>))
     requires
         forall|view: &TaskStore<S>| body.requires((view,)),
+        deterministic_body(body, semantics@),
         registration.wf(obj_versions@),
+        forall|i: int|
+            #![trigger obj_versions@[i]]
+            0 <= i < obj_versions.len() ==> auth_ids@.contains_key(obj_versions@[i].0)
+                && auth_ids@[obj_versions@[i].0] == registration.authority_handles@[i].constant().1,
     ensures
         result.1@.task_id() == task_id,
         result.1@.outputs() == cell_ids(registration.exec_bundle.next_cells@),
+        result.0 == semantics@(
+            store.values_at(auth_ids@, first_occurrence_map(obj_versions@)),
+        ).result,
 {
     let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
         registration;
@@ -278,7 +313,21 @@ async fn run_registered_task<
 
     // Hold all permits while the body reads and returns its writes.
 
-    let view = TaskStore::new(&*store, &obj_versions);
+    let ghost versions = first_occurrence_map(obj_versions@);
+    proof {
+        assert forall|i: int| 0 <= i < obj_versions.len() implies #[trigger] obj_versions@[i]
+            == obj_versions@[i] && versions.contains_key(obj_versions@[i].0)
+            && versions[obj_versions@[i].0] == obj_versions@[i].1 by {
+            lemma_first_occurrence_entry(obj_versions@, i);
+        }
+    }
+    let view = TaskStore::new(
+        &*store,
+        &obj_versions,
+        Tracked(&prior_permits),
+        auth_ids,
+        Ghost(versions),
+    );
     let (value, write_data) = body(&view);
     if !writes_within_access(&write_data, &obj_versions) {
         reject_access();
