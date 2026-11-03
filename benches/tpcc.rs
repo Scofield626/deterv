@@ -3,6 +3,8 @@
 //! from their inputs alone, so data-dependent accesses are over-declared: Order-Status
 //! and Stock-Level declare their district's order slots, Stock-Level also its
 //! warehouse's stock rows, and Delivery its warehouse's order slots and customers.
+//! With `--declare exact`, they declare exactly what they access, as a sequencer
+//! that tracks the order and delivery columns that locate rows would.
 //! Compiled via `scripts/verus-tpcc.sh`.
 #[path = "../framework/mod.rs"]
 pub mod framework;
@@ -530,17 +532,22 @@ fn generate(cfg: &Config) -> Tpcc {
         });
     }
 
-    let footprints: Vec<Vec<u64>> = txns.iter().map(|t| footprint(l, t)).collect();
+    let mut footprints = Vec::with_capacity(txns.len());
     let mut outputs = Vec::with_capacity(txns.len());
     let (mut declared, mut touched) = (0, 0);
     let mut last = [vec![0; reference.len()], vec![0; reference.len()]];
     let mut path = [0; 2];
-    for (t, f) in txns.iter().zip(&footprints) {
+    for t in &txns {
+        let f = footprint(l, t);
         let (out, writes, accessed) = trace(l, t, |o| reference[o as usize]);
         for o in &accessed {
             assert!(f.binary_search(o).is_ok(), "footprint misses object {o}");
         }
-        for (k, s) in [f, &accessed].into_iter().enumerate() {
+        // Rows are located only by order ids, customers, line counts and items, which
+        // come from New-Order inputs, and by delivery cursors, which advance over them.
+        // A sequencer replaying those columns therefore knows the accessed set.
+        let f = if cfg.exact { accessed.clone() } else { f };
+        for (k, s) in [&f, &accessed].into_iter().enumerate() {
             path[k] = path[k].max(depth(&mut last[k], s));
         }
         declared += f.len();
@@ -549,6 +556,7 @@ fn generate(cfg: &Config) -> Tpcc {
             reference[o as usize] = v;
         }
         outputs.push(out);
+        footprints.push(f);
     }
 
     let n = txns.len() as f64;
@@ -571,6 +579,8 @@ struct Config {
     /// Shares of New-Order, Payment, Order-Status, Delivery, Stock-Level.
     mix: [f64; 5],
     hot_pct: f64,
+    /// Pessimistic tasks declare exactly the objects they access.
+    exact: bool,
 }
 
 const HELP: &str = "TPC-C: pessimistic vs optimistic runtimes
@@ -579,7 +589,8 @@ const HELP: &str = "TPC-C: pessimistic vs optimistic runtimes
   --customers <n>          Customers per district           (default 100)
   --items <n>              Stock rows per warehouse         (default 1000)
   --mix <no,pay,os,dl,sl>  Transaction shares               (default 45,43,4,4,4)
-  --hot-pct <n>            Share sent to warehouse 0      (default 0)";
+  --hot-pct <n>            Share sent to warehouse 0      (default 0)
+  --declare <inputs|exact> Pessimistic footprints           (default inputs)";
 
 fn parse_config() -> Config {
     let mut c = Config {
@@ -592,6 +603,7 @@ fn parse_config() -> Config {
         },
         mix: [45.0, 43.0, 4.0, 4.0, 4.0],
         hot_pct: 0.0,
+        exact: false,
     };
     c.common.parse(HELP, |flag, v| {
         match flag {
@@ -600,6 +612,13 @@ fn parse_config() -> Config {
             "--items" => c.layout.items = num(v, flag),
             "--mix" => c.mix = list(v, flag).try_into().unwrap_or_else(|_| die("--mix needs five shares")),
             "--hot-pct" => c.hot_pct = num(v, flag),
+            "--declare" => {
+                c.exact = match v {
+                    "inputs" => false,
+                    "exact" => true,
+                    _ => die("--declare must be inputs or exact"),
+                }
+            }
             _ => return false,
         }
         true
