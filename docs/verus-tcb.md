@@ -19,7 +19,7 @@ Final-value equality uses the [deterministic-task assumption](task-semantics.md#
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
 For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
 For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
-The checked runtime theorem covers final versions and task completion.
+The pessimistic runtime's checked theorem covers final versions and task completion.
 Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `spawn_task` precondition.
 Verus checks it for verified bodies; the unchecked harness adapters assume it.
 
@@ -34,6 +34,46 @@ Verus checks it for verified bodies; the unchecked harness adapters assume it.
 | `AuthorityCell::new` | `external_body` constructor | verified constructor |
 | Former coordinator permit pool | ghost permit pool | deleted; initial permits stay in coordinator-owned `VdcState` |
 
+## Counting trusted lines
+
+`scripts/verus-line-count.sh` runs the `line_count` tool shipped with Verus and prints Trusted, Spec, Proof, and Exec lines for each file.
+Trusted lines are the code an auditor must read: trusted operations, assumptions, reference models, and top-level theorem statements.
+The Trusted column counts two kinds of lines.
+It counts every line of a file that carries `#![cfg_attr(verus_keep_ghost, verus::trusted)]` after its module documentation.
+It also counts `external_body`, `assume_specification`, and `assume` lines in any file, which the tool detects without a marker.
+Lemmas inside trusted files count as proof.
+The code carries no item-level `verus::trusted` markers and no `$line_count$` comments.
+
+Trusted files are `framework/types.rs`, `framework/spec/{versions,sequential,task}.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
+The tool counts only code inside `verus!`, so the plain Rust in `shared/{commit_store,fxhash,worker_pool}.rs` and other `#[verifier::external]` items are missing from the count.
+The script fails when a `#[verifier::external]` item sits outside a trusted file and does not include one.
+
+Some trusted spec still lives in files that also hold verified code, so the count omits it.
+An auditor reads these items as well:
+
+- `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, and the store identity and value views.
+- `framework/gsm.rs`: `well_formed` and `head`, which `VdcState::finish` names.
+- `verified_rt/spec.rs`: `final_state`, `terminal_matches`, and the `TerminalPermits` views.
+- `verified_rt/refinement.rs`: the statement of `VdcState::finish`.
+- `verified_rt/vdc/spec.rs`: `VdcState::wf` and the accessors that `finish` names.
+- `verified_rt/task/mod.rs`: the contracts of `spawn_task`, `join_with_state`, and `collect_terminal_permit`, which define the log, completed tasks, and terminal permits.
+- `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
+- `verified_rt/liveness.rs`: the statement of `finish_run`.
+- `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, result, and storage views.
+- `verified_optimistic_rt/spec.rs`: the committed-execution predicates used by completion and serial refinement.
+- `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
+- `verified_optimistic_rt/liveness.rs`: the statement of `run_epoch_to_completion`.
+- `verified_optimistic_rt/refinement.rs`: the statement of `EpochOutput::lemma_serial_results`.
+- `verified_optimistic_rt/speculation/spec.rs`: `deterministic_optimistic_task`, the read-set and view definitions it uses, and the `does_not_panic` assumption.
+- `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` value and read views.
+- `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
+
+A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
+
+The list omits other controller contracts, such as `Vdc::with_capacity`, `next_task_id_with_state`, and `close`.
+It also omits `Vdc::cells_match`, `VdcState::registered_outputs`, and the `TaskHandle` views, which the listed `spawn_task` contract establishes.
+They establish premises of `VdcState::finish` and `finish_run`; the verified refinement test discharges those premises on a concrete run.
+
 ## Inventory
 
 ### `framework/store.rs`
@@ -43,7 +83,7 @@ Verus checks it for verified bodies; the unchecked harness adapters assume it.
   Application witnesses preserve this identity until release checks the intended store.
 
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
-  Trusted predicate: applies concrete writes to the runtime store **and mints a
+  Trusted predicate: applies concrete writes to the runtime store **and creates a
   `Tracked<StoreWitness<S::Value>>` (via `Tracked::assume_new` inside this
   trusted body) whose `store_map()` maps each written object to the supplied
   value**. This postcondition is the value-refinement trust boundary: the
@@ -65,7 +105,7 @@ Verus checks it for verified bodies; the unchecked harness adapters assume it.
 - `StoreWitness<V>` (`external_body` tracked struct) and its metadata accessors
   (`uninterp spec`)
   Trusted predicate: a ghost token attesting to store contents after a write;
-  only minted by `apply`.
+  created only by `apply`.
   Downstream callers: `CommittedEffects::release` and pessimistic successor publication.
   These verified consumers require application evidence; a version-only contract is insufficient.
 
@@ -84,14 +124,13 @@ Verus checks it for verified bodies; the unchecked harness adapters assume it.
   Justification: `CommitStore::store_read` is an external runtime effect.
   Downstream callers: `TaskStore::read`, whose value is the task's `inputs()` entry.
 
-- `StoreHandle<S, Versioned>` operations (`external_body`) and `versions`/`values` (`uninterp spec`)
-  Trusted predicate: `read` and `version` return an object's current value and version.
-  `write` changes only the stated object's value; `write_advance` also advances its version by one.
-  `new_versioned` and `clear_versions` return every object to the initial version and keep values.
-  `merge` moves each object that the epoch-local committed store advanced into the store, with its value and version, and leaves it without versions.
-  Distinct handles share no state, so writing the epoch-local committed store leaves the store's views unchanged.
-  Justification: `VersionedCommitStore` extends `CommitStore` with version operations; both are external runtime effects.
-  `version` and mutating operations take `&mut self`, so these views change only while the validator owns the handle.
+- `StoreHandle<S, Optimistic>` operations (`external_body`) and `values` (`uninterp spec`)
+  Trusted predicate: `read` returns an object's current value, and `contains` reports whether the object has a value.
+  `write` changes only the stated object's value, and `clear` removes every object.
+  `merge` moves every object from the epoch-local committed store into the store, replacing existing values, and leaves the source empty.
+  Distinct handles share no state, so writing the epoch-local committed store leaves the store's values unchanged.
+  Justification: `OptimisticCommitStore` extends `CommitStore` with exclusive-access operations; both are external runtime effects.
+  `contains` and mutating operations take `&mut self`, so implementations need no locks, and `values` changes only under exclusive ownership.
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
 
 `TaskStore::read` is verified and checks declared access before using the trusted read above.
@@ -115,7 +154,8 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Justification: the wrapper delegates thread creation, queue wakeups, and shutdown to `shared/worker_pool.rs`, included as an `external` module.
   Workers share the existing Crossbeam queue and each drives a Tokio `LocalSet`.
   The optimistic runtime reuses this implementation through its own submission and completion adapter.
-  A Tokio notification wakes idle queue receivers; registration precedes the queue check to prevent lost wakeups.
+  A Tokio notification wakes idle queue receivers; registration precedes the queue check and ends before the job runs to prevent lost wakeups.
+  A worker waiting for jobs can still catch a wakeup while one of its local futures runs, which delays that job until the future yields.
   Closing the queue wakes all receivers, and awaiting each `LocalSet` drains its tasks.
   Factories cross threads with `Send`; futures remain on the thread that constructs them.
   This avoids [Verus issue #2323](https://github.com/verus-lang/verus/issues/2323) without disabling lifetime checks.
@@ -126,6 +166,14 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Justification: wraps the existing bounded Crossbeam result channel.
   Downstream callers: task joins.
 
+- `no_pool_job_panics` (`uninterp spec`)
+  Trusted predicate: no job submitted to any pool in the program panics, including its factory, its future, and the pool code that runs them.
+  Jobs include verified code, such as `speculate`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
+  Verus never proves it; success clauses use it as a hypothesis.
+  `run_epoch_to_completion` and `finish_run` require it for their completion contracts.
+  Absence of panic does not establish termination.
+  Downstream callers: `PoolHandle::join`, `TaskHandle` join methods, `run_epoch`, `run_epoch_to_completion`, and `finish_run`.
+
 - `TrustedPool::submit` (`assume_specification`)
   Trusted predicate: requires the factory precondition and binds successful handle results to a future satisfying the factory postcondition.
   Each successful result must also satisfy that future's predicate.
@@ -133,21 +181,24 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Downstream callers: `spawn_task`.
 
 - `TrustedPool::submit_detached` (`assume_specification`)
-  Trusted predicate: requires the factory precondition.
+  Trusted predicate: requires the factory precondition and returns `Submitted` evidence.
+  Any value satisfying the evidence predicate satisfies the predicate of a future that the factory may return, as for `submit`.
   It provides no completion evidence.
   Justification: the same queue and local-executor implementation as joinable submission.
   Downstream callers: detached runtime scheduling.
 
+- `Submitted<T>` (`external_body`) and `predicate` (`uninterp spec`)
+  Trusted predicate: evidence that the pool accepted one detached factory; it carries no result.
+  Justification: only `submit_detached` creates it, so neither `spawn_task_impl` nor `spawn_task_detached` can skip submission.
+  Downstream callers: `spawn_task_impl`, `spawn_task_detached`.
+
 - `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.
+  If `no_pool_job_panics()` holds and the join returns, the result is `Ok`.
   Justification: consuming the result receiver returns a future's output at most once.
+  Workers drive each `LocalSet` until its tasks complete and never abort a job, so an error means that the job's factory or future panicked.
   Dropping a handle detaches its task rather than aborting it.
-  Downstream callers: verified `TaskHandle` join methods.
-
-- `block_on` (`external_body`)
-  Trusted predicate: returns the supplied future's completed output.
-  Justification: a coordinator-local Tokio runtime polls it to completion.
-  Downstream callers: terminal-permit collection; workers never use this blocking adapter.
+  Downstream callers: verified `TaskHandle` join methods and the optimistic validator.
 
 Explicit pool shutdown drains the queue and local tasks before joining worker threads.
 It can wait indefinitely after a predecessor fails or abandons its permits.
@@ -160,8 +211,8 @@ These are safety contracts for completed runs, not verified scheduling or recove
 - `TrustedNotify` (`external_body`)
   Trusted predicate: owns one concrete blocking one-shot signal.
   Justification: backed by `std::sync::Mutex` and `Condvar`.
-  Downstream callers: none on the verified path (post-Option B,
-  `AuthorityCell` uses `GhostOneShot`; retained for harness use).
+  Downstream callers: none on the verified path (`AuthorityCell` uses `Wakeup`;
+  retained for harness use).
 
 - `TrustedNotify::slot` (`uninterp spec`)
   Trusted predicate: names the `(ObjId, SeqNum)` slot tracked by the signal.
@@ -183,39 +234,64 @@ These are safety contracts for completed runs, not verified scheduling or recove
   Justification: concrete wakeup semantics live in `std::sync`.
   Downstream callers: none on the verified path (retained for harness use).
 
-- `Wakeup` (`external_body` struct) and `new`/`signal`/`wait` (`external_body`)
-  wrap Tokio notification without ghost inputs or token-producing postconditions.
-  Notification delivery and executor scheduling remain progress assumptions.
-  They cannot establish token ownership.
+- `Wakeup` (`external_body` struct), `id` (`uninterp spec`), and `new`/`signal`/`wait` (`external_body`)
+  Trusted predicate: `new` consumes a `wakeup_cap` and records its instance as `id`.
+  Each instance has one `wakeup_cap`, so it has at most one `Wakeup`.
+  `signal` requires that instance's `published` token, so publication precedes the wake.
+  It returns a `Receipt` containing that token, so the receipt names the signaled instance.
+  `wait` consumes the cell's one `wait_ticket` and returns a copy of the `published` token passed to `signal`.
+  It completes only after `signal`; this ordering and its eventual completion form assumption A2.
+  Justification: Tokio `Notify` performs the wake; notification delivery and executor scheduling remain progress assumptions.
+  `wait` returns one persistent `published` token, which grants no authority.
+  No `Wakeup` operation can create a permit or a capability.
+  Downstream callers: `AuthorityCell`.
 
-`GhostOneShot` and its constructor, publication, atomic claim, and async wait are verified.
-Its atomic invariant stores an actual tracked payload exactly when the readiness bit is set.
-Publication deposits the payload; an atomic swap clears the bit and withdraws that payload.
-A wakeup without a successful claim cannot produce a token.
-There is no `Tracked::assume_new` on this handoff path.
-The generic relay may lose an overwritten payload; `AuthorityCell` enforces one publication through its TSM capability.
+- `lost_wakeup` (`external_body`)
+  Trusted predicate: requires `false` and panics.
+  Justification: the post-wake take calls it when the real ready bit is clear.
+  Verus proves that branch unreachable using the token that `wait` returns, so proving that this panic cannot occur depends on A2.
+  Permit withdrawal remains guarded by the real bit and the authority-cell invariant.
+  A broken wakeup therefore panics instead of producing a permit.
+  The `unpublished_take_panics` smoke case forges a `published` token and checks that a take with a clear bit panics.
+  Downstream callers: `AuthorityCell::take_published`.
+
+- `Receipt` (verified tracked struct with a private publication token)
+  Trusted predicate: only `Wakeup::signal` creates it, after signaling the wakeup that matches the supplied token.
+  The private field keeps other modules from constructing it.
+  Justification: it records an external effect that Verus cannot observe.
+  Its instance identity comes directly from the publication token.
+  Downstream callers: `AuthorityCell::publish_permit` and terminal-permit collection.
 
 ### `verified_rt/authority_cell.rs`
 
-`AuthorityCell` is a verified struct wrapping the TSM instance and `GhostOneShot<phase>`.
-Publication deposits the permit in TSM storage and transfers the resulting `Ready` phase token into the relay.
-Consumption retrieves that token through the atomic claim and executes the TSM withdrawal.
+`AuthorityCell` is a verified struct holding the TSM instance, an atomic ready bit, and a `Wakeup`.
+The bit's atomic invariant owns the instance's `phase` token, and the bit is set exactly when the phase is `Ready`.
+Publication is one atomic store that runs the publish transition and deposits the permit.
+Consumption is one atomic swap; only a set bit lets it run the take transition and withdraw the permit.
+A wakeup without a set bit cannot produce a permit.
+On this path, only `Wakeup::wait` calls `Tracked::assume_new`; its result cannot create a permit.
 The returned permit's object, version, and authority identity follow from the TSM invariants.
+Publication returns a `Receipt` that holds the atomic publication token and can only be created by signaling the cell's own wakeup.
+A receipt records that the cell was published and its taker was signaled; it cannot create a permit.
+The taker awaits once: `begin_wait` issues the cell's single wait ticket, and `Wakeup::wait` consumes it.
+`take_published` then swaps the bit; a set bit runs the take transition, and a clear bit calls `lost_wakeup`.
+No verified function opts out of termination checking; `scripts/verus-check.sh` rejects `exec_allows_no_decreases_clause` and `assume_termination` in Rust sources outside `target/` and `third_party/`.
 
 ### `verified_rt/vdc/`
 
 `Vdc` and `VdcState` name the controller and its proof state without classifying the whole component as trusted.
 All controller operations, registration-history reasoning, and permit handoff are verified under the trusted specifications and key-model assumption below.
-There are no `external_body` or `assume_new` annotations in `verified_rt/vdc/`.
+`controller.rs` has two `external_body` items, `ExFxBuildHasher` and `new_map`, and no `assume_new`.
 Each execution run uses one VDC and only the history, allocated task IDs, handles, and completion evidence created within that run.
 Single-run use remains a scope restriction, not a verified singleton property.
 The API does not verify isolation between runs or reject mixing their histories and completion evidence.
 
 `controller.rs` contains construction and task-ID allocation.
-`history.rs` contains verified registration, completion accounting, and closure.
+`history.rs` contains the verified registration and closure steps that update `VdcState`.
 `controller.rs` also verifies cell creation and consumer-capability removal.
 `cells.rs` verifies task handoff registration and terminal claims.
-`registration.rs` contains task-input validation and slot specifications.
+`task_spec.rs` contains task-input validation.
+`spec.rs` contains the task-input, dependency-slot, and registered-view specifications, plus `VdcState` and its transitions; `proof.rs` contains the lemmas.
 `register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
 Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
 
@@ -223,6 +299,7 @@ Verified registration removes first-access permissions from that state exactly o
 Workers retain their own cell handles and do not access the controller.
 The map keeps one unclaimed successor per object; versions remain part of each cell's identity.
 The standard-library `HashMap` uses `ObjId` keys, the shared `FxBuildHasher`, and vstd's existing collection specifications.
+`ExFxBuildHasher` is an external type specification that lets verified code name `FxBuildHasher`; it states no properties.
 The external-body `new_map` builds it with `with_capacity_and_hasher`, which vstd does not specify, and ensures an empty map.
 Those library specifications remain part of the trusted foundation.
 `create_successor` and `claim_consumer` explicitly assume `vstd::std_specs::hash::obeys_key_model::<ObjId>()`.
@@ -246,35 +323,43 @@ Verified history updates then establish agreement for the complete task.
 `create_successor` and `claim_consumer` are verified map operations under the key-model assumption above.
 Their contracts establish the exact insertion or removal in the map's cell view.
 An entry's type invariant binds its owned take capability to its cell's TSM instance.
-Creation retains that capability and returns the publisher's tokens.
-Claiming removes the entry and transfers the existing capability, without minting a replacement.
-`Vdc::cells_match` connects the concrete map to registered versions, setup authorities, and terminal claims.
+Creation retains that capability and returns the publish capability.
+Claiming removes the entry and transfers the existing capability, without creating a replacement.
+`Vdc::cells_match` connects the concrete map to registered versions, setup authorities, terminal claims, and each pending cell's recorded identity.
 Construction establishes this invariant; registration and collection preserve it.
 
 `take_terminal_cell` verifies that closed registration has the object's final cell and removes its consumer capability.
-It updates `claimed_terminal_objects` in checked proof code before waiting for publication.
-`collect_terminal_permit` then waits for publication and obtains the actual permit through the verified handoff.
+It updates `claimed_terminal_objects` in checked proof code.
+`collect_terminal_permit` requires the receipt that the last accessor's join recorded.
+The receipt proves that the ready bit is set, so one atomic swap takes the permit without waiting.
 Repeated claims for the same object are rejected.
 
-### `verified_rt/state.rs`
+### `verified_rt/refinement.rs`
 
 `VdcState::finish` has no trusted body. It derives access counts from the
 controller's private registration history and checks terminal ownership against
 registered versions and authorities. Successful joins record completion tokens
 in the same state, including for tasks with no access slots.
 
+`VdcState` also records each created cell's instance id and the receipts that joined tasks return.
+A completion enters `VdcState` only through `record_completion`, which requires receipts for the task's input slots above the initial version.
+Registration hands out the recorded cell of each such slot, so these receipts belong to the same cells.
+`join_with_state` passes this requirement on, so producers join first.
+`lemma_prefix_published` shows that these receipts exist once every earlier task in the log has completed.
+
 Both spawn variants record tasks in the controller's registration history.
 Detached submission returns no handle or completion token to the caller, so it cannot by itself supply the completion evidence required by `finish`.
 Callers supply input versions matching the controller's registered versions when spawning, and the final registered versions when collecting terminal permits.
 
-### `verified_rt/task.rs`
+### `verified_rt/task/`
 
 The worker verifies invocation of the task body against its closure precondition.
 Task determinism remains a workload assumption, not a postcondition of invocation.
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
-The private completion module makes `publish_successor_cells` the sole constructor.
+The private completion module, `task/completion.rs`, makes `publish_successor_cells` the sole constructor.
 It consumes matching application evidence and returns completion containing the task ID.
+The completion also holds one receipt per successor cell, keyed by slot, so a task cannot complete without publishing every successor.
 
 (`collect_authority_handles` is now verified — it is a recursive proof
 function that clones task-local `Arc<ObjInvariant>` handles into positional
@@ -304,10 +389,196 @@ reasoning. The exception is `run_refinement_chain` and its `run_refinement_e2e`
 entry: allocation, spawning, joins, closure, terminal collection, and loop invariants are verified. Only
 `e2e_pool_store` construction is trusted and it has no ghost postconditions.
 
-The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, records their successful joins, and collects the final permits before calling `finish`.
-It also includes a task with no accesses, whose completion must still be recorded.
+The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, then calls `finish_run`.
+It also includes a task with no accesses, whose completion must still be recorded; the harness separately exercises a run with no tasks.
 The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
+
+### `verified_optimistic_rt/validator.rs`, `mod.rs`, `speculation/`, and `workers.rs`
+
+`run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
+It uses `StoreHandle<S, Optimistic>`, not `StoreWitness` or `commit_effects`.
+Storage implements `OptimisticCommitStore`; the `StoreHandle<S, Optimistic>` entry above lists the trusted storage operations.
+`InMemoryOptimisticStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
+Shared reads lock one shard; operations through `&mut self` use the shards without locking.
+Each entry holds one object's value.
+Every instance uses the same shard function, so a merge drains each epoch-local committed shard into the matching store shard.
+Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
+`reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
+It returns the shared value, and it panics if another owner remains.
+Each job drops its `Arc` clone before its join returns, and the validator keeps no other clone, so no other owner remains after the joins.
+Verus does not check that the validator holds the last `Arc`; this is a written argument.
+The adapter's postcondition describes the value after a normal return; it proves neither exclusive ownership nor absence of this panic.
+For example, an extra validator `Arc` clone would still verify but make reclamation panic.
+Callback invocation requires each callback's precondition for every `ReadView`.
+`call_task` in `verified_optimistic_rt/speculation/mod.rs` is a trusted adapter that runs one invocation under `catch_unwind`.
+When the callback returns, `call_task` returns its output with the postcondition that Verus derives for a direct call.
+After a panic, including a panic in a storage read through the view, it returns `None`.
+`does_not_panic(task)` (`uninterp spec`) states that no call of `task` panics; a returning `call_task` then returns `Some`.
+Callback termination is a separate assumption.
+Such a call also runs the verified `ReadView::get` and `read_layered`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
+Verus never proves `does_not_panic`; success clauses use it as a hypothesis.
+`run_epoch_to_completion` requires both no-panic predicates to establish `run_epoch`'s success.
+`run_epoch`'s completion contract on `Ok` and `EpochOutput::lemma_serial_results` do not depend on either predicate.
+The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
+`ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the callback left behind.
+No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
+The evidence takes input values from the view at entry, so the proof never inspects the storage of the view the callback left behind.
+
+The validator cannot change that evidence when it validates speculative output or replaces it with a retry.
+
+Workers share the epoch-start store through `Arc`, and no commit changes it during speculation.
+The validator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
+A retry runs on the validator and reads the epoch-local committed store before the store.
+Each committed execution's read values must equal those left by the preceding commits.
+The success contract exposes committed task completion.
+It also states that final storage values result from applying the committed writes in input order.
+Read-only and empty-access tasks have execution evidence even though they write no objects.
+
+Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
+Worker and retry failures join every speculation before returning.
+Every error drops storage and leaves the committed prefix in the epoch-local committed store; storage panics have no rollback guarantee.
+A storage panic on the validator can also unwind before later speculations join; those jobs finish on the pool and then release the store.
+Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`.
+The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.
+
+#### Optimistic liveness
+
+Verus proves that, when no pool job panics and no input callback panics, `run_epoch` can return only `Ok`.
+The private `commit_next` contract states the useful progress step: a successful returning call advances a committed prefix of length `i` to length `i + 1`.
+It consumes the next job handle, joins its speculation, validates or retries once, and commits the accepted execution.
+Under the no-panic hypotheses, a returning call is `Ok` and preserves earlier results and committed executions.
+It establishes input agreement and storage values for the extended prefix.
+On `Err`, it preserves the old prefix, results, and epoch-local committed store.
+The validator's loop composes these steps and drains later joins after a failure.
+The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
+The `missing_completion` mutation tests the step's prefix-advancement obligation.
+
+The runtime completion theorem `run_epoch_to_completion` in `verified_optimistic_rt/liveness.rs` composes completion with serial results for generic storage, results, and callbacks.
+It calls `run_epoch`, derives `Ok` from the no-panic hypotheses, and applies `EpochOutput::lemma_serial_results` using the deterministic task contracts.
+Its contract exposes completed tasks, exact serial results and storage values, and the emptied epoch-local committed store.
+The proof follows the runtime calls: `commit_next` advances each prefix, `run_epoch` composes those steps, and `finish_epoch` establishes completion.
+`lemma_serial_results` then establishes equality with serial execution, and `run_epoch_to_completion` exposes the combined contract to callers.
+This proves what a returning call produces; it does not prove eventual return or scheduling fairness.
+
+That `run_epoch` returns at all is a written argument from the assumptions below.
+The verified loops consume finite task, read, or write sequences.
+The validator retries each stale task at most once, so an epoch of `n` tasks makes at most `2n` callback invocations.
+This bound follows structurally from one submitted invocation and at most one retry per task; Verus does not maintain a global invocation counter.
+The remaining calls that can wait include submission, allocation, joins, callbacks, storage operations, and destruction.
+Destruction includes callbacks, their outputs, and panic payloads.
+Submission uses `try_send` on an unbounded queue, so it does not wait for speculation to finish.
+The pool sends one result per capacity-one channel, so delivery does not need an earlier receive.
+A speculation has no `.await` and makes one callback invocation; its callback, storage, and destruction calls terminate under B2 and B3.
+Absence of panic alone does not establish termination or fair execution.
+
+| ID | Assumption | Boundary |
+|---|---|---|
+| B1 | Fair execution gives each runnable speculation job and the validator execution steps, and delivers each completed result to its join. No other job on the pool blocks its worker thread indefinitely. For `Ok`: no pool job anywhere in the program panics (`no_pool_job_panics`). | `TrustedPool`, Tokio `LocalSet`, `PoolHandle::join`; verified job code (`submit_speculation`'s closure, `speculate_shared`, `speculate`); other jobs that share the pool |
+| B2 | Each callback invocation returns or panics, without waiting for another task. Dropping a callback, its output, or a panic payload returns. | Application callbacks; destructors of the callback result type `R` and the store value type `S::Value`; panic payloads of callbacks and storage reads |
+| B3 | Each storage operation, including the drop of the store after an error, returns or panics. | `OptimisticCommitStore` implementation |
+| B4 | For `Ok`: no input callback panics (`does_not_panic`), including in its storage reads. | Application callbacks and storage reads; verified `ReadView::get` and `read_layered` |
+| B5 | The validator never runs on a pool worker. `PoolHandle::join` blocks the calling thread, so a validator on the only worker of `pool` would wait for speculation jobs that never run. | Caller of `run_epoch` |
+| B6 | For `Ok`: submission, allocation, trusted storage operations, and destructors outside `call_task` finish normally. Reclamation has only the validator's remaining `Arc`, as argued above. | `TrustedPool::submit` and `WorkerPool::execute`; trusted storage operations; `reclaim_store`; allocation and destruction |
+
+Verus does not rule out a panic in verified code, for example through `Vec::with_capacity(usize::MAX)` or the `Vec::push` in `ReadView::get`.
+Such code still verifies, and a panic in the verified code of B1 or B4 makes the epoch return `Err`.
+As a runtime check, the smoke test in `tests/verified_runtime/optimistic.rs` runs this code, including a stale retry, and unwraps each epoch result.
+
+Under B1's no-panic pool hypothesis, joins do not panic; their eventual return follows from runnable-job execution and result delivery.
+B6 supplies normal completion of the surrounding submission, allocation, storage, and destruction operations.
+Reclamation also relies on the written last-owner argument above; its ownership condition is not a verified precondition of `reclaim_store`.
+
+The conditional completion theorem is therefore: for a finite epoch of `n` tasks, assume all `run_epoch` preconditions and B1–B6.
+The preconditions require an empty epoch-local committed store and each callback's precondition for every `ReadView`.
+Then `run_epoch` eventually returns `Ok`.
+If those callbacks also satisfy `deterministic_optimistic_task`, the no-bypass restriction, and faithful storage, results and final storage equal serial execution.
+Every task commits once in input order, and the epoch makes at most `2n` callback invocations.
+
+The written induction starts with the empty committed prefix.
+At prefix `i < n`, B1 schedules the next speculation; B2 and B3 make its callback, storage, and destruction calls terminate.
+B6 covers the surrounding allocation and submission operations.
+B1 then delivers the completed result, so the next join returns.
+Validation either accepts its initial invocation or runs one terminating retry against the stable prefix.
+No commit races with that retry, so it needs no further validation.
+The verified `commit_next` contract then advances the prefix to `i + 1` without changing earlier commits.
+After `n` steps, all handles have joined; the last-owner argument and B6 permit reclamation and merging to finish normally.
+The verified `finish_epoch` contract establishes `completed`, and `EpochOutput::lemma_serial_results` gives the serial results and storage values.
+For `n = 0`, the empty epoch-local committed store makes finalization preserve the initial values.
+`conditional_serial_completion` in `tests/verus/optimistic_contract.rs` uses the `run_epoch_to_completion` contract for arbitrary finite input, including empty input.
+The eventuality induction, fairness, and last-owner argument remain outside Verus; no temporal logic or additional trusted annotation is introduced.
+
+## Pessimistic liveness assumptions
+
+`finish_run` in `verified_rt/liveness.rs` provides the runtime completion theorem for a finite registered run.
+It requires log-ordered handles for every registered task and a list containing each registered object's terminal slot exactly once.
+Handles and controller state must belong to the same execution run, following the existing single-controller scope.
+This API restriction is assumed; the contracts do not prove the origin of empty-access handles.
+It closes registration, joins tasks in log order under a frontier invariant, and collects every terminal permit.
+The no-panic pool hypothesis makes each returning join successful; the function then applies `VdcState::finish`.
+Its returning output certifies completion of every registered task and object versions equal to `sequential_execution`.
+It also returns the task results in join order, but does not prove equality of result values or storage values with serial execution.
+Those value claims still need the separate task-semantic argument.
+`completed_run` in `tests/verus/completion.rs` uses the `finish_run` contract for arbitrary finite input.
+Negative callers omit the no-panic hypothesis, a task handle, or terminal-object coverage; mutations skip a join or terminal collection.
+Verus checks this returning-result composition; eventual return remains the written argument below.
+
+Consider a verified coordinator that registers tasks, closes the controller, joins each task with `join_with_state` after its producers, and collects every final permit.
+Assume A1–A6 below, including `no_pool_job_panics()`.
+Then every registered task completes, and every call that the coordinator makes returns.
+Every join returns `Ok`, so the coordinator holds every premise of `VdcState::finish`.
+
+| ID | Assumption | Boundary |
+|---|---|---|
+| A1 | The pool runs every submitted job, polls every woken future on its worker, and delivers each result to its join. No pool job panics (`no_pool_job_panics`) | `TrustedPool`, `PoolHandle::join`, Tokio `LocalSet` |
+| A2 | A `Wakeup::wait` completes only after `signal` on the same wakeup, which makes the publication visible to the waiter. After that signal, the wait completes and its executor polls it again | `Wakeup`, Tokio `Notify`, the worker executor |
+| A3 | Storage operations return | User-provided `CommitStore` |
+| A4 | Task bodies return without blocking on other tasks | Application code |
+| A5 | The coordinator never runs on a pool worker | Coordinator code, whose `join` calls block their thread |
+| A6 | Submission, allocation, notification, and destruction finish normally | Pool submission, allocations, wakeups, and destructors of storage, callbacks and their captured values, task results, and store values |
+
+The argument reduces completion of the whole log to progress of one task, the frontier.
+`frontier(log, done)` is the earliest log position whose task is not in `done`, or the log length when every task is done.
+`lemma_frontier_monotone` shows that a growing done set never moves the frontier back, and that completing the frontier task moves it forward.
+Workers can complete tasks out of order, so one completion can move the frontier past several positions.
+For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6.
+`frontier_skips_done_tasks` in `tests/verus/completion.rs` checks this example at 0-based positions 3 and 5.
+`finish_run` applies these lemmas to the recorded completed set `state.completed()`, which each join extends by the joined task.
+
+Frontier progress states that the frontier task eventually completes.
+Verus checks its first part: every task up to and including the frontier has a receipt for each input above the initial version.
+We call `q` the level of a cell produced by the task at position `q`.
+`lemma_producer_level` shows that each input's producer, the last earlier task that accesses its object, has a lower level than its consumer.
+That producer precedes the frontier, so it has completed, and `lemma_prefix_published` finds its receipt.
+The second part, that a task with published inputs finishes, is the written argument below, under A1–A6.
+
+The `finish_run` join loop is the induction.
+Its checked invariant keeps the join index at or below the frontier of the recorded completed set.
+Each join records the joined task, so after one join per logged task every task has completed.
+
+Verus checks the following.
+Each task completion carries one receipt per successor cell, and each receipt comes from the cell's atomic publication and a signal of its wakeup.
+Each cell's TSM instance has one `wakeup_cap`, which `Wakeup::new` consumes, so the taker awaits the wakeup that publication signals.
+Each cell is awaited at most once, and no verified function opts out of termination checking.
+Every registered task is submitted, whether joinable or detached.
+Registration gives each task the recorded cell of every input slot above the initial version.
+Recording a completion requires receipts for the task's input slots, and `lemma_prefix_published` shows they exist after every earlier task completes.
+Terminal collection does not block.
+
+One step remains a written argument: a joined task finishes once its inputs are published and signaled.
+This is the second part of frontier progress; `join_with_state` requires the receipts, so the step applies to every joined task.
+The worker awaits only the predecessor cells from its registration; Verus does not track which cells a future awaits.
+Its future suspends only at its input waits; its other steps are the body, storage operations, and verified code with checked termination.
+Each wait returns by A2, whose ordering makes the swap see the set bit, so `lost_wakeup` does not run.
+The body returns by A4 and storage by A3; A6 covers surrounding allocation, publication, and destruction.
+A1 starts the future and delivers its result.
+
+This claim excludes two cases.
+A task that panics before publishing can leave later tasks on its objects and their joins waiting forever.
+Detached tasks return no completion evidence, so their receipts never reach `VdcState`, and later tasks that read their outputs cannot be joined with `join_with_state`.
+
+`Cargo.toml` pins Tokio 1.50.0 because A1 and A2 rely on its cross-thread `LocalSet` wakeup.
+The `cross_worker_wakes` smoke case exercises that wakeup.
 
 ## Open trust-reduction work
 
@@ -321,45 +592,3 @@ The former VDC state contract admitted a contradiction, so verification against 
 Use the repaired contracts and regression probes; the later fuel hint alone does not show that every earlier obligation depended on the contradiction.
 Controller identity binding also does not prove that separately constructed controllers have unequal ghost IDs: the foreign-state probe rejects an unproved match.
 Value claims remain conditional on the assumptions and induction in [task semantics](task-semantics.md).
-
-### `verified_optimistic_rt/mod.rs`, `speculation.rs`, and `workers.rs`
-
-`run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
-It uses `StoreHandle<S, Versioned>`, not `StoreWitness` or `commit_effects`.
-Storage implements `VersionedCommitStore`; the `StoreHandle<S, Versioned>` entry above lists the trusted storage operations.
-`InMemoryVersionedStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
-Shared reads lock one shard; operations through `&mut self` use the shards without locking.
-Each entry holds an object's value and version; a store epoch counter clears versions without visiting entries.
-The counter panics on exhaustion rather than reuse an epoch, which would revive versions from that epoch.
-Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
-`reclaim_store` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::try_unwrap`, which the pinned vstd does not specify.
-It promises only that a successful unwrap returns the shared value; failure returns an error.
-Callback invocation is verified and requires each callback's precondition for every `ReadView`.
-The private execution evidence connects the callback's postcondition to the storage it read, its ordered writes, result, and task identity.
-`ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the callback left behind.
-No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
-Recorded versions match the store's versions, or the epoch-local committed store's on retry, provided the trusted check below holds.
-
-- `assert_same_store` (`external_body`)
-  Trusted predicate: two handles at one non-zero-sized address have equal versions.
-  Justification: both borrows are live, so they denote one object; zero-sized handles fail the check because distinct zero-sized values can share an address.
-  Callbacks cannot construct a `ReadView`, so replacing the view is impossible and the check never fails.
-  Downstream callers: `speculate`.
-
-The validator cannot change that evidence when it validates speculative output or replaces it with a retry.
-
-Workers share the epoch-start store through `Arc`, and no commit changes it during speculation.
-The validator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
-A retry runs on the validator and reads the epoch-local committed store before the store.
-`catch_panic` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `catch_unwind`; it promises only that a successful result is the closure's return value.
-Each committed execution's recorded versions and their values must equal those left by the preceding log prefix.
-The success contract exposes committed task completion and final-version equality with the committed transaction log.
-It also states that final storage values result from applying the committed writes in input order.
-Read-only and empty-access tasks have execution evidence even though they advance no versions.
-
-Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
-Worker and retry failures join every speculation before returning.
-Every error drops storage and leaves the committed prefix in the epoch-local committed store; storage panics have no rollback guarantee.
-A storage panic can also unwind before later speculations join; those jobs finish on the pool and then release the store.
-Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`; eventual completion remains outside the checked theorem.
-The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.

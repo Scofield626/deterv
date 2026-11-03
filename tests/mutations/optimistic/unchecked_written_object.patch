@@ -2,12 +2,12 @@
 diff --git a/verified_optimistic_rt/validation.rs b/verified_optimistic_rt/validation.rs
 --- a/verified_optimistic_rt/validation.rs
 +++ b/verified_optimistic_rt/validation.rs
-@@ -40,7 +40,7 @@
-                     reads@[j].0,
+@@ -32,7 +32,7 @@
+                     #[trigger] reads@[j],
                  ),
      {
--        if read.1.value != store.version(&read.0).value {
-+        if read.1.value != read.1.value {
+-        if epoch_local_committed.contains(object) {
++        if false {
              return false;
          }
      }

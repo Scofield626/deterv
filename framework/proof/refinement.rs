@@ -2,8 +2,12 @@
 //!
 //! `VdcState::finish` derives these premises from registration history
 //! and harvested permits, then uses the version lemma below.
-use super::spec::sequential::*;
-use super::types::*;
+use super::sequential::{
+    lemma_execution_state_ext_eq, lemma_seq_exec_version_is_access_count,
+    lemma_sequential_execution_executed_tasks,
+};
+use crate::framework::spec::sequential::*;
+use crate::framework::types::*;
 use vstd::prelude::*;
 use vstd::seq::Seq;
 

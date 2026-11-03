@@ -1,6 +1,6 @@
-use crate::framework::store::{CommitStore, StoreHandle, Versioned, VersionedCommitStore};
-use crate::framework::types::{ObjId, SeqNum, TaskId, INITIAL_VERSION};
-use crate::verified_optimistic_rt::{run_epoch, InMemoryVersionedStore, ReadView};
+use crate::framework::store::{CommitStore, Optimistic, OptimisticCommitStore, StoreHandle};
+use crate::framework::types::{ObjId, TaskId};
+use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore, ReadView};
 use crate::verified_rt::TrustedPool;
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +10,7 @@ pub fn run() {
     let tasks: Vec<_> = (0..6)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
+            move |view: &mut ReadView<InMemoryOptimisticStore<u64>>| {
                 calls.lock().unwrap()[index] += 1;
                 let x = ObjId { id: 0 };
                 let y = ObjId { id: 1 };
@@ -36,20 +36,19 @@ pub fn run() {
             }
         })
         .collect();
-    // One epoch-local committed store serves every epoch; success leaves it without versions.
-    let mut epoch_local_committed = versioned();
-    let output = run_epoch(versioned(), &mut epoch_local_committed, &pool, tasks).unwrap();
-    let (mut store, results) = (output.store, output.results);
+    // One epoch-local committed store serves every epoch; success leaves it empty.
+    let mut epoch_local_committed = empty_store();
+    let output = run_epoch(empty_store(), &mut epoch_local_committed, &pool, tasks).unwrap();
+    let (store, results) = (output.store, output.results);
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
-    assert_eq!(store.read(&ObjId { id: 0 }).0, Some(9));
-    assert_eq!(store.read(&ObjId { id: 1 }).0, Some(10));
-    assert_eq!(store.read(&ObjId { id: 2 }).0, None);
-    // A reused store keeps committed values, and validation restarts from initial versions.
-    store.clear_versions();
+    assert_eq!(store.read(&ObjId { id: 0 }), Some(9));
+    assert_eq!(store.read(&ObjId { id: 1 }), Some(10));
+    assert_eq!(store.read(&ObjId { id: 2 }), None);
+    // A reused store keeps committed values.
     let tasks = (0..2)
         .map(|_| {
-            |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
+            |view: &mut ReadView<InMemoryOptimisticStore<u64>>| {
                 let x = ObjId { id: 0 };
                 let value = view.get(x).unwrap();
                 (value, vec![(x, value + 1)])
@@ -58,28 +57,27 @@ pub fn run() {
         .collect();
     let output = run_epoch(store, &mut epoch_local_committed, &pool, tasks).unwrap();
     assert_eq!(output.results, [9, 10]);
-    let (value, version) = output.store.read(&ObjId { id: 0 });
-    assert_eq!((value, version.value), (Some(11), INITIAL_VERSION + 2));
-    // Read-only commits leave versions unchanged, so shared reads stay valid.
+    assert_eq!(output.store.read(&ObjId { id: 0 }), Some(11));
+    // Read-only commits write nothing, so shared reads stay valid.
     let calls = Arc::new(Mutex::new([0; 4]));
     let tasks = (0..4)
         .map(|index| {
             let calls = calls.clone();
-            move |view: &mut ReadView<InMemoryVersionedStore<u64>>| {
+            move |view: &mut ReadView<InMemoryOptimisticStore<u64>>| {
                 calls.lock().unwrap()[index] += 1;
                 let id = if index == 3 { 1 } else { 0 };
                 (view.get(ObjId { id }), vec![])
             }
         })
         .collect();
-    let results = run_epoch(versioned(), &mut epoch_local_committed, &pool, tasks)
+    let results = run_epoch(empty_store(), &mut epoch_local_committed, &pool, tasks)
         .unwrap()
         .results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1; 4]);
-    type Task = fn(&mut ReadView<InMemoryVersionedStore<u64>>) -> ((), Vec<(ObjId, u64)>);
+    type Task = fn(&mut ReadView<InMemoryOptimisticStore<u64>>) -> ((), Vec<(ObjId, u64)>);
     let empty = run_epoch(
-        versioned(),
+        empty_store(),
         &mut epoch_local_committed,
         &pool,
         Vec::<Task>::new(),
@@ -88,36 +86,42 @@ pub fn run() {
     .results;
     assert!(empty.is_empty());
     pool.shutdown();
-    storage_versions();
+    storage_operations();
     releases_storage();
 }
 
-fn versioned() -> StoreHandle<InMemoryVersionedStore<u64>, Versioned> {
-    StoreHandle::new_versioned(InMemoryVersionedStore::new())
+fn empty_store() -> StoreHandle<InMemoryOptimisticStore<u64>, Optimistic> {
+    StoreHandle::new_optimistic(InMemoryOptimisticStore::new())
 }
 
-fn storage_versions() {
-    let x = ObjId { id: 0 };
-    let absent = ObjId { id: 1 };
-    let mut store = InMemoryVersionedStore::<u64>::new();
-    let read = |store: &InMemoryVersionedStore<u64>, object| {
-        let (value, version) = store.store_read_versioned(&object);
-        (value, version.value)
-    };
-    store.store_apply(0, &[(x, 7)]);
-    assert_eq!(read(&store, x), (Some(7), INITIAL_VERSION));
-    store.store_write_advance(1, &x, 8);
-    assert_eq!(read(&store, x), (Some(8), INITIAL_VERSION + 1));
-    store.store_write_advance(2, &x, 9);
-    assert_eq!(store.store_version(&x).value, INITIAL_VERSION + 2);
-    assert_eq!(read(&store, absent), (None, INITIAL_VERSION));
-    // Clearing keeps values, and later writes keep the cleared version.
-    store.store_clear_versions();
-    assert_eq!(read(&store, x), (Some(9), INITIAL_VERSION));
-    store.store_apply(3, &[(absent, 3)]);
-    assert_eq!(read(&store, absent), (Some(3), INITIAL_VERSION));
-    store.store_write_advance(4, &x, 10);
-    assert_eq!(store.store_version(&x).value, INITIAL_VERSION + 1);
+fn storage_operations() {
+    let [x, y, z, absent] = [0, 1, 2, 3].map(|id| ObjId { id });
+    let mut store = InMemoryOptimisticStore::<u64>::new();
+    // Duplicate writes apply in order, so the last one wins.
+    store.store_apply(0, &[(x, 7), (x, 8)]);
+    store.store_write(1, &y, 3);
+    assert_eq!(store.store_read(&x), Some(8));
+    assert_eq!(store.store_read(&y), Some(3));
+    assert!(store.store_contains(&x));
+    assert_eq!(store.store_read(&absent), None);
+    assert!(!store.store_contains(&absent));
+    // Merge overwrites x, adds z, keeps y, and leaves the source empty.
+    let mut epoch_local_committed = InMemoryOptimisticStore::new();
+    epoch_local_committed.store_write(2, &x, 9);
+    epoch_local_committed.store_write(3, &z, 4);
+    store.store_merge(&mut epoch_local_committed);
+    assert_eq!(
+        [x, y, z, absent].map(|object| store.store_read(&object)),
+        [Some(9), Some(3), Some(4), None]
+    );
+    assert_eq!(
+        [x, z].map(|object| epoch_local_committed.store_contains(&object)),
+        [false; 2]
+    );
+    // Clearing through the handle removes every object.
+    let mut store = StoreHandle::new_optimistic(store);
+    store.clear();
+    assert_eq!([x, y, z].map(|object| store.read(&object)), [None; 3]);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,7 +135,7 @@ enum Failure {
 }
 
 struct DropStore {
-    inner: InMemoryVersionedStore<u64>,
+    inner: InMemoryOptimisticStore<u64>,
     drops: Arc<std::sync::atomic::AtomicUsize>,
     failure: Failure,
 }
@@ -148,31 +152,26 @@ impl CommitStore for DropStore {
 
     fn store_apply(&self, task_id: TaskId, writes: &[(ObjId, u64)]) {
         self.inner.store_apply(task_id, writes);
-        assert!(self.failure != Failure::Commit, "storage commit failure");
     }
 
     fn store_read(&self, obj: &ObjId) -> Option<u64> {
+        assert!(self.failure != Failure::Read, "storage read failure");
         self.inner.store_read(obj)
     }
 }
 
-impl VersionedCommitStore for DropStore {
-    fn store_read_versioned(&self, obj: &ObjId) -> (Option<u64>, SeqNum) {
-        assert!(self.failure != Failure::Read, "storage read failure");
-        self.inner.store_read_versioned(obj)
+impl OptimisticCommitStore for DropStore {
+    fn store_contains(&mut self, obj: &ObjId) -> bool {
+        self.inner.store_contains(obj)
     }
 
-    fn store_version(&mut self, obj: &ObjId) -> SeqNum {
-        self.inner.store_version(obj)
-    }
-
-    fn store_write_advance(&mut self, task_id: TaskId, obj: &ObjId, value: u64) {
-        self.inner.store_write_advance(task_id, obj, value);
+    fn store_write(&mut self, task_id: TaskId, obj: &ObjId, value: u64) {
+        self.inner.store_write(task_id, obj, value);
         assert!(self.failure != Failure::Commit, "storage commit failure");
     }
 
-    fn store_clear_versions(&mut self) {
-        self.inner.store_clear_versions()
+    fn store_clear(&mut self) {
+        self.inner.store_clear()
     }
 
     fn store_merge(&mut self, epoch_local_committed: &mut Self) {
@@ -195,16 +194,22 @@ fn releases_storage() {
         let pool = TrustedPool::new(2);
         let drops = Arc::new(AtomicUsize::new(0));
         let store = DropStore {
-            inner: InMemoryVersionedStore::new(),
+            inner: InMemoryOptimisticStore::new(),
             drops: drops.clone(),
             failure,
         };
-        let tasks = (0..2)
+        let later_calls = Arc::new(AtomicUsize::new(0));
+        let tasks = (0..3)
             .map(|index| {
+                let later_calls = later_calls.clone();
                 move |view: &mut ReadView<DropStore>| {
                     let x = ObjId { id: 0 };
                     if index == 0 {
                         return (0, vec![(x, 1)]);
+                    }
+                    if index == 2 {
+                        later_calls.fetch_add(1, Ordering::SeqCst);
+                        return (2, vec![(ObjId { id: 1 }, 2)]);
                     }
                     let value = view.get(x).unwrap_or(0);
                     assert!(
@@ -219,28 +224,35 @@ fn releases_storage() {
                 }
             })
             .collect();
+        // Epoch-local commits fail, possibly while later tasks still speculate.
+        let mut epoch_local_committed = StoreHandle::new_optimistic(DropStore {
+            inner: InMemoryOptimisticStore::new(),
+            drops: Arc::new(AtomicUsize::new(0)),
+            failure: if failure == Failure::Commit {
+                failure
+            } else {
+                Failure::None
+            },
+        });
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            // Epoch-local commits fail, possibly while task 1 still speculates.
-            let mut epoch_local_committed = StoreHandle::new_versioned(DropStore {
-                inner: InMemoryVersionedStore::new(),
-                drops: Arc::new(AtomicUsize::new(0)),
-                failure: if failure == Failure::Commit {
-                    failure
-                } else {
-                    Failure::None
-                },
-            });
             run_epoch(
-                StoreHandle::new_versioned(store),
+                StoreHandle::new_optimistic(store),
                 &mut epoch_local_committed,
                 &pool,
                 tasks,
             )
         }));
         match failure {
-            Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1]),
+            Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1, 2]),
             Failure::Commit | Failure::Merge => assert!(outcome.is_err()),
-            _ => assert!(outcome.unwrap().is_err()),
+            _ => {
+                assert!(outcome.unwrap().is_err());
+                // Returning Err must drain later jobs without committing their writes.
+                assert_eq!(later_calls.load(Ordering::SeqCst), 1);
+                assert_eq!(drops.load(Ordering::SeqCst), 1);
+                assert_eq!(epoch_local_committed.read(&ObjId { id: 0 }), Some(1));
+                assert_eq!(epoch_local_committed.read(&ObjId { id: 1 }), None);
+            }
         }
         // A storage panic can leave speculation running until the pool drains.
         pool.shutdown();

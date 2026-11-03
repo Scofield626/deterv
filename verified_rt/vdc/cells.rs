@@ -3,15 +3,18 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::controller::Vdc;
-use super::history::VdcState;
-use super::registration::{
-    lemma_access_set_push, lemma_registered_match_entry_at_or_after_initial,
+use super::proof::{lemma_access_set_push, lemma_registered_match_entry_at_or_after_initial};
+use super::spec::VdcState;
+use super::spec::{
     obj_versions_access_set, obj_versions_match_registered_view,
-    registered_view_after_verified_rt_registration_fn, TaskSpec,
+    registered_view_after_verified_rt_registration_fn,
 };
+use super::task_spec::TaskSpec;
 use crate::framework::permissions::Permit;
 use crate::framework::types::*;
-use crate::verified_rt::authority_cell::{AuthorityCell, PriorCell, PriorToken};
+use crate::verified_rt::authority_cell::{
+    cell_ids, lemma_cell_ids_push, AuthorityCell, PriorCell, PriorToken,
+};
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -29,7 +32,7 @@ pub(super) struct AuthorityCellEntry {
 impl AuthorityCellEntry {
     #[verifier::type_invariant]
     pub(super) open spec fn wf(&self) -> bool {
-        self.take_cap@.instance_id() == self.cell.inst_id()
+        self.take_cap@.instance_id() == self.cell.inst_id() && self.take_cap@.value()
     }
 }
 
@@ -40,23 +43,21 @@ pub(crate) struct VerifiedRtExecHandleBundle {
     pub prior_take_caps: Tracked<Seq<Option<AuthorityProtocol::take_cap>>>,
     pub initial_permits: Tracked<IMap<ObjId, Permit>>,
     pub next_publish_caps: Tracked<Seq<AuthorityProtocol::publish_cap>>,
-    /// Phase tokens in successor-cell order, paired with `next_publish_caps`.
-    /// Publication changes each phase from Pending to Ready and sends it through the cell's `GhostOneShot`.
-    pub next_phases: Tracked<Seq<AuthorityProtocol::phase>>,
 }
 
 impl VerifiedRtExecHandleBundle {
     /// Positional agreement between task inputs, cells, and their owned capabilities.
+    /// `ids` holds the recorded cell of each slot.
     pub(super) open spec fn matches(
         &self,
         inputs: Seq<ObjKey>,
         auth_ids: IMap<ObjId, AuthorityId>,
+        ids: IMap<ObjKey, InstanceId>,
     ) -> bool {
         &&& self.prior_cells.len() == inputs.len()
         &&& self.next_cells.len() == inputs.len()
         &&& self.prior_take_caps@.len() == inputs.len()
         &&& self.next_publish_caps@.len() == inputs.len()
-        &&& self.next_phases@.len() == inputs.len()
         &&& forall|i: int|
             #![trigger self.prior_cells[i]]
             #![trigger self.next_cells[i]]
@@ -68,11 +69,12 @@ impl VerifiedRtExecHandleBundle {
                     Some(cap) => self.prior_cells[i].accepts(PriorToken::Predecessor(cap)),
                     None => self.prior_cells[i] is Initial,
                 }
+                // Each predecessor is the recorded cell for its slot.
+                &&& self.prior_cells[i] is Predecessor ==> ids.contains_key(inputs[i])
+                    && self.prior_cells[i]->Predecessor_0.inst_id() == ids[inputs[i]]
                 &&& self.next_cells[i].slot() == (inputs[i].0, inputs[i].1.next_spec())
                 &&& self.next_cells[i].auth_id() == auth_ids[inputs[i].0]
                 &&& self.next_publish_caps@[i].instance_id() == self.next_cells[i].inst_id()
-                &&& self.next_phases@[i].instance_id() == self.next_cells[i].inst_id()
-                &&& self.next_phases@[i].value() is Pending
             }
     }
 }
@@ -103,9 +105,10 @@ impl Vdc {
                 ),
                 state.auth_ids(),
                 ISet::empty(),
+                state.cells().union_prefer_right(cell_ids(result.next_cells@)),
             ),
             self.next_id() == old(self).next_id(),
-            result.matches(task_spec.view(), state.auth_ids()),
+            result.matches(task_spec.view(), state.auth_ids(), state.cells()),
     {
         proof {
             use_type_invariant(task_spec);
@@ -120,7 +123,6 @@ impl Vdc {
             prior_take_caps: Tracked(Seq::tracked_empty()),
             initial_permits: Tracked(IMap::tracked_empty()),
             next_publish_caps: Tracked(Seq::tracked_empty()),
-            next_phases: Tracked(Seq::tracked_empty()),
         };
         let mut i = 0usize;
         while i < inputs.len()
@@ -137,7 +139,7 @@ impl Vdc {
                     #![auto]
                     obj_versions_access_set(inputs@).contains(obj) ==> auth_ids.contains_key(obj),
                 self.next_id() == next_id,
-                bundle.matches(inputs@.take(i as int), auth_ids),
+                bundle.matches(inputs@.take(i as int), auth_ids, state.cells()),
                 self.pending_matches(
                     registered_view_after_verified_rt_registration_fn(
                         versions,
@@ -145,6 +147,7 @@ impl Vdc {
                     ),
                     auth_ids,
                     ISet::empty(),
+                    state.cells().union_prefer_right(cell_ids(bundle.next_cells@)),
                 ),
             decreases inputs.len() - i,
         {
@@ -175,14 +178,16 @@ impl Vdc {
                 }
             }
             let successor = (obj, version.next_exec());
-            let (cell, Tracked(publish_cap), Tracked(phase)) = self.create_successor(
+            let ghost earlier = bundle.next_cells@;
+            let (cell, Tracked(publish_cap)) = self.create_successor(
                 successor,
                 Ghost(auth_ids[obj]),
             );
             bundle.next_cells.push(cell);
             proof {
+                // Earlier successors belong to other objects, so this slot is new.
+                lemma_cell_ids_push(earlier, cell);
                 bundle.next_publish_caps.borrow_mut().tracked_push(publish_cap);
-                bundle.next_phases.borrow_mut().tracked_push(phase);
                 assert(inputs@.take(i + 1) == prefix.push((obj, version)));
                 lemma_access_set_push(prefix, (obj, version));
             }
@@ -227,7 +232,10 @@ impl Vdc {
             ),
             result.0.slot() == (obj_id, seq_num),
             result.0.auth_id() == auth_ids[obj_id],
+            result.0.inst_id() == old(state).cells()[(obj_id, seq_num)],
             result.1@.instance_id() == result.0.inst_id(),
+            state.cells() == old(state).cells(),
+            state.receipt_slots() == old(state).receipt_slots(),
     {
         assert(self.pending().contains_key(obj_id));
         let AuthorityCellEntry { cell, take_cap } = self.claim_consumer((obj_id, seq_num));

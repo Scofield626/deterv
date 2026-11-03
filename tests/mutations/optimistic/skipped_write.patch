@@ -2,12 +2,11 @@
 diff --git a/verified_optimistic_rt/commit.rs b/verified_optimistic_rt/commit.rs
 --- a/verified_optimistic_rt/commit.rs
 +++ b/verified_optimistic_rt/commit.rs
-@@ -75,7 +75,7 @@
-         if access.insert(object.id) {
-             epoch_local_committed.write_advance(task_id, object, value);
-         } else {
--            epoch_local_committed.write(task_id, object, value);
-+
-         }
+@@ -37,7 +37,6 @@
+             ),
+     {
+         let (object, value) = write;
+-        epoch_local_committed.write(task_id, object, value);
  
          proof {
+             // Relate the new write to the recursive definition of `apply_writes`.

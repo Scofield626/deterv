@@ -16,7 +16,7 @@ impl CommitStore for Store {
 #[test]
 fn upstream_versions_validate_and_preserve_tombstones_and_duplicate_batches() {
     let scheduler = Scheduler::new(3);
-    let data = BlockStmData::new(3);
+    let mut data = BlockStmData::new(3);
     let key = ObjId::new(0);
     let mut reads = BlockStmReads::new();
     assert_eq!(
@@ -56,7 +56,7 @@ fn upstream_versions_validate_and_preserve_tombstones_and_duplicate_batches() {
         Some(Some(13))
     );
     assert_eq!(
-        data.into_outputs(),
+        data.take_outputs(),
         [
             (0, vec![(key, Some(12)), (key, Some(13))]),
             (1, vec![]),

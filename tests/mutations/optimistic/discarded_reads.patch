@@ -1,13 +1,13 @@
-# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
-diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
---- a/verified_optimistic_rt/speculation.rs
-+++ b/verified_optimistic_rt/speculation.rs
-@@ -371,7 +371,7 @@
+# expect: verified_optimistic_rt/speculation/mod.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation/mod.rs b/verified_optimistic_rt/speculation/mod.rs
+--- a/verified_optimistic_rt/speculation/mod.rs
++++ b/verified_optimistic_rt/speculation/mod.rs
+@@ -233,7 +233,7 @@
              task.ensures((v,), output) && *v == fresh && *final(v) == view;
          assert(execution.task.ensures((v,), output));
      }
--    (task, Speculation { reads, writes, result, execution: Tracked(execution) })
-+    (task, Speculation { reads: Vec::new(), writes, result, execution: Tracked(execution) })
+-    (task, Some(Speculation { reads, writes, result, execution: Tracked(execution) }))
++    (task, Some(Speculation { reads: Vec::new(), writes, result, execution: Tracked(execution) }))
  }
  
  } // verus!

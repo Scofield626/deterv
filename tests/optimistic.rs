@@ -3,9 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use deterv::unverified_rt::optimistic::{EpochError, OptimisticRuntime, ReadView};
-use deterv::unverified_rt::{
-    CommitStore, ObjId, SeqNum, TaskID, VersionedCommitStore, INITIAL_VERSION,
-};
+use deterv::unverified_rt::{CommitStore, ObjId, OptimisticCommitStore, TaskID};
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
 
@@ -14,7 +12,6 @@ type Writes = Vec<(ObjId, u64)>;
 #[derive(Default)]
 struct Store {
     values: Mutex<HashMap<ObjId, u64>>,
-    versions: Mutex<HashMap<ObjId, SeqNum>>,
     commits: Arc<Mutex<Vec<(TaskID, Writes)>>>,
 }
 
@@ -22,17 +19,8 @@ impl Store {
     fn new(values: impl IntoIterator<Item = (ObjId, u64)>) -> Self {
         Self {
             values: Mutex::new(values.into_iter().collect()),
-            versions: Mutex::default(),
             commits: Arc::default(),
         }
-    }
-
-    fn version(&self, object: &ObjId) -> SeqNum {
-        let versions = self.versions.lock().unwrap();
-        versions
-            .get(object)
-            .copied()
-            .unwrap_or(SeqNum::new(INITIAL_VERSION))
     }
 }
 
@@ -52,36 +40,27 @@ impl CommitStore for Store {
     }
 }
 
-impl VersionedCommitStore for Store {
-    fn store_read_versioned(&self, object: &ObjId) -> (Option<u64>, SeqNum) {
-        (self.store_read(object), self.version(object))
+impl OptimisticCommitStore for Store {
+    fn store_contains(&mut self, object: &ObjId) -> bool {
+        self.values.lock().unwrap().contains_key(object)
     }
 
-    fn store_version(&mut self, object: &ObjId) -> SeqNum {
-        self.version(object)
-    }
-
-    fn store_write_advance(&mut self, task_id: TaskID, object: &ObjId, value: u64) {
-        let version = self.version(object).next();
-        self.versions.lock().unwrap().insert(*object, version);
+    fn store_write(&mut self, task_id: TaskID, object: &ObjId, value: u64) {
         self.store_apply(task_id, &[(*object, value)]);
     }
 
-    fn store_clear_versions(&mut self) {
-        self.versions.lock().unwrap().clear();
+    // The commit log empties with the values, so discarded commits never reach the store.
+    fn store_clear(&mut self) {
+        self.values.lock().unwrap().clear();
+        self.commits.lock().unwrap().clear();
     }
 
-    // Only advanced objects move, together with their commit-log entries.
+    // Every object moves, together with its commit-log entries.
     fn store_merge(&mut self, epoch_local_committed: &mut Self) {
         let written = std::mem::take(&mut *epoch_local_committed.values.lock().unwrap());
-        let advanced = std::mem::take(&mut *epoch_local_committed.versions.lock().unwrap());
         let mut commits = std::mem::take(&mut *epoch_local_committed.commits.lock().unwrap());
-        commits.retain(|(_, writes)| writes.iter().all(|(id, _)| advanced.contains_key(id)));
+        self.values.lock().unwrap().extend(written);
         self.commits.lock().unwrap().append(&mut commits);
-        for (object, version) in advanced {
-            self.values.lock().unwrap().insert(object, written[&object]);
-            self.versions.lock().unwrap().insert(object, version);
-        }
     }
 }
 
@@ -230,21 +209,17 @@ async fn values_need_neither_clone_nor_sync() {
         }
     }
 
-    impl VersionedCommitStore for OwnedStore {
-        fn store_read_versioned(&self, object: &ObjId) -> (Option<Value>, SeqNum) {
-            (self.store_read(object), self.0.version(object))
+    impl OptimisticCommitStore for OwnedStore {
+        fn store_contains(&mut self, object: &ObjId) -> bool {
+            self.0.store_contains(object)
         }
 
-        fn store_version(&mut self, object: &ObjId) -> SeqNum {
-            self.0.store_version(object)
+        fn store_write(&mut self, task_id: TaskID, object: &ObjId, value: Value) {
+            self.0.store_write(task_id, object, value.0.get());
         }
 
-        fn store_write_advance(&mut self, task_id: TaskID, object: &ObjId, value: Value) {
-            self.0.store_write_advance(task_id, object, value.0.get());
-        }
-
-        fn store_clear_versions(&mut self) {
-            self.0.store_clear_versions();
+        fn store_clear(&mut self) {
+            self.0.store_clear();
         }
 
         fn store_merge(&mut self, epoch_local_committed: &mut Self) {

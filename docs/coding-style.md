@@ -44,6 +44,10 @@ story that captures the real property.
   than pushing raw tuple or `Vec` obligations onto every caller.
 - Keep modules small and focused. Verus benefits from aggressive context
   pruning; large monolithic proof modules make SMT queries worse.
+- Split a component with its own ghost state or contract, or over about 300 lines of mixed code, by role.
+  `spec.rs` holds ghost state, views, `wf`, and contract vocabulary; `proof.rs` holds free-standing lemmas; exec files keep their inline `proof { }` blocks.
+  Keep a type with private fields or `closed` views beside the code that constructs or mutates it; never widen visibility only to split files.
+  For ghost state, put those writes in `spec.rs` as proof-fn transitions that callers use.
 - When a proof mirrors exec flow, keep the same order and shape. The proof
   should explain the code, not compete with it.
 - Break long functions into clear phases with short comments.
@@ -79,6 +83,8 @@ story that captures the real property.
   into proof-heavy modules.
 - If something cannot be verified directly, prefer a small trusted shell around
   a verified core rather than spreading assumptions through the codebase.
+- Give each wholly trusted file `#![cfg_attr(verus_keep_ghost, verus::trusted)]`; `scripts/verus-line-count.sh` must pass.
+  Do not add item-level `verus::trusted` markers or `$line_count$` comments; list trusted spec in mixed files in the [trust inventory](verus-tcb.md#counting-trusted-lines) instead.
 
 ## Anti-Patterns
 

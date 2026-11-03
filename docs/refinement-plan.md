@@ -83,8 +83,8 @@ Split a step further when necessary, but keep each PR independently verifiable.
 | 5 | Document the theorem boundaries and required paper corrections | Separate the checked runtime version theorem from the written value argument |
 
 Slice numbers specify review order, not a requirement to add one module per slice.
-Keep local model lemmas with `framework/spec/sequential.rs` and runtime connections near their callers.
-Extend `framework/refinement.rs` only with obligations used by the composed theorem.
+Keep reference definitions in `framework/spec/`, model lemmas in `framework/proof/`, and runtime connections near their callers.
+Extend `framework/proof/refinement.rs` only with obligations used by the composed theorem.
 Add `framework/gsm.rs` only when the protocol design is established.
 Do not add a runtime value mirror, a trace history, or an intermediate state machine without a proof obligation that needs it.
 

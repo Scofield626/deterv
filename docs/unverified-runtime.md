@@ -99,6 +99,7 @@ It does not provide resource-group, module-cache, aggregator, or delayed-field o
 `BlockStmRuntime::new(store, workers, factory)` warms persistent workers and creates one typed executor per worker.
 `run_block(Vec<(TaskID, Transaction)>)` returns `BlockStmOutput` with ordered results, execution statistics, and `store_apply_time` for the final store-write phase.
 The runtime uses upstream logical commit coordination, then applies each accepted batch once in input order after all workers succeed.
+Like Aptos's `DEFAULT_DROPPER`, one background thread frees each successful block's version map and read sets off the caller's thread.
 Empty blocks succeed without constructing an upstream scheduler; duplicate IDs are rejected before execution.
 A callback error or panic halts the upstream scheduler, wakes blocked readers, and drains workers before returning.
 It leaves the store unchanged and disables runtime reuse; a later `store_apply` panic can leave partial effects.

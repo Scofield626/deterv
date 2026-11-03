@@ -2,6 +2,7 @@
 //!
 //! `advance_head` is the single spec that describes what a commit does to
 //! per-object versions.
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::iset::ISet;

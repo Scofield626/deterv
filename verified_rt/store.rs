@@ -1,4 +1,5 @@
 //! Reference in-memory runtime store for verified task execution.
+#![cfg_attr(verus_keep_ghost, verus::trusted)]
 use dashmap::DashMap;
 
 use crate::framework::store::CommitStore;

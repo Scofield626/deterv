@@ -1,12 +1,12 @@
 //! Controller construction and task-ID allocation for one execution run.
+use crate::framework::fxhash::FxBuildHasher;
 use crate::verified_rt::authority_cell::AuthorityCell;
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
-use crate::framework::fxhash::FxBuildHasher;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::cells::AuthorityCellEntry;
-use super::history::VdcState;
+use super::spec::VdcState;
 use crate::framework::spec::sequential::Transaction;
 use crate::framework::types::*;
 use vstd::imap::IMap;
@@ -66,6 +66,7 @@ impl Vdc {
             self.pending() == old(self).pending().remove(slot.0),
             entry.cell == old(self).pending()[slot.0],
             entry.take_cap@.instance_id() == entry.cell.inst_id(),
+            entry.take_cap@.value(),
     {
         let ghost before = self.pending();
         proof {
@@ -83,11 +84,7 @@ impl Vdc {
 
     /// Create one handoff and retain its consumer capability until the next claim.
     pub(super) fn create_successor(&mut self, slot: ObjKey, auth_id: Ghost<AuthorityId>) -> (result:
-        (
-        Arc<AuthorityCell>,
-        Tracked<AuthorityProtocol::publish_cap>,
-        Tracked<AuthorityProtocol::phase>,
-    ))
+        (Arc<AuthorityCell>, Tracked<AuthorityProtocol::publish_cap>))
         requires
             !old(self).pending().contains_key(slot.0),
         ensures
@@ -96,11 +93,9 @@ impl Vdc {
             result.0.slot() == slot,
             result.0.auth_id() == auth_id@,
             result.1@.instance_id() == result.0.inst_id(),
-            result.2@.instance_id() == result.0.inst_id(),
-            result.2@.value() is Pending,
     {
         let ghost before = self.pending();
-        let (cell, publish_cap, phase, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
+        let (cell, publish_cap, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
         let cell = Arc::new(cell);
         proof {
             // Trust ObjId's derived Hash, Eq, and Clone implementations; see docs/verus-tcb.md.
@@ -109,15 +104,16 @@ impl Vdc {
         }
         self.map.insert(slot.0, AuthorityCellEntry { cell: cell.clone(), take_cap });
         assert(self.pending() =~= before.insert(slot.0, cell));
-        (cell, publish_cap, phase)
+        (cell, publish_cap)
     }
 
-    /// Exactly the latest unclaimed handoff for each registered object.
+    /// Exactly the latest unclaimed handoff for each registered object, with its recorded identity.
     pub open spec fn pending_matches(
         &self,
         versions: IMap<ObjId, SeqNum>,
         auth_ids: IMap<ObjId, AuthorityId>,
         claimed: ISet<ObjId>,
+        ids: IMap<ObjKey, InstanceId>,
     ) -> bool {
         forall|obj: ObjId|
             #![trigger self.pending().contains_key(obj)]
@@ -128,12 +124,19 @@ impl Vdc {
                     &&& auth_ids.contains_key(obj)
                     &&& self.pending()[obj].slot() == (obj, versions[obj])
                     &&& self.pending()[obj].auth_id() == auth_ids[obj]
+                    &&& ids.contains_key((obj, versions[obj]))
+                    &&& self.pending()[obj].inst_id() == ids[(obj, versions[obj])]
                 }
             }
     }
 
     pub open spec fn cells_match(&self, state: VdcState) -> bool {
-        self.pending_matches(state.registered(), state.auth_ids(), state.claimed_terminal_objects())
+        self.pending_matches(
+            state.registered(),
+            state.auth_ids(),
+            state.claimed_terminal_objects(),
+            state.cells(),
+        )
     }
 
     /// Concrete entries projected to their shared handoff cells.
@@ -205,6 +208,7 @@ impl Vdc {
             state.log() == old(state).log(),
             state.completed() == old(state).completed(),
             state.auth_ids() == old(state).auth_ids(),
+            state.cells() == old(state).cells(),
             match result {
                 Some(task) => !old(state).allocated_task_ids().contains(task.id())
                     && state.allocated_task_ids() == old(state).allocated_task_ids().insert(

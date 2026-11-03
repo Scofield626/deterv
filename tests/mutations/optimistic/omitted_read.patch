@@ -1,12 +1,12 @@
-# expect: verified_optimistic_rt/speculation.rs: postcondition not satisfied
-diff --git a/verified_optimistic_rt/speculation.rs b/verified_optimistic_rt/speculation.rs
---- a/verified_optimistic_rt/speculation.rs
-+++ b/verified_optimistic_rt/speculation.rs
-@@ -135,7 +135,6 @@
-         // of a type with an invariant. `swap` cannot unwind, so move the Vec out and back.
-         let mut reads = Vec::new();
-         std::mem::swap(&mut reads, &mut self.reads);
--        reads.push(read);
-         self.reads = reads;
+# expect: verified_optimistic_rt/speculation/mod.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/speculation/mod.rs b/verified_optimistic_rt/speculation/mod.rs
+--- a/verified_optimistic_rt/speculation/mod.rs
++++ b/verified_optimistic_rt/speculation/mod.rs
+@@ -51,7 +51,6 @@
+             final(self).reads() == old(self).reads().push(object),
+     {
+         let value = self.read_layered(&object);
+-        self.reads.push(object);
+         value
      }
- }
+ 

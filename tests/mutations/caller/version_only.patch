@@ -1,8 +1,8 @@
-# expect: verified_rt/task.rs: precondition not satisfied
-diff --git a/verified_rt/task.rs b/verified_rt/task.rs
---- a/verified_rt/task.rs
-+++ b/verified_rt/task.rs
-@@ -768,7 +768,7 @@
+# expect: verified_rt/task/spawn.rs: precondition not satisfied
+diff --git a/verified_rt/task/spawn.rs b/verified_rt/task/spawn.rs
+--- a/verified_rt/task/spawn.rs
++++ b/verified_rt/task/spawn.rs
+@@ -291,7 +291,7 @@
              0 <= i < obj_versions.len() implies permits.view()[i].obj == obj_versions@[i].0 by {}
          assert(permits.objs() =~= write_data_objs(obj_versions@));
      }

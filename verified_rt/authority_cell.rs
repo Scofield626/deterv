@@ -1,29 +1,76 @@
 //! Pessimistic authority-transfer cell for one `(obj, seq)` slot.
 //!
-//! `AuthorityCell` wraps a bare `AuthorityProtocol::Instance` (duplicable,
-//! constant — it stays in the `Arc`-shared cell) and a `GhostOneShot<phase>`
-//! one-shot ghost channel that relays the single linear `phase` token from the
-//! publishing task to the taking task.
+//! `AuthorityCell` holds a bare `AuthorityProtocol::Instance` and an atomic ready bit.
+//! The bit's atomic invariant owns the instance's single `phase` token: the bit is set exactly when the phase is `Ready`.
 //!
-//! Publication deposits the permit in the TSM and stores its `Ready` phase token
-//! in the relay's atomic invariant. Consumption withdraws that same token before
-//! taking the permit. Tokio wakeups carry no proof resources.
+//! Publication is one atomic store that runs the publish transition and deposits the permit.
+//! Consumption is one atomic swap; only a set bit lets it run the take transition.
+//! Tokio wakeups grant no authority.
 use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
-use super::signal::GhostOneShot;
+pub(crate) use super::signal::Receipt;
+use super::signal::{lost_wakeup, Wakeup};
 use crate::framework::permissions::Permit;
 use crate::framework::types::*;
 use std::sync::Arc;
+use vstd::atomic_ghost::*;
 use vstd::prelude::*;
 
 verus! {
 
+/// The ready bit is set exactly when the resident phase token is `Ready`.
+struct PhasePredicate;
+
+impl AtomicInvariantPredicate<InstanceId, bool, AuthorityProtocol::phase> for PhasePredicate {
+    open spec fn atomic_inv(id: InstanceId, ready: bool, phase: AuthorityProtocol::phase) -> bool {
+        &&& phase.instance_id() == id
+        &&& ready == phase.value() is Ready
+    }
+}
+
+/// Each cell's instance id, keyed by its slot.
+pub open spec fn cell_ids(cells: Seq<Arc<AuthorityCell>>) -> vstd::imap::IMap<ObjKey, InstanceId> {
+    vstd::imap::IMap::new(
+        |slot: ObjKey| exists|i: int| 0 <= i < cells.len() && #[trigger] cells[i].slot() == slot,
+        |slot: ObjKey|
+            cells[choose|i: int|
+                0 <= i < cells.len() && #[trigger] cells[i].slot() == slot].inst_id(),
+    )
+}
+
+/// No two cells share a slot.
+pub open spec fn distinct_slots(cells: Seq<Arc<AuthorityCell>>) -> bool {
+    forall|j: int, k: int|
+        #![trigger cells[j].slot(), cells[k].slot()]
+        0 <= j < k < cells.len() ==> cells[j].slot() != cells[k].slot()
+}
+
+/// Appending a cell with a fresh slot adds exactly its identity.
+pub proof fn lemma_cell_ids_push(cells: Seq<Arc<AuthorityCell>>, cell: Arc<AuthorityCell>)
+    requires
+        distinct_slots(cells),
+        forall|j: int| 0 <= j < cells.len() ==> #[trigger] cells[j].slot() != cell.slot(),
+    ensures
+        cell_ids(cells.push(cell)) == cell_ids(cells).insert(cell.slot(), cell.inst_id()),
+{
+    let pushed = cells.push(cell);
+    assert forall|slot: ObjKey| #[trigger]
+        cell_ids(pushed).contains_key(slot) <==> cell_ids(cells).insert(
+            cell.slot(),
+            cell.inst_id(),
+        ).contains_key(slot) by {
+        if slot == cell.slot() {
+            assert(pushed[cells.len() as int].slot() == slot);
+        } else if cell_ids(cells).contains_key(slot) {
+            let j = choose|j: int| 0 <= j < cells.len() && #[trigger] cells[j].slot() == slot;
+            assert(pushed[j].slot() == slot);
+        }
+    }
+}
+
 /// Per-slot one-shot authority-transfer cell.
-///
-/// Stores the SM `Instance` (read through `slot()`/`auth_id()`/`inst_id()`) and
-/// a `GhostOneShot<phase>` channel whose acceptance predicate is pinned to this
-/// instance: it only accepts a `Ready` phase token for this instance.
 pub struct AuthorityCell {
-    chan: GhostOneShot<AuthorityProtocol::phase>,
+    ready: AtomicBool<InstanceId, AuthorityProtocol::phase, PhasePredicate>,
+    wakeup: Wakeup,
     /// Proof-level SM instance handle (zero exec cost).  Duplicable/constant;
     /// queried for the slot, auth id, and instance id.
     inst: Tracked<AuthorityProtocol::Instance>,
@@ -45,27 +92,25 @@ impl AuthorityCell {
         self.inst@.auth_id()
     }
 
-    /// The channel only accepts a `Ready` phase token for this cell's instance.
-    /// This ties `chan.wait`'s output to `do_take`'s precondition.
+    /// The atomic invariant holds this instance's phase token, and the wakeup serves this instance.
     #[verifier::type_invariant]
     closed spec fn wf(&self) -> bool {
-        forall|p: AuthorityProtocol::phase|
-            #![trigger (self.chan.pred())(p)]
-            (self.chan.pred())(p) <==> (p.instance_id() == self.inst@.id() && p.value() is Ready)
+        &&& self.ready.well_formed()
+        &&& self.ready.constant() == self.inst@.id()
+        &&& self.wakeup.id() == self.inst@.id()
     }
 
-    /// Create a fresh cell and return the three linear tokens it emits.
+    /// Create a fresh cell and return its two linear capabilities.
     ///
     /// The caller must distribute them exactly:
-    /// * `publish_cap` + `phase` → to whoever calls `publish_permit`
-    /// * `take_cap`              → to whoever calls `wait_and_take`
+    /// * `publish_cap` → to whoever calls `publish_permit`
+    /// * `take_cap`    → to whoever calls `wait_and_take` or `take_published`
     ///
     /// Token linearity (enforced by the SM) prevents any duplicate publish or
     /// take for the same slot.
     pub fn new(obj: ObjId, seq_num: SeqNum, Ghost(auth_id): Ghost<AuthorityId>) -> (result: (
         Self,
         Tracked<AuthorityProtocol::publish_cap>,
-        Tracked<AuthorityProtocol::phase>,
         Tracked<AuthorityProtocol::take_cap>,
     ))
         ensures
@@ -73,81 +118,102 @@ impl AuthorityCell {
             result.0.auth_id() == auth_id,
             result.1@.instance_id() == result.0.inst_id(),
             result.2@.instance_id() == result.0.inst_id(),
-            result.2@.value() is Pending,
-            result.3@.instance_id() == result.0.inst_id(),
+            result.2@.value(),
     {
-        let tracked (inst, phase, pub_cap, take_cap) = new_authority_split((obj, seq_num), auth_id);
-        let ghost inst_id = inst.id();
-        let chan = GhostOneShot::new(
-            Ghost(|p: AuthorityProtocol::phase| p.instance_id() == inst_id && p.value() is Ready),
+        let tracked (inst, phase, pub_cap, take_cap, wakeup_cap) = new_authority_split(
+            (obj, seq_num),
+            auth_id,
         );
-        let cell = AuthorityCell { chan, inst: Tracked(inst) };
-        proof {
-            assert(cell.wf()) by {
-                assert forall|p: AuthorityProtocol::phase|
-                    #![trigger (cell.chan.pred())(p)]
-                    (cell.chan.pred())(p) <==> (p.instance_id() == cell.inst@.id()
-                        && p.value() is Ready) by {}
-            }
-        }
-        (cell, Tracked(pub_cap), Tracked(phase), Tracked(take_cap))
+        let ready = AtomicBool::new(Ghost(inst.id()), false, Tracked(phase));
+        let cell = AuthorityCell {
+            ready,
+            wakeup: Wakeup::new(Tracked(wakeup_cap)),
+            inst: Tracked(inst),
+        };
+        (cell, Tracked(pub_cap), Tracked(take_cap))
     }
 
-    /// Deposit the permit (verified `do_publish`) and relay the now-`Ready`
-    /// phase token to the taker.
+    /// Deposit the permit and set the ready bit in one atomic step, then wake the taker.
+    /// Task completion requires the returned receipt, so a worker cannot skip publication.
     pub fn publish_permit(
         &self,
         Tracked(publish_cap): Tracked<AuthorityProtocol::publish_cap>,
-        Tracked(phase): Tracked<AuthorityProtocol::phase>,
         Tracked(permit): Tracked<Permit>,
-    )
+    ) -> (receipt: Tracked<Receipt>)
         requires
             publish_cap.instance_id() == self.inst_id(),
-            phase.instance_id() == self.inst_id(),
-            phase.value() is Pending,
             permit.wf(),
             permit.obj == self.slot().0,
             permit.version() == self.slot().1,
             permit.auth_id == self.auth_id(),
+        ensures
+            receipt@.inst_id() == self.inst_id(),
     {
         proof {
             use_type_invariant(self);
         }
-        let tracked mut phase = phase;
-        proof {
-            do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
-            // `phase` is now Ready for this instance ⇒ accepted by the channel.
-            assert((self.chan.pred())(phase));
-        }
-        self.chan.send(Tracked(phase));
+        let tracked published;
+        atomic_with_ghost!(self.ready => store(true); ghost phase => {
+            published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
+        });
+        self.wakeup.signal(Tracked(published))
     }
 
-    /// Await the predecessor publication, then withdraw the permit
-    /// (verified `do_take`).  Its postconditions are **proven** from the SM
-    /// invariants via the channel predicate — no `assume_new`.
+    /// Await the predecessor publication once, then withdraw the permit.
+    /// The permit's content follows from the SM invariants, not from the wakeup.
     pub async fn wait_and_take(&self, take_cap: Tracked<AuthorityProtocol::take_cap>) -> (result:
         Tracked<Permit>)
         requires
             take_cap@.instance_id() == self.inst_id(),
+            take_cap@.value(),
         ensures
             result@.wf(),
             result@.obj == self.slot().0,
             result@.version() == self.slot().1,
             result@.auth_id == self.auth_id(),
     {
-        let Tracked(take_cap) = take_cap;
+        let Tracked(cap) = take_cap;
         proof {
             use_type_invariant(self);
         }
-        let Tracked(phase) = self.chan.wait().await ;
-        let tracked permit;
+        let tracked (Tracked(cap), Tracked(ticket)) = self.inst.borrow().begin_wait(cap);
+        let Tracked(published) = self.wakeup.wait(Tracked(ticket)).await ;
+        self.take_published(Tracked(cap), Tracked(&published))
+    }
+
+    /// Withdraw a published permit with one atomic swap.
+    /// The swap runs the take transition only if it saw the ready bit;
+    /// the `published` token proves that it did.
+    pub fn take_published(
+        &self,
+        Tracked(cap): Tracked<AuthorityProtocol::take_cap>,
+        Tracked(published): Tracked<&AuthorityProtocol::published>,
+    ) -> (result: Tracked<Permit>)
+        requires
+            cap.instance_id() == self.inst_id(),
+            published.instance_id() == self.inst_id(),
+        ensures
+            result@.wf(),
+            result@.obj == self.slot().0,
+            result@.version() == self.slot().1,
+            result@.auth_id == self.auth_id(),
+    {
         proof {
-            // `chan.wait` ensures `(self.chan.pred())(phase)`; the type invariant
-            // turns that into `phase.value() is Ready && instance matches`.
-            assert((self.chan.pred())(phase));
-            permit = do_take(self.inst.borrow(), phase, take_cap);
+            use_type_invariant(self);
         }
-        Tracked(permit)
+        let tracked mut permit = None;
+        let ready =
+            atomic_with_ghost!(self.ready => swap(false); update prev -> next; ghost phase => {
+            self.inst.borrow().published_is_ready(&phase, published, &cap);
+            if prev {
+                permit = Some(do_take(self.inst.borrow(), &mut phase, cap));
+            }
+        });
+        // Safety rests on the real bit; the `published` token makes this branch unreachable.
+        if !ready {
+            lost_wakeup();
+        }
+        Tracked(permit.tracked_unwrap())
     }
 }
 
@@ -182,7 +248,7 @@ impl PriorCell {
             (Self::Initial(ids), PriorToken::Initial(permit)) => permit.wf() && permit.obj == ids@.0
                 && permit.version().value == INITIAL_VERSION && permit.auth_id == ids@.1,
             (Self::Predecessor(cell), PriorToken::Predecessor(cap)) => cap.instance_id()
-                == cell.inst_id(),
+                == cell.inst_id() && cap.value(),
             _ => false,
         }
     }

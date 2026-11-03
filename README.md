@@ -20,7 +20,7 @@ The unverified implementations support testing and comparison; they have no Veru
 
 ```text
 framework/                 Shared models and proof components
-verified_rt/               Pessimistic runtime and its proofs
+verified_rt/               Pessimistic runtime, its proofs, and the pool wrapper both verified runtimes use
 verified_optimistic_rt/     Optimistic runtime and its proofs
 unverified_rt/             Unverified pessimistic, optimistic, and Block-STM runtimes
 shared/                    Storage interfaces and worker pool
@@ -39,8 +39,8 @@ For completed runs, Verus proves that final versions and completed-task IDs matc
 Stored-value equality remains a [written argument](docs/task-semantics.md#conditional-value-determinism).
 
 The optimistic runtime validates recorded reads and commits transactions in input order.
-Only writes advance object versions.
-Verus proves callback completion, final values from committed writes, and final-version equality with the committed transaction log.
+A read is stale when an earlier commit in the same batch wrote its object; the runtime retries a transaction with a stale read.
+Verus proves callback completion and final values from committed writes.
 It also proves that each committed read observed the value left by preceding commits.
 For callbacks that satisfy `deterministic_optimistic_task`, it proves that results and final values equal sequential execution of their specifications.
 
@@ -87,22 +87,24 @@ Use `cargo test --no-default-features` to test without the Aptos source.
 
 ```bash
 scripts/verus-check.sh  # Verify the framework and both verified runtimes
-scripts/verus-test.sh   # Run verified runtime tests, rejection checks, and mutation checks
+scripts/verus-test.sh   # Run verified runtime tests, rejection checks, mutation checks, and trusted-line checks
 cargo test             # Test the unverified runtimes
 ```
 
 Verification should report zero errors.
 The rejection checks confirm that invalid uses fail verification.
 The mutation checks reject omitted, substituted, or late store application and callers that rely only on version advancement.
+The trusted-line checks count [trusted code](docs/verus-tcb.md#counting-trusted-lines) and fail when external code sits outside a trusted file.
 
 ### Benchmark
 
 ```bash
 scripts/verus-bench.sh --help    # Verified pessimistic runtime throughput
-scripts/verus-compare.sh --help  # Compare pessimistic and optimistic runtimes
+scripts/verus-compare.sh --help  # Compare pessimistic, optimistic, and Block-STM runtimes
 scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
 ```
 
-The comparison runs verified and unverified pessimistic and optimistic implementations by default.
-Use `--runtimes` to select implementations and `--epoch-sizes` to set optimistic batch sizes.
+The comparison runs verified and unverified pessimistic and optimistic implementations, and Block-STM, by default.
+It needs the Aptos submodule.
+Use `--runtimes` to select implementations and `--epoch-sizes` to set optimistic epoch and Block-STM block sizes.
 See [benchmark details](docs/architecture.md#tests-and-benchmarks) for workloads and timing.

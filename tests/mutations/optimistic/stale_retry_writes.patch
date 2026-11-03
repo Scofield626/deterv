@@ -1,13 +1,13 @@
-# expect: verified_optimistic_rt/mod.rs: postcondition not satisfied
-diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
---- a/verified_optimistic_rt/mod.rs
-+++ b/verified_optimistic_rt/mod.rs
-@@ -316,7 +316,7 @@
+# expect: verified_optimistic_rt/validator.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
+--- a/verified_optimistic_rt/validator.rs
++++ b/verified_optimistic_rt/validator.rs
+@@ -269,7 +269,7 @@
          return Ok(speculation);
      }
-     match retry_speculation(store, epoch_local_committed, callback, Ghost(task_id)) {
--        Ok((_, replacement)) => Ok(replacement),
-+        Ok((_, mut replacement)) => { replacement.writes = speculation.writes; Ok(replacement) },
-         Err(error) => Err(error),
+     match speculate(store, Some(&*epoch_local_committed), callback, Ghost(task_id)) {
+-        (_, Some(replacement)) => Ok(replacement),
++        (_, Some(mut replacement)) => { replacement.writes = speculation.writes; Ok(replacement) },
+         (_, None) => Err("retry callback panicked".to_string()),
      }
  }

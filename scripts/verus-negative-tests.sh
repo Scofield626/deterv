@@ -47,7 +47,10 @@ fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
 echo "unpermitted write: rejected"
 
-for case in reject_missing_completion reject_foreign_terminal reject_wrong_terminal_version; do
+run_verus --crate-type lib tests/verus/completion.rs
+for case in reject_missing_completion reject_foreign_terminal reject_wrong_terminal_version \
+    reject_join_before_producer reject_record_before_producer \
+    reject_pessimistic_pool_success reject_run_handle_coverage reject_run_terminal_coverage; do
     if run_verus --crate-type lib tests/verus/completion.rs \
         --cfg "$case" >"$output" 2>&1; then
         echo "error: $case unexpectedly verified" >&2
@@ -115,20 +118,21 @@ fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
 echo "optimistic callback precondition: rejected"
 if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
-    --cfg reject_uncleared_versions >"$output" 2>&1; then
-    echo "error: reused versions unexpectedly verified" >&2
+    --cfg reject_uncleared_epoch_local_committed >"$output" 2>&1; then
+    echo "error: uncleared epoch-local committed store unexpectedly verified" >&2
     exit 1
 fi
 grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "reject_uncleared_versions: rejected"
+echo "reject_uncleared_epoch_local_committed: rejected"
 
-run_verus --crate-type lib tests/verus/optimistic_read_versions.rs
+for case in reject_optimistic_pool_success reject_optimistic_callback_success; do
+    if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
+        --cfg "$case" >"$output" 2>&1; then
+        echo "error: $case unexpectedly verified" >&2
+        exit 1
+    fi
+    grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
+    echo "$case: rejected at the successful-result precondition"
+done
 
-run_verus --crate-type lib tests/verus/versioned_storage.rs
-if run_verus --crate-type lib tests/verus/versioned_storage.rs \
-    --cfg reject_storage_overflow >"$output" 2>&1; then
-    echo "error: storage overflow unexpectedly verified" >&2
-    exit 1
-fi
-grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "reject_storage_overflow: rejected"
+run_verus --crate-type lib tests/verus/optimistic_read_set.rs

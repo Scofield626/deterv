@@ -1,14 +1,14 @@
 //! Reusable, mechanism-agnostic verification framework.
 //!
 //! - types              — ObjId, SeqNum, TaskId, AuthorityId
-//! - store              — store handles in ReadWrite and Versioned modes
+//! - store              — store handles in ReadWrite and Optimistic modes
 //! - spec::versions     — advance_head, head_version
-//! - spec::sequential   — Transaction, ExecutionState, local model lemmas
-//! - spec::task         — task value contracts and conditional value refinement
+//! - spec::sequential   — Transaction, ExecutionState
+//! - spec::task         — task value contracts and sequential outputs
 //! - permissions        — per-object Permit, ObjInvariant
 //! - gsm                — object-version protocol and global projection
 //! - commit             — commit_one, commit_effects
-//! - refinement         — final version equality from counts and completion
+//! - proof              — model lemmas and version/value refinement
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 #![deny(unsafe_code)]
 pub mod commit;
@@ -20,7 +20,7 @@ mod commit_store;
 pub mod fxhash;
 pub mod gsm;
 pub mod permissions;
-pub mod refinement;
+pub mod proof;
 pub mod spec;
 pub mod store;
 pub mod types;

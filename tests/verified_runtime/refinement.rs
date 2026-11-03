@@ -2,14 +2,15 @@
 use std::sync::Arc;
 
 use super::runtime::DirectStore;
-use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
+use crate::framework::spec::sequential::sequential_execution;
 use crate::framework::spec::task::TaskOutput;
 use crate::framework::store::{StoreHandle, TaskStore};
 use crate::framework::types::*;
-use crate::verified_rt::task::{collect_terminal_permit, spawn_task};
+use crate::verified_rt::pool::no_pool_job_panics;
+use crate::verified_rt::task::spawn_task;
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
 use crate::verified_rt::{
-    Authorities, InMemoryStore, TaskHandle, TaskSpec, TerminalPermits, TrustedPool, Vdc,
+    finish_run, Authorities, InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc,
 };
 use vstd::prelude::*;
 
@@ -21,13 +22,19 @@ fn e2e_pool_store(workers: usize) -> (TrustedPool, Arc<DirectStore>) {
     (TrustedPool::new(workers), Arc::new(StoreHandle::new(InMemoryStore::new())))
 }
 
-pub fn run_refinement_e2e() -> bool {
-    run_refinement_chain(3) && run_refinement_chain(0)
+pub fn run_refinement_e2e() -> bool
+    requires
+        no_pool_job_panics(),
+{
+    let (mut vdc, Tracked(mut state)) = Vdc::new();
+    let (results, _) = finish_run::<()>(&mut vdc, Vec::new(), Vec::new(), Tracked(&mut state));
+    results.len() == 0 && run_refinement_chain(3) && run_refinement_chain(0)
 }
 
 pub fn run_refinement_chain(count: u64) -> (ok: bool)
     requires
         count < MAX_VERSION - INITIAL_VERSION,
+        no_pool_job_panics(),
 {
     broadcast use vstd::imap::group_imap_lemmas;
     broadcast use vstd::iset::group_iset_lemmas;
@@ -95,7 +102,10 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             },
             forall|j: int|
                 0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].task_id()
-                    == state.log()[j].task_id,
+                    == state.log()[j].task_id && state.registered_outputs(
+                    handles@[j].task_id(),
+                    handles@[j].outputs(),
+                ),
         decreases count - i,
     {
         let input = SeqNum { value: INITIAL_VERSION + i };
@@ -207,74 +217,30 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     );
     handles.push(empty_handle);
     let ghost log = state.log();
-    proof {
-        vdc.close(&mut state);
-    }
-    while handles.len() > 0
-        invariant
-            count < MAX_VERSION - INITIAL_VERSION,
-            state.wf(),
-            vdc.cells_match(state),
-            state.auth_ids().dom() == ISet::<ObjId>::empty().insert(x).insert(y),
-            state.completed().subset_of(log_task_ids(log)),
-            state.is_closed(),
-            state.log() == log,
-            state.claimed_terminal_objects() == ISet::<ObjId>::empty(),
-            state.registered() == if count == 0 {
-                IMap::<ObjId, SeqNum>::empty()
-            } else {
-                IMap::<ObjId, SeqNum>::empty().insert(
-                    x,
-                    SeqNum { value: (INITIAL_VERSION + count) as u64 },
-                ).insert(y, SeqNum { value: (INITIAL_VERSION + count) as u64 })
-            },
-            handles.len() <= log.len(),
-            forall|j: int|
-                0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].task_id()
-                    == log[j].task_id,
-            forall|j: int|
-                handles.len() <= j < log.len() ==> state.completed().contains(
-                    #[trigger] log[j].task_id,
-                ),
-        decreases handles.len(),
-    {
-        let handle = match handles.pop() {
-            Some(handle) => handle,
-            None => return false,
-        };
-        proof {
-            assert(log_task_ids(log).contains(handle.task_id()));
-        }
-        if let Err(_) = handle.join_with_state(Tracked(&mut state)) {
-            return false;
-        }
-    }
-    let tracked mut terminal_permits = TerminalPermits::empty();
+    let mut terminals = Vec::new();
     if count > 0 {
-        collect_terminal_permit(
-            &mut vdc,
-            x,
-            SeqNum { value: INITIAL_VERSION + count },
-            Tracked(&mut state),
-            Tracked(&mut terminal_permits),
-        );
-        collect_terminal_permit(
-            &mut vdc,
-            y,
-            SeqNum { value: INITIAL_VERSION + count },
-            Tracked(&mut state),
-            Tracked(&mut terminal_permits),
-        );
+        let terminal = SeqNum { value: INITIAL_VERSION + count };
+        terminals.push((x, terminal));
+        terminals.push((y, terminal));
     }
+    // `finish_run` joins every task, collects every terminal permit, and applies finish.
+
     proof {
-        assert(state.completed() =~= log_task_ids(log)) by {
-            assert forall|tid: TaskId| #[trigger]
-                log_task_ids(log).contains(tid) implies state.completed().contains(tid) by {
-                let j = choose|j: int| 0 <= j < log.len() && #[trigger] log[j].task_id == tid;
+        assert forall|obj: ObjId| #[trigger] state.registered().contains_key(obj) implies exists|
+            i: int,
+        |
+            0 <= i < terminals.len() && (#[trigger] terminals@[i]).0 == obj by {
+            if obj == x {
+                assert(terminals@[0].0 == obj);
+            } else {
+                assert(terminals@[1].0 == obj);
             }
         }
-        state.finish(&terminal_permits);
-        assert(state.final_state(terminal_permits) == sequential_execution(log));
+    }
+    let (results, Tracked(permits)) = finish_run(&mut vdc, handles, terminals, Tracked(&mut state));
+    proof {
+        assert(results.len() == count + 1);
+        assert(state.final_state(permits) == sequential_execution(log));
     }
     true
 }

@@ -23,12 +23,20 @@ pub fn run_smoke_cli() {
             passed: smoke_async_handoff(),
         },
         SmokeCaseResult {
-            name: "async_cancel_wait",
-            passed: smoke_async_cancel_wait(),
+            name: "async_pending_wait",
+            passed: smoke_async_pending_wait(),
+        },
+        SmokeCaseResult {
+            name: "unpublished_take_panics",
+            passed: smoke_unpublished_take_panics(),
         },
         SmokeCaseResult {
             name: "async_shutdown",
             passed: smoke_async_shutdown(),
+        },
+        SmokeCaseResult {
+            name: "cross_worker_wakes",
+            passed: smoke_cross_worker_wakes(),
         },
         SmokeCaseResult {
             name: "pool_contract",
@@ -207,23 +215,30 @@ pub fn smoke_linear_chain() -> (ok: bool) {
         move |_store| ((), vec![(obj, 3)]),
     );
 
-    // Claim every cell before the first publication; all remaining ownership is in task Arcs.
+    // Close registration before the first publication; the chain then completes in log order.
     proof {
         vdc.close(&mut vdc_state);
     }
-    let ghost auth_ids = vdc_state.auth_ids();
-    let (terminal, cap) = vdc.take_terminal_cell(
+    release.send(()).expect("first publisher is waiting");
+    let joined = h1.join_with_state(Tracked(&mut vdc_state)).is_ok() && h2.join_with_state(
+        Tracked(&mut vdc_state),
+    ).is_ok() && h3.join_with_state(Tracked(&mut vdc_state)).is_ok();
+    // A failed join can leave successors pending, so skip collection and pool shutdown.
+    if !joined {
+        return false;
+    }
+    let tracked mut terminal_permits = crate::verified_rt::TerminalPermits::empty();
+    // The last join recorded the final receipt, so collection does not wait.
+    crate::verified_rt::collect_terminal_permit(
+        &mut vdc,
         obj,
         seq_num(5),
-        Ghost(auth_ids),
         Tracked(&mut vdc_state),
+        Tracked(&mut terminal_permits),
     );
-    release.send(()).expect("first publisher is waiting");
-    let _ = crate::verified_rt::pool::block_on(terminal.wait_and_take(cap));
-    let joined = h1.join().is_ok() && h2.join().is_ok() && h3.join().is_ok();
     let store_ok = store.read(&obj) == Some(3);
     pool.shutdown();
-    joined && store_ok
+    store_ok
 }
 
 #[verifier::external_body]
@@ -378,14 +393,25 @@ fn smoke_signal_wakeup() -> bool {
     waiter.join().is_ok()
 }
 
+/// A fresh cell with its capabilities and a matching permit to publish.
 #[verifier::external_body]
-fn new_test_channel() -> crate::verified_rt::signal::GhostOneShot<u64> {
-    crate::verified_rt::signal::GhostOneShot::new(Ghost(|value: u64| value == 7))
-}
-
-#[verifier::external_body]
-fn send_test_token(channel: &crate::verified_rt::signal::GhostOneShot<u64>) {
-    channel.send(Tracked(7u64));
+fn new_test_cell() -> (
+    crate::verified_rt::authority_cell::AuthorityCell,
+    Tracked<crate::verified_rt::authority_protocol::AuthorityProtocol::publish_cap>,
+    Tracked<crate::verified_rt::authority_protocol::AuthorityProtocol::take_cap>,
+    Tracked<crate::framework::permissions::Permit>,
+) {
+    let tracked (_authority, permit) = crate::framework::permissions::init_obj_invariant(
+        obj_id(0),
+        seq_num(2),
+        0,
+    );
+    let (cell, publish_cap, take_cap) = crate::verified_rt::authority_cell::AuthorityCell::new(
+        obj_id(0),
+        seq_num(2),
+        Ghost(permit.auth_id),
+    );
+    (cell, publish_cap, take_cap, Tracked(permit))
 }
 
 } // verus!
@@ -422,14 +448,15 @@ fn smoke_async_handoff() -> bool {
     use std::sync::Arc;
 
     let pool = TrustedPool::new(1);
-    let channel = Arc::new(new_test_channel());
-    let receiver = channel.clone();
+    let (cell, publish_cap, take_cap, permit) = new_test_cell();
+    let cell = Arc::new(cell);
+    let receiver = cell.clone();
     let started = Arc::new(AtomicBool::new(false));
     let waiting_started = started.clone();
     let waiting = pool.submit(move || {
         LocalFuture::new(async move {
             waiting_started.store(true, Ordering::SeqCst);
-            let _ = receiver.wait().await;
+            let _ = receiver.wait_and_take(take_cap).await;
             7u64
         })
     });
@@ -438,7 +465,7 @@ fn smoke_async_handoff() -> bool {
             while !started.load(Ordering::SeqCst) {
                 tokio::task::yield_now().await;
             }
-            send_test_token(&channel);
+            cell.publish_permit(publish_cap, permit);
         })
     });
     let result = waiting.join() == Ok(7) && publishing.join().is_ok();
@@ -446,26 +473,31 @@ fn smoke_async_handoff() -> bool {
     result
 }
 
-/// Cancellation before delivery preserves the notification; successful receipt consumes it.
+/// A wait that polls before publication stays pending, then completes after it.
 #[verifier::external]
-fn smoke_async_cancel_wait() -> bool {
+fn smoke_async_pending_wait() -> bool {
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
 
-    let channel = new_test_channel();
+    let (cell, publish_cap, take_cap, permit) = new_test_cell();
     let mut context = Context::from_waker(Waker::noop());
-    let mut cancelled = Box::pin(channel.wait());
-    if !matches!(cancelled.as_mut().poll(&mut context), Poll::Pending) {
+    let mut waiting = Box::pin(cell.wait_and_take(take_cap));
+    if !matches!(waiting.as_mut().poll(&mut context), Poll::Pending) {
         return false;
     }
-    drop(cancelled);
-    send_test_token(&channel);
-    let mut receiver = Box::pin(channel.wait());
-    if !matches!(receiver.as_mut().poll(&mut context), Poll::Ready(_)) {
-        return false;
-    }
-    let mut duplicate = Box::pin(channel.wait());
-    matches!(duplicate.as_mut().poll(&mut context), Poll::Pending)
+    cell.publish_permit(publish_cap, permit);
+    matches!(waiting.as_mut().poll(&mut context), Poll::Ready(_))
+}
+
+/// A take with a clear ready bit panics, even with a forged `published` token.
+/// Verus proves this branch unreachable, so only this case checks the guard.
+#[verifier::external]
+fn smoke_unpublished_take_panics() -> bool {
+    let (cell, _publish_cap, take_cap, _permit) = new_test_cell();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _ = cell.take_published(take_cap, Tracked::assume_new());
+    }))
+    .is_err()
 }
 
 /// Shutdown drains detached and dropped-handle tasks, including suspended futures.
@@ -479,23 +511,72 @@ fn smoke_async_shutdown() -> bool {
     let pool = TrustedPool::new(1);
     let done = Arc::new(AtomicUsize::new(0));
     for _ in 0..64 {
-        let channel = Arc::new(new_test_channel());
-        let receiver = channel.clone();
+        let (cell, publish_cap, take_cap, permit) = new_test_cell();
+        let cell = Arc::new(cell);
+        let receiver = cell.clone();
         let done = done.clone();
         pool.submit_detached(move || {
             LocalFuture::new(async move {
-                let _ = receiver.wait().await;
+                let _ = receiver.wait_and_take(take_cap).await;
                 done.fetch_add(1, Ordering::SeqCst);
             })
         });
         drop(pool.submit(move || {
             LocalFuture::new(async move {
-                send_test_token(&channel);
+                cell.publish_permit(publish_cap, permit);
             })
         }));
     }
     pool.shutdown();
     done.load(Ordering::SeqCst) == 64
+}
+
+/// Waiters and publishers on different workers finish before a deadline.
+/// This exercises the cross-thread `LocalSet` wakeup that assumptions A1 and A2 rely on.
+#[verifier::external]
+fn smoke_cross_worker_wakes() -> bool {
+    use crate::verified_rt::TrustedPool;
+    use std::time::Duration;
+
+    let (done, finished) = std::sync::mpsc::channel();
+    // A lost wakeup blocks a join forever, so the rounds run on another thread under a deadline.
+    std::thread::spawn(move || {
+        let pool = TrustedPool::new(4);
+        let ok = (0..200).all(|_| cross_worker_round(&pool));
+        pool.shutdown();
+        let _ = done.send(ok);
+    });
+    finished.recv_timeout(Duration::from_secs(60)) == Ok(true)
+}
+
+/// Submit 16 waiters, then their publishers, and join them all.
+#[verifier::external]
+fn cross_worker_round(pool: &crate::verified_rt::TrustedPool) -> bool {
+    use crate::verified_rt::pool::LocalFuture;
+    use std::sync::Arc;
+
+    let mut handles = Vec::new();
+    let mut publishers = Vec::new();
+    for _ in 0..16 {
+        let (cell, publish_cap, take_cap, permit) = new_test_cell();
+        let cell = Arc::new(cell);
+        let waiter = cell.clone();
+        handles.push(pool.submit(move || {
+            LocalFuture::new(async move {
+                let _ = waiter.wait_and_take(take_cap).await;
+            })
+        }));
+        publishers.push((cell, publish_cap, permit));
+    }
+    // Queue publications after the waiters so most wakes cross workers.
+    for (cell, publish_cap, permit) in publishers {
+        handles.push(pool.submit(move || {
+            LocalFuture::new(async move {
+                cell.publish_permit(publish_cap, permit);
+            })
+        }));
+    }
+    handles.into_iter().all(|handle| handle.join().is_ok())
 }
 
 /// Repeated bursts wake idle receivers on the shared Crossbeam queue.

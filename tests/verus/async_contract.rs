@@ -4,28 +4,32 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use verified_rt::signal::GhostOneShot;
+use framework::permissions::Permit;
+use framework::types::*;
+use verified_rt::authority_cell::AuthorityCell;
 use vstd::prelude::*;
 
 verus! {
 
-pub tracked struct Token {
-    pub ghost id: u64,
-}
-
-pub async fn token_handoff(id: u64) {
-    let channel = GhostOneShot::new(Ghost(|token: Token| token.id == id));
-    let tracked token = Token { id };
-    channel.send(Tracked(token));
-    let Tracked(received) = channel.wait().await ;
-    assert(received.id == id);
+/// The taker receives a permit for the published object, version, and authority.
+pub async fn permit_handoff(obj: ObjId, version: SeqNum, permit: Tracked<Permit>)
+    requires
+        permit@.wf(),
+        permit@.obj == obj,
+        permit@.version() == version,
+{
+    let Tracked(permit) = permit;
+    let ghost auth_id = permit.auth_id;
+    let (cell, Tracked(publish_cap), take_cap) = AuthorityCell::new(obj, version, Ghost(auth_id));
+    cell.publish_permit(Tracked(publish_cap), Tracked(permit));
+    let Tracked(received) = cell.wait_and_take(take_cap).await ;
+    assert(received.obj == obj && received.version() == version && received.auth_id == auth_id);
     #[cfg(reject_async_token_identity)]
-    assert(received.id != id);
+    assert(received.version() != version);
 
     #[cfg(reject_async_token_reuse)]
     {
-        channel.send(Tracked(received));
-        channel.send(Tracked(received));
+        cell.publish_permit(Tracked(publish_cap), Tracked(received));
     }
 }
 

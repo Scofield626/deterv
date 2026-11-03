@@ -11,29 +11,44 @@ Test and benchmark binaries include those same source modules; they do not conta
 |---|---|
 | `framework/types.rs` | Object, version, task, and authority-identity types |
 | `framework/spec/versions.rs` | Current object version and version advancement |
-| `framework/spec/sequential.rs` | Reference-log accesses, sequential execution, and local model lemmas |
-| `framework/spec/task.rs` | Ordered write application, task value contracts, sequential outputs, and conditional value refinement |
+| `framework/spec/sequential.rs` | Reference-log accesses and sequential execution |
+| `framework/spec/task.rs` | Ordered write application, task value contracts, and sequential outputs |
+| `framework/proof/sequential.rs` | Lemmas about sequential versions, task completion, and predecessor accesses |
+| `framework/proof/task.rs` | Conditional value refinement from invocation contracts and read agreement |
+| `framework/proof/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
-| `framework/store.rs` | Store interfaces, `ReadWrite` and `Versioned` handle modes, checked task facade, and local application witness |
-| `framework/refinement.rs` | Derive sequential-state equality from counts and completion |
-| `verified_rt/state.rs` | Shared authority handles, separate terminal permits, and the final refinement proof |
-| `verified_rt/task.rs` | Register, execute, publish, and construct completion evidence |
-| `verified_rt/vdc/controller.rs` | Controller construction and task-ID allocation |
-| `verified_rt/vdc/history.rs` | Verified registration history, completion accounting, and closure |
-| `verified_rt/vdc/cells.rs` | Trusted cell creation and capability claims |
-| `verified_rt/vdc/registration.rs` | Task input validation, dependency-slot specifications, and local lemmas |
+| `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, checked task facade, and local application witness |
+| `verified_rt/spec.rs` | Shared authority handles, terminal permits, and the views used by refinement |
+| `verified_rt/refinement.rs` | Derive sequential versions and task completion from registration history and terminal permits |
+| `verified_rt/liveness.rs` | Join tasks under a frontier invariant, then compose terminal collection with the final refinement proof |
+| `verified_rt/task/mod.rs` | Public spawn, join, and terminal-collection contracts |
+| `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
+| `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
+| `verified_rt/task/spawn.rs` | Register, execute, and commit each task, then publish its completion |
+| `verified_rt/vdc/controller.rs` | Controller construction, task-ID allocation, and cell creation |
+| `verified_rt/vdc/history.rs` | Verified registration and closure steps that update `VdcState` |
+| `verified_rt/vdc/cells.rs` | Task handoff registration and terminal claims |
+| `verified_rt/vdc/task_spec.rs` | Task input validation |
+| `verified_rt/vdc/spec.rs` | Task-input, dependency-slot, and registered-view specifications; `VdcState` and its transitions |
+| `verified_rt/vdc/proof.rs` | Lemmas over the dependency-slot and registered-view specifications |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
-| `verified_optimistic_rt/mod.rs` | Join speculation in input order and drive validation, retries, epoch-local commits, and the final merge with execution evidence |
-| `verified_optimistic_rt/workers.rs` | Submit speculation, rerun stale transactions on the validator, and recover exclusive storage ownership |
-| `verified_optimistic_rt/speculation.rs` | Speculate, track reads, preserve verified callback outputs, and state the callback contract |
+| `verified_optimistic_rt/mod.rs` | Public epoch output, its private completion evidence, and the final merge that constructs it |
+| `verified_optimistic_rt/spec.rs` | Committed-execution predicates shared by the validator and serial refinement |
+| `verified_optimistic_rt/validator.rs` | Join speculation in input order and drive validation, retries, and epoch-local commits |
+| `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
+| `verified_optimistic_rt/speculation/mod.rs` | Speculate through the trusted `call_task`, track reads, and preserve callback outputs as execution evidence |
+| `verified_optimistic_rt/speculation/spec.rs` | The callback contract, the no-panic assumption, and the read-set and view definitions |
+| `verified_optimistic_rt/speculation/proof.rs` | Show that execution evidence satisfies the callback contract |
 | `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |
-| `verified_optimistic_rt/validation.rs` | Compare each recorded read version with the epoch-local committed store's current version |
-| `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store and advance each written object's version once per transaction |
-| `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value and version entry per object |
+| `verified_optimistic_rt/liveness.rs` | Compose epoch completion with serial results |
+| `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
+| `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store |
+| `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value entry per object |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
+| `shared/commit_store.rs` | `CommitStore` and `OptimisticCommitStore` traits shared by the runtimes |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
 
@@ -41,14 +56,17 @@ The [design book](design.md) explains the access-permit mechanism and store API.
 See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
 The [refinement implementation plan](refinement-plan.md) records the GSM design, implementation stages, and acceptance criteria.
 
-`framework/spec/` defines the sequential reference model and keeps its local lemmas nearby.
-`framework/refinement.rs` proves final version and task-completion equality against that model.
+`framework/spec/` defines sequential versions, task value semantics, and reference outputs without importing their proofs.
+`framework/proof/` proves the model lemmas and conditional version and value refinement.
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.
+Each runtime's `refinement.rs` connects its execution evidence to the shared reference model.
+The optimistic epoch output stays with its constructor and closed views in `mod.rs`; `run_epoch` gets completion from the `finish_epoch` contract.
 
 This layout separates responsibilities; it does not classify whole directories as trusted or verified.
 For example, `framework/store.rs` contains both trusted storage operations and verified access checks.
 The trust inventory identifies the assumptions used by verified callers.
+A file-level `verus::trusted` attribute classifies wholly trusted files instead; `scripts/verus-line-count.sh` reports the resulting [trusted lines](verus-tcb.md#counting-trusted-lines) per file.
 
 ## Tests and benchmarks
 
@@ -61,8 +79,8 @@ The trust inventory identifies the assumptions used by verified callers.
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
 | `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, or completion | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
 | `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
-| `benches/compare.rs` | Offered-load comparison of verified and unverified pessimistic and optimistic runtimes | `scripts/verus-compare.sh` |
-| `benches/support/optimistic.rs` | Epoch adapters for the existing generated accesses, arrival schedule, and timing | Included by the comparison benchmark |
+| `benches/compare.rs` | Offered-load comparison of verified and unverified pessimistic and optimistic runtimes, and Block-STM | `scripts/verus-compare.sh` |
+| `benches/support/optimistic.rs` | Epoch and Block-STM block adapters for the existing generated accesses, arrival schedule, and timing | Included by the comparison benchmark |
 | `benches/support/workload.rs`, `runner.rs` | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
 | `tests/support/runtime.rs` | Shared synchronous setup and submission helpers | Included by tests and benchmarks |
 
@@ -90,11 +108,16 @@ Pessimistic benchmark task bodies perform calibrated work and return no store up
 The optimistic adapters record the same accessed keys as reads and buffered writes with unit values, so validation detects conflicts without an application payload.
 `--epoch-sizes` bounds optimistic epochs, which execute in input order on a reused worker pool and store with the existing arrival schedule.
 Each epoch starts after its last request arrives, and its sampled latencies end when `run_epoch` returns.
-Both optimistic runners use `InMemoryVersionedStore`, with capacity reserved for the workload's touched objects.
-Each runner commits into a second, empty `InMemoryVersionedStore`, its epoch-local committed store, and merges it into the store when an epoch ends.
-The verified runner clears store versions between epochs; the unverified runtime clears them when an epoch starts.
+Both optimistic runners use `InMemoryOptimisticStore`, with capacity reserved for the workload's touched objects.
+Each runner commits into a second, empty `InMemoryOptimisticStore`, its epoch-local committed store, and merges it into the store when an epoch ends.
+A successful epoch leaves the epoch-local committed store empty, so neither runner clears storage between epochs.
 Both runners make the same storage calls to validate and commit each transaction.
 Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
+The Block-STM runner replays the same blocks through `BlockStmRuntime` over one `InMemoryOptimisticStore`.
+Its reads wait on unresolved earlier writers, then validation aborts and re-executes any stale reader.
+It applies accepted writes after each block, whereas the optimistic runners commit during speculation and merge at epoch end.
+Each optimistic runtime uses one helper thread beside its workers: the validator on the calling thread, or Block-STM's dropper thread.
+The comparison links the unverified runtimes from the Cargo library with the `aptos-block-stm` feature, so it needs the Aptos submodule.
 
 The scripts build dependencies under `target/verus-deps/` and executable artifacts under `target/verus-bin/`.
 The `suite.rs` test entry is deliberately not named `main.rs`: Cargo auto-discovers a test directory containing `main.rs`, while this suite requires the Verus toolchain.
@@ -117,7 +140,8 @@ The organization audit removed the following duplication:
   Its current scope is described in [unverified runtime notes](unverified-runtime.md).
 
 The runtime directories remain separate because their scheduling and build models differ.
-`task.rs` retains the worker and completion constructor together so its private completion-token boundary remains auditable; splitting it merely by line count would spread that boundary across modules.
+`task/completion.rs` keeps the private completion token and its sole constructor together, so that boundary stays auditable in one file.
+The worker in `task/spawn.rs` cannot construct the token; the `fabricated_completion` mutation checks this.
 The authority protocol and concrete cell remain separate because their proof and substrate roles differ.
 
 Superseded implementation plans and progress records are preserved under `docs/archive/`.

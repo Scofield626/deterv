@@ -1,13 +1,13 @@
-# expect: verified_rt/signal.rs: Cannot show invariant holds at end of block
-diff --git a/verified_rt/signal.rs b/verified_rt/signal.rs
---- a/verified_rt/signal.rs
-+++ b/verified_rt/signal.rs
-@@ -127,7 +127,7 @@
+# expect: verified_rt/authority_cell.rs: Cannot show invariant holds at end of block
+diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
+--- a/verified_rt/authority_cell.rs
++++ b/verified_rt/authority_cell.rs
+@@ -201,7 +201,7 @@
          }
-         let tracked result;
+         let tracked mut permit = None;
          let ready =
--            atomic_with_ghost!(self.ready => swap(false); ghost payload => {
-+            atomic_with_ghost!(self.ready => swap(true); ghost payload => {
-             result = payload;
-             payload = None;
-         });
+-            atomic_with_ghost!(self.ready => swap(false); update prev -> next; ghost phase => {
++            atomic_with_ghost!(self.ready => swap(true); update prev -> next; ghost phase => {
+             self.inst.borrow().published_is_ready(&phase, published, &cap);
+             if prev {
+                 permit = Some(do_take(self.inst.borrow(), &mut phase, cap));
