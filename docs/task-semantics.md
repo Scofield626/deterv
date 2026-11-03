@@ -46,7 +46,7 @@ Equality of `writes` means equality of the ordered vectors, including duplicate 
 Defaults for absent objects are part of the fixed task behavior.
 
 In the pessimistic runtime, `spawn_task` takes the task specification and requires `deterministic_body`.
-The body's postcondition must equal the specification applied to `TaskStore::inputs()`, the values at the task's held versions.
+The body's output must equal the specification applied to `TaskStore::inputs()`, the values at the task's held versions.
 Those inputs hold only the declared objects, so no other object can affect the result.
 Verus checks this contract for verified bodies; the unchecked harness adapters assume it.
 A successful join returns the specification's result on those inputs.

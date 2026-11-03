@@ -327,7 +327,7 @@ pub open spec fn held_permits(
         }
 }
 
-/// The body computes its specification from the values of its declared objects alone.
+/// The body returns its specification applied to `TaskStore::inputs()`, the values of its declared objects.
 /// Verus checks this for verified bodies; for unverified bodies it is the deterministic-task assumption.
 pub open spec fn deterministic_body<
     S: CommitStore,
