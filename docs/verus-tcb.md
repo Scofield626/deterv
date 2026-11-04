@@ -283,9 +283,8 @@ No verified function opts out of termination checking; `scripts/verus-check.sh` 
 `Vdc` and `VdcState` name the controller and its proof state without classifying the whole component as trusted.
 All controller operations, registration-history reasoning, and permit handoff are verified under the trusted specifications and key-model assumption below.
 `controller.rs` has two `external_body` items, `ExFxBuildHasher` and `new_map`, and no `assume_new`.
-Each execution run uses one VDC and only the history, allocated task IDs, handles, and completion evidence created within that run.
-Single-run use remains a scope restriction, not a verified singleton property.
-The API does not verify isolation between runs or reject mixing their histories and completion evidence.
+Each `Runtime` owns one VDC and its history, so only task handles can pass from one run to another.
+`join` and `finish` assume their handles come from the same runtime; the contracts do not check the origin of empty-access handles.
 
 `controller.rs` contains construction and task-ID allocation.
 `history.rs` contains the verified registration and closure steps that update `VdcState`.
@@ -386,7 +385,7 @@ The other contracts that this file lists as trusted moved the same way:
   The result clause `semantics(task_inputs(*store, authorities.handles, view))` became `semantics(old(self).inputs(view))`.
   The removed `task_inputs` took each object's authority ID from its handle; `inputs` takes it from `state().auth_ids()`.
   For every accessed object the two agree: `spawn_requires` records an authority for it, and `agrees` matches that authority to the handle.
-  `inputs` names `store_view()`, so callers can still relate results to values read through `store()`.
+  `inputs` names `store_view()`, so the spawn result is stated over the runtime's own store, as `task_inputs(*store, ..)` was.
 - `TaskHandle::join_with_state(state)` became `Runtime::join`, with the same clauses over `self.state()` and `self.wf()`, plus `same_inputs`.
   `join_with_state` and `collect_terminal_permit` are now crate-internal; `Runtime::join` and `Runtime::finish` call them.
 - `Vdc::next_task_id_with_state` is exposed as `Runtime::next_task_id`, with the same clauses over `self.state()` and `self.wf()`, plus `same_inputs`.
@@ -553,7 +552,7 @@ The eventuality induction, fairness, and last-owner argument remain outside Veru
 
 `Runtime::finish` in `verified_rt/liveness.rs` provides the runtime completion theorem for a finite registered run.
 It requires log-ordered handles for every registered task and a list containing each registered object's terminal slot exactly once.
-Handles must belong to the runtime's own run, following the existing single-controller scope.
+Handles must come from the same runtime.
 This API restriction is assumed; the contracts do not prove the origin of empty-access handles.
 It closes registration, joins tasks in log order under a frontier invariant, and collects every terminal permit.
 The no-panic pool hypothesis makes each returning join successful; the function then applies `VdcState::finish`.

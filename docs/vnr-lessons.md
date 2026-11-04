@@ -49,7 +49,7 @@ Fields not mentioned are unchanged, so no frame condition is written by hand.
 | Specifications separated from proofs | `framework/spec` vs `framework/proof`; runtime `spec.rs` vs `refinement.rs` (#130, #131) | Done |
 | L1: name repeated contracts | `spawn_requires` (task/spec.rs) and `registered_task` (vdc/spec.rs) state the spawn contract once | Done |
 | L2: transitions without hand-written frames | `VdcView` struct updates replace the frame lists | Done |
-| L3: one runtime handle with `wf()` | `Runtime` (verified_rt/runtime.rs) owns the pool, store, controller, its state, and authorities; proof-level `VdcState::finish` probes keep `VdcState` | Done |
+| L3: one runtime handle with `wf()` | `Runtime` (verified_rt/runtime.rs) owns the pool, store, controller, its state, and authorities; proof-level `VdcState::finish` and `record_completion` probes keep `VdcState` | Done |
 | L4: one trusted statement for both runtimes | `Runtime::finish` and `run_epoch_to_completion` prove different statements | Open |
 | L5: task contract as a trait | Two closure contracts with ghost `TaskSemantics` | Open |
 
@@ -138,10 +138,11 @@ Its open `wf()` is `state().wf()` and `agrees()`, which holds `cells_match`, `al
 `Runtime::new` builds the controller, authorities, and initial permits in verified code; the harness `init_runtime` only creates the pool and store.
 Each contract is `self.wf()` plus named predicates.
 `spawn_requires(state, id, view)` now states only the per-task conditions, and `registered_task(old_state, state, ..)` only the change to the history.
-Task inputs are open: `inputs(view)` reads `store_view()` under `state().auth_ids()`, and `store()` returns `store_view()`, so callers can relate task results to values read after a run.
+Task inputs are open: `inputs(view)` reads `store_view()` under `state().auth_ids()`, so the spawn result is stated over the runtime's own store, as `task_inputs(*store, ..)` was.
 Every mutating operation also ensures `same_inputs(old(self))`: the store and recorded authority IDs stay fixed.
 `finish` is `finish_run` over `self.state()`; `docs/verus-tcb.md` maps each clause.
 Its only clause without a counterpart, an unchanged `vdc.next_id()`, framed a counter that is now private.
+The spawn contracts drop the same frame through `registered_task`, and `next_task_id` drops its frame on the private pending cells.
 
 The API has four methods beyond `new`, `spawn`, `join`, and `finish`:
 

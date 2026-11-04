@@ -17,7 +17,7 @@ mod spec;
 
 pub use completion::TaskCompletion;
 pub(super) use spawn::{spawn_task_impl, Spawned};
-pub use spec::{spawn_requires, task_authority_handles};
+pub use spec::spawn_requires;
 
 verus! {
 

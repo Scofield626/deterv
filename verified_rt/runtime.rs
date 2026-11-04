@@ -2,7 +2,8 @@
 //!
 //! Callers see `wf()`, the history `state()`, and the store `store_view()`; the controller and
 //! authorities stay inside.
-//! `finish` is in `liveness.rs`.
+//! `finish` is in `liveness.rs`, so the fields and the `state`, `store_view`, and `agrees` views
+//! are `pub(super)`.
 use std::sync::Arc;
 use std::vec::Vec;
 
@@ -21,7 +22,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// One execution run. The proof scope assumes it is the run's only runtime; see `Vdc`.
+/// One execution run.
+/// Handles passed to `join` and `finish` must come from this runtime; the contracts do not check
+/// the origin of empty-access handles.
 #[verifier::reject_recursive_types(S)]
 pub struct Runtime<S> {
     pub(super) pool: TrustedPool,
@@ -124,6 +127,7 @@ impl<S: CommitStore> Runtime<S> {
 
     /// Join a task and record its completion.
     /// Receipts for its inputs show that each producer published first.
+    /// The handle must come from this runtime; see `Runtime`.
     pub fn join<T>(&mut self, handle: TaskHandle<T>) -> (result: Result<T, String>)
         requires
             old(self).wf(),

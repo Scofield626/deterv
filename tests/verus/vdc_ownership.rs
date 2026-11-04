@@ -83,7 +83,8 @@ fn spawn_first_access<S: CommitStore + 'static>(rt: &mut Runtime<S>, obj: ObjId)
         final(rt).wf(),
         !final(rt).state().is_closed(),
         final(rt).state().auth_ids() == old(rt).state().auth_ids(),
-        ok ==> final(rt).state().registered().contains_key(obj),
+        ok ==> final(rt).state().registered().contains_key(obj)
+            && final(rt).state().registered()[obj].value == INITIAL_VERSION + 1,
 {
     let mut slots = Vec::new();
     slots.push((obj, SeqNum { value: INITIAL_VERSION }));
