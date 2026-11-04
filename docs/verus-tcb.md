@@ -55,8 +55,9 @@ An auditor reads these items as well:
 - `framework/gsm.rs`: `well_formed` and `head`, which `VdcState::finish` names.
 - `verified_rt/spec.rs`: `final_state`, `terminal_matches`, and the `TerminalPermits` views.
 - `verified_rt/refinement.rs`: the statement of `VdcState::finish`.
-- `verified_rt/vdc/spec.rs`: `VdcState::wf` and the accessors that `finish` names.
+- `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, and the accessors that `finish` names.
 - `verified_rt/task/mod.rs`: the contracts of `spawn_task`, `join_with_state`, and `collect_terminal_permit`, which define the log, completed tasks, and terminal permits.
+  The `spawn_task` contract names `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
 - `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the statement of `finish_run`.
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, result, and storage views.

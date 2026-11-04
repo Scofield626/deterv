@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::cells::AuthorityCellEntry;
-use super::spec::VdcState;
+use super::spec::{VdcState, VdcView};
 use crate::framework::spec::sequential::Transaction;
 use crate::framework::types::*;
 use vstd::imap::IMap;
@@ -203,12 +203,7 @@ impl Vdc {
             state.wf(),
             self.allocations_wf(*state),
             self.pending() == old(self).pending(),
-            !state.is_closed(),
-            state.registered() == old(state).registered(),
-            state.log() == old(state).log(),
-            state.completed() == old(state).completed(),
-            state.auth_ids() == old(state).auth_ids(),
-            state.cells() == old(state).cells(),
+            state@ == (VdcView { allocated_task_ids: state@.allocated_task_ids, ..old(state)@ }),
             match result {
                 Some(task) => !old(state).allocated_task_ids().contains(task.id())
                     && state.allocated_task_ids() == old(state).allocated_task_ids().insert(

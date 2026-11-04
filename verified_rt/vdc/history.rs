@@ -9,11 +9,11 @@ use super::proof::{
 };
 use super::spec::{
     next_slot_seq, obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
-    registered_view_after_verified_rt_registration, VdcState,
+    registered_task, VdcState, VdcView,
 };
 use super::task_spec::TaskSpec;
 use crate::framework::permissions::Permit;
-use crate::framework::spec::sequential::{log_task_ids, sequential_execution, Transaction};
+use crate::framework::spec::sequential::{log_task_ids, sequential_execution};
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::cell_ids;
 use vstd::imap::IMap;
@@ -50,12 +50,7 @@ impl Vdc {
         ensures
             self.cells_match(*state),
             state.wf(),
-            !state.is_closed(),
-            state.registered() == old(state).registered(),
-            state.log() == old(state).log(),
-            state.allocated_task_ids() == old(state).allocated_task_ids(),
-            state.completed() == old(state).completed(),
-            state.cells() == old(state).cells(),
+            state@ == (VdcView { auth_ids: state@.auth_ids, ..old(state)@ }),
             // The recorded authority ids: exactly the genesis permits' ids.
             forall|i: int|
                 #![auto]
@@ -117,24 +112,7 @@ impl Vdc {
                 ).registered().contains_key(obj) ==> old(state).registered()[obj].value
                     < MAX_VERSION,
         ensures
-            self.cells_match(*state),
-            self.next_id() == old(self).next_id(),
-            state.wf(),
-            !state.is_closed(),
-            state.allocated_task_ids() == old(state).allocated_task_ids(),
-            state.completed() == old(state).completed(),
-            state.auth_ids() == old(state).auth_ids(),
-            state.log() == old(state).log().push(
-                Transaction {
-                    task_id: task.id(),
-                    access_set: obj_versions_access_set(task_spec.view()),
-                },
-            ),
-            registered_view_after_verified_rt_registration(
-                old(state).registered(),
-                state.registered(),
-                task_spec.view(),
-            ),
+            registered_task(*old(self), *self, *old(state), *state, task.id(), task_spec.view()),
             result.prior_cells.len() == prior_slot_seq(task_spec.view()).len(),
             forall|i: int|
                 #![trigger result.prior_cells[i]]
@@ -177,7 +155,6 @@ impl Vdc {
                 0 <= i < result.next_cells.len() ==> result.next_publish_caps@[i].instance_id()
                     == result.next_cells[i].inst_id(),
             state.registered_outputs(task.id(), cell_ids(result.next_cells@)),
-            state.keeps_outputs(*old(state)),
             // Each predecessor is the recorded cell for its slot, so its producer's receipt covers it.
             forall|i: int|
                 #![trigger result.prior_cells[i]]
@@ -265,14 +242,11 @@ impl Vdc {
             !old(state).is_closed(),
         ensures
             state.wf(),
-            state.is_closed(),
-            state.registered() == old(state).registered(),
-            state.log() == old(state).log(),
-            state.allocated_task_ids() == old(state).allocated_task_ids(),
-            state.completed() == old(state).completed(),
-            state.auth_ids() == old(state).auth_ids(),
-            state.claimed_terminal_objects() == ISet::<ObjId>::empty(),
-            state.cells() == old(state).cells(),
+            state@ == (VdcView {
+                closed: true,
+                claimed_terminal_objects: ISet::empty(),
+                ..old(state)@
+            }),
     {
         state.close();
     }

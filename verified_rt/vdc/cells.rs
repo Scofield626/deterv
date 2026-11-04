@@ -4,10 +4,9 @@ use std::vec::Vec;
 
 use super::controller::Vdc;
 use super::proof::{lemma_access_set_push, lemma_registered_match_entry_at_or_after_initial};
-use super::spec::VdcState;
 use super::spec::{
     obj_versions_access_set, obj_versions_match_registered_view,
-    registered_view_after_verified_rt_registration_fn,
+    registered_view_after_verified_rt_registration_fn, VdcState, VdcView,
 };
 use super::task_spec::TaskSpec;
 use crate::framework::permissions::Permit;
@@ -221,20 +220,14 @@ impl Vdc {
             self.cells_match(*state),
             self.next_id() == old(self).next_id(),
             state.wf(),
-            state.is_closed(),
-            state.registered() == old(state).registered(),
-            state.log() == old(state).log(),
-            state.allocated_task_ids() == old(state).allocated_task_ids(),
-            state.completed() == old(state).completed(),
-            state.auth_ids() == old(state).auth_ids(),
-            state.claimed_terminal_objects() == old(state).claimed_terminal_objects().insert(
-                obj_id,
-            ),
+            state@ == (VdcView {
+                claimed_terminal_objects: old(state)@.claimed_terminal_objects.insert(obj_id),
+                ..old(state)@
+            }),
             result.0.slot() == (obj_id, seq_num),
             result.0.auth_id() == auth_ids[obj_id],
             result.0.inst_id() == old(state).cells()[(obj_id, seq_num)],
             result.1@.instance_id() == result.0.inst_id(),
-            state.cells() == old(state).cells(),
             state.receipt_slots() == old(state).receipt_slots(),
     {
         assert(self.pending().contains_key(obj_id));

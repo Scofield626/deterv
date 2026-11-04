@@ -9,11 +9,7 @@ use std::vec::Vec;
 
 use super::pool::{no_pool_job_panics, PoolHandle, Submitted, TrustedPool};
 use super::spec::{Authorities, TerminalPermits};
-use super::vdc::{
-    obj_versions_access_set, obj_versions_match_registered_view,
-    registered_view_after_verified_rt_registration, TaskSpec, VTaskId, Vdc, VdcState,
-};
-use crate::framework::spec::sequential::{log_task_ids, Transaction};
+use super::vdc::{registered_task, TaskSpec, VTaskId, Vdc, VdcState, VdcView};
 use crate::framework::spec::task::TaskSemantics;
 use crate::framework::store::{deterministic_body, CommitStore, ReadWrite, StoreHandle, TaskStore};
 use crate::framework::types::*;
@@ -26,7 +22,9 @@ mod spec;
 
 pub use completion::TaskCompletion;
 use spawn::{spawn_task_impl, Spawned};
-pub use spec::{authority_ids, genesis_auth_ids_agree, task_authority_handles, task_inputs};
+pub use spec::{
+    authority_ids, genesis_auth_ids_agree, spawn_requires, task_authority_handles, task_inputs,
+};
 
 verus! {
 
@@ -87,13 +85,7 @@ impl<T> TaskHandle<T> {
         ensures
             no_pool_job_panics() ==> result is Ok,
             state.wf(),
-            state.cells() == old(state).cells(),
-            state.is_closed() == old(state).is_closed(),
-            state.claimed_terminal_objects() == old(state).claimed_terminal_objects(),
-            state.registered() == old(state).registered(),
-            state.log() == old(state).log(),
-            state.allocated_task_ids() == old(state).allocated_task_ids(),
-            state.auth_ids() == old(state).auth_ids(),
+            state@ == (VdcView { completed: state@.completed, ..old(state)@ }),
             state.completed() == match result {
                 Ok(_) => old(state).completed().insert(self.task_id()),
                 Err(_) => old(state).completed(),
@@ -143,52 +135,17 @@ pub fn spawn_task<
     body: F,
 ) -> (result: TaskHandle<T>)
     requires
-        old(vdc).cells_match(*old(vdc_state)),
+        spawn_requires(*old(vdc), *old(vdc_state), *authorities, task.id(), task_spec.view()),
         forall|view: &TaskStore<S>| body.requires((view,)),
         deterministic_body(body, semantics),
-        old(vdc_state).wf(),
-        !old(vdc_state).is_closed(),
-        old(vdc_state).allocated_task_ids().contains(task.id()),
-        !log_task_ids(old(vdc_state).log()).contains(task.id()),
-        obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
-        forall|obj: ObjId|
-            #![auto]
-            obj_versions_access_set(task_spec.view()).contains(obj) && old(
-                vdc_state,
-            ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
-                < MAX_VERSION,
-        authorities.wf(),
-        forall|obj: ObjId|
-            #![auto]
-            obj_versions_access_set(task_spec.view()).contains(obj)
-                ==> authorities.handles.contains_key(obj),
-        genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
-        vdc.cells_match(*vdc_state),
-        vdc.next_id() == old(vdc).next_id(),
+        registered_task(*old(vdc), *vdc, *old(vdc_state), *vdc_state, task.id(), task_spec.view()),
         result.wf(),
         result.task_id() == task.id(),
         result.result() == semantics(
             task_inputs(*store, authorities.handles, task_spec.view()),
         ).result,
         vdc_state.registered_outputs(task.id(), result.outputs()),
-        vdc_state.wf(),
-        !vdc_state.is_closed(),
-        vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
-        vdc_state.completed() == old(vdc_state).completed(),
-        vdc_state.auth_ids() == old(vdc_state).auth_ids(),
-        vdc_state.log() == old(vdc_state).log().push(
-            Transaction {
-                task_id: task.id(),
-                access_set: obj_versions_access_set(task_spec.view()),
-            },
-        ),
-        registered_view_after_verified_rt_registration(
-            old(vdc_state).registered(),
-            vdc_state.registered(),
-            task_spec.view(),
-        ),
-        vdc_state.keeps_outputs(*old(vdc_state)),
 {
     match spawn_task_impl(
         pool,
@@ -228,46 +185,11 @@ pub fn spawn_task_detached<
     body: F,
 ) -> (submitted: Submitted<(T, Tracked<TaskCompletion>)>)
     requires
-        old(vdc).cells_match(*old(vdc_state)),
+        spawn_requires(*old(vdc), *old(vdc_state), *authorities, task.id(), task_spec.view()),
         forall|view: &TaskStore<S>| body.requires((view,)),
         deterministic_body(body, semantics),
-        old(vdc_state).wf(),
-        !old(vdc_state).is_closed(),
-        old(vdc_state).allocated_task_ids().contains(task.id()),
-        !log_task_ids(old(vdc_state).log()).contains(task.id()),
-        obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
-        forall|obj: ObjId|
-            #![auto]
-            obj_versions_access_set(task_spec.view()).contains(obj) && old(
-                vdc_state,
-            ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
-                < MAX_VERSION,
-        authorities.wf(),
-        forall|obj: ObjId|
-            #![auto]
-            obj_versions_access_set(task_spec.view()).contains(obj)
-                ==> authorities.handles.contains_key(obj),
-        genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
-        vdc.cells_match(*vdc_state),
-        vdc.next_id() == old(vdc).next_id(),
-        vdc_state.wf(),
-        !vdc_state.is_closed(),
-        vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
-        vdc_state.completed() == old(vdc_state).completed(),
-        vdc_state.auth_ids() == old(vdc_state).auth_ids(),
-        vdc_state.log() == old(vdc_state).log().push(
-            Transaction {
-                task_id: task.id(),
-                access_set: obj_versions_access_set(task_spec.view()),
-            },
-        ),
-        registered_view_after_verified_rt_registration(
-            old(vdc_state).registered(),
-            vdc_state.registered(),
-            task_spec.view(),
-        ),
-        vdc_state.keeps_outputs(*old(vdc_state)),
+        registered_task(*old(vdc), *vdc, *old(vdc_state), *vdc_state, task.id(), task_spec.view()),
         // The pool accepted this task's worker.
         forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
             submitted.predicate(out) ==> out.1@.task_id() == task.id(),
@@ -313,17 +235,11 @@ pub fn collect_terminal_permit(
         vdc.cells_match(*vdc_state),
         vdc.next_id() == old(vdc).next_id(),
         vdc_state.wf(),
-        vdc_state.is_closed(),
-        vdc_state.registered() == old(vdc_state).registered(),
-        vdc_state.log() == old(vdc_state).log(),
-        vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
-        vdc_state.completed() == old(vdc_state).completed(),
-        vdc_state.auth_ids() == old(vdc_state).auth_ids(),
-        vdc_state.cells() == old(vdc_state).cells(),
+        vdc_state@ == (VdcView {
+            claimed_terminal_objects: old(vdc_state)@.claimed_terminal_objects.insert(obj),
+            ..old(vdc_state)@
+        }),
         vdc_state.receipt_slots() == old(vdc_state).receipt_slots(),
-        vdc_state.claimed_terminal_objects() == old(vdc_state).claimed_terminal_objects().insert(
-            obj,
-        ),
         vdc_state.terminal_matches(*terminal_permits),
         terminal_permits.permits == old(terminal_permits).permits.insert(
             obj,

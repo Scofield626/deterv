@@ -23,10 +23,10 @@ mod spec;
 mod task_spec;
 
 pub use controller::{VTaskId, Vdc};
-pub use spec::VdcState;
 pub use spec::{
     first_occurrence_map, obj_versions_access_set, obj_versions_match_registered_view,
-    registered_version_from_view, registered_view_after_verified_rt_registration,
+    registered_task, registered_version_from_view, registered_view_after_verified_rt_registration,
+    VdcState, VdcView,
 };
 pub use task_spec::TaskSpec;
 
