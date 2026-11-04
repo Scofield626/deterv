@@ -142,7 +142,7 @@ A read is stale exactly when an earlier commit in this epoch wrote its object, t
 Validation requires that no read is stale.
 A stale read discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes enter the epoch-local committed store, so read-only transactions never cause a retry.
-Commit applies each write to the epoch-local committed store in callback order, so the last write to an object wins.
+Commit applies each write to the epoch-local committed store in the task's write order, so the last write to an object wins.
 A successful `EpochOutput` exposes task completion and final storage values.
 It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.
@@ -168,13 +168,13 @@ When validation fails, a retry against the committed prefix replaces all specula
 `serial_results` in `tests/verus/optimistic_contract.rs` runs a verified task that reads and overwrites one object.
 It derives that the second task reads the first task's write and that storage holds the last write.
 
-Verus also proves that, when no pool job panics and no input callback panics, `run_epoch` can return only `Ok`.
+Verus also proves that, when no pool job panics and no input task panics, `run_epoch` can return only `Ok`.
 These claims require all `run_epoch` preconditions, including an initially empty epoch-local committed store.
 The private `commit_next` contract proves that each successful step extends the committed prefix by exactly one and preserves its earlier executions and results.
 With the documented fairness, termination, and normal-completion assumptions, these no-panic hypotheses imply eventual `Ok`.
 Join completion follows from runnable-job execution and result delivery.
 With the deterministic-task, no-bypass, and faithful-storage assumptions, it commits each task once in input order and returns serial results and storage values.
-It makes at most two callback invocations per task: one speculation and, only when stale, one retry against the stable committed prefix.
+It makes at most two invocations per task: one speculation and, only when stale, one retry against the stable committed prefix.
 The finite eventuality argument and invocation bound are written arguments; Verus checks the prefix steps and their composition with serial results on return.
 The executable theorem `run_epoch_to_completion` exposes that composition; it does not prove eventual return.
 Reclaiming the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.

@@ -4,7 +4,7 @@
 //! Commits stay in an epoch-local committed store until the epoch ends.
 //! The validator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
-//! An epoch returns an error only after a panic in a pool job or an input callback.
+//! An epoch returns an error only after a panic in a pool job or an input task.
 //!
 //! `spec.rs` defines committed-execution predicates; `validator.rs` drives the epoch.
 //! `refinement.rs` derives serial results from the private evidence retained here.

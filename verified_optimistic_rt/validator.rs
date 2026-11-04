@@ -177,7 +177,7 @@ fn commit_next<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
 
 /// Keep a joined speculation if no commit this epoch wrote an object it read; otherwise retry it.
 /// No commit can race with the retry, so its reads need no second validation.
-/// Only a failed join or a callback panic returns an error.
+/// Only a failed join or a task panic returns an error.
 fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
     joined: Result<(T, Option<Speculation<T, S::Value, R>>), String>,
     store: &StoreHandle<S, Optimistic>,

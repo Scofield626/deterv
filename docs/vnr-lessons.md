@@ -43,7 +43,7 @@ Fields not mentioned are unchanged, so no frame condition is written by hand.
 
 ## Status in deterv
 
-| Lesson | deterv at `424023c` | Status |
+| Lesson | deterv now | Status |
 |---|---|---|
 | Trusted code marked in source and counted | `#![cfg_attr(verus_keep_ghost, verus::trusted)]` on trusted files; `scripts/verus-line-count.sh` (#125) | Done |
 | Specifications separated from proofs | `framework/spec` vs `framework/proof`; runtime `spec.rs` vs `refinement.rs` (#130, #131) | Done |
@@ -240,6 +240,7 @@ The public runtime APIs take tasks instead of closures and ghost semantics:
 - `run_epoch` and `run_epoch_to_completion` take `Vec<T>`.
   The callback-precondition clause, `deterministic_optimistic_task`, and the `Ghost<Seq<TaskSemantics>>` argument are gone.
   `run_epoch_to_completion` and `EpochOutput::lemma_serial_results` ensure equality with `sequential_outputs(initial, task_semantics(tasks))`.
+  `lemma_serial_results` no longer takes a `semantics` argument.
 
 The optimistic proof keeps its shape.
 `Execution::invoked` names `call_ensures(T::run::<ReadView<S>>, ..)` where it named the closure's `ensures`, and the trusted `call_task` states the same for its `Some` result.
@@ -252,6 +253,7 @@ Unverified closures go through one adapter in `tests/support/runtime.rs`.
 Its closures read through `Reader`, an `external_body` wrapper around the view's `get`.
 The smoke tests, the optimistic smoke test, and both benchmark drivers use it; `Ghost::assume_new()` is gone.
 Benchmark closures now implement `Fn`, and each read through `Reader` costs one dynamic call.
+In seven alternating saturated `compare` verified-optimistic runs (4 workers, 10 objects per request, no work), median throughput went from 743.8k to 740.9k requests/s, within the run-to-run spread.
 
 Seven mutation patches changed:
 
@@ -262,8 +264,7 @@ Seven mutation patches changed:
 - `task/wrong_body_read` and `wrong_body_task` mutate `CopyTask::run` and `CopyTask::semantics`.
   Each used to fail at the closure's own postcondition or at `assert(deterministic_body(..))`; both now fail at `Task::run`'s postcondition in `framework/spec/task.rs`.
 
-The negative case `reject_task_precondition` replaces `reject_optimistic_precondition`, which passed a closure with `requires false` to `run_epoch`.
-It now declares `requires false` on a `Task::run` implementation, so it fails at well-formedness ("trait method implementation cannot declare requires clauses") instead of at a precondition.
+The negative case `reject_optimistic_precondition`, which passed a closure with `requires false` to `run_epoch`, is gone: `run` has no precondition to reject.
 
 The trusted line count rises from 473 to 498.
 `framework/spec/task.rs` grows from 83 to 111 lines: the two traits, `task_semantics`, and `read_set`, which moved there from an untrusted file.
@@ -273,6 +274,7 @@ The trusted line count rises from 473 to 498.
 **Left.**
 Pessimistic stored-value equality is still a written argument; L4 needs it proved.
 A task cannot state a precondition; a task that needs one must establish it from its own fields.
+Pessimistic tasks must also prove read coverage, which the pessimistic runtime does not yet use.
 `run` takes `&self`, so the pessimistic runtime no longer accepts `FnOnce` bodies: a task that moves captured data into its output must clone it.
 
 ## Order

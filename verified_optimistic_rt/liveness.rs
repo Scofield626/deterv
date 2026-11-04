@@ -15,7 +15,7 @@ verus! {
 
 /// Run an epoch whose returning result completes every task and equals serial execution.
 /// No-panic hypotheses establish success; the task contracts establish serial results.
-/// Eventual return also needs fair execution and terminating callbacks, storage, and trusted operations.
+/// Eventual return also needs fair execution and terminating tasks, storage, and trusted operations.
 pub fn run_epoch_to_completion<
     S: OptimisticCommitStore + 'static,
     R: Send + 'static,

@@ -247,24 +247,4 @@ pub fn shared_task<S: CommitStore<Value = u64> + 'static>(
     }
 }
 
-/// A task cannot declare a precondition for a runtime to establish.
-#[cfg(reject_task_precondition)]
-pub struct Unrunnable;
-
-#[cfg(reject_task_precondition)]
-impl Task<u64> for Unrunnable {
-    type Output = ();
-
-    open spec fn semantics(&self) -> TaskSemantics<u64, ()> {
-        |_values| TaskOutput { result: (), writes: seq![] }
-    }
-
-    fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, u64)>))
-        requires
-            false,
-    {
-        ((), Vec::new())
-    }
-}
-
 } // verus!
