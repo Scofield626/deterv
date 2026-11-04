@@ -7,6 +7,7 @@
 - [Trusted-code inventory](verus-tcb.md).
 - [Unverified Tokio runtime](unverified-runtime.md).
 - [Coding style](coding-style.md).
+- [Tutorial: verifying sequential execution](tutorial/sequential_exec.rs) — a trace checker and a single-threaded map with a ghost history; run `verus docs/tutorial/sequential_exec.rs --no-cheating`.
 - [Lessons from Verified Node Replication](vnr-lessons.md) — structure to adopt, status, and refactoring order.
 
 The [archive](archive/) contains superseded implementation plans and progress records.
