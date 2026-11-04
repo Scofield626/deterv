@@ -20,7 +20,7 @@ Verus checks the value induction in `lemma_task_value_refinement`, from per-invo
 For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
 For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
 The pessimistic runtime's checked theorem covers final versions and task completion.
-Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `spawn_task` precondition.
+Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `Runtime::spawn` precondition.
 Verus checks it for verified bodies; the unchecked harness adapters assume it.
 
 ## Summary of TSM-refactor trust changes
@@ -56,10 +56,10 @@ An auditor reads these items as well:
 - `verified_rt/spec.rs`: `final_state`, `terminal_matches`, and the `TerminalPermits` views.
 - `verified_rt/refinement.rs`: the statement of `VdcState::finish`.
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, and the accessors that `finish` names.
-- `verified_rt/task/mod.rs`: the contracts of `spawn_task`, `join_with_state`, and `collect_terminal_permit`, which define the log, completed tasks, and terminal permits.
-  The `spawn_task` contract names `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
+- `verified_rt/runtime.rs`: `Runtime::wf`, `state`, `store_view`, `inputs`, and `same_inputs`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, `join`, and `store`, which define the log, task inputs, and completed tasks.
+  The spawn contracts name `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
 - `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
-- `verified_rt/liveness.rs`: the statement of `finish_run`.
+- `verified_rt/liveness.rs`: the statement of `Runtime::finish`.
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, result, and storage views.
 - `verified_optimistic_rt/spec.rs`: the committed-execution predicates used by completion and serial refinement.
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
@@ -71,9 +71,9 @@ An auditor reads these items as well:
 
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
 
-The list omits other controller contracts, such as `Vdc::with_capacity`, `next_task_id_with_state`, and `close`.
-It also omits `Vdc::cells_match`, `VdcState::registered_outputs`, and the `TaskHandle` views, which the listed `spawn_task` contract establishes.
-They establish premises of `VdcState::finish` and `finish_run`; the verified refinement test discharges those premises on a concrete run.
+The list omits the crate-internal controller and task contracts, such as `Vdc::with_capacity`, `next_task_id_with_state`, `close`, `join_with_state`, and `collect_terminal_permit`; the `Runtime` contracts above are verified against them.
+It also omits `agrees` in `verified_rt/spec.rs`, `VdcState::registered_outputs`, and the `TaskHandle` views, which the listed `Runtime` contracts establish.
+They establish premises of `VdcState::finish` and `Runtime::finish`; the verified refinement test discharges those premises on a concrete run.
 
 ## Inventory
 
@@ -171,15 +171,15 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
   Trusted predicate: no job submitted to any pool in the program panics, including its factory, its future, and the pool code that runs them.
   Jobs include verified code, such as `speculate`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
   Verus never proves it; success clauses use it as a hypothesis.
-  `run_epoch_to_completion` and `finish_run` require it for their completion contracts.
+  `run_epoch_to_completion` and `Runtime::finish` require it for their completion contracts.
   Absence of panic does not establish termination.
-  Downstream callers: `PoolHandle::join`, `TaskHandle` join methods, `run_epoch`, `run_epoch_to_completion`, and `finish_run`.
+  Downstream callers: `PoolHandle::join`, `TaskHandle` join methods, `run_epoch`, `run_epoch_to_completion`, and `Runtime::finish`.
 
 - `TrustedPool::submit` (`assume_specification`)
   Trusted predicate: requires the factory precondition and binds successful handle results to a future satisfying the factory postcondition.
   Each successful result must also satisfy that future's predicate.
   Justification: channel delivery, factory execution, future polling, and panic transport remain trusted.
-  Downstream callers: `spawn_task`.
+  Downstream callers: `Runtime::spawn`.
 
 - `TrustedPool::submit_detached` (`assume_specification`)
   Trusted predicate: requires the factory precondition and returns `Submitted` evidence.
@@ -190,8 +190,8 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 
 - `Submitted<T>` (`external_body`) and `predicate` (`uninterp spec`)
   Trusted predicate: evidence that the pool accepted one detached factory; it carries no result.
-  Justification: only `submit_detached` creates it, so neither `spawn_task_impl` nor `spawn_task_detached` can skip submission.
-  Downstream callers: `spawn_task_impl`, `spawn_task_detached`.
+  Justification: only `submit_detached` creates it, so neither `spawn_task_impl` nor `Runtime::spawn_detached` can skip submission.
+  Downstream callers: `spawn_task_impl`, `Runtime::spawn_detached`.
 
 - `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.
@@ -310,7 +310,7 @@ The pinned Verus release does not prove this key-model property for custom types
 They also assume `vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>()`, which vstd provides only for `RandomState`.
 `FxHasher` is stateless and deterministic, so every hasher it builds hashes equal keys equally.
 
-`Vdc::with_capacity` constructs empty tracked history explicitly and verifies its invariants; `Vdc::new` delegates with zero capacity.
+`Vdc::with_capacity` constructs empty tracked history explicitly and verifies its invariants; `Runtime::new` calls it.
 `next_task_id_with_state` uses a checked sequential counter and updates the allocated-ID set in verified code.
 Its allocation invariant places every issued ID below the next unused ID.
 Exhaustion returns `None` without changing the counter or history.
@@ -350,7 +350,47 @@ Registration hands out the recorded cell of each such slot, so these receipts be
 
 Both spawn variants record tasks in the controller's registration history.
 Detached submission returns no handle or completion token to the caller, so it cannot by itself supply the completion evidence required by `finish`.
-Callers supply input versions matching the controller's registered versions when spawning, and the final registered versions when collecting terminal permits.
+Callers supply input versions matching the controller's registered versions when spawning, and the final registered versions when finishing.
+
+### `verified_rt/runtime.rs`
+
+`Runtime` owns the pool, the store, the controller, its `VdcState`, and the setup `Authorities`.
+Callers see `wf()`, `state()`, and `store_view()`; no caller passes a controller, its state, or authorities.
+`wf()` is `state().wf()` and `agrees()`.
+`agrees()` holds the facts that callers maintained before: `Vdc::cells_match`, `Vdc::allocations_wf`, `Authorities::wf`, and agreement between each recorded authority ID and its handle.
+`Runtime::new` establishes it from an empty controller, fresh authorities, and their initial permits; every other operation preserves it.
+`new` ensures `store_view()` is the given store, and `store()` returns it.
+`inputs(obj_versions)` is open: the store's values at the first-occurrence versions, under `state().auth_ids()`.
+Every mutating operation ensures `same_inputs(old(self))`: the same store and recorded authority IDs.
+A caller previously knew this because it passed the same store and authorities to each spawn.
+`TrustedPool::new` and `shutdown` are outside Verus, so callers construct the pool and shut it down in the closure passed to `into_pool`.
+
+`finish_run` became `Runtime::finish`; `vdc` and `state` below are the runtime's controller and state.
+
+| `finish_run` clause | `Runtime::finish` clause |
+|---|---|
+| requires `vdc.cells_match(state)`, `state.wf()` | requires `self.wf()` |
+| requires not closed, `no_pool_job_panics()`, handle coverage, terminal coverage | the same over `self.state()` |
+| ensures `vdc.cells_match(state)`, `state.wf()` | ensures `self.wf()` |
+| ensures `vdc.next_id() == old(vdc).next_id()` | none; the counter is private, and `self.wf()` keeps `allocations_wf`, its only use |
+| ensures closed, unchanged log and registered versions, `completed() == log_task_ids(log)`, `terminal_matches`, `final_state == sequential_execution(log)`, one result per handle | the same over `self.state()` |
+| none; `finish_run` took no store or authorities | ensures `self.same_inputs(old(self))` |
+
+The other contracts that this file lists as trusted moved the same way:
+
+- `spawn_task` and `spawn_task_detached` became `Runtime::spawn` and `spawn_detached`.
+  The old `spawn_requires(vdc, state, authorities, ..)` is now `self.wf()` and `spawn_requires(self.state(), ..)`.
+  `cells_match`, `state.wf()`, `authorities.wf()`, and `genesis_auth_ids_agree` moved into `wf`; the last became `agrees`'s authority agreement plus `spawn_requires`'s clause that each accessed object has a recorded authority.
+  `wf` also holds `allocations_wf` and authority agreement for unaccessed objects, which every runtime satisfies.
+  The old `registered_task(vdc, .., state, ..)` is now `self.wf()` and `registered_task(old(self).state(), self.state(), ..)`; its `cells_match` and `next_id` clauses moved as in `finish`.
+  The result clause `semantics(task_inputs(*store, authorities.handles, view))` became `semantics(old(self).inputs(view))`.
+  The removed `task_inputs` took each object's authority ID from its handle; `inputs` takes it from `state().auth_ids()`.
+  For every accessed object the two agree: `spawn_requires` records an authority for it, and `agrees` matches that authority to the handle.
+  `inputs` names `store_view()`, so callers can still relate results to values read through `store()`.
+- `TaskHandle::join_with_state(state)` became `Runtime::join`, with the same clauses over `self.state()` and `self.wf()`, plus `same_inputs`.
+  `join_with_state` and `collect_terminal_permit` are now crate-internal; `Runtime::join` and `Runtime::finish` call them.
+- `Vdc::next_task_id_with_state` is exposed as `Runtime::next_task_id`, with the same clauses over `self.state()` and `self.wf()`, plus `same_inputs`.
+  Its frame on the controller's pending cells is dropped; the cells are private, and `wf` keeps `cells_match`.
 
 ### `verified_rt/task/`
 
@@ -387,10 +427,10 @@ Most smoke/benchmark setup and scheduling helpers are `external_body` drivers.
 Their dynamic `TaskSpec` validation checks shape; it is not a proof of every
 spawn precondition. They are measurement scaffolding outside checked caller
 reasoning. The exception is `run_refinement_chain` and its `run_refinement_e2e`
-entry: allocation, spawning, joins, closure, terminal collection, and loop invariants are verified. Only
+entry: runtime construction, allocation, spawning, `Runtime::finish`, and loop invariants are verified. Only
 `e2e_pool_store` construction is trusted and it has no ghost postconditions.
 
-The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, then calls `finish_run`.
+The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, then calls `Runtime::finish`.
 It also includes a task with no accesses, whose completion must still be recorded; the harness separately exercises a run with no tasks.
 The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
@@ -511,20 +551,20 @@ The eventuality induction, fairness, and last-owner argument remain outside Veru
 
 ## Pessimistic liveness assumptions
 
-`finish_run` in `verified_rt/liveness.rs` provides the runtime completion theorem for a finite registered run.
+`Runtime::finish` in `verified_rt/liveness.rs` provides the runtime completion theorem for a finite registered run.
 It requires log-ordered handles for every registered task and a list containing each registered object's terminal slot exactly once.
-Handles and controller state must belong to the same execution run, following the existing single-controller scope.
+Handles must belong to the runtime's own run, following the existing single-controller scope.
 This API restriction is assumed; the contracts do not prove the origin of empty-access handles.
 It closes registration, joins tasks in log order under a frontier invariant, and collects every terminal permit.
 The no-panic pool hypothesis makes each returning join successful; the function then applies `VdcState::finish`.
 Its returning output certifies completion of every registered task and object versions equal to `sequential_execution`.
 It also returns the task results in join order, but does not prove equality of result values or storage values with serial execution.
 Those value claims still need the separate task-semantic argument.
-`completed_run` in `tests/verus/completion.rs` uses the `finish_run` contract for arbitrary finite input.
+`completed_run` in `tests/verus/completion.rs` uses the `Runtime::finish` contract for arbitrary finite input.
 Negative callers omit the no-panic hypothesis, a task handle, or terminal-object coverage; mutations skip a join or terminal collection.
 Verus checks this returning-result composition; eventual return remains the written argument below.
 
-Consider a verified coordinator that registers tasks, closes the controller, joins each task with `join_with_state` after its producers, and collects every final permit.
+Consider a verified coordinator that registers tasks, closes the controller, joins each task after its producers, and collects every final permit, as `Runtime::finish` does.
 Assume A1–A6 below, including `no_pool_job_panics()`.
 Then every registered task completes, and every call that the coordinator makes returns.
 Every join returns `Ok`, so the coordinator holds every premise of `VdcState::finish`.
@@ -544,7 +584,7 @@ The argument reduces completion of the whole log to progress of one task, the fr
 Workers can complete tasks out of order, so one completion can move the frontier past several positions.
 For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6.
 `frontier_skips_done_tasks` in `tests/verus/completion.rs` checks this example at 0-based positions 3 and 5.
-`finish_run` applies these lemmas to the recorded completed set `state.completed()`, which each join extends by the joined task.
+`Runtime::finish` applies these lemmas to the recorded completed set `state().completed()`, which each join extends by the joined task.
 
 Frontier progress states that the frontier task eventually completes.
 Verus checks its first part: every task up to and including the frontier has a receipt for each input above the initial version.
@@ -553,7 +593,7 @@ We call `q` the level of a cell produced by the task at position `q`.
 That producer precedes the frontier, so it has completed, and `lemma_prefix_published` finds its receipt.
 The second part, that a task with published inputs finishes, is the written argument below, under A1–A6.
 
-The `finish_run` join loop is the induction.
+The `Runtime::finish` join loop is the induction.
 Its checked invariant keeps the join index at or below the frontier of the recorded completed set.
 Each join records the joined task, so after one join per logged task every task has completed.
 
@@ -567,7 +607,7 @@ Recording a completion requires receipts for the task's input slots, and `lemma_
 Terminal collection does not block.
 
 One step remains a written argument: a joined task finishes once its inputs are published and signaled.
-This is the second part of frontier progress; `join_with_state` requires the receipts, so the step applies to every joined task.
+This is the second part of frontier progress; `Runtime::join` and the internal `join_with_state` require the receipts, so the step applies to every joined task.
 The worker awaits only the predecessor cells from its registration; Verus does not track which cells a future awaits.
 Its future suspends only at its input waits; its other steps are the body, storage operations, and verified code with checked termination.
 Each wait returns by A2, whose ordering makes the swap see the set bit, so `lost_wakeup` does not run.
@@ -576,7 +616,7 @@ A1 starts the future and delivers its result.
 
 This claim excludes two cases.
 A task that panics before publishing can leave later tasks on its objects and their joins waiting forever.
-Detached tasks return no completion evidence, so their receipts never reach `VdcState`, and later tasks that read their outputs cannot be joined with `join_with_state`.
+Detached tasks return no completion evidence, so their receipts never reach `VdcState`, and later tasks that read their outputs cannot be joined with `Runtime::join`.
 
 `Cargo.toml` pins Tokio 1.50.0 because A1 and A2 rely on its cross-thread `LocalSet` wakeup.
 The `cross_worker_wakes` smoke case exercises that wakeup.

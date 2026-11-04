@@ -3,9 +3,7 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::completion::{publish_successor_cells, TaskCompletion};
-use super::spec::{
-    authority_ids, spawn_requires, task_authority_handles, task_inputs, TaskRegistration,
-};
+use super::spec::{spawn_requires, task_authority_handles, TaskRegistration};
 use super::TaskHandle;
 use crate::framework::commit::commit_effects;
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
@@ -17,7 +15,7 @@ use crate::framework::store::{
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, PriorCell, PriorToken};
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
-use crate::verified_rt::spec::Authorities;
+use crate::verified_rt::spec::{agrees, Authorities};
 use crate::verified_rt::vdc::{
     first_occurrence_map, lemma_first_occurrence_entry, lemma_next_slot_seq_entry,
     lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj, next_slot_seq,
@@ -64,13 +62,13 @@ proof fn collect_authority_handles(
 
 /// Submission evidence for one registered task.
 #[verifier::reject_recursive_types(T)]
-pub(super) enum Spawned<T> {
+pub(in crate::verified_rt) enum Spawned<T> {
     Joinable(TaskHandle<T>),
     Detached(Submitted<(T, Tracked<TaskCompletion>)>),
 }
 
 /// Share registration and worker construction; only result delivery differs.
-pub(super) fn spawn_task_impl<
+pub(in crate::verified_rt) fn spawn_task_impl<
     S: CommitStore + 'static,
     F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
     T: Send + 'static,
@@ -87,23 +85,28 @@ pub(super) fn spawn_task_impl<
     detached: bool,
 ) -> (result: Spawned<T>)
     requires
-        spawn_requires(*old(vdc), *old(vdc_state), *authorities, task.id(), task_spec.view()),
+        old(vdc_state).wf(),
+        agrees(*old(vdc), *old(vdc_state), *authorities),
+        spawn_requires(*old(vdc_state), task.id(), task_spec.view()),
         forall|view: &TaskStore<S>| body.requires((view,)),
         deterministic_body(body, semantics),
     ensures
-        registered_task(*old(vdc), *vdc, *old(vdc_state), *vdc_state, task.id(), task_spec.view()),
+        agrees(*vdc, *vdc_state, *authorities),
+        registered_task(*old(vdc_state), *vdc_state, task.id(), task_spec.view()),
         // Both branches submit the worker, so the registered task can run.
         match result {
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
                 && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.result()
-                == semantics(task_inputs(*store, authorities.handles, task_spec.view())).result,
+                == semantics(
+                store.values_at(old(vdc_state).auth_ids(), first_occurrence_map(task_spec.view())),
+            ).result,
             Spawned::Detached(submitted) => detached && forall|out: (T, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
         },
 {
     let task_id = task.get_id();
-    let ghost auth_ids = authority_ids(authorities.handles);
+    let ghost auth_ids = vdc_state.auth_ids();
     proof {
         use_type_invariant(&task_spec);
     }
@@ -137,9 +140,16 @@ pub(super) fn spawn_task_impl<
             lemma_prior_slot_seq_entry_obj(task_spec.view(), i);
             lemma_next_slot_seq_entry(task_spec.view(), i);
         }
+        // Each accessed object has a recorded authority.
+        assert forall|i: int| 0 <= i < task_spec.view().len() implies auth_ids.contains_key(
+            #[trigger] task_spec.view()[i].0,
+        ) by {
+            assert(obj_versions_access_set(task_spec.view()).contains(task_spec.view()[i].0));
+        }
     }
     let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
-    let ghost result = semantics(task_inputs(*store, authorities.handles, task_spec.view())).result;
+    let ghost inputs = store.values_at(auth_ids, first_occurrence_map(task_spec.view()));
+    let ghost result = semantics(inputs).result;
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
         ensures

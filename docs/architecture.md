@@ -20,10 +20,11 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, checked task facade, and local application witness |
-| `verified_rt/spec.rs` | Shared authority handles, terminal permits, and the views used by refinement |
+| `verified_rt/spec.rs` | Shared authority handles, their agreement with the controller, terminal permits, and the views used by refinement |
 | `verified_rt/refinement.rs` | Derive sequential versions and task completion from registration history and terminal permits |
-| `verified_rt/liveness.rs` | Join tasks under a frontier invariant, then compose terminal collection with the final refinement proof |
-| `verified_rt/task/mod.rs` | Public spawn, join, and terminal-collection contracts |
+| `verified_rt/liveness.rs` | `Runtime::finish`: join tasks under a frontier invariant, then compose terminal collection with the final refinement proof |
+| `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, and authorities behind `wf`; public `new`, `spawn`, and `join` contracts |
+| `verified_rt/task/mod.rs` | Task handles, crate-internal join and terminal collection |
 | `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
 | `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
 | `verified_rt/task/spawn.rs` | Register, execute, and commit each task, then publish its completion |

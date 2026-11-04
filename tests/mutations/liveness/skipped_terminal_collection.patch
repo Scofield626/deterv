@@ -1,11 +1,17 @@
 # expect: verified_rt/liveness.rs: invariant not satisfied at end of loop body
 --- a/verified_rt/liveness.rs
 +++ b/verified_rt/liveness.rs
-@@ -138,7 +138,6 @@
-         proof {
-             assert(vdc.pending().contains_key(terminal.0));
+@@ -182,13 +182,6 @@
+             proof {
+                 assert(vdc.pending().contains_key(terminal.0));
+             }
+-            collect_terminal_permit(
+-                vdc,
+-                terminal.0,
+-                terminal.1,
+-                Tracked(state),
+-                Tracked(&mut permits),
+-            );
          }
--        collect_terminal_permit(vdc, terminal.0, terminal.1, Tracked(state), Tracked(&mut permits));
-     }
  
-     // Full completion and terminal ownership discharge the existing safety theorem.
+         // Full completion and terminal ownership discharge the existing safety theorem.

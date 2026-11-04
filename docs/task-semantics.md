@@ -45,7 +45,7 @@ For any two successful invocations of task `t`, `I1 = I2` implies `E_t(I1) = E_t
 Equality of `writes` means equality of the ordered vectors, including duplicate keys.
 Defaults for absent objects are part of the fixed task behavior.
 
-In the pessimistic runtime, `spawn_task` takes the task specification and requires `deterministic_body`.
+In the pessimistic runtime, `Runtime::spawn` takes the task specification and requires `deterministic_body`.
 The body's output must equal the specification applied to `TaskStore::inputs()`, the values at the task's held versions.
 Those inputs hold only the declared objects, so no other object can affect the result.
 Verus checks this contract for verified bodies; the unchecked harness adapters assume it.
@@ -115,7 +115,7 @@ Mutation checks reject omitted, substituted, or late application and reject call
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
 
-`finish_run` composes producer-first joins and terminal collection with `VdcState::finish` under the no-panic pool hypothesis.
+`Runtime::finish` composes producer-first joins and terminal collection with `VdcState::finish` under the no-panic pool hypothesis.
 Its returning result certifies all registered task IDs and serial object versions; it does not establish equality of callback results or storage values.
 The [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions) supply the separate eventual-return argument.
 

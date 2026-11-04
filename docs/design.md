@@ -262,7 +262,8 @@ The worker awaits one-shot notifications from predecessor tasks, executes a pure
 Each worker polls its tasks on a local Tokio executor because Verus cannot check `Send` bounds on these futures.
 Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
-Both spawn APIs share registration and worker construction in `spawn_task_impl`.
+`Runtime` bundles the pool, the store, the controller, its proof state, and the authorities; callers see only `wf()` and the history `state()`.
+Both spawn methods share registration and worker construction in `spawn_task_impl`.
 Its private `detached` flag selects pool submission with or without a result channel.
 `Authorities` holds shared authority handles; spawning borrows it without mutation.
 `TaskRegistration` carries dependency cells and tracked authority handles in task order.
@@ -272,11 +273,10 @@ Harvest checks each permit against the authority ID and final version recorded i
 
 ```rust
 // Coordinator (sequential, defines the reference order)
-fn spawn_task(pool, store, vdc, task_spec, task_id,
-    Tracked(vdc_state), Tracked(authorities), body)
+fn Runtime::spawn(&mut self, task_spec, task_id, semantics, body)
 {
-    match spawn_task_impl(pool, store, vdc, task_spec, task_id,
-        Tracked(vdc_state), Tracked(authorities), body, false) {
+    match spawn_task_impl(&self.pool, self.store.clone(), &mut self.vdc, task_spec, task_id,
+        Tracked(self.state.borrow_mut()), Tracked(self.authorities.borrow()), semantics, body, false) {
         Spawned::Joinable(handle) => handle,
         Spawned::Detached(_) => unreached(),
     }
@@ -305,7 +305,7 @@ Registration removes each predecessor entry when transferring it to its consumer
 The worker returns `TaskCompletion` only after publishing successors.
 Only `publish_successor_cells` can construct `TaskCompletion`; it consumes matching application evidence and retains the task ID.
 Task handles remain independent of the value type.
-Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
+Successful `Runtime::join` calls record this evidence in the controller state.
 
 **Ghost state at each phase.**
 At registration, the coordinator computes the prior and next authority slots and returns the matching `AuthorityCell`s plus their one-shot SM tokens.

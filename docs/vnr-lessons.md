@@ -49,8 +49,8 @@ Fields not mentioned are unchanged, so no frame condition is written by hand.
 | Specifications separated from proofs | `framework/spec` vs `framework/proof`; runtime `spec.rs` vs `refinement.rs` (#130, #131) | Done |
 | L1: name repeated contracts | `spawn_requires` (task/spec.rs) and `registered_task` (vdc/spec.rs) state the spawn contract once | Done |
 | L2: transitions without hand-written frames | `VdcView` struct updates replace the frame lists | Done |
-| L3: one runtime handle with `wf()` | `finish_run` composes the end of a run; spawning still threads three proof objects | Partial |
-| L4: one trusted statement for both runtimes | `finish_run` and `run_epoch_to_completion` prove different statements | Open |
+| L3: one runtime handle with `wf()` | `Runtime` (verified_rt/runtime.rs) owns the pool, store, controller, its state, and authorities; proof-level `VdcState::finish` probes keep `VdcState` | Done |
+| L4: one trusted statement for both runtimes | `Runtime::finish` and `run_epoch_to_completion` prove different statements | Open |
 | L5: task contract as a trait | Two closure contracts with ghost `TaskSemantics` | Open |
 
 ## L1: Name the Spawn Contract
@@ -132,10 +132,46 @@ Its `wf` holds the agreement facts callers now maintain.
 The API becomes `Runtime::new`, `spawn`, `join`, and `finish`; `finish` is today's `finish_run`.
 L1 and L2 make this step smaller, because the bundled contract becomes `self.wf()` plus a few named predicates.
 
+**Result.**
+`Runtime<S>` in `verified_rt/runtime.rs` owns the pool, the store, the controller, its `VdcState`, and the setup `Authorities`.
+Its open `wf()` is `state().wf()` and `agrees()`, which holds `cells_match`, `allocations_wf`, `Authorities::wf`, and agreement between recorded authority IDs and their handles.
+`Runtime::new` builds the controller, authorities, and initial permits in verified code; the harness `init_runtime` only creates the pool and store.
+Each contract is `self.wf()` plus named predicates.
+`spawn_requires(state, id, view)` now states only the per-task conditions, and `registered_task(old_state, state, ..)` only the change to the history.
+Task inputs are open: `inputs(view)` reads `store_view()` under `state().auth_ids()`, and `store()` returns `store_view()`, so callers can relate task results to values read after a run.
+Every mutating operation also ensures `same_inputs(old(self))`: the store and recorded authority IDs stay fixed.
+`finish` is `finish_run` over `self.state()`; `docs/verus-tcb.md` maps each clause.
+Its only clause without a counterpart, an unchanged `vdc.next_id()`, framed a counter that is now private.
+
+The API has four methods beyond `new`, `spawn`, `join`, and `finish`:
+
+- `next_task_id` keeps allocation separate, so ID exhaustion stays out of the spawn contract.
+- `spawn_detached` serves the open-loop benchmark, as `spawn_task_detached` did.
+- `store` reads values outside tasks.
+- `into_pool` hands the pool to a closure that shuts it down, which verified code cannot do.
+  The controller is dropped after the closure returns, so the open-loop benchmark's timer excludes it, as before.
+
+The free functions `spawn_task`, `spawn_task_detached`, and `finish_run` are gone, as are `TaskHandle::join`, `Vdc::new`, `genesis_auth_ids_agree`, and `task_inputs`.
+`Vdc`, `join_with_state`, `collect_terminal_permit`, and the controller's state-threading methods are crate-internal.
+Tests, benchmarks, and the exec invalid-caller checks use `Runtime`.
+`tests/verus/vdc_ownership.rs` now probes the `Runtime` contracts:
+
+- Double close is a second `finish`, and allocation after close is `next_task_id` after `finish`; both fail at the not-closed precondition.
+- A double terminal claim is a duplicate terminal slot, which fails at `finish`'s distinct-terminal precondition rather than at `take_terminal_cell`'s claimed-once guard.
+  That guard is crate-internal; `finish` reaches it only with distinct slots.
+- A repeated first access is a second `spawn` at the initial version, which fails at `spawn_requires`.
+  The positive check no longer asserts the registration bundle's initial permit; `spawn`'s proof consumes that permit to acquire the task's input.
+
+The trusted line count stays at 473.
+
+**Left.**
+Four proof-level probes in `tests/verus/completion.rs` still take `VdcState`.
+They test `VdcState::finish` and `record_completion` with foreign or incomplete evidence that no `Runtime` caller can supply, so they have no `Runtime` form.
+
 ## L4: One Trusted Statement for Both Runtimes
 
 **Now.**
-`finish_run` (verified_rt/liveness.rs:54) ensures completed task IDs and serial object versions.
+`Runtime::finish` (verified_rt/liveness.rs:59) ensures completed task IDs and serial object versions.
 Stored-value equality for the pessimistic runtime is a written argument (`docs/task-semantics.md`).
 `run_epoch_to_completion` (verified_optimistic_rt/liveness.rs:17) ensures serial results and stored values.
 The two runtimes prove different statements, and no single file states the top-level result.

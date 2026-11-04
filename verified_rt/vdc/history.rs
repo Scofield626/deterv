@@ -24,7 +24,7 @@ verus! {
 
 impl Vdc {
     /// Keep initial permissions in erased coordinator state for direct first-access transfer.
-    pub fn register_initial_permissions(
+    pub(crate) fn register_initial_permissions(
         &self,
         init_objs: &Vec<ObjId>,
         Tracked(initial_permits): Tracked<IMap<ObjId, Permit>>,
@@ -112,7 +112,9 @@ impl Vdc {
                 ).registered().contains_key(obj) ==> old(state).registered()[obj].value
                     < MAX_VERSION,
         ensures
-            registered_task(*old(self), *self, *old(state), *state, task.id(), task_spec.view()),
+            self.cells_match(*state),
+            self.next_id() == old(self).next_id(),
+            registered_task(*old(state), *state, task.id(), task_spec.view()),
             result.prior_cells.len() == prior_slot_seq(task_spec.view()).len(),
             forall|i: int|
                 #![trigger result.prior_cells[i]]
@@ -236,7 +238,7 @@ impl Vdc {
 
     /// End registration permanently before extracting any terminal capability.
     /// This does not wait for workers; terminal collection later needs each final receipt.
-    pub proof fn close(&self, tracked state: &mut VdcState)
+    pub(crate) proof fn close(&self, tracked state: &mut VdcState)
         requires
             old(state).wf(),
             !old(state).is_closed(),

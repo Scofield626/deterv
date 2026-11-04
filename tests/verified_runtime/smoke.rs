@@ -98,43 +98,29 @@ verus! {
 #[verifier::external_body]
 pub fn smoke_independent_tasks() -> (ok: bool) {
     let init_objs = vec![obj_id(10), obj_id(11), obj_id(12)];
-    let (pool, store, mut vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
-        4,
-        &init_objs,
-    );
+    let mut rt = init_runtime(4, &init_objs);
 
     let h1 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
+        &mut rt,
         vec![(obj_id(10), seq_num(2))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
         move |_store| ((), vec![(obj_id(10), 100)]),
     );
     let h2 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
+        &mut rt,
         vec![(obj_id(11), seq_num(2))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
         move |_store| ((), vec![(obj_id(11), 101)]),
     );
     let h3 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
+        &mut rt,
         vec![(obj_id(12), seq_num(2))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
         move |_store| ((), vec![(obj_id(12), 102)]),
     );
 
-    let joined = h1.join().is_ok() && h2.join().is_ok() && h3.join().is_ok();
+    let joined = [h1, h2, h3].into_iter().all(|h| rt.join(h).is_ok());
+    let store = rt.store();
     let store_ok = store.read(&obj_id(10)) == Some(100) && store.read(&obj_id(11)) == Some(101)
         && store.read(&obj_id(12)) == Some(102);
-    pool.shutdown();
+    rt.into_pool(|pool| pool.shutdown());
     joined && store_ok
 }
 
@@ -142,34 +128,20 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
 pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
     let a = obj_id(1);
     let b = obj_id(2);
-    let (pool, store, mut vdc, Tracked(mut state), Tracked(authorities)) = init_runtime(
-        1,
-        &vec![a, b],
-    );
-    let first = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(a, seq_num(2))],
-        Tracked(&mut state),
-        Tracked(&authorities),
-        move |_| ((), vec![(a, 7)]),
-    );
+    let mut rt = init_runtime(1, &vec![a, b]);
+    let first = spawn_task(&mut rt, vec![(a, seq_num(2))], move |_| ((), vec![(a, 7)]));
     let mixed = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
+        &mut rt,
         vec![(a, seq_num(3)), (b, seq_num(2))],
-        Tracked(&mut state),
-        Tracked(&authorities),
         move |view|
             {
                 let value = view.read(&a).expect("predecessor did not publish its write");
                 (value, vec![(b, value + 1)])
             },
     );
-    let passed = first.join().is_ok() && mixed.join() == Ok(7) && store.read(&b) == Some(8);
-    pool.shutdown();
+    let joined = rt.join(first).is_ok() && rt.join(mixed) == Ok(7);
+    let passed = joined && rt.store().read(&b) == Some(8);
+    rt.into_pool(|pool| pool.shutdown());
     passed
 }
 
@@ -177,67 +149,27 @@ pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
 pub fn smoke_linear_chain() -> (ok: bool) {
     let obj = obj_id(42);
     let init_objs = vec![obj];
-    let (pool, store, mut vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
-        4,
-        &init_objs,
-    );
+    let mut rt = init_runtime(4, &init_objs);
 
     let (release, wait) = std::sync::mpsc::channel();
     let h1 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
+        &mut rt,
         vec![(obj, seq_num(2))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
         move |_store|
             {
                 wait.recv().expect("release first publisher");
                 ((), vec![(obj, 1)])
             },
     );
-    let h2 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(obj, seq_num(3))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
-        move |_store| ((), vec![(obj, 2)]),
-    );
-    let h3 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(obj, seq_num(4))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
-        move |_store| ((), vec![(obj, 3)]),
-    );
+    let h2 = spawn_task(&mut rt, vec![(obj, seq_num(3))], move |_store| ((), vec![(obj, 2)]));
+    let h3 = spawn_task(&mut rt, vec![(obj, seq_num(4))], move |_store| ((), vec![(obj, 3)]));
 
-    // Close registration before the first publication; the chain then completes in log order.
-    proof {
-        vdc.close(&mut vdc_state);
-    }
+    // Register the whole chain before the first publication.
     release.send(()).expect("first publisher is waiting");
-    let joined = h1.join_with_state(Tracked(&mut vdc_state)).is_ok() && h2.join_with_state(
-        Tracked(&mut vdc_state),
-    ).is_ok() && h3.join_with_state(Tracked(&mut vdc_state)).is_ok();
-    // A failed join can leave successors pending, so skip collection and pool shutdown.
-    if !joined {
-        return false;
-    }
-    let tracked mut terminal_permits = crate::verified_rt::TerminalPermits::empty();
-    // The last join recorded the final receipt, so collection does not wait.
-    crate::verified_rt::collect_terminal_permit(
-        &mut vdc,
-        obj,
-        seq_num(5),
-        Tracked(&mut vdc_state),
-        Tracked(&mut terminal_permits),
-    );
-    let store_ok = store.read(&obj) == Some(3);
-    pool.shutdown();
+    // `finish` closes registration, joins in log order, and collects the final permit.
+    let (results, _) = rt.finish(vec![h1, h2, h3], vec![(obj, seq_num(5))]);
+    let store_ok = results.len() == 3 && rt.store().read(&obj) == Some(3);
+    rt.into_pool(|pool| pool.shutdown());
     store_ok
 }
 
@@ -246,51 +178,24 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
     let obj_a = obj_id(1);
     let obj_b = obj_id(2);
     let init_objs = vec![obj_a, obj_b];
-    let (pool, store, mut vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
-        4,
-        &init_objs,
-    );
+    let mut rt = init_runtime(4, &init_objs);
 
     let t1 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
+        &mut rt,
         vec![(obj_a, seq_num(2)), (obj_b, seq_num(2))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
         move |_store| ((), vec![(obj_a, 10), (obj_b, 20)]),
     );
-    let t2 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(obj_a, seq_num(3))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
-        move |_store| ((), vec![(obj_a, 11)]),
-    );
-    let t3 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(obj_b, seq_num(3))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
-        move |_store| ((), vec![(obj_b, 21)]),
-    );
+    let t2 = spawn_task(&mut rt, vec![(obj_a, seq_num(3))], move |_store| ((), vec![(obj_a, 11)]));
+    let t3 = spawn_task(&mut rt, vec![(obj_b, seq_num(3))], move |_store| ((), vec![(obj_b, 21)]));
     let t4 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
+        &mut rt,
         vec![(obj_a, seq_num(4)), (obj_b, seq_num(4))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
         move |_store| ((), vec![(obj_a, 12), (obj_b, 22)]),
     );
 
-    let joined = t1.join().is_ok() && t2.join().is_ok() && t3.join().is_ok() && t4.join().is_ok();
-    let store_ok = store.read(&obj_a) == Some(12) && store.read(&obj_b) == Some(22);
-    pool.shutdown();
+    let joined = [t1, t2, t3, t4].into_iter().all(|t| rt.join(t).is_ok());
+    let store_ok = rt.store().read(&obj_a) == Some(12) && rt.store().read(&obj_b) == Some(22);
+    rt.into_pool(|pool| pool.shutdown());
     joined && store_ok
 }
 
@@ -298,27 +203,12 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
 pub fn smoke_store_visibility() -> (ok: bool) {
     let obj = obj_id(7);
     let init_objs = vec![obj];
-    let (pool, store, mut vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
-        4,
-        &init_objs,
-    );
+    let mut rt = init_runtime(4, &init_objs);
 
-    let t1 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(obj, seq_num(2))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
-        move |_store| ((), vec![(obj, 55)]),
-    );
+    let t1 = spawn_task(&mut rt, vec![(obj, seq_num(2))], move |_store| ((), vec![(obj, 55)]));
     let t2 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
+        &mut rt,
         vec![(obj, seq_num(3))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
         move |read_store|
             {
                 let observed = read_store.read(&obj) == Some(55);
@@ -327,22 +217,18 @@ pub fn smoke_store_visibility() -> (ok: bool) {
     );
 
     let t3 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
+        &mut rt,
         vec![(obj, seq_num(4))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
         move |read_store| (read_store.read(&obj) == Some(55), vec![(obj, 99)]),
     );
-    let first_ok = t1.join().is_ok();
-    let second_ok = match t2.join() {
+    let first_ok = rt.join(t1).is_ok();
+    let second_ok = match rt.join(t2) {
         Ok(result) => result,
         Err(_) => false,
     };
-    let third_ok = t3.join() == Ok(true);
-    let store_ok = store.read(&obj) == Some(99);
-    pool.shutdown();
+    let third_ok = rt.join(t3) == Ok(true);
+    let store_ok = rt.store().read(&obj) == Some(99);
+    rt.into_pool(|pool| pool.shutdown());
     first_ok && second_ok && third_ok && store_ok
 }
 
@@ -350,31 +236,12 @@ pub fn smoke_store_visibility() -> (ok: bool) {
 pub fn smoke_access_rejection() -> (ok: bool) {
     let x = obj_id(81);
     let y = obj_id(82);
-    let (pool, store, mut vdc, Tracked(mut state), Tracked(authorities)) = init_runtime(
-        2,
-        &vec![x, y],
-    );
-    let writer = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(x, seq_num(2))],
-        Tracked(&mut state),
-        Tracked(&authorities),
-        move |_| ((), vec![(y, 1)]),
-    );
-    let reader = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(y, seq_num(2))],
-        Tracked(&mut state),
-        Tracked(&authorities),
-        move |view| (view.read(&x), vec![]),
-    );
-    let rejected = writer.join().is_err() && reader.join().is_err();
-    let untouched = store.read(&x).is_none() && store.read(&y).is_none();
-    pool.shutdown();
+    let mut rt = init_runtime(2, &vec![x, y]);
+    let writer = spawn_task(&mut rt, vec![(x, seq_num(2))], move |_| ((), vec![(y, 1)]));
+    let reader = spawn_task(&mut rt, vec![(y, seq_num(2))], move |view| (view.read(&x), vec![]));
+    let rejected = rt.join(writer).is_err() && rt.join(reader).is_err();
+    let untouched = rt.store().read(&x).is_none() && rt.store().read(&y).is_none();
+    rt.into_pool(|pool| pool.shutdown());
     rejected && untouched
 }
 

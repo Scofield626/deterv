@@ -3,9 +3,9 @@
 //! Each execution run uses one coordinator-owned VDC and its own history and task evidence.
 //! The proof scope assumes callers do not mix evidence from separate runs.
 //!
-//! The public `verified_rt::vdc` surface is intentionally small:
-//! `Vdc`, `VdcState`, `TaskSpec`, and the spec helpers that
-//! appear in the public `spawn_task` contract.
+//! `Runtime` owns the controller and its state; callers see `VdcState` through `Runtime::state`.
+//! The public surface is `VdcState`, `TaskSpec`, `VTaskId`, and the spec helpers that `Runtime`
+//! contracts name.
 //!
 //! - `controller.rs`: construction and task-ID allocation
 //! - `history.rs`: verified registration and closure steps that update `VdcState`
@@ -22,7 +22,8 @@ mod proof;
 mod spec;
 mod task_spec;
 
-pub use controller::{VTaskId, Vdc};
+pub use controller::VTaskId;
+pub(crate) use controller::Vdc;
 pub use spec::{
     first_occurrence_map, obj_versions_access_set, obj_versions_match_registered_view,
     registered_task, registered_version_from_view, registered_view_after_verified_rt_registration,
