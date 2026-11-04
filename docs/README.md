@@ -7,6 +7,7 @@
 - [Trusted-code inventory](verus-tcb.md).
 - [Unverified Tokio runtime](unverified-runtime.md).
 - [Coding style](coding-style.md).
+- [Lessons from Verified Node Replication](vnr-lessons.md) — structure to adopt, status, and refactoring order.
 
 The [archive](archive/) contains superseded implementation plans and progress records.
 Their old paths, theorem names, and verification counts describe earlier implementations.

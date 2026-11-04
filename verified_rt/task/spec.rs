@@ -2,11 +2,14 @@
 use std::sync::Arc;
 
 use crate::framework::permissions::ObjInvariant;
+use crate::framework::spec::sequential::log_task_ids;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{AuthorityCell, PriorCell};
+use crate::verified_rt::spec::Authorities;
 use crate::verified_rt::vdc::{
-    first_occurrence_map, next_slot_seq, obj_versions_access_set, prior_slot_seq, task_spec_well_formed, VdcState,
+    first_occurrence_map, next_slot_seq, obj_versions_access_set,
+    obj_versions_match_registered_view, prior_slot_seq, task_spec_well_formed, Vdc, VdcState,
     VerifiedRtExecHandleBundle,
 };
 use vstd::imap::IMap;
@@ -89,6 +92,33 @@ pub open spec fn genesis_auth_ids_agree(
         obj_versions_access_set(obj_versions).contains(obj) ==> st.auth_ids().contains_key(obj)
             && authority_handles.contains_key(obj) && st.auth_ids()[obj]
             == authority_handles[obj].constant().1
+}
+
+/// The spawn precondition shared by all spawn functions, apart from the task body's.
+pub open spec fn spawn_requires(
+    vdc: Vdc,
+    st: VdcState,
+    authorities: Authorities,
+    task_id: TaskId,
+    obj_versions: Seq<(ObjId, SeqNum)>,
+) -> bool {
+    &&& vdc.cells_match(st)
+    &&& st.wf()
+    &&& !st.is_closed()
+    &&& st.allocated_task_ids().contains(task_id)
+    &&& !log_task_ids(st.log()).contains(task_id)
+    &&& obj_versions_match_registered_view(st.registered(), obj_versions)
+    &&& forall|obj: ObjId|
+        #![auto]
+        obj_versions_access_set(obj_versions).contains(obj) && st.registered().contains_key(obj)
+            ==> st.registered()[obj].value < MAX_VERSION
+    &&& authorities.wf()
+    &&& forall|obj: ObjId|
+        #![auto]
+        obj_versions_access_set(obj_versions).contains(obj) ==> authorities.handles.contains_key(
+            obj,
+        )
+    &&& genesis_auth_ids_agree(st, authorities.handles, obj_versions)
 }
 
 pub open spec fn task_authority_handles(

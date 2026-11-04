@@ -4,12 +4,11 @@ use std::vec::Vec;
 
 use super::completion::{publish_successor_cells, TaskCompletion};
 use super::spec::{
-    authority_ids, genesis_auth_ids_agree, task_authority_handles, task_inputs, TaskRegistration,
+    authority_ids, spawn_requires, task_authority_handles, task_inputs, TaskRegistration,
 };
 use super::TaskHandle;
 use crate::framework::commit::commit_effects;
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
-use crate::framework::spec::sequential::{log_task_ids, Transaction};
 use crate::framework::spec::task::TaskSemantics;
 use crate::framework::store::{
     deterministic_body, reject_access, write_data_objs, writes_within_access, CommitStore,
@@ -22,9 +21,8 @@ use crate::verified_rt::spec::Authorities;
 use crate::verified_rt::vdc::{
     first_occurrence_map, lemma_first_occurrence_entry, lemma_next_slot_seq_entry,
     lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj, next_slot_seq,
-    obj_versions_access_set, obj_versions_match_registered_view, prior_slot_seq,
-    registered_view_after_verified_rt_registration, task_spec_well_formed, TaskSpec, VTaskId, Vdc,
-    VdcState, VerifiedRtExecHandleBundle,
+    obj_versions_access_set, prior_slot_seq, registered_task, task_spec_well_formed, TaskSpec,
+    VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
 };
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -89,46 +87,11 @@ pub(super) fn spawn_task_impl<
     detached: bool,
 ) -> (result: Spawned<T>)
     requires
-        old(vdc).cells_match(*old(vdc_state)),
+        spawn_requires(*old(vdc), *old(vdc_state), *authorities, task.id(), task_spec.view()),
         forall|view: &TaskStore<S>| body.requires((view,)),
         deterministic_body(body, semantics),
-        old(vdc_state).wf(),
-        !old(vdc_state).is_closed(),
-        old(vdc_state).allocated_task_ids().contains(task.id()),
-        !log_task_ids(old(vdc_state).log()).contains(task.id()),
-        obj_versions_match_registered_view(old(vdc_state).registered(), task_spec.view()),
-        forall|obj: ObjId|
-            #![auto]
-            obj_versions_access_set(task_spec.view()).contains(obj) && old(
-                vdc_state,
-            ).registered().contains_key(obj) ==> old(vdc_state).registered()[obj].value
-                < MAX_VERSION,
-        authorities.wf(),
-        forall|obj: ObjId|
-            #![auto]
-            obj_versions_access_set(task_spec.view()).contains(obj)
-                ==> authorities.handles.contains_key(obj),
-        genesis_auth_ids_agree(*old(vdc_state), authorities.handles, task_spec.view()),
     ensures
-        vdc.cells_match(*vdc_state),
-        vdc.next_id() == old(vdc).next_id(),
-        vdc_state.wf(),
-        !vdc_state.is_closed(),
-        vdc_state.allocated_task_ids() == old(vdc_state).allocated_task_ids(),
-        vdc_state.completed() == old(vdc_state).completed(),
-        vdc_state.auth_ids() == old(vdc_state).auth_ids(),
-        vdc_state.log() == old(vdc_state).log().push(
-            Transaction {
-                task_id: task.id(),
-                access_set: obj_versions_access_set(task_spec.view()),
-            },
-        ),
-        registered_view_after_verified_rt_registration(
-            old(vdc_state).registered(),
-            vdc_state.registered(),
-            task_spec.view(),
-        ),
-        vdc_state.keeps_outputs(*old(vdc_state)),
+        registered_task(*old(vdc), *vdc, *old(vdc_state), *vdc_state, task.id(), task_spec.view()),
         // Both branches submit the worker, so the registered task can run.
         match result {
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
