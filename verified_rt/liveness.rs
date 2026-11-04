@@ -54,7 +54,7 @@ impl<S: CommitStore> Runtime<S> {
     /// Complete a registered run, joining tasks in log order and collecting every terminal permit.
     /// The returning result certifies all task IDs and serial object versions, not store values.
     /// The caller supplies each registered object's terminal slot exactly once.
-    /// Handles belong to this runtime's run, as required by `Vdc`.
+    /// Handles must come from this runtime.
     /// This restriction is assumed; the contracts do not prove the origin of empty-access handles.
     pub fn finish<T>(
         &mut self,
