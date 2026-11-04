@@ -13,8 +13,8 @@ use super::vdc::{
     first_occurrence_map, registered_task, TaskSpec, VTaskId, Vdc, VdcState, VdcView,
 };
 use crate::framework::spec::sequential::Transaction;
-use crate::framework::spec::task::TaskSemantics;
-use crate::framework::store::{deterministic_body, CommitStore, ReadWrite, StoreHandle, TaskStore};
+use crate::framework::spec::task::Task;
+use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -164,28 +164,22 @@ impl<S: CommitStore> Runtime<S> {
 
 impl<S: CommitStore + 'static> Runtime<S> {
     /// Register a task and enqueue its async lifecycle on a worker-local executor.
-    pub fn spawn<
-        F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
-        T: Send + 'static,
-    >(
+    pub fn spawn<R: Send + 'static, T: Task<S::Value, Output = R> + Send + 'static>(
         &mut self,
         task_spec: TaskSpec,
         task: VTaskId,
-        Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
-        body: F,
-    ) -> (handle: TaskHandle<T>)
+        body: T,
+    ) -> (handle: TaskHandle<R>)
         requires
             old(self).wf(),
             spawn_requires(old(self).state(), task.id(), task_spec.view()),
-            forall|view: &TaskStore<S>| body.requires((view,)),
-            deterministic_body(body, semantics),
         ensures
             self.wf(),
             self.same_inputs(old(self)),
             registered_task(old(self).state(), self.state(), task.id(), task_spec.view()),
             handle.wf(),
             handle.task_id() == task.id(),
-            handle.result() == semantics(old(self).inputs(task_spec.view())).result,
+            handle.result() == body.semantics()(old(self).inputs(task_spec.view())).result,
             self.state().registered_outputs(task.id(), handle.outputs()),
     {
         match spawn_task_impl(
@@ -196,7 +190,6 @@ impl<S: CommitStore + 'static> Runtime<S> {
             task,
             Tracked(self.state.borrow_mut()),
             Tracked(self.authorities.borrow()),
-            Ghost(semantics),
             body,
             false,
         ) {
@@ -210,27 +203,21 @@ impl<S: CommitStore + 'static> Runtime<S> {
     /// Uses the same registration and worker lifecycle without allocating a result channel.
     /// Callers provide any completion accounting they need.
     /// Pool shutdown drains these tasks through commit and successor publication.
-    pub fn spawn_detached<
-        F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
-        T: Send + 'static,
-    >(
+    pub fn spawn_detached<R: Send + 'static, T: Task<S::Value, Output = R> + Send + 'static>(
         &mut self,
         task_spec: TaskSpec,
         task: VTaskId,
-        Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
-        body: F,
-    ) -> (submitted: Submitted<(T, Tracked<TaskCompletion>)>)
+        body: T,
+    ) -> (submitted: Submitted<(R, Tracked<TaskCompletion>)>)
         requires
             old(self).wf(),
             spawn_requires(old(self).state(), task.id(), task_spec.view()),
-            forall|view: &TaskStore<S>| body.requires((view,)),
-            deterministic_body(body, semantics),
         ensures
             self.wf(),
             self.same_inputs(old(self)),
             registered_task(old(self).state(), self.state(), task.id(), task_spec.view()),
             // The pool accepted this task's worker.
-            forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+            forall|out: (R, Tracked<TaskCompletion>)| #[trigger]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
     {
         match spawn_task_impl(
@@ -241,7 +228,6 @@ impl<S: CommitStore + 'static> Runtime<S> {
             task,
             Tracked(self.state.borrow_mut()),
             Tracked(self.authorities.borrow()),
-            Ghost(semantics),
             body,
             true,
         ) {

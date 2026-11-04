@@ -1,10 +1,11 @@
 //! Optimistic adapters for the existing offered-load comparison.
 //! Timing and workload setup remain outside Verus verification.
+use super::runtime::{Reader, Unchecked};
 use super::workload::{calibrated_work, spin_until, summarize, RoundStats};
 use crate::framework::store::StoreHandle;
 use crate::framework::types::ObjId;
 use crate::unverified_rt;
-use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore, ReadView};
+use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore};
 use crate::verified_rt::TrustedPool;
 use std::time::Instant;
 
@@ -84,7 +85,7 @@ pub fn run_round_verified_optimistic(
                 .iter()
                 .cloned()
                 .map(|request| {
-                    move |view: &mut ReadView<InMemoryOptimisticStore<()>>| {
+                    Unchecked(move |view: &mut Reader<()>| {
                         let writes = execute(
                             &request,
                             spin_iters,
@@ -94,7 +95,7 @@ pub fn run_round_verified_optimistic(
                             },
                         );
                         ((), writes)
-                    }
+                    })
                 })
                 .collect::<Vec<_>>()
         },

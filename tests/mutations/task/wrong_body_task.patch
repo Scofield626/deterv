@@ -1,11 +1,13 @@
-# expect: tests/verus/task_semantics.rs: assertion failed
+# expect: tests/verus/../../framework/spec/task.rs: postcondition not satisfied
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -123,5 +123,5 @@
-             copy_spec(view.inputs(), source, destination).writes == out.1@,
-         { copy(view.read(&source), destination) };
--    assert(deterministic_body(body, |values| copy_spec(values, source, destination)));
-+    assert(deterministic_body(body, |values| copy_spec(values, source, source)));
- }
+@@ -124,7 +124,7 @@
+     type Output = u64;
  
+     open spec fn semantics(&self) -> TaskSemantics<u64, u64> {
+-        |values| copy_spec(values, self.source, self.destination)
++        |values| copy_spec(values, self.source, self.source)
+     }
+ 
+     fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: (u64, Vec<(ObjId, u64)>)) {

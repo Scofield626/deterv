@@ -6,9 +6,7 @@ use framework::commit::{commit_effects, permits_match_invariants};
 use framework::permissions::{ObjInvariant, Permit, PermitList};
 use framework::proof::task::lemma_task_value_refinement;
 use framework::spec::task::*;
-use framework::store::{
-    deterministic_body, CommitStore, ReadWrite, StoreHandle, StoreWitness, TaskStore,
-};
+use framework::store::{CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use framework::types::{ObjId, TaskId};
 use std::sync::Arc;
 use vstd::prelude::*;
@@ -116,14 +114,25 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
     (result, witness, Ghost(execution))
 }
 
-/// A body that reads through its task facade discharges the deterministic-task contract.
-pub fn copy_body<S: CommitStore<Value = u64>>(source: ObjId, destination: ObjId) {
-    let body = move |view: &TaskStore<S>| -> (out: (u64, Vec<(ObjId, u64)>))
-        ensures
-            copy_spec(view.inputs(), source, destination).result == out.0,
-            copy_spec(view.inputs(), source, destination).writes == out.1@,
-        { copy(view.read(&source), destination) };
-    assert(deterministic_body(body, |values| copy_spec(values, source, destination)));
+/// A task that reads through its view discharges the deterministic-task contract.
+pub struct CopyTask {
+    pub source: ObjId,
+    pub destination: ObjId,
+}
+
+impl Task<u64> for CopyTask {
+    type Output = u64;
+
+    open spec fn semantics(&self) -> TaskSemantics<u64, u64> {
+        |values| copy_spec(values, self.source, self.destination)
+    }
+
+    fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: (u64, Vec<(ObjId, u64)>)) {
+        let out = copy(view.get(self.source), self.destination);
+        // The last read is the source, so the read set covers it.
+        assert(read_set(view.reads()).contains(view.reads().last()));
+        out
+    }
 }
 
 /// Two dependent tasks use the same theorem, including absent sources and aliased objects.

@@ -1,7 +1,7 @@
 //! Experimental async runtime with verified permit and commit orchestration.
 //!
 //! Worker threads host Tokio local executors. Dependency waits suspend futures;
-//! task bodies retain the synchronous, access-checked callback API.
+//! tasks run synchronously through the access-checked `TaskStore` view.
 //! Factories cross threads instead of futures because Verus currently rejects
 //! auto-trait checking for verified async functions (upstream issue #2323).
 //!
@@ -29,7 +29,7 @@
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` and the assumed `ObjId` key model |
 //! | `TrustedPool`, `PoolHandle`, `LocalFuture`, `block_on` | Tokio local executors + `std::thread` |
 //! | `InMemoryStore`                | Sample `CommitStore` implementation   |
-//! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
+//! | User `Task` impls              | `Task::run`'s postcondition is checked for verified tasks and assumed for unverified ones (`framework/spec/task.rs`) |
 //!
 //! `framework/store.rs` holds the trusted store operations, including `StoreWitness` and `reject_access`.
 //! `docs/verus-tcb.md` lists every trusted item.

@@ -1,6 +1,6 @@
 //! Committed-execution predicates shared by the validator and serial refinement proof.
-use super::speculation::{read_set, Execution, ReadView};
-use crate::framework::spec::task::{values_after, values_agree_on, TaskOutput};
+use super::speculation::Execution;
+use crate::framework::spec::task::{read_set, values_after, values_agree_on, Task, TaskOutput};
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
@@ -8,18 +8,18 @@ use vstd::prelude::*;
 verus! {
 
 /// Each execution's result and ordered writes.
-pub(super) open spec fn committed_outputs<F, V, R>(committed: Seq<Execution<F, V, R>>) -> Seq<
+pub(super) open spec fn committed_outputs<T, V, R>(committed: Seq<Execution<T, V, R>>) -> Seq<
     TaskOutput<V, R>,
 > {
     committed.map_values(
-        |e: Execution<F, V, R>| TaskOutput { result: e.result(), writes: e.writes() },
+        |e: Execution<T, V, R>| TaskOutput { result: e.result(), writes: e.writes() },
     )
 }
 
 /// Values after applying each execution's writes in input order.
-pub(super) open spec fn apply_committed<F, V, R>(
+pub(super) open spec fn apply_committed<T, V, R>(
     values: IMap<ObjId, V>,
-    committed: Seq<Execution<F, V, R>>,
+    committed: Seq<Execution<T, V, R>>,
 ) -> IMap<ObjId, V> {
     values_after(values, committed_outputs(committed))
 }
@@ -29,11 +29,11 @@ pub(super) open spec fn apply_committed<F, V, R>(
 #[verifier::prophetic]
 pub(super) open spec fn committed_executions<
     S: OptimisticCommitStore,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+    T: Task<S::Value, Output = R>,
     R,
 >(
-    committed: Seq<Execution<F, S::Value, R>>,
-    tasks: Seq<F>,
+    committed: Seq<Execution<T, S::Value, R>>,
+    tasks: Seq<T>,
     results: Seq<R>,
     initial: IMap<ObjId, S::Value>,
 ) -> bool {

@@ -1,4 +1,4 @@
-//! Task value semantics, independent of a scheduler or storage implementation.
+//! Task value semantics and the task contract, independent of a scheduler or storage.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
@@ -13,6 +13,55 @@ pub struct TaskOutput<V, R> {
 
 /// Immutable task parameters belong in this fixed specification function.
 pub type TaskSemantics<V, R> = spec_fn(IMap<ObjId, V>) -> TaskOutput<V, R>;
+
+/// Read access for one task invocation.
+/// Each read returns the view's value, leaves the values unchanged, and records its object.
+pub trait TaskView {
+    type Value;
+
+    /// The values the task may read.
+    spec fn values(&self) -> IMap<ObjId, Self::Value>;
+
+    /// Objects read so far, in order, including repeated reads and absent objects.
+    spec fn reads(&self) -> Seq<ObjId>;
+
+    fn get(&mut self, object: ObjId) -> (value: Option<Self::Value>)
+        ensures
+            value == old(self).values().get(object),
+            self.values() == old(self).values(),
+            self.reads() == old(self).reads().push(object),
+    ;
+}
+
+/// A task pairs its specification with code that follows it.
+/// Immutable task parameters live in `self`; both runtimes run the same task type.
+pub trait Task<V> {
+    type Output;
+
+    spec fn semantics(&self) -> TaskSemantics<V, Self::Output>;
+
+    /// Return `semantics` of the view's values; the objects read must determine that output.
+    /// Verus checks this for verified tasks; otherwise it is the deterministic-task assumption.
+    fn run<View: TaskView<Value = V>>(&self, view: &mut View) -> (out: (
+        Self::Output,
+        Vec<(ObjId, V)>,
+    ))
+        ensures
+            self.semantics()(old(view).values()).result == out.0,
+            self.semantics()(old(view).values()).writes == out.1@,
+            reads_determine_output(self.semantics(), old(view).values(), read_set(view.reads())),
+    ;
+}
+
+/// Each task's specification, in order.
+pub open spec fn task_semantics<V, T: Task<V>>(tasks: Seq<T>) -> Seq<TaskSemantics<V, T::Output>> {
+    tasks.map_values(|task: T| task.semantics())
+}
+
+/// Objects named by a read sequence.
+pub open spec fn read_set(reads: Seq<ObjId>) -> ISet<ObjId> {
+    ISet::new(|obj: ObjId| exists|i: int| 0 <= i < reads.len() && #[trigger] reads[i] == obj)
+}
 
 /// A mathematical record of one completed invocation, not storage application evidence.
 pub struct TaskExecution<V, R> {

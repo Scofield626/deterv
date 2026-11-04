@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use super::runtime::DirectStore;
 use crate::framework::spec::sequential::sequential_execution;
-use crate::framework::spec::task::TaskOutput;
-use crate::framework::store::{StoreHandle, TaskStore};
+use crate::framework::spec::task::{Task, TaskOutput, TaskSemantics, TaskView};
+use crate::framework::store::StoreHandle;
 use crate::framework::types::*;
 use crate::verified_rt::pool::no_pool_job_panics;
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
@@ -12,6 +12,44 @@ use crate::verified_rt::{InMemoryStore, Runtime, TaskHandle, TaskSpec, TrustedPo
 use vstd::prelude::*;
 
 verus! {
+
+/// Write `value` to `x` and `y` without reading.
+pub struct WriteBoth {
+    pub x: ObjId,
+    pub y: ObjId,
+    pub value: u64,
+}
+
+impl Task<u64> for WriteBoth {
+    type Output = ();
+
+    open spec fn semantics(&self) -> TaskSemantics<u64, ()> {
+        |_inputs|
+            TaskOutput { result: (), writes: seq![(self.x, self.value), (self.y, self.value)] }
+    }
+
+    fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, u64)>)) {
+        let mut writes = Vec::new();
+        writes.push((self.x, self.value));
+        writes.push((self.y, self.value));
+        ((), writes)
+    }
+}
+
+/// Neither read nor write.
+pub struct Noop;
+
+impl Task<u64> for Noop {
+    type Output = ();
+
+    open spec fn semantics(&self) -> TaskSemantics<u64, ()> {
+        |_inputs| TaskOutput { result: (), writes: Seq::empty() }
+    }
+
+    fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, u64)>)) {
+        ((), Vec::new())
+    }
+}
 
 /// Construction only; carries no history, execution, or completion claims.
 #[verifier::external_body]
@@ -132,23 +170,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             Some(task) => task,
             None => return false,
         };
-        let handle = rt.spawn(
-            spec,
-            task,
-            Ghost(
-                |_inputs: IMap<ObjId, u64>| TaskOutput { result: (), writes: seq![(x, i), (y, i)] },
-            ),
-            move |_view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
-                ensures
-                    out.1@ == seq![(x, i), (y, i)],
-                {
-                    let mut writes = Vec::new();
-                    writes.push((x, i));
-                    writes.push((y, i));
-                    assert(writes@ =~= seq![(x, i), (y, i)]);
-                    ((), writes)
-                },
-        );
+        let handle = rt.spawn(spec, task, WriteBoth { x, y, value: i });
         proof {
             assert(rt.state().registered() =~= IMap::<ObjId, SeqNum>::empty().insert(
                 x,
@@ -168,18 +190,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         Some(task) => task,
         None => return false,
     };
-    let empty_handle = rt.spawn(
-        empty,
-        task,
-        Ghost(
-            |_inputs: IMap<ObjId, u64>|
-                TaskOutput { result: (), writes: Seq::<(ObjId, u64)>::empty() },
-        ),
-        |_view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
-            ensures
-                out.1@ == Seq::<(ObjId, u64)>::empty(),
-            { ((), Vec::new()) },
-    );
+    let empty_handle = rt.spawn(empty, task, Noop);
     handles.push(empty_handle);
     let ghost log = rt.state().log();
     let ghost registered = rt.state().registered();

@@ -58,7 +58,7 @@ impl TaskRegistration {
     }
 }
 
-/// The spawn precondition shared by all spawn functions, apart from the runtime's and the body's.
+/// The spawn precondition shared by all spawn functions, apart from the runtime's `wf`.
 pub open spec fn spawn_requires(
     st: VdcState,
     task_id: TaskId,

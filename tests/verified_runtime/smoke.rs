@@ -135,7 +135,7 @@ pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
         vec![(a, seq_num(3)), (b, seq_num(2))],
         move |view|
             {
-                let value = view.read(&a).expect("predecessor did not publish its write");
+                let value = view.get(a).expect("predecessor did not publish its write");
                 (value, vec![(b, value + 1)])
             },
     );
@@ -211,7 +211,7 @@ pub fn smoke_store_visibility() -> (ok: bool) {
         vec![(obj, seq_num(3))],
         move |read_store|
             {
-                let observed = read_store.read(&obj) == Some(55);
+                let observed = read_store.get(obj) == Some(55);
                 (observed, vec![])
             },
     );
@@ -219,7 +219,7 @@ pub fn smoke_store_visibility() -> (ok: bool) {
     let t3 = spawn_task(
         &mut rt,
         vec![(obj, seq_num(4))],
-        move |read_store| (read_store.read(&obj) == Some(55), vec![(obj, 99)]),
+        move |read_store| (read_store.get(obj) == Some(55), vec![(obj, 99)]),
     );
     let first_ok = rt.join(t1).is_ok();
     let second_ok = match rt.join(t2) {
@@ -238,7 +238,7 @@ pub fn smoke_access_rejection() -> (ok: bool) {
     let y = obj_id(82);
     let mut rt = init_runtime(2, &vec![x, y]);
     let writer = spawn_task(&mut rt, vec![(x, seq_num(2))], move |_| ((), vec![(y, 1)]));
-    let reader = spawn_task(&mut rt, vec![(y, seq_num(2))], move |view| (view.read(&x), vec![]));
+    let reader = spawn_task(&mut rt, vec![(y, seq_num(2))], move |view| (view.get(x), vec![]));
     let rejected = rt.join(writer).is_err() && rt.join(reader).is_err();
     let untouched = rt.store().read(&x).is_none() && rt.store().read(&y).is_none();
     rt.into_pool(|pool| pool.shutdown());

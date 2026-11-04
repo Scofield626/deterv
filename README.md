@@ -40,9 +40,10 @@ Stored-value equality remains a [written argument](docs/task-semantics.md#condit
 
 The optimistic runtime validates recorded reads and commits transactions in input order.
 A read is stale when an earlier commit in the same batch wrote its object; the runtime retries a transaction with a stale read.
-Verus proves callback completion and final values from committed writes.
+Verus proves task completion and final values from committed writes.
 It also proves that each committed read observed the value left by preceding commits.
-For callbacks that satisfy `deterministic_optimistic_task`, it proves that results and final values equal sequential execution of their specifications.
+Both runtimes take tasks that implement the `Task` trait, which pairs a specification with code that follows it.
+For the optimistic runtime, Verus proves that results and final values equal sequential execution of those specifications.
 
 These guarantees apply to successful completed runs; neither proof establishes eventual completion.
 

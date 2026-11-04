@@ -1,13 +1,11 @@
 //! Join, validate, retry, and commit speculative executions in input order.
 use super::commit::commit_writes;
 use super::spec::{apply_committed, committed_executions, committed_outputs};
-use super::speculation::{
-    does_not_panic, read_set, speculate, speculated, Execution, ReadView, Speculation,
-};
+use super::speculation::{does_not_panic, speculate, speculated, Execution, Speculation};
 use super::validation::validate_reads;
 use super::workers::submit_epoch;
 use super::{finish_epoch, EpochOutput};
-use crate::framework::spec::task::values_agree_on;
+use crate::framework::spec::task::{read_set, values_agree_on, Task};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{no_pool_job_panics, PoolHandle, TrustedPool};
@@ -27,17 +25,15 @@ broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties}
 pub fn run_epoch<
     S: OptimisticCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    T: Task<S::Value, Output = R> + Send + 'static,
 >(
     store: StoreHandle<S, Optimistic>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     pool: &TrustedPool,
-    tasks: Vec<F>,
-) -> (out: Result<EpochOutput<S, R, F>, String>) where S::Value: 'static
+    tasks: Vec<T>,
+) -> (out: Result<EpochOutput<S, R, T>, String>) where S::Value: 'static
     requires
         old(epoch_local_committed).values() == IMap::<ObjId, S::Value>::empty(),
-        forall|j: int, view: &mut ReadView<S>|
-            0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
     ensures
         out is Ok ==> out->Ok_0.completed(tasks@, store.values()),
         out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
@@ -58,7 +54,7 @@ pub fn run_epoch<
 
     let ghost handles = jobs@;
     // One record per task: the attempt that committed; attempts that failed validation are dropped.
-    let tracked mut committed: Seq<Execution<F, S::Value, R>> = Seq::tracked_empty();
+    let tracked mut committed: Seq<Execution<T, S::Value, R>> = Seq::tracked_empty();
 
     // Join, validate, retry if needed, and commit each task in input order.
     // Join every speculation even after a failure, so no worker still reads storage.
@@ -70,10 +66,8 @@ pub fn run_epoch<
             n == input.len() == handles.len(),
             *shared == initial,
             results.len() == i,
-            forall|j: int, view: &mut ReadView<S>|
-                0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
-            forall|j: int, out: (F, Option<Speculation<F, S::Value, R>>)|
-                0 <= j < n && #[trigger] handles[j].predicate(out) ==> speculated::<S, F, R>(
+            forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
+                0 <= j < n && #[trigger] handles[j].predicate(out) ==> speculated::<S, T, R>(
                     out,
                     input[j],
                     j as nat,
@@ -86,7 +80,7 @@ pub fn run_epoch<
                 initial.values(),
                 committed,
             ),
-            committed_executions::<S, F, R>(committed, input, results@, initial.values()),
+            committed_executions::<S, T, R>(committed, input, results@, initial.values()),
     {
         if failure.is_none() {
             match commit_next(
@@ -112,32 +106,30 @@ pub fn run_epoch<
 
 /// Join the next task, accept or retry it once, and extend the committed prefix by one.
 /// Under the no-panic hypotheses, returning preserves earlier commits and advances the prefix.
-fn commit_next<S: OptimisticCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>)>(
-    job: PoolHandle<(F, Option<Speculation<F, S::Value, R>>)>,
+fn commit_next<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
+    job: PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>,
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     results: &mut Vec<R>,
-    Tracked(committed): Tracked<&mut Seq<Execution<F, S::Value, R>>>,
-    Ghost(tasks): Ghost<Seq<F>>,
+    Tracked(committed): Tracked<&mut Seq<Execution<T, S::Value, R>>>,
+    Ghost(tasks): Ghost<Seq<T>>,
 ) -> (out: Result<(), String>)
     requires
         old(results).len() < tasks.len(),
         // Results, execution evidence, and storage describe the same committed prefix.
-        committed_executions::<S, F, R>(*old(committed), tasks, old(results)@, store.values()),
+        committed_executions::<S, T, R>(*old(committed), tasks, old(results)@, store.values()),
         store.layered_values(*old(epoch_local_committed)) == apply_committed(
             store.values(),
             *old(committed),
         ),
         // The next job belongs to the next input task, which can run again on retry.
-        forall|joined: (F, Option<Speculation<F, S::Value, R>>)| #[trigger]
-            job.predicate(joined) ==> speculated::<S, F, R>(
+        forall|joined: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
+            job.predicate(joined) ==> speculated::<S, T, R>(
                 joined,
                 tasks[old(results).len() as int],
                 old(results).len() as nat,
                 store.values(),
             ),
-        forall|view: &mut ReadView<S>| #[trigger]
-            tasks[old(results).len() as int].requires((view,)),
     ensures
         no_pool_job_panics() && does_not_panic(tasks[old(results).len() as int]) ==> out is Ok,
         // A successful step adds one result; failure preserves the prefix length.
@@ -149,7 +141,7 @@ fn commit_next<S: OptimisticCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(
         // Earlier results and executions stay unchanged, and the extended prefix remains valid.
         results@.take(old(results).len() as int) == old(results)@,
         committed.take(old(committed).len() as int) == *old(committed),
-        committed_executions::<S, F, R>(*committed, tasks, results@, store.values()),
+        committed_executions::<S, T, R>(*committed, tasks, results@, store.values()),
         store.layered_values(*epoch_local_committed) == apply_committed(store.values(), *committed),
         out is Err ==> epoch_local_committed.values() == old(epoch_local_committed).values(),
 {
@@ -186,20 +178,15 @@ fn commit_next<S: OptimisticCommitStore, R, F: Fn(&mut ReadView<S>) -> (R, Vec<(
 /// Keep a joined speculation if no commit this epoch wrote an object it read; otherwise retry it.
 /// No commit can race with the retry, so its reads need no second validation.
 /// Only a failed join or a callback panic returns an error.
-fn accept_speculation<
-    S: OptimisticCommitStore,
-    R,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(
-    joined: Result<(F, Option<Speculation<F, S::Value, R>>), String>,
+fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
+    joined: Result<(T, Option<Speculation<T, S::Value, R>>), String>,
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
-    Ghost(task): Ghost<F>,
+    Ghost(task): Ghost<T>,
     Ghost(task_id): Ghost<nat>,
-) -> (out: Result<Speculation<F, S::Value, R>, String>)
+) -> (out: Result<Speculation<T, S::Value, R>, String>)
     requires
-        joined matches Ok(joined) ==> speculated::<S, F, R>(joined, task, task_id, store.values()),
-        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
+        joined matches Ok(joined) ==> speculated::<S, T, R>(joined, task, task_id, store.values()),
     ensures
         epoch_local_committed.values() == old(epoch_local_committed).values(),
         joined is Ok && does_not_panic(task) ==> out is Ok,

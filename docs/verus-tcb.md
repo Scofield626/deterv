@@ -17,11 +17,11 @@ Scope notes:
 
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
-For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
+For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes those premises in Verus from each task's contract.
 For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
 The pessimistic runtime's checked theorem covers final versions and task completion.
-Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `Runtime::spawn` precondition.
-Verus checks it for verified bodies; the unchecked harness adapters assume it.
+Both runtimes take tasks that implement the trusted `Task` trait in `framework/spec/task.rs`; the postcondition of `Task::run` states the deterministic-task assumption.
+Verus checks it for verified tasks; the unchecked harness adapter `Unchecked` assumes it.
 
 ## Summary of TSM-refactor trust changes
 
@@ -65,8 +65,7 @@ An auditor reads these items as well:
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
 - `verified_optimistic_rt/liveness.rs`: the statement of `run_epoch_to_completion`.
 - `verified_optimistic_rt/refinement.rs`: the statement of `EpochOutput::lemma_serial_results`.
-- `verified_optimistic_rt/speculation/spec.rs`: `deterministic_optimistic_task`, the read-set and view definitions it uses, and the `does_not_panic` assumption.
-- `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` value and read views.
+- `verified_optimistic_rt/speculation/spec.rs`: the `does_not_panic` assumption.
 - `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
 
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
@@ -123,7 +122,7 @@ They establish premises of `VdcState::finish` and `Runtime::finish`; the verifie
   The authority distinguishes runs on one store, whose versions restart.
   Nothing yet relates `value_at` across versions, so it describes reads but not application.
   Justification: `CommitStore::store_read` is an external runtime effect.
-  Downstream callers: `TaskStore::read`, whose value is the task's `inputs()` entry.
+  Downstream callers: `TaskStore::get`, whose value is the task's `values()` entry.
 
 - `StoreHandle<S, Optimistic>` operations (`external_body`) and `values` (`uninterp spec`)
   Trusted predicate: `read` returns an object's current value, and `contains` reports whether the object has a value.
@@ -134,9 +133,34 @@ They establish premises of `VdcState::finish` and `Runtime::finish`; the verifie
   `contains` and mutating operations take `&mut self`, so implementations need no locks, and `values` changes only under exclusive ownership.
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
 
-`TaskStore::read` is verified and checks declared access before using the trusted read above.
+`TaskStore::get` is verified against `TaskView::get` and checks declared access before using the trusted read above.
 `reject_access` is a trusted, unconditionally panicking failure shell.
 See [task semantics](task-semantics.md) for assumptions about access to shared store state, including through captured references.
+
+### `framework/spec/task.rs`: the task contract
+
+`TaskView` and `Task` are trusted interfaces, like VNR's `Dispatch`.
+`TaskView::get` returns `values().get(object)`, leaves `values()` unchanged, and appends `object` to `reads()`.
+`TaskStore` and `ReadView` implement it, and Verus checks their `get` against it.
+`Task::run` returns `semantics()` of the view's entry values, and the objects it read determine that output.
+Verus checks this for verified tasks; for an unverified task, such as one wrapped by the harness's `Unchecked`, it is the deterministic-task assumption.
+`read_set` and `task_semantics` are definitions that the theorems name.
+
+The traits replace two closure contracts and the ghost semantics that callers passed with them:
+
+| Before | After |
+|---|---|
+| `deterministic_body(body, semantics)` (`Runtime::spawn`, `spawn_detached`): every `body.ensures((view,), out)` for `view: &TaskStore` has `semantics(view.inputs())` with result `out.0` and writes `out.1@` | `Task::run`'s result and writes clauses for every view, with `body.semantics()` and `values()` |
+| `deterministic_optimistic_task(task, semantics)` (`run_epoch_to_completion`, `lemma_serial_results`): the same for every fresh `ReadView`, plus `reads_determine_output(semantics, view.values(), read_set(final(view).reads()))` | `Task::run`'s three clauses; runtimes still pass fresh views |
+| `forall view: body.requires((view,))` (`Runtime::spawn`, `spawn_detached`) and `forall j, view: tasks@[j].requires((view,))` (`run_epoch`, `run_epoch_to_completion`) | none; `run` has no precondition |
+| `Ghost(semantics)`, and `semantics.len() == tasks.len()` for a sequence | `body.semantics()` and `task_semantics(tasks)` |
+| `handle.result() == semantics(old(self).inputs(view)).result` | `handle.result() == body.semantics()(old(self).inputs(view)).result` |
+| results and storage equal `sequential_outputs(initial, semantics)` | the same over `task_semantics(tasks)` |
+
+`run` must meet its contract on any view, not only a fresh one.
+Exec code cannot observe `reads()`, and earlier reads only enlarge the read set, so a task that meets the contract on fresh views meets it on all views.
+Pessimistic tasks now also state read coverage, which the pessimistic runtime does not use.
+`call_task` changed with them: its `requires` on the closure is gone, and its `Some` result satisfies `call_ensures(T::run::<ReadView<S>>, (task, r), output)` where it satisfied `task.ensures((r,), output)`.
 
 ### `verified_rt/pool.rs` and `shared/worker_pool.rs`
 
@@ -394,8 +418,8 @@ The other contracts that this file lists as trusted moved the same way:
 
 ### `verified_rt/task/`
 
-The worker verifies invocation of the task body against its closure precondition.
-Task determinism remains a workload assumption, not a postcondition of invocation.
+The worker calls `Task::run` on the task's `TaskStore`, whose `values()` are the store's values at the held versions.
+The postcondition of `run` gives the task's result; for unverified tasks it is the deterministic-task assumption.
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
 The private completion module, `task/completion.rs`, makes `publish_successor_cells` the sole constructor.
@@ -435,6 +459,13 @@ It also includes a task with no accesses, whose completion must still be recorde
 The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
 
+Unverified closures become tasks through `Unchecked<F>` in `tests/support/runtime.rs`, the harness's one task adapter.
+Its `semantics` is `uninterp spec`, and its `run` is `external_body`.
+Trusted predicate: the closure returns its unspecified specification's output on the view's values, and its reads determine that output.
+This is the deterministic-task assumption; before, the `external_body` harness passed `Ghost::assume_new()` semantics and skipped `deterministic_body`.
+The closure reads through `Reader`, an `external_body` struct around the view's `get` with no contract.
+Downstream callers: the smoke tests, the optimistic smoke test, and both benchmark drivers.
+
 ### `verified_optimistic_rt/validator.rs`, `mod.rs`, `speculation/`, and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
@@ -451,9 +482,9 @@ Each job drops its `Arc` clone before its join returns, and the validator keeps 
 Verus does not check that the validator holds the last `Arc`; this is a written argument.
 The adapter's postcondition describes the value after a normal return; it proves neither exclusive ownership nor absence of this panic.
 For example, an extra validator `Arc` clone would still verify but make reclamation panic.
-Callback invocation requires each callback's precondition for every `ReadView`.
+A callback invocation is one call of a task's `Task::run`, which has no precondition.
 `call_task` in `verified_optimistic_rt/speculation/mod.rs` is a trusted adapter that runs one invocation under `catch_unwind`.
-When the callback returns, `call_task` returns its output with the postcondition that Verus derives for a direct call.
+When the callback returns, `call_task` returns its output with the postcondition that Verus derives for a direct call, `call_ensures(T::run::<ReadView<S>>, ..)`.
 After a panic, including a panic in a storage read through the view, it returns `None`.
 `does_not_panic(task)` (`uninterp spec`) states that no call of `task` panics; a returning `call_task` then returns `Some`.
 Callback termination is a separate assumption.
@@ -476,11 +507,11 @@ The success contract exposes committed task completion.
 It also states that final storage values result from applying the committed writes in input order.
 Read-only and empty-access tasks have execution evidence even though they write no objects.
 
-Callbacks must support execution at epoch start and during retries, read only through `ReadView::get`, and have no external effects or mutable store aliases.
+Tasks must support execution at epoch start and during retries, read only through the view's `get`, and have no external effects or mutable store aliases.
 Worker and retry failures join every speculation before returning.
 Every error drops storage and leaves the committed prefix in the epoch-local committed store; storage panics have no rollback guarantee.
 A storage panic on the validator can also unwind before later speculations join; those jobs finish on the pool and then release the store.
-Equality with sequential results is proved for callbacks satisfying `deterministic_optimistic_task`.
+Equality with sequential results is proved from each task's `Task::run` contract.
 The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the remaining assumptions and the checked theorem.
 
 #### Optimistic liveness
@@ -496,7 +527,7 @@ The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task
 The `missing_completion` mutation tests the step's prefix-advancement obligation.
 
 The runtime completion theorem `run_epoch_to_completion` in `verified_optimistic_rt/liveness.rs` composes completion with serial results for generic storage, results, and callbacks.
-It calls `run_epoch`, derives `Ok` from the no-panic hypotheses, and applies `EpochOutput::lemma_serial_results` using the deterministic task contracts.
+It calls `run_epoch`, derives `Ok` from the no-panic hypotheses, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
 Its contract exposes completed tasks, exact serial results and storage values, and the emptied epoch-local committed store.
 The proof follows the runtime calls: `commit_next` advances each prefix, `run_epoch` composes those steps, and `finish_epoch` establishes completion.
 `lemma_serial_results` then establishes equality with serial execution, and `run_epoch_to_completion` exposes the combined contract to callers.
@@ -531,9 +562,9 @@ B6 supplies normal completion of the surrounding submission, allocation, storage
 Reclamation also relies on the written last-owner argument above; its ownership condition is not a verified precondition of `reclaim_store`.
 
 The conditional completion theorem is therefore: for a finite epoch of `n` tasks, assume all `run_epoch` preconditions and B1–B6.
-The preconditions require an empty epoch-local committed store and each callback's precondition for every `ReadView`.
+The precondition requires an empty epoch-local committed store.
 Then `run_epoch` eventually returns `Ok`.
-If those callbacks also satisfy `deterministic_optimistic_task`, the no-bypass restriction, and faithful storage, results and final storage equal serial execution.
+If the tasks also satisfy their `Task::run` contract, the no-bypass restriction, and faithful storage, results and final storage equal serial execution.
 Every task commits once in input order, and the epoch makes at most `2n` callback invocations.
 
 The written induction starts with the empty committed prefix.

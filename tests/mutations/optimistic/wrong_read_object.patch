@@ -1,13 +1,13 @@
-# expect: verified_optimistic_rt/speculation/mod.rs: postcondition not satisfied
+# expect: framework/spec/task.rs: postcondition not satisfied
 diff --git a/verified_optimistic_rt/speculation/mod.rs b/verified_optimistic_rt/speculation/mod.rs
 --- a/verified_optimistic_rt/speculation/mod.rs
 +++ b/verified_optimistic_rt/speculation/mod.rs
-@@ -51,7 +51,7 @@
-             final(self).reads() == old(self).reads().push(object),
-     {
+@@ -45,7 +45,7 @@
+     /// Return the current value and record the read, even when the object is absent.
+     fn get(&mut self, object: ObjId) -> (value: Option<S::Value>) {
          let value = self.read_layered(&object);
 -        self.reads.push(object);
 +        self.reads.push(ObjId { id: 0 });
          value
      }
- 
+ }

@@ -3,14 +3,29 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use framework::spec::task::TaskOutput;
-use framework::store::{CommitStore, TaskStore};
+use framework::spec::task::{Task, TaskOutput, TaskSemantics, TaskView};
+use framework::store::CommitStore;
 use framework::types::*;
 use verified_rt::pool::no_pool_job_panics;
 use verified_rt::{Runtime, TaskHandle, TaskSpec};
 use vstd::prelude::*;
 
 verus! {
+
+/// Neither read nor write.
+pub struct Noop;
+
+impl<V> Task<V> for Noop {
+    type Output = ();
+
+    open spec fn semantics(&self) -> TaskSemantics<V, ()> {
+        |_inputs| TaskOutput { result: (), writes: Seq::empty() }
+    }
+
+    fn run<View: TaskView<Value = V>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, V)>)) {
+        ((), Vec::new())
+    }
+}
 
 pub fn allocation<S: CommitStore + 'static>(rt: &mut Runtime<S>)
     requires
@@ -96,18 +111,7 @@ fn spawn_first_access<S: CommitStore + 'static>(rt: &mut Runtime<S>, obj: ObjId)
         None => return false,
     };
     assert(spec.view()[0].0 == obj);
-    let _ = rt.spawn(
-        spec,
-        task,
-        Ghost(
-            |_inputs: IMap<ObjId, S::Value>|
-                TaskOutput { result: (), writes: Seq::<(ObjId, S::Value)>::empty() },
-        ),
-        |_view: &TaskStore<S>| -> (out: ((), Vec<(ObjId, S::Value)>))
-            ensures
-                out.1@ == Seq::<(ObjId, S::Value)>::empty(),
-            { ((), Vec::new()) },
-    );
+    let _ = rt.spawn(spec, task, Noop);
     true
 }
 
@@ -126,18 +130,7 @@ pub fn first_access_once<S: CommitStore + 'static>(rt: &mut Runtime<S>, obj: Obj
             let mut slots = Vec::new();
             slots.push((obj, SeqNum { value: INITIAL_VERSION }));
             if let (Some(spec), Some(task)) = (TaskSpec::try_new(slots), rt.next_task_id()) {
-                let _ = rt.spawn(
-                    spec,
-                    task,
-                    Ghost(
-                        |_inputs: IMap<ObjId, S::Value>|
-                            TaskOutput { result: (), writes: Seq::<(ObjId, S::Value)>::empty() },
-                    ),
-                    |_view: &TaskStore<S>| -> (out: ((), Vec<(ObjId, S::Value)>))
-                        ensures
-                            out.1@ == Seq::<(ObjId, S::Value)>::empty(),
-                        { ((), Vec::new()) },
-                );
+                let _ = rt.spawn(spec, task, Noop);
             }
         }
     }

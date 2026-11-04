@@ -111,12 +111,12 @@ done
 
 run_verus --crate-type lib tests/verus/optimistic_contract.rs
 if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
-    --cfg reject_optimistic_precondition >"$output" 2>&1; then
-    echo "error: optimistic callback precondition unexpectedly verified" >&2
+    --cfg reject_task_precondition >"$output" 2>&1; then
+    echo "error: task precondition unexpectedly verified" >&2
     exit 1
 fi
-grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "optimistic callback precondition: rejected"
+grep -q 'cannot declare requires' "$output" || { cat "$output"; exit 1; }
+echo "reject_task_precondition: rejected"
 if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
     --cfg reject_uncleared_epoch_local_committed >"$output" 2>&1; then
     echo "error: uncleared epoch-local committed store unexpectedly verified" >&2

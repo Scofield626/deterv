@@ -1,5 +1,5 @@
 //! Benchmark scheduling over the actual verified runtime.
-use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
+use super::runtime::{init_runtime, obj_id, seq_num, spawn_task, Reader, Unchecked};
 use super::workload::{calibrated_work, spin_until, CachePadded, Completion};
 use crate::framework::types::{ObjId, SeqNum};
 use crate::verified_rt::{TaskHandle, TaskSpec};
@@ -119,17 +119,18 @@ pub fn run_round_verified(
         rt.spawn_detached(
             task_spec,
             task,
-            Ghost::assume_new(),
-            move |_store|
-                {
-                    calibrated_work(spin_iters);
-                    if let Some((lat, slot)) = lat {
-                        let done = start.elapsed().as_nanos() as u64;
-                        lat[slot].store(done.saturating_sub(sched));
-                    }
-                    completion_body.complete_one();
-                    ((), Vec::new())
-                },
+            Unchecked(
+                move |_: &mut Reader<u64>|
+                    {
+                        calibrated_work(spin_iters);
+                        if let Some((lat, slot)) = &lat {
+                            let done = start.elapsed().as_nanos() as u64;
+                            lat[*slot].store(done.saturating_sub(sched));
+                        }
+                        completion_body.complete_one();
+                        ((), Vec::new())
+                    },
+            ),
         );
         idx += 1;
     }

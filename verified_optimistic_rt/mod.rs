@@ -9,6 +9,7 @@
 //! `spec.rs` defines committed-execution predicates; `validator.rs` drives the epoch.
 //! `refinement.rs` derives serial results from the private evidence retained here.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
+use crate::framework::spec::task::Task;
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 mod commit;
@@ -23,7 +24,7 @@ mod workers;
 pub use liveness::run_epoch_to_completion;
 use spec::{apply_committed, committed_executions};
 use speculation::Execution;
-pub use speculation::{deterministic_optimistic_task, does_not_panic, read_set, ReadView};
+pub use speculation::does_not_panic;
 use std::sync::Arc;
 pub use store::InMemoryOptimisticStore;
 pub use validator::run_epoch;
@@ -34,14 +35,14 @@ verus! {
 
 /// Successful epoch output, with private evidence for committed executions.
 #[verifier::reject_recursive_types(S)]
-pub struct EpochOutput<S: OptimisticCommitStore, R, F> {
+pub struct EpochOutput<S: OptimisticCommitStore, R, T> {
     pub store: StoreHandle<S, Optimistic>,
     pub results: Vec<R>,
-    committed: Tracked<Seq<Execution<F, S::Value, R>>>,
+    committed: Tracked<Seq<Execution<T, S::Value, R>>>,
 }
 
-impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
+impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where
+    T: Task<S::Value, Output = R>,
  {
     pub closed spec fn result_values(&self) -> Seq<R> {
         self.results@
@@ -54,10 +55,10 @@ impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
     /// Every input task has one committed execution and its result.
     /// Storage holds the result of applying their writes in input order.
     #[verifier::prophetic]
-    pub closed spec fn completed(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
+    pub closed spec fn completed(&self, tasks: Seq<T>, initial: IMap<ObjId, S::Value>) -> bool {
         let committed = self.committed@;
         &&& self.results.len() == tasks.len()
-        &&& committed_executions::<S, F, R>(committed, tasks, self.results@, initial)
+        &&& committed_executions::<S, T, R>(committed, tasks, self.results@, initial)
         &&& self.store.values() == apply_committed(initial, committed)
     }
 
@@ -78,20 +79,16 @@ impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
 }
 
 /// Merge this epoch's commits into the reclaimed store and package the epoch output.
-fn finish_epoch<
-    S: OptimisticCommitStore,
-    R,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(
+fn finish_epoch<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
     shared: Arc<StoreHandle<S, Optimistic>>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     results: Vec<R>,
-    Tracked(committed): Tracked<Seq<Execution<F, S::Value, R>>>,
-    Ghost(tasks): Ghost<Seq<F>>,
-) -> (out: EpochOutput<S, R, F>)
+    Tracked(committed): Tracked<Seq<Execution<T, S::Value, R>>>,
+    Ghost(tasks): Ghost<Seq<T>>,
+) -> (out: EpochOutput<S, R, T>)
     requires
         committed.len() == tasks.len(),
-        committed_executions::<S, F, R>(committed, tasks, results@, (*shared).values()),
+        committed_executions::<S, T, R>(committed, tasks, results@, (*shared).values()),
         (*shared).layered_values(*old(epoch_local_committed)) == apply_committed(
             (*shared).values(),
             committed,
