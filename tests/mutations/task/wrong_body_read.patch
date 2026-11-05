@@ -2,12 +2,12 @@
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -128,7 +128,7 @@
+@@ -35,7 +35,7 @@
      }
  
-     fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: (u64, Vec<(ObjId, u64)>)) {
--        let out = copy(view.get(self.source), self.destination);
-+        let out = copy(view.get(self.destination), self.destination);
-         // The last read is the source, so the read set covers it.
-         assert(read_set(view.reads()).contains(view.reads().last()));
-         out
+     fn run<View: TaskView<u64>>(&self, view: &mut View) -> (out: (u64, Vec<(ObjId, u64)>)) {
+-        copy(view.get(self.source), self.destination)
++        copy(view.get(self.destination), self.destination)
+     }
+ }
+ 

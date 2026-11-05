@@ -122,7 +122,7 @@ They establish premises of `VdcState::finish` and `Runtime::finish`; the verifie
   The authority distinguishes runs on one store, whose versions restart.
   Nothing yet relates `value_at` across versions, so it describes reads but not application.
   Justification: `CommitStore::store_read` is an external runtime effect.
-  Downstream callers: `TaskStore::get`, whose value is the task's `values()` entry.
+  Downstream callers: `TaskStore::get`, whose value is the view's `state()` entry.
 
 - `StoreHandle<S, Optimistic>` operations (`external_body`) and `values` (`uninterp spec`)
   Trusted predicate: `read` returns an object's current value, and `contains` reports whether the object has a value.
@@ -140,21 +140,21 @@ See [task semantics](task-semantics.md) for assumptions about access to shared s
 ### `framework/spec/task.rs`: the task contract
 
 `TaskView` and `Task` are trusted interfaces, like VNR's `Dispatch`.
-`TaskView::get` returns `values().get(object)`, leaves `values()` unchanged, and appends `object` to `reads()`.
+`TaskView::get` returns `state().get(object)`, leaves `state()` unchanged, and adds `object` to `reads()`.
 `TaskStore` and `ReadView` implement it, and Verus checks their `get` against it.
-`Task::run` returns `semantics()` of the view's entry values, and the objects it read determine that output.
+`Task::run` returns the `semantics` of the view's entry state, and every state that agrees with it on the objects read has the same semantics.
 Verus checks this for verified tasks; for an unverified task, such as one wrapped by the harness's `Unchecked`, it is the deterministic-task assumption.
-`read_set` and `task_semantics` are definitions that the theorems name.
+`task_semantics` is a definition that the theorems name.
 
 The traits replace two closure contracts and the ghost semantics that callers passed with them:
 
 | Before | After |
 |---|---|
-| `deterministic_body(body, semantics)` (`Runtime::spawn`, `spawn_detached`): every `body.ensures((view,), out)` for `view: &TaskStore` has `semantics(view.inputs())` with result `out.0` and writes `out.1@` | `Task::run`'s result and writes clauses for every view, with `body.semantics()` and `values()` |
+| `deterministic_body(body, semantics)` (`Runtime::spawn`, `spawn_detached`): every `body.ensures((view,), out)` for `view: &TaskStore` has `semantics(view.inputs())` with result `out.0` and writes `out.1@` | `Task::run`'s result and writes clauses for every view, with `body.semantics(..)` and `state()` |
 | `deterministic_optimistic_task(task, semantics)` (`run_epoch_to_completion`, `lemma_serial_results`): the same for every fresh `ReadView`, plus `reads_determine_output(semantics, view.values(), read_set(final(view).reads()))` | `Task::run`'s three clauses; runtimes still pass fresh views |
 | `forall view: body.requires((view,))` (`Runtime::spawn`, `spawn_detached`) and `forall j, view: tasks@[j].requires((view,))` (`run_epoch`, `run_epoch_to_completion`) | none; `run` has no precondition |
-| `Ghost(semantics)`, and `semantics.len() == tasks.len()` for a sequence | `body.semantics()` and `task_semantics(tasks)` |
-| `handle.result() == semantics(old(self).inputs(view)).result` | `handle.result() == body.semantics()(old(self).inputs(view)).result` |
+| `Ghost(semantics)`, and `semantics.len() == tasks.len()` for a sequence | `body.semantics(..)` and `task_semantics(tasks)` |
+| `handle.result() == semantics(old(self).inputs(view)).result` | `handle.result() == body.semantics(old(self).inputs(view)).result` |
 | results and storage equal `sequential_outputs(initial, semantics)` | the same over `task_semantics(tasks)` |
 
 `run` must meet its contract on any view, not only a fresh one.
@@ -417,7 +417,7 @@ The other contracts that this file lists as trusted moved the same way:
 
 ### `verified_rt/task/`
 
-The worker calls `Task::run` on the task's `TaskStore`, whose `values()` are the store's values at the held versions.
+The worker calls `Task::run` on the task's `TaskStore`, whose `state()` holds the store's values at the held versions.
 The postcondition of `run` gives the task's result; for unverified tasks it is the deterministic-task assumption.
 
 The worker constructs `TaskCompletion` after applying writes to shared store state and publishing successor permits.
@@ -460,7 +460,7 @@ Benchmark drivers that use the same spawn implementation still need to establish
 
 Unverified closures become tasks through `Unchecked<F>` in `tests/support/runtime.rs`, the harness's one task adapter.
 Its `semantics` is `uninterp spec`, and its `run` is `external_body`.
-Trusted predicate: the closure returns its unspecified specification's output on the view's values, and its reads determine that output.
+Trusted predicate: the closure returns its unspecified semantics on the view's state, and its reads determine those semantics.
 This is the deterministic-task assumption; before, the `external_body` harness passed `Ghost::assume_new()` semantics and skipped `deterministic_body`.
 The closure reads through `Reader`, an `external_body` struct around the view's `get` with no contract.
 Downstream callers: the smoke tests, the optimistic smoke test, and both benchmark drivers.

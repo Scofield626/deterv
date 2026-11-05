@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::runtime::DirectStore;
 use crate::framework::spec::sequential::sequential_execution;
-use crate::framework::spec::task::{Task, TaskOutput, TaskSemantics, TaskView};
+use crate::framework::spec::task::{Task, TaskOutput, TaskView};
 use crate::framework::store::StoreHandle;
 use crate::framework::types::*;
 use crate::verified_rt::pool::no_pool_job_panics;
@@ -23,12 +23,11 @@ pub struct WriteBoth {
 impl Task<u64> for WriteBoth {
     type Output = ();
 
-    open spec fn semantics(&self) -> TaskSemantics<u64, ()> {
-        |_inputs|
-            TaskOutput { result: (), writes: seq![(self.x, self.value), (self.y, self.value)] }
+    open spec fn semantics(&self, state: IMap<ObjId, u64>) -> TaskOutput<u64, ()> {
+        TaskOutput { result: (), writes: seq![(self.x, self.value), (self.y, self.value)] }
     }
 
-    fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, u64)>)) {
+    fn run<View: TaskView<u64>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, u64)>)) {
         let mut writes = Vec::new();
         writes.push((self.x, self.value));
         writes.push((self.y, self.value));
@@ -42,11 +41,11 @@ pub struct Noop;
 impl Task<u64> for Noop {
     type Output = ();
 
-    open spec fn semantics(&self) -> TaskSemantics<u64, ()> {
-        |_inputs| TaskOutput { result: (), writes: Seq::empty() }
+    open spec fn semantics(&self, state: IMap<ObjId, u64>) -> TaskOutput<u64, ()> {
+        TaskOutput { result: (), writes: Seq::empty() }
     }
 
-    fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, u64)>)) {
+    fn run<View: TaskView<u64>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, u64)>)) {
         ((), Vec::new())
     }
 }

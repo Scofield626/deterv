@@ -3,13 +3,13 @@
 //! `run_epoch` returns committed-execution evidence as `EpochOutput::completed`.
 //! `EpochOutput::lemma_serial_results` turns that evidence into the premises of the shared
 //! `lemma_task_value_refinement`, using each task's contract.
-use super::spec::{committed_executions, committed_outputs};
+use super::spec::{committed_executions, committed_outputs, read_set};
 use super::speculation::Execution;
 use super::EpochOutput;
 use crate::framework::proof::task::lemma_task_value_refinement;
 use crate::framework::spec::task::{
-    execution_outputs, read_set, reads_determine_output, sequential_outputs, task_semantics,
-    values_after, values_agree_on, Task, TaskExecution, TaskOutput,
+    execution_outputs, reads_determine_output, sequential_outputs, task_semantics, values_after,
+    values_agree_on, Task, TaskExecution, TaskOutput,
 };
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::*;

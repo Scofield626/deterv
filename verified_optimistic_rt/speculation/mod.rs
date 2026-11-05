@@ -15,6 +15,7 @@ mod spec;
 use crate::framework::spec::task::{Task, TaskView};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
+use crate::verified_optimistic_rt::spec::read_set;
 pub use spec::does_not_panic;
 use spec::view_values;
 use vstd::prelude::*;
@@ -31,19 +32,23 @@ pub struct ReadView<'a, S: OptimisticCommitStore> {
     reads: Vec<ObjId>,
 }
 
-impl<'a, S: OptimisticCommitStore> TaskView for ReadView<'a, S> {
-    type Value = S::Value;
-
-    closed spec fn values(&self) -> IMap<ObjId, S::Value> {
+impl<'a, S: OptimisticCommitStore> TaskView<S::Value> for ReadView<'a, S> {
+    /// The epoch-start store; on retry, under this epoch's commits.
+    closed spec fn state(&self) -> IMap<ObjId, S::Value> {
         view_values(*self.store, self.epoch_local_committed)
     }
 
-    closed spec fn reads(&self) -> Seq<ObjId> {
-        self.reads@
+    closed spec fn reads(&self) -> ISet<ObjId> {
+        read_set(self.reads@)
     }
 
     /// Return the current value and record the read, even when the object is absent.
     fn get(&mut self, object: ObjId) -> (value: Option<S::Value>) {
+        proof {
+            broadcast use vstd::seq_lib::lemma_seq_contains_after_push;
+
+            assert(read_set(self.reads@.push(object)) =~= read_set(self.reads@).insert(object));
+        }
         let value = self.read_layered(&object);
         self.reads.push(object);
         value
@@ -54,7 +59,7 @@ impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
     /// Read the epoch-local committed store first on retry, otherwise the store.
     fn read_layered(&self, object: &ObjId) -> (value: Option<S::Value>)
         ensures
-            value == self.values().get(*object),
+            value == self.state().get(*object),
     {
         match self.epoch_local_committed {
             Some(epoch_local_committed) => match epoch_local_committed.read(object) {
@@ -94,9 +99,9 @@ impl<T, V, R> Execution<T, V, R> {
         exists|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|
             {
                 &&& #[trigger] call_ensures(T::run::<ReadView<S>>, (&self.task, view), output)
-                &&& view.values() == self.input_state
-                &&& view.reads() == Seq::<ObjId>::empty()
-                &&& final(view).reads() == self.reads
+                &&& view.state() == self.input_state
+                &&& view.reads@ == Seq::<ObjId>::empty()
+                &&& final(view).reads@ == self.reads
                 &&& output.0 == self.result
                 &&& output.1@ == self.writes
             }

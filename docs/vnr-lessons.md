@@ -202,41 +202,54 @@ A small view trait over `&mut self` would cover both.
 `framework/spec/task.rs`, a trusted file, defines two traits:
 
 ```rust
-pub trait TaskView {
-    type Value;
-    spec fn values(&self) -> IMap<ObjId, Self::Value>;
-    spec fn reads(&self) -> Seq<ObjId>;
-    fn get(&mut self, object: ObjId) -> (value: Option<Self::Value>)
+pub trait TaskView<V> {
+    spec fn state(&self) -> IMap<ObjId, V>;
+    spec fn reads(&self) -> ISet<ObjId>;
+    fn get(&mut self, object: ObjId) -> (value: Option<V>)
         ensures
-            value == old(self).values().get(object),
-            self.values() == old(self).values(),
-            self.reads() == old(self).reads().push(object);
+            value == old(self).state().get(object),
+            final(self).state() == old(self).state(),
+            final(self).reads() == old(self).reads().insert(object);
 }
 
 pub trait Task<V> {
     type Output;
-    spec fn semantics(&self) -> TaskSemantics<V, Self::Output>;
-    fn run<View: TaskView<Value = V>>(&self, view: &mut View) -> (out: (Self::Output, Vec<(ObjId, V)>))
+    spec fn semantics(&self, state: IMap<ObjId, V>) -> TaskOutput<V, Self::Output>;
+    fn run<View: TaskView<V>>(&self, view: &mut View) -> (out: (Self::Output, Vec<(ObjId, V)>))
         ensures
-            self.semantics()(old(view).values()).result == out.0,
-            self.semantics()(old(view).values()).writes == out.1@,
-            reads_determine_output(self.semantics(), old(view).values(), read_set(view.reads()));
+            self.semantics(old(view).state()).result == out.0,
+            self.semantics(old(view).state()).writes == out.1@,
+            forall|other: IMap<ObjId, V>|
+                values_agree_on(old(view).state(), other, final(view).reads())
+                    ==> #[trigger] self.semantics(other) == self.semantics(old(view).state());
 }
 ```
+
+`semantics(state)` is the task's result and ordered writes when it runs on store state `state`.
+The serial reference passes the store that the preceding tasks left; a runtime passes its view's state instead.
+That state need agree with the serial one only on the objects read: the last clause says they determine the semantics, and `get` records each in `reads()`.
+The pessimistic view's state holds only the declared objects, and its `get` panics on any other.
+The optimistic view's state is the whole epoch-start store, and the validator checks the recorded reads, so it needs no declared read set.
 
 `run` is generic over the view, so one task type runs in both runtimes, and its semantics does not depend on the view.
 It takes `&self`, so the optimistic validator can run a task again on retry, and it has no precondition.
 The view trait answers the open question.
-`TaskStore` implements it with a ghost read log: `get` still checks the declared access set and panics through `reject_access` on an undeclared object.
-`ReadView` implements it with its existing read log.
-`TaskStore::read` and `inputs` became `get` and `values`; `ReadView::get`'s contract moved into the trait.
-`read_set` moved from the optimistic runtime into the same file, and `task_semantics(tasks)` lists each task's specification.
+`TaskStore` implements it with a ghost read set: `get` still checks the declared access set and panics through `reject_access` on an undeclared object.
+`ReadView` implements it with its existing read log, a `Vec` that the validator checks.
+`TaskStore::read` and `inputs` became `get` and `state`; `ReadView::get`'s contract moved into the trait.
+`task_semantics(tasks)` lists each task's semantics in the closure form that the shared theorem takes.
+
+Two choices keep the contract plain:
+
+- `reads()` is a set, so a task proves read coverage without hints; `read_set` stays in the optimistic runtime.
+- The first two clauses are the last one's instance at the view's own state.
+  Without them, Verus cannot instantiate the quantifier through `call_ensures`; field-wise, they keep automatic extensionality for `writes`.
 
 The public runtime APIs take tasks instead of closures and ghost semantics:
 
 - `Runtime::spawn` and `spawn_detached` take `body: T` with `T: Task<S::Value, Output = R>`.
   The `Ghost<TaskSemantics>` argument, the `body.requires` clause, and `deterministic_body` are gone.
-  The result clause is `handle.result() == body.semantics()(old(self).inputs(view)).result`.
+  The result clause is `handle.result() == body.semantics(old(self).inputs(view)).result`.
 - `run_epoch` and `run_epoch_to_completion` take `Vec<T>`.
   The callback-precondition clause, `deterministic_optimistic_task`, and the `Ghost<Seq<TaskSemantics>>` argument are gone.
   `run_epoch_to_completion` and `EpochOutput::lemma_serial_results` ensure equality with `sequential_outputs(initial, task_semantics(tasks))`.
@@ -247,7 +260,8 @@ The optimistic proof keeps its shape.
 `lemma_matches_semantics` derives the task's semantics and read coverage from that postcondition, so it needs no premise.
 
 Verified tests define small task types: `CopyTask` in `tests/verus/task_semantics.rs`, `Probe` in `tests/verus/optimistic_contract.rs`, `WriteBoth` and `Noop` in the refinement test, and `Noop` in `tests/verus/vdc_ownership.rs`.
-`shared_task` in `tests/verus/optimistic_contract.rs` passes one `Probe` value to `Runtime::spawn` and to `run_epoch` and checks both results against its `semantics()`.
+`CopyTask` states its semantics inline, and the file's other copy proofs use it, so `copy_spec` and `lemma_copy_reads` are gone.
+`shared_task` in `tests/verus/optimistic_contract.rs` passes one `Probe` value to `Runtime::spawn` and to `run_epoch` and checks both results against its `semantics`.
 Unverified closures go through one adapter in `tests/support/runtime.rs`.
 `Unchecked<F>` implements `Task` with an `uninterp` `semantics` and an `external_body` `run`, which assumes the deterministic-task contract.
 Its closures read through `Reader`, an `external_body` wrapper around the view's `get`.
@@ -255,10 +269,10 @@ The smoke tests, the optimistic smoke test, and both benchmark drivers use it; `
 Benchmark closures now implement `Fn`, and each read through `Reader` costs one dynamic call.
 In seven alternating saturated `compare` verified-optimistic runs (4 workers, 10 objects per request, no work), median throughput went from 743.8k to 740.9k requests/s, within the run-to-run spread.
 
-Seven mutation patches changed:
+Ten mutation patches changed:
 
 - `optimistic/missing_read_coverage` removes read coverage from `Task::run` instead of from `deterministic_optimistic_task`; it still fails in `speculation/proof.rs`.
-- `optimistic/discarded_reads` and `unchecked_serial_output` have new context; their mutations and errors are unchanged.
+- `optimistic/discarded_reads`, `stale_retry_read`, and `unchecked_serial_output`, and `task/stale_copy_input` and `substituted_application`, have new context; their mutations and errors are unchanged.
 - `optimistic/omitted_read` and `wrong_read_object` mutate the same lines of `ReadView::get`.
   Verus now reports the failed postcondition at its declaration in `framework/spec/task.rs`, so their `# expect:` file changed.
 - `task/wrong_body_read` and `wrong_body_task` mutate `CopyTask::run` and `CopyTask::semantics`.
@@ -266,8 +280,8 @@ Seven mutation patches changed:
 
 The negative case `reject_optimistic_precondition`, which passed a closure with `requires false` to `run_epoch`, is gone: `run` has no precondition to reject.
 
-The trusted line count rises from 473 to 498.
-`framework/spec/task.rs` grows from 83 to 111 lines: the two traits, `task_semantics`, and `read_set`, which moved there from an untrusted file.
+The trusted line count rises from 473 to 496.
+`framework/spec/task.rs` grows from 83 to 109 lines: the two traits and `task_semantics`.
 `call_task` loses its closure precondition, so `verified_optimistic_rt/speculation/mod.rs` drops from 14 to 11.
 `deterministic_body` and `deterministic_optimistic_task` sat in mixed files outside the count.
 

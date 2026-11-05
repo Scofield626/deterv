@@ -183,7 +183,7 @@ impl<S: CommitStore + 'static> Runtime<S> {
             registered_task(old(self).state(), self.state(), task.id(), task_spec.view()),
             handle.wf(),
             handle.task_id() == task.id(),
-            handle.result() == body.semantics()(old(self).inputs(task_spec.view())).result,
+            handle.result() == body.semantics(old(self).inputs(task_spec.view())).result,
             self.state().registered_outputs(task.id(), handle.outputs()),
     {
         match spawn_task_impl(

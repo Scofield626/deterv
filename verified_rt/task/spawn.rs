@@ -94,7 +94,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
         match result {
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
                 && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.result()
-                == body.semantics()(
+                == body.semantics(
                 store.values_at(old(vdc_state).auth_ids(), first_occurrence_map(task_spec.view())),
             ).result,
             Spawned::Detached(submitted) => detached && forall|out: (R, Tracked<TaskCompletion>)|
@@ -146,7 +146,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     }
     let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
     let ghost inputs = store.values_at(auth_ids, first_occurrence_map(task_spec.view()));
-    let ghost result = body.semantics()(inputs).result;
+    let ghost result = body.semantics(inputs).result;
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(R, Tracked<TaskCompletion>)>)
         ensures
@@ -201,7 +201,7 @@ async fn run_registered_task<
     ensures
         result.1@.task_id() == task_id,
         result.1@.outputs() == cell_ids(registration.exec_bundle.next_cells@),
-        result.0 == body.semantics()(
+        result.0 == body.semantics(
             store.values_at(auth_ids@, first_occurrence_map(obj_versions@)),
         ).result,
 {

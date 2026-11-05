@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::vec::Vec;
 
-use crate::framework::spec::task::{Task, TaskSemantics, TaskView};
+use crate::framework::spec::task::{Task, TaskOutput, TaskView};
 use crate::framework::store::{ReadWrite, StoreHandle};
 use crate::framework::types::{ObjId, SeqNum};
 use crate::verified_rt::{InMemoryStore, Runtime, TaskHandle, TaskSpec, TrustedPool};
@@ -31,7 +31,7 @@ pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: D
     Runtime::new(TrustedPool::new(workers), store, init_objs)
 }
 
-/// Reads through either runtime's view, for an unverified closure.
+/// Reads through any `TaskView`, for an unverified closure.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(V)]
 pub(crate) struct Reader<'a, V> {
@@ -52,10 +52,10 @@ pub(crate) struct Unchecked<F>(pub(crate) F);
 impl<V, R, F: Fn(&mut Reader<V>) -> (R, Vec<(ObjId, V)>)> Task<V> for Unchecked<F> {
     type Output = R;
 
-    uninterp spec fn semantics(&self) -> TaskSemantics<V, R>;
+    uninterp spec fn semantics(&self, state: IMap<ObjId, V>) -> TaskOutput<V, R>;
 
     #[verifier::external_body]
-    fn run<View: TaskView<Value = V>>(&self, view: &mut View) -> (R, Vec<(ObjId, V)>) {
+    fn run<View: TaskView<V>>(&self, view: &mut View) -> (R, Vec<(ObjId, V)>) {
         (self.0)(&mut Reader { get: &mut |object| view.get(object) })
     }
 }

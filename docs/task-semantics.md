@@ -46,9 +46,13 @@ Equality of `writes` means equality of the ordered vectors, including duplicate 
 Defaults for absent objects are part of the fixed task behavior.
 
 `Task::run` states this assumption as its postcondition.
-Its output must equal `semantics` applied to the view's `values()`, and the objects it read through `get` must determine that output.
-In the pessimistic runtime, the view is a `TaskStore`, whose `values()` are the values at the task's held versions.
-Those values hold only the declared objects, so no other object can affect the result.
+`semantics(state)` is the task's result and ordered writes when it runs on store state `state`; the serial reference applies it to the store that the preceding tasks left.
+`run` returns the semantics of its view's `state()`, and every state that agrees with that one on the objects read has the same semantics.
+The view records those objects: each `get` adds its object to `reads()`.
+A runtime therefore need not supply the serial state, only a state that agrees with it on the recorded reads.
+In the pessimistic runtime, the view is a `TaskStore`, whose `state()` holds the declared objects at the task's held versions.
+Its `get` panics on any other object, so the reads lie within the access set.
+In the optimistic runtime, the view is a `ReadView`, whose `state()` is the whole epoch-start store; the validator checks the recorded reads, so no declared read set is needed.
 Verus checks this contract for verified tasks; the harness's `Unchecked` adapter assumes it for unverified closures.
 A successful join returns the specification's result on those inputs.
 `TaskStore::get` returns the corresponding input through the trusted `read_held` contract.
@@ -57,7 +61,7 @@ The argument below derives that correspondence from predecessor ordering under t
 Faithful storage applies equal write vectors in the same order and preserves objects outside those writes.
 
 The shared task value model expresses this behavior as `TaskSemantics<Value, Result>`.
-It maps input values to a result and an ordered write vector, independently of either runtime.
+It maps a store state to a result and an ordered write vector, independently of either runtime.
 `reads_determine_output` requires the recorded reads to cover every input dependency, including branch-dependent reads.
 `valid_executions` also requires each invocation to follow its specification and its observed values to agree with preceding writes on those reads.
 Given these premises, `lemma_task_value_refinement` proves that the recorded outputs equal `sequential_outputs`, the value-level reference, for an arbitrary task sequence.
@@ -148,7 +152,7 @@ It also states that each committed read observed the value left by the preceding
 These guarantees include empty-access tasks.
 
 Equality with sequential execution additionally assumes stable values and the same no-bypass restriction as above.
-Each task states its behavior with its `semantics`, and `Task::run`'s postcondition returns that specification's result and ordered writes for the view's values.
+Each task states its behavior with its `semantics`, and `Task::run`'s postcondition returns that specification's result and ordered writes for the view's state.
 Its recorded read set must cover every input dependency, including branch-dependent reads and absent objects.
 Verus checks this contract for verified tasks; for unverified tasks, it is the deterministic-task assumption.
 Results and values are compared with spec equality, so their types need structural equality; `Vec` and `String` results cannot discharge it.

@@ -1,11 +1,11 @@
 //! Join, validate, retry, and commit speculative executions in input order.
 use super::commit::commit_writes;
-use super::spec::{apply_committed, committed_executions, committed_outputs};
+use super::spec::{apply_committed, committed_executions, committed_outputs, read_set};
 use super::speculation::{does_not_panic, speculate, speculated, Execution, Speculation};
 use super::validation::validate_reads;
 use super::workers::submit_epoch;
 use super::{finish_epoch, EpochOutput};
-use crate::framework::spec::task::{read_set, values_agree_on, Task};
+use crate::framework::spec::task::{values_agree_on, Task};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{no_pool_job_panics, PoolHandle, TrustedPool};

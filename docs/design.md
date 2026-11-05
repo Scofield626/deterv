@@ -161,11 +161,11 @@ struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
     access: &'a Vec<(ObjId, SeqNum)>,
     permits: Tracked<&'a Seq<Permit>>, // held for each declared object
-    reads: Ghost<Seq<ObjId>>,
+    reads: Ghost<ISet<ObjId>>,
 }
 
-impl<'a, S: CommitStore> TaskView for TaskStore<'a, S> {
-    fn get(&mut self, obj: ObjId) -> Option<S::Value>; // checks declared access; returns values().get(obj)
+impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
+    fn get(&mut self, obj: ObjId) -> Option<S::Value>; // checks declared access; returns state().get(obj)
     // No apply method: the task returns writes as data
 }
 
@@ -186,8 +186,8 @@ These restrictions cover the supplied interface; access through captured referen
 ### Pure computation and the linking precondition
 
 The task interface enables a clean task model.
-A task implements `Task<Value>`, whose `run<View: TaskView>(&self, &mut View) -> (Output, Vec<(ObjId, Value)>)` reads from the view and returns its writes as data.
-Its postcondition states that the output is `semantics()` of the view's values, so one task type serves both runtimes.
+A task implements `Task<Value>`, whose `run<View: TaskView<Value>>(&self, &mut View) -> (Output, Vec<(ObjId, Value)>)` reads from the view and returns its writes as data.
+Its postcondition states that the output is the `semantics` of the view's state, so one task type serves both runtimes.
 Under the task contract's determinism and no-bypass assumptions, the returned write vector is the only channel for effects.
 `writes_within_access` checks the linking precondition, `write_data_objs(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired permit.
 The write set may be a strict subset of the access set, including empty for a read-only task; all permits still advance.

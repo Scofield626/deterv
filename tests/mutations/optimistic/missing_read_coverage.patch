@@ -2,11 +2,13 @@
 diff --git a/framework/spec/task.rs b/framework/spec/task.rs
 --- a/framework/spec/task.rs
 +++ b/framework/spec/task.rs
-@@ -49,7 +49,6 @@
+@@ -50,9 +50,6 @@
          ensures
-             self.semantics()(old(view).values()).result == out.0,
-             self.semantics()(old(view).values()).writes == out.1@,
--            reads_determine_output(self.semantics(), old(view).values(), read_set(view.reads())),
+             self.semantics(old(view).state()).result == out.0,
+             self.semantics(old(view).state()).writes == out.1@,
+-            forall|other: IMap<ObjId, V>|
+-                values_agree_on(old(view).state(), other, final(view).reads())
+-                    ==> #[trigger] self.semantics(other) == self.semantics(old(view).state()),
      ;
  }
  

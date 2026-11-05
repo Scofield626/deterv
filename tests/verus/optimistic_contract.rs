@@ -47,21 +47,13 @@ pub struct Probe {
 impl Task<u64> for Probe {
     type Output = Option<u64>;
 
-    open spec fn semantics(&self) -> TaskSemantics<u64, Option<u64>> {
-        |values| probe(values, self.read, self.write)
+    open spec fn semantics(&self, state: IMap<ObjId, u64>) -> TaskOutput<u64, Option<u64>> {
+        probe(state, self.read, self.write)
     }
 
-    fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: (
-        Option<u64>,
-        Vec<(ObjId, u64)>,
-    )) {
+    fn run<View: TaskView<u64>>(&self, view: &mut View) -> (out: (Option<u64>, Vec<(ObjId, u64)>)) {
         let result = match self.read {
-            Some(x) => {
-                let value = view.get(x);
-                // The last read is `x`, so the read set covers it.
-                assert(read_set(view.reads()).contains(view.reads().last()));
-                value
-            },
+            Some(x) => view.get(x),
             None => None,
         };
         let mut writes = Vec::new();
@@ -230,7 +222,7 @@ pub fn shared_task<S: CommitStore<Value = u64> + 'static>(
     let task = Probe { read: Some(ObjId { id: 0 }), write: None };
     let ghost inputs = rt.inputs(spec.view());
     let handle = rt.spawn(spec, id, task);
-    assert(handle.result() == task.semantics()(inputs).result);
+    assert(handle.result() == task.semantics(inputs).result);
     let mut tasks = Vec::new();
     tasks.push(task);
     let ghost input = tasks@;
@@ -243,7 +235,7 @@ pub fn shared_task<S: CommitStore<Value = u64> + 'static>(
             output.lemma_serial_results(input, initial);
             reveal_with_fuel(sequential_outputs, 2);
         }
-        assert(output.result_values()[0] == task.semantics()(initial).result);
+        assert(output.result_values()[0] == task.semantics(initial).result);
     }
 }
 

@@ -20,27 +20,22 @@ pub open spec fn copied_value(value: Option<u64>) -> u64 {
     }
 }
 
-pub open spec fn copy_spec(
-    inputs: IMap<ObjId, u64>,
-    source: ObjId,
-    destination: ObjId,
-) -> TaskOutput<u64, u64> {
-    let value = copied_value(inputs.get(source));
-    TaskOutput { result: value, writes: seq![(destination, value)] }
+/// Copy `source` to `destination` and return the value; an absent source copies 0.
+pub struct CopyTask {
+    pub source: ObjId,
+    pub destination: ObjId,
 }
 
-proof fn lemma_copy_reads(inputs: IMap<ObjId, u64>, source: ObjId, destination: ObjId)
-    ensures
-        reads_determine_output(
-            |values| copy_spec(values, source, destination),
-            inputs,
-            iset![source],
-        ),
-{
-    assert forall|other: IMap<ObjId, u64>| #[trigger]
-        values_agree_on(inputs, other, iset![source]) implies copy_spec(inputs, source, destination)
-        == copy_spec(other, source, destination) by {
-        assert(iset![source].contains(source));
+impl Task<u64> for CopyTask {
+    type Output = u64;
+
+    open spec fn semantics(&self, state: IMap<ObjId, u64>) -> TaskOutput<u64, u64> {
+        let value = copied_value(state.get(self.source));
+        TaskOutput { result: value, writes: seq![(self.destination, value)] }
+    }
+
+    fn run<View: TaskView<u64>>(&self, view: &mut View) -> (out: (u64, Vec<(ObjId, u64)>)) {
+        copy(view.get(self.source), self.destination)
     }
 }
 
@@ -64,97 +59,68 @@ fn copy(value: Option<u64>, destination: ObjId) -> (output: (u64, Vec<(ObjId, u6
 pub fn copy_and_commit<S: CommitStore<Value = u64>>(
     store: &StoreHandle<S, ReadWrite>,
     task_id: TaskId,
-    source: ObjId,
-    destination: ObjId,
+    task: CopyTask,
     source_permit: Tracked<&Permit>,
     invariants: Tracked<&Seq<Arc<ObjInvariant>>>,
     permits: PermitList,
 ) -> (out: (u64, Tracked<StoreWitness<u64>>, Ghost<TaskExecution<u64, u64>>))
     requires
-        source_permit@.obj == source,
+        source_permit@.obj == task.source,
         permits.wf(),
-        permits.objs().contains(destination),
+        permits.objs().contains(task.destination),
         permits.no_overflow(),
         permits_match_invariants(*invariants@, permits),
     ensures
-        out.2@.output == copy_spec(out.2@.inputs, source, destination),
-        reads_determine_output(
-            |values| copy_spec(values, source, destination),
-            out.2@.inputs,
-            out.2@.reads,
-        ),
-        out.2@.reads == ISet::empty().insert(source),
-        out.2@.inputs.get(source) == store.value_at(
+        out.2@.output == task.semantics(out.2@.inputs),
+        reads_determine_output(|state| task.semantics(state), out.2@.inputs, out.2@.reads),
+        out.2@.reads == ISet::empty().insert(task.source),
+        out.2@.inputs.get(task.source) == store.value_at(
             source_permit@.auth_id,
-            source,
+            task.source,
             source_permit@.version(),
         ),
         out.2@.output.result == out.0,
         out.2@.output.writes == out.1@.writes(),
         out.1@.matches(store.id(), task_id, out.2@.output.writes),
-        out.1@.store_map().get(destination) == Some(out.0),
+        out.1@.store_map().get(task.destination) == Some(out.0),
 {
-    let value = store.read_held(&source, source_permit);
+    let value = store.read_held(&task.source, source_permit);
     let ghost inputs = match value {
-        Some(value) => IMap::empty().insert(source, value),
+        Some(value) => IMap::empty().insert(task.source, value),
         None => IMap::empty(),
     };
-    let (result, writes) = copy(value, destination);
+    let (result, writes) = copy(value, task.destination);
     let ghost execution = TaskExecution {
         inputs,
-        reads: ISet::empty().insert(source),
+        reads: ISet::empty().insert(task.source),
         output: TaskOutput { result, writes: writes@ },
     };
     let committed = commit_effects(store, task_id, &writes, invariants, permits);
     let (_, witness) = committed.release(Ghost(store.id()), Ghost(task_id), Ghost(writes@));
     proof {
-        lemma_copy_reads(inputs, source, destination);
-        assert(writes@[0] == (destination, result));
+        assert(writes@[0] == (task.destination, result));
     }
     (result, witness, Ghost(execution))
-}
-
-/// A task that reads through its view discharges the deterministic-task contract.
-pub struct CopyTask {
-    pub source: ObjId,
-    pub destination: ObjId,
-}
-
-impl Task<u64> for CopyTask {
-    type Output = u64;
-
-    open spec fn semantics(&self) -> TaskSemantics<u64, u64> {
-        |values| copy_spec(values, self.source, self.destination)
-    }
-
-    fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: (u64, Vec<(ObjId, u64)>)) {
-        let out = copy(view.get(self.source), self.destination);
-        // The last read is the source, so the read set covers it.
-        assert(read_set(view.reads()).contains(view.reads().last()));
-        out
-    }
 }
 
 /// Two dependent tasks use the same theorem, including absent sources and aliased objects.
 proof fn copy_chain(initial: IMap<ObjId, u64>, source: ObjId, middle: ObjId, destination: ObjId) {
     reveal_with_fuel(values_after, 3);
     reveal_with_fuel(apply_writes, 2);
-    let first = |values| copy_spec(values, source, middle);
-    let second = |values| copy_spec(values, middle, destination);
+    let first = CopyTask { source, destination: middle };
+    let second = CopyTask { source: middle, destination };
     let value = copied_value(initial.get(source));
     // Only the observed object matters; other input-map entries need not match the prefix.
     let second_inputs = IMap::empty().insert(middle, value);
     let executions = seq![
-        TaskExecution { inputs: initial, reads: iset![source], output: first(initial) },
+        TaskExecution { inputs: initial, reads: iset![source], output: first.semantics(initial) },
         TaskExecution {
             inputs: second_inputs,
             reads: iset![middle],
-            output: second(second_inputs),
+            output: second.semantics(second_inputs),
         },
     ];
-    lemma_copy_reads(initial, source, middle);
-    lemma_copy_reads(second_inputs, middle, destination);
-    lemma_task_value_refinement(initial, seq![first, second], executions);
+    lemma_task_value_refinement(initial, task_semantics(seq![first, second]), executions);
     assert(execution_outputs(executions) == seq![
         TaskOutput { result: value, writes: seq![(middle, value)] },
         TaskOutput { result: value, writes: seq![(destination, value)] },
@@ -185,12 +151,12 @@ proof fn duplicate_and_empty(initial: IMap<ObjId, u64>, object: ObjId) {
 }
 
 pub open spec fn branch_source(
-    values: IMap<ObjId, u64>,
+    state: IMap<ObjId, u64>,
     flag: ObjId,
     left: ObjId,
     right: ObjId,
 ) -> ObjId {
-    if values.get(flag) == Some(0) {
+    if state.get(flag) == Some(0) {
         left
     } else {
         right
@@ -209,7 +175,8 @@ proof fn branch_reads(
     requires
         values_agree_on(inputs, initial, iset![flag, branch_source(inputs, flag, left, right)]),
 {
-    let task = |values| copy_spec(values, branch_source(values, flag, left, right), destination);
+    let task = |state|
+        CopyTask { source: branch_source(state, flag, left, right), destination }.semantics(state);
     let source = branch_source(inputs, flag, left, right);
     let reads = iset![flag, source];
     assert forall|other: IMap<ObjId, u64>| #[trigger]

@@ -1,11 +1,16 @@
 //! Committed-execution predicates shared by the validator and serial refinement proof.
 use super::speculation::Execution;
-use crate::framework::spec::task::{read_set, values_after, values_agree_on, Task, TaskOutput};
+use crate::framework::spec::task::{values_after, values_agree_on, Task, TaskOutput};
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
+
+/// Objects named by a read sequence.
+pub(super) open spec fn read_set(reads: Seq<ObjId>) -> ISet<ObjId> {
+    ISet::new(|obj: ObjId| reads.contains(obj))
+}
 
 /// Each execution's result and ordered writes.
 pub(super) open spec fn committed_outputs<T, V, R>(committed: Seq<Execution<T, V, R>>) -> Seq<

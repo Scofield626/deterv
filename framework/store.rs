@@ -262,7 +262,7 @@ pub struct TaskStore<'a, S: CommitStore> {
     permits: Tracked<&'a Seq<Permit>>,
     auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
     versions: Ghost<IMap<ObjId, SeqNum>>,
-    reads: Ghost<Seq<ObjId>>,
+    reads: Ghost<ISet<ObjId>>,
 }
 
 impl<'a, S: CommitStore> TaskStore<'a, S> {
@@ -281,21 +281,19 @@ impl<'a, S: CommitStore> TaskStore<'a, S> {
         requires
             held_permits(*permits@, access@, auth_ids@, versions@),
         ensures
-            view.values() == store.values_at(auth_ids@, versions@),
+            view.state() == store.values_at(auth_ids@, versions@),
     {
-        Self { store, access, permits, auth_ids, versions, reads: Ghost(Seq::empty()) }
+        Self { store, access, permits, auth_ids, versions, reads: Ghost(ISet::empty()) }
     }
 }
 
-impl<'a, S: CommitStore> TaskView for TaskStore<'a, S> {
-    type Value = S::Value;
-
-    /// Each declared object at its held version.
-    closed spec fn values(&self) -> IMap<ObjId, S::Value> {
+impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
+    /// Each declared object at its held version; `get` panics on any other object.
+    closed spec fn state(&self) -> IMap<ObjId, S::Value> {
         self.store.values_at(self.auth_ids@, self.versions@)
     }
 
-    closed spec fn reads(&self) -> Seq<ObjId> {
+    closed spec fn reads(&self) -> ISet<ObjId> {
         self.reads@
     }
 
@@ -310,7 +308,7 @@ impl<'a, S: CommitStore> TaskView for TaskStore<'a, S> {
             ),
             None => reject_access(),
         };
-        self.reads = Ghost(self.reads@.push(object));
+        self.reads = Ghost(self.reads@.insert(object));
         value
     }
 }

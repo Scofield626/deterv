@@ -1,8 +1,9 @@
 //! Recorded execution evidence satisfies the task contract.
 use super::{Execution, ReadView};
-use crate::framework::spec::task::{read_set, reads_determine_output, Task, TaskView};
+use crate::framework::spec::task::{reads_determine_output, Task, TaskView};
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::ObjId;
+use crate::verified_optimistic_rt::spec::read_set;
 use vstd::prelude::*;
 
 verus! {
@@ -15,10 +16,10 @@ impl<T, V, R> Execution<T, V, R> {
         requires
             self.invoked::<S>(),
         ensures
-            self.task().semantics()(self.input_state()).result == self.result(),
-            self.task().semantics()(self.input_state()).writes == self.writes(),
+            self.task().semantics(self.input_state()).result == self.result(),
+            self.task().semantics(self.input_state()).writes == self.writes(),
             reads_determine_output(
-                self.task().semantics(),
+                |state| self.task().semantics(state),
                 self.input_state(),
                 read_set(self.reads()),
             ),
@@ -26,9 +27,9 @@ impl<T, V, R> Execution<T, V, R> {
         let (view, output) = choose|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|
             {
                 &&& #[trigger] call_ensures(T::run::<ReadView<S>>, (&self.task, view), output)
-                &&& view.values() == self.input_state
-                &&& view.reads() == Seq::<ObjId>::empty()
-                &&& final(view).reads() == self.reads
+                &&& view.state() == self.input_state
+                &&& view.reads@ == Seq::<ObjId>::empty()
+                &&& final(view).reads@ == self.reads
                 &&& output.0 == self.result
                 &&& output.1@ == self.writes
             };

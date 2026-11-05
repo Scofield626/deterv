@@ -3,7 +3,7 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use framework::spec::task::{Task, TaskOutput, TaskSemantics, TaskView};
+use framework::spec::task::{Task, TaskOutput, TaskView};
 use framework::store::CommitStore;
 use framework::types::*;
 use verified_rt::pool::no_pool_job_panics;
@@ -18,11 +18,11 @@ pub struct Noop;
 impl<V> Task<V> for Noop {
     type Output = ();
 
-    open spec fn semantics(&self) -> TaskSemantics<V, ()> {
-        |_inputs| TaskOutput { result: (), writes: Seq::empty() }
+    open spec fn semantics(&self, state: IMap<ObjId, V>) -> TaskOutput<V, ()> {
+        TaskOutput { result: (), writes: Seq::empty() }
     }
 
-    fn run<View: TaskView<Value = V>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, V)>)) {
+    fn run<View: TaskView<V>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, V)>)) {
         ((), Vec::new())
     }
 }

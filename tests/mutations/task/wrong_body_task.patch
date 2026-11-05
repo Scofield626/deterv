@@ -2,12 +2,12 @@
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -124,7 +124,7 @@
-     type Output = u64;
+@@ -31,7 +31,7 @@
  
-     open spec fn semantics(&self) -> TaskSemantics<u64, u64> {
--        |values| copy_spec(values, self.source, self.destination)
-+        |values| copy_spec(values, self.source, self.source)
+     open spec fn semantics(&self, state: IMap<ObjId, u64>) -> TaskOutput<u64, u64> {
+         let value = copied_value(state.get(self.source));
+-        TaskOutput { result: value, writes: seq![(self.destination, value)] }
++        TaskOutput { result: value, writes: seq![(self.source, value)] }
      }
  
-     fn run<View: TaskView<Value = u64>>(&self, view: &mut View) -> (out: (u64, Vec<(ObjId, u64)>)) {
+     fn run<View: TaskView<u64>>(&self, view: &mut View) -> (out: (u64, Vec<(ObjId, u64)>)) {
