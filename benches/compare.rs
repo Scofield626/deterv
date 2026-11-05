@@ -51,7 +51,7 @@ use optimistic::{
 };
 use runner::run_round_verified;
 use workload::{
-    calibrate_spin_iters, calibrated_work, generate_workload, measure_work, median_stats,
+    calibrate_spin_iters, calibrated_work, die, generate_workload, measure_work, median_stats,
     poisson_arrivals, spin_until, summarize, CachePadded, Completion, Dist, RoundStats,
     WorkloadParams,
 };
@@ -136,11 +136,6 @@ impl Config {
             ],
         }
     }
-}
-
-fn die(msg: &str) -> ! {
-    eprintln!("{msg}");
-    process::exit(2);
 }
 
 fn parse_dist(s: &str) -> Dist {
@@ -440,13 +435,14 @@ fn main() {
                 for _ in 0..cfg.rounds {
                     let stats = match runtime {
                         Runtime::Verified => {
-                            let (latencies_ns, wall_ns) = run_round_verified(
+                            let (latencies_ns, wall_ns, _) = run_round_verified(
                                 cfg.workers,
                                 spin_iters,
                                 cfg.lat_stride,
                                 &workload.touched_objs,
                                 &workload.requests,
                                 &arrivals,
+                                |_| |_: &_| Vec::new(),
                             );
                             summarize(
                                 latencies_ns,

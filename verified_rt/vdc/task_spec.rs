@@ -20,9 +20,7 @@ pub open spec fn validate_obj_versions_prefix(
     &&& forall|k: int| #![auto] 0 <= k < prefix_len ==> seen[k] == obj_versions[k].0.id
 }
 
-/// Linear membership scan over a small `Vec<u64>`.  Used by
-/// `validate_obj_versions`; `obj_versions` per task is bounded (≈≤10 in
-/// practice), so linear is faster than hashing in this regime.
+/// Linear membership scan, used by `validate_obj_versions` once ids stop increasing.
 fn seen_contains(seen: &Vec<u64>, id: u64) -> (found: bool)
     ensures
         found == (exists|k: int| 0 <= k < seen@.len() && #[trigger] seen@[k] == id),
@@ -95,11 +93,14 @@ impl TaskSpec {
             ok == task_spec_well_formed(obj_versions@),
     {
         let mut seen: Vec<u64> = Vec::with_capacity(obj_versions.len());
+        // While ids strictly increase, a new id exceeds every seen one, so no scan is needed.
+        let mut sorted = true;
         let mut i = 0usize;
         while i < obj_versions.len()
             invariant
                 i <= obj_versions.len(),
                 validate_obj_versions_prefix(obj_versions@, i as int, seen@),
+                sorted && i > 0 ==> forall|k: int| 0 <= k < i ==> #[trigger] seen@[k] <= seen@[i - 1],
             decreases obj_versions.len() - i,
         {
             let obj_i = obj_versions[i].0;
@@ -110,15 +111,18 @@ impl TaskSpec {
                 }
                 return false;
             }
-            let already_seen = seen_contains(&seen, obj_i.id);
-            if already_seen {
-                proof {
-                    let j = choose|j: int| 0 <= j < seen@.len() && #[trigger] seen@[j] == obj_i.id;
-                    assert(seen@[j] == obj_versions@[j].0.id);
-                    lemma_duplicate_obj_id_violates_task_spec(obj_versions@, i as int, j);
+            if !(sorted && (i == 0 || seen[i - 1] < obj_i.id)) {
+                sorted = false;
+                if seen_contains(&seen, obj_i.id) {
+                    proof {
+                        let j = choose|j: int| 0 <= j < seen@.len() && #[trigger] seen@[j] == obj_i.id;
+                        assert(seen@[j] == obj_versions@[j].0.id);
+                        lemma_duplicate_obj_id_violates_task_spec(obj_versions@, i as int, j);
+                    }
+                    return false;
                 }
-                return false;
             }
+            assert(forall|k: int| 0 <= k < i ==> #[trigger] seen@[k] != obj_i.id);
             let ghost seen_before = seen@;
             seen.push(obj_i.id);
             proof {
