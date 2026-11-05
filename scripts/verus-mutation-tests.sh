@@ -10,34 +10,37 @@ mkdir -p "$baseline"
 cd "$ROOT/tests/mutations"
 
 # Each patch starts with `# expect: <file>: <message>`, the error Verus must report in that file.
-expect_rejections() {
-    local crate_root="$1"
-    shift
-    local patch_file name file message
-    local case_dir="$mutation_dir/case"
-    local output="$mutation_dir/output"
+expect_rejection() {
+    local crate_root="$1" patch_file="$2" case_dir="$3" output="$3.out" file message
+    local name="${patch_file%.patch}"
+    read -r _ _ file message <"$patch_file"
+    if ! patch --batch --forward --fuzz=0 -p1 -d "$case_dir" <"$patch_file" >"$output" 2>&1; then
+        echo "error: $name patch no longer applies" >&2
+        cat "$output" >&2
+        exit 1
+    fi
+    if run_verus --crate-type lib "$case_dir/$crate_root" >"$output" 2>&1; then
+        echo "error: $name unexpectedly verified" >&2
+        cat "$output" >&2
+        exit 1
+    fi
+    if ! grep -A1 -F "$message" "$output" | grep -Fq -- "--> $case_dir/$file"; then
+        echo "error: $name did not report $file $message" >&2
+        cat "$output" >&2
+        exit 1
+    fi
+    echo "$name: rejected at $file $message"
+}
 
+# Snapshot the baseline per patch, since later stages extend it while earlier cases still run.
+expect_rejections() {
+    local crate_root="$1" patch_file case_dir
+    shift
     for patch_file in "$@"; do
-        name="${patch_file%.patch}"
-        read -r _ _ file message <"$patch_file"
-        rm -rf "$case_dir"
-        cp -R "$baseline" "$case_dir"
-        if ! patch --batch --forward --fuzz=0 -p1 -d "$case_dir" <"$patch_file" >"$output" 2>&1; then
-            echo "error: $name patch no longer applies" >&2
-            cat "$output" >&2
-            exit 1
-        fi
-        if run_verus --crate-type lib "$case_dir/$crate_root" >"$output" 2>&1; then
-            echo "error: $name unexpectedly verified" >&2
-            cat "$output" >&2
-            exit 1
-        fi
-        if ! grep -A1 -F "$message" "$output" | grep -Fq -- "--> $case_dir/$file"; then
-            echo "error: $name did not report $file $message" >&2
-            cat "$output" >&2
-            exit 1
-        fi
-        echo "$name: rejected at $file $message"
+        case_dir="$mutation_dir/cases/${patch_file%.patch}"
+        mkdir -p "$case_dir"
+        cp -R "$baseline/." "$case_dir"
+        spawn expect_rejection "$crate_root" "$patch_file" "$case_dir"
     done
 }
 
@@ -72,3 +75,4 @@ expect_rejections probe.rs caller/*.patch
 
 # Workers cannot construct completion without passing the application check.
 expect_rejections probe.rs completion/*.patch
+wait_jobs
