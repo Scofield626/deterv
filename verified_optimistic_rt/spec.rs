@@ -1,19 +1,24 @@
 //! Committed-execution predicates shared by the validator and serial refinement proof.
 use super::speculation::{Execution, ReadView};
-use crate::framework::spec::history::{sequential, Txn};
+use crate::framework::spec::history::{sequential, TaskTrace};
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
 
-/// An execution as a transaction: its reads with the values it observed, then its writes.
-pub(super) open spec fn txn_of<F, V, R>(e: Execution<F, V, R>) -> Txn<V> {
-    Txn { reads: e.reads().map_values(|o: ObjId| (o, e.input_state().get(o))), writes: e.writes() }
+/// An execution as a trace: its reads with the values it observed, then its writes.
+pub(super) open spec fn trace_of<F, V, R>(e: Execution<F, V, R>) -> TaskTrace<V> {
+    TaskTrace {
+        reads: e.reads().map_values(|o: ObjId| (o, e.input_state().get(o))),
+        writes: e.writes(),
+    }
 }
 
-pub(super) open spec fn history_of<F, V, R>(committed: Seq<Execution<F, V, R>>) -> Seq<Txn<V>> {
-    committed.map_values(|e: Execution<F, V, R>| txn_of(e))
+pub(super) open spec fn history_of<F, V, R>(committed: Seq<Execution<F, V, R>>) -> Seq<
+    TaskTrace<V>,
+> {
+    committed.map_values(|e: Execution<F, V, R>| trace_of(e))
 }
 
 /// Each committed execution invoked its input task and returned its result.

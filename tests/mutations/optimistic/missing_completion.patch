@@ -5,12 +5,12 @@ diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/valida
 @@ -165,12 +165,6 @@
          commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
  
-         // One abstract step: append the transaction; lemma_append keeps (I1) and (I2).
+         // One abstract step: append its trace; lemma_append keeps (I1) and (I2).
 -        proof {
 -            let history = history_of(self.committed@);
--            lemma_append(store.values(), history, txn_of(execution@));
+-            lemma_append(store.values(), history, trace_of(execution@));
 -            self.committed.borrow_mut().tracked_push(execution.get());
--            assert(history_of(self.committed@) =~= history.push(txn_of(execution@)));
+-            assert(history_of(self.committed@) =~= history.push(trace_of(execution@)));
 -        }
          self.results.push(result);
          Ok(())

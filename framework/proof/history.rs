@@ -6,11 +6,11 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Appending a transaction leaves the values after every old prefix unchanged.
+/// Appending a trace leaves the values after every old prefix unchanged.
 proof fn lemma_prefix_state_unchanged_by_append<V>(
     initial: IMap<ObjId, V>,
-    log: Seq<Txn<V>>,
-    t: Txn<V>,
+    log: Seq<TaskTrace<V>>,
+    t: TaskTrace<V>,
     n: int,
 )
     requires
@@ -24,16 +24,16 @@ proof fn lemma_prefix_state_unchanged_by_append<V>(
     }
 }
 
-/// Appending a transaction that observed the current values keeps the history sequential.
-pub proof fn lemma_append<V>(initial: IMap<ObjId, V>, log: Seq<Txn<V>>, t: Txn<V>)
+/// Appending a trace that observed the current values keeps the history sequential.
+pub proof fn lemma_append<V>(initial: IMap<ObjId, V>, log: Seq<TaskTrace<V>>, t: TaskTrace<V>)
     requires
         sequential(initial, log),
-        txn_ok(replay(initial, log, log.len() as int), t),
+        trace_ok(replay(initial, log, log.len() as int), t),
     ensures
         sequential(initial, log.push(t)),
         replay(initial, log.push(t), log.len() as int) == replay(initial, log, log.len() as int),
 {
-    assert forall|i: int| 0 <= i < log.push(t).len() implies txn_ok(
+    assert forall|i: int| 0 <= i < log.push(t).len() implies trace_ok(
         #[trigger] replay(initial, log.push(t), i),
         log.push(t)[i],
     ) by {
@@ -45,7 +45,7 @@ pub proof fn lemma_append<V>(initial: IMap<ObjId, V>, log: Seq<Txn<V>>, t: Txn<V
 /// `replay` and `values_after` agree on a prefix whose outputs apply the same write batches.
 pub proof fn lemma_replay_values_after<V, R>(
     initial: IMap<ObjId, V>,
-    log: Seq<Txn<V>>,
+    log: Seq<TaskTrace<V>>,
     outputs: Seq<TaskOutput<V, R>>,
 )
     requires

@@ -219,19 +219,19 @@ proof fn stale_and_fresh_histories(x: ObjId, initial: IMap<ObjId, u64>)
     requires
         initial.get(x) != Some(7u64),
 {
-    let write = Txn { reads: seq![], writes: seq![(x, 7u64)] };
-    let stale = seq![write, Txn { reads: seq![(x, initial.get(x))], writes: seq![] }];
+    let write = TaskTrace { reads: seq![], writes: seq![(x, 7u64)] };
+    let stale = seq![write, TaskTrace { reads: seq![(x, initial.get(x))], writes: seq![] }];
     reveal_with_fuel(replay, 2);
     reveal_with_fuel(apply_writes, 2);
     assert(stale[1].reads[0] == (x, initial.get(x)));
-    assert(!txn_ok(replay(initial, stale, 1), stale[1]));
+    assert(!trace_ok(replay(initial, stale, 1), stale[1]));
     assert(!sequential(initial, stale));
-    let fresh = Txn { reads: seq![(x, Some(7u64))], writes: seq![] };
+    let fresh = TaskTrace { reads: seq![(x, Some(7u64))], writes: seq![] };
     lemma_append(initial, seq![], write);
     lemma_append(initial, seq![write], fresh);
     assert(sequential(initial, seq![write, fresh]));
-    // A read observes the state before its own transaction's writes.
-    let own = Txn { reads: seq![(x, Some(7u64))], writes: seq![(x, 7u64)] };
+    // A read observes the state before its own writes.
+    let own = TaskTrace { reads: seq![(x, Some(7u64))], writes: seq![(x, 7u64)] };
     assert(replay(initial, seq![own], 0).get(x) != own.reads[0].1);
     assert(!sequential(initial, seq![own]));
 }
@@ -267,7 +267,7 @@ pub fn observed_write(
             output.lemma_history_sequential(input, initial);
             // Instantiate `sequential` at T1: its read of x returned its result.
             let history = output.history();
-            assert(txn_ok(replay(initial, history, 1), history[1]));
+            assert(trace_ok(replay(initial, history, 1), history[1]));
             assert(history[1].reads[0].1 == output.result_values()[1]);
             reveal_with_fuel(replay, 2);
             reveal_with_fuel(apply_writes, 2);

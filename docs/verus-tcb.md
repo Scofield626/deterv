@@ -433,7 +433,7 @@ Workers share the epoch-start store through `Arc`, and no commit changes it duri
 The validator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
 A retry runs on the validator and reads the epoch-local committed store before the store.
 Each committed execution's read values must equal those left by the preceding commits.
-As transactions, the committed executions form a history; `lemma_history_sequential` states that it is sequential and that storage holds its replay.
+As traces, the committed executions form a history; `lemma_history_sequential` states that it is sequential and that storage holds its replay.
 The success contract exposes committed task completion.
 It also states that final storage values result from applying the committed writes in input order.
 Read-only and empty-access tasks have execution evidence even though they write no objects.

@@ -9,7 +9,7 @@
 //! `spec.rs` projects committed executions to a history; `validator.rs` drives the epoch.
 //! `refinement.rs` states the history and serial-result theorems.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-use crate::framework::spec::history::{replay, Txn};
+use crate::framework::spec::history::{replay, TaskTrace};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 mod commit;
@@ -55,8 +55,8 @@ impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
         self.store.values()
     }
 
-    /// The committed executions as transactions, in input order.
-    pub closed spec fn history(&self) -> Seq<Txn<S::Value>> {
+    /// The committed executions as traces, in input order.
+    pub closed spec fn history(&self) -> Seq<TaskTrace<S::Value>> {
         history_of(self.committed@)
     }
 

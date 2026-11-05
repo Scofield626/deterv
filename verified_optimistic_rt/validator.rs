@@ -1,12 +1,12 @@
 //! Join, validate, retry, and commit speculative executions in input order.
 use super::commit::commit_writes;
-use super::spec::{committed_executions, history_of, txn_of};
+use super::spec::{committed_executions, history_of, trace_of};
 use super::speculation::{does_not_panic, speculate, speculated, Execution, ReadView, Speculation};
 use super::validation::validate_reads;
 use super::workers::submit_epoch;
 use super::{finish_epoch, EpochOutput};
 use crate::framework::proof::history::lemma_append;
-use crate::framework::spec::history::{replay, txn_ok};
+use crate::framework::spec::history::{replay, trace_ok};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{no_pool_job_panics, PoolHandle, TrustedPool};
@@ -164,12 +164,12 @@ impl<S: OptimisticCommitStore, R, F> CommittedPrefix<S, R, F> where
         let Speculation { writes, result, execution, .. } = speculation;
         commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
 
-        // One abstract step: append the transaction; lemma_append keeps (I1) and (I2).
+        // One abstract step: append its trace; lemma_append keeps (I1) and (I2).
         proof {
             let history = history_of(self.committed@);
-            lemma_append(store.values(), history, txn_of(execution@));
+            lemma_append(store.values(), history, trace_of(execution@));
             self.committed.borrow_mut().tracked_push(execution.get());
-            assert(history_of(self.committed@) =~= history.push(txn_of(execution@)));
+            assert(history_of(self.committed@) =~= history.push(trace_of(execution@)));
         }
         self.results.push(result);
         Ok(())
@@ -202,7 +202,7 @@ fn accept_speculation<
             &&& e.invoked::<S>()
             &&& e.task() == task
             &&& e.task_id() == task_id
-            &&& txn_ok(store.layered_values(*epoch_local_committed), txn_of(e))
+            &&& trace_ok(store.layered_values(*epoch_local_committed), trace_of(e))
         },
 {
     let (callback, speculation) = match joined {
