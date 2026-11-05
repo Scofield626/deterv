@@ -15,7 +15,7 @@ mod spec;
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use spec::view_values;
-pub use spec::{deterministic_optimistic_task, does_not_panic, read_set};
+pub use spec::{deterministic_optimistic_task, invoked_as, no_panic, read_set};
 use vstd::prelude::*;
 
 verus! {
@@ -90,17 +90,17 @@ impl<F, V, R> Execution<F, V, R> {
     // `view` is the view at entry; `final(view)` is the view when the callback's borrow ends.
     // `final` refers to a future value, so this spec and its callers are prophetic.
     #[verifier::prophetic]
-    pub(super) closed spec fn invoked<S: OptimisticCommitStore<Value = V>>(self) -> bool where
+    pub(super) open spec fn invoked<S: OptimisticCommitStore<Value = V>>(self) -> bool where
         F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>),
      {
         exists|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|
             {
-                &&& #[trigger] self.task.ensures((view,), output)
-                &&& view.values() == self.input_state
+                &&& #[trigger] self.task().ensures((view,), output)
+                &&& view.values() == self.input_state()
                 &&& view.reads() == Seq::<ObjId>::empty()
-                &&& final(view).reads() == self.reads
-                &&& output.0 == self.result
-                &&& output.1@ == self.writes
+                &&& final(view).reads() == self.reads()
+                &&& output.0 == self.result()
+                &&& output.1@ == self.writes()
             }
     }
 
@@ -160,7 +160,7 @@ fn call_task<S: OptimisticCommitStore, T, F: Fn(&mut ReadView<S>) -> T>(
     ensures
         out matches Some(output) ==> exists|r: &mut ReadView<S>| #[trigger]
             task.ensures((r,), output) && *r == *old(view) && *final(r) == *final(view),
-        does_not_panic(*task) ==> out is Some,
+        no_panic(*task) ==> out is Some,
 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(view))).ok()
 }
@@ -183,7 +183,7 @@ pub(super) open spec fn speculated<S: OptimisticCommitStore, F, R>(
             &&& e.task_id() == task_id
             &&& e.input_state() == values
         },
-        None => !does_not_panic(task),
+        None => !no_panic(task),
     }
 }
 
@@ -229,7 +229,7 @@ pub(super) fn speculate<
     proof {
         let v = choose|v: &mut ReadView<S>| #[trigger]
             task.ensures((v,), output) && *v == fresh && *final(v) == view;
-        assert(execution.task.ensures((v,), output));
+        assert(execution.task().ensures((v,), output));
     }
     (task, Some(Speculation { reads, writes, result, execution: Tracked(execution) }))
 }

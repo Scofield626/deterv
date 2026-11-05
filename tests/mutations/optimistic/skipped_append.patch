@@ -1,0 +1,12 @@
+# expect: verified_optimistic_rt/validator.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
+--- a/verified_optimistic_rt/validator.rs
++++ b/verified_optimistic_rt/validator.rs
+@@ -167,7 +167,6 @@
+         // One abstract step: append its trace; lemma_append keeps (I1) and (I2).
+         proof {
+             let history = history_of(self.committed@);
+-            lemma_append(store.values(), history, traced_task_of(execution@));
+             self.committed.borrow_mut().tracked_push(execution.get());
+             assert(history_of(self.committed@) =~= history.push(traced_task_of(execution@)));
+         }

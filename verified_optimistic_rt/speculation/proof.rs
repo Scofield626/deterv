@@ -21,15 +21,6 @@ impl<F, V, R> Execution<F, V, R> {
             semantics(self.input_state()).writes == self.writes(),
             reads_determine_output(semantics, self.input_state(), read_set(self.reads())),
     {
-        let (view, output) = choose|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|
-            {
-                &&& #[trigger] self.task.ensures((view,), output)
-                &&& view.values() == self.input_state
-                &&& view.reads() == Seq::<ObjId>::empty()
-                &&& final(view).reads() == self.reads
-                &&& output.0 == self.result
-                &&& output.1@ == self.writes
-            };
     }
 }
 

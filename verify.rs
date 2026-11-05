@@ -7,6 +7,7 @@
 //!      - spec::versions     — advance_head, head_version
 //!      - spec::sequential   — Transaction, ExecutionState
 //!      - spec::task         — task value semantics and sequential outputs
+//!      - spec::history      — sequential transaction histories
 //!      - gsm                — object-version protocol
 //!      - permissions / commit
 //!                           — per-object concurrent commit API
