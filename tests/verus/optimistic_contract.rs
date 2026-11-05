@@ -12,7 +12,7 @@ use framework::spec::task::*;
 use framework::store::{Optimistic, StoreHandle};
 use framework::types::*;
 use verified_optimistic_rt::{
-    deterministic_optimistic_task, does_not_panic, read_set, run_epoch, run_epoch_to_completion,
+    deterministic_optimistic_task, no_panic, read_set, run_epoch, run_epoch_to_completion,
     EpochOutput, InMemoryOptimisticStore, ReadView,
 };
 use verified_rt::pool::no_pool_job_panics;
@@ -65,7 +65,7 @@ pub fn completion_contract(
         },
         Err(_) => {
             // Only a panic in a pool job or in the callback can fail the epoch.
-            assert(!no_pool_job_panics() || !does_not_panic(task));
+            assert(!no_pool_job_panics() || !no_panic(task));
         },
     }
 }
@@ -125,7 +125,7 @@ pub fn conditional_serial_completion<F: Fn(&mut Reader) -> Output + Send + 'stat
     requires
         !cfg!(reject_optimistic_pool_success) ==> no_pool_job_panics(),
         forall|j: int|
-            0 <= j < tasks.len() && !cfg!(reject_optimistic_callback_success) ==> does_not_panic(
+            0 <= j < tasks.len() && !cfg!(reject_optimistic_callback_success) ==> no_panic(
                 #[trigger] tasks@[j],
             ),
         old(epoch_local_committed).values() == IMap::<ObjId, u64>::empty(),
@@ -219,19 +219,19 @@ proof fn stale_and_fresh_histories(x: ObjId, initial: IMap<ObjId, u64>)
     requires
         initial.get(x) != Some(7u64),
 {
-    let write = TaskTrace { reads: seq![], writes: seq![(x, 7u64)] };
-    let stale = seq![write, TaskTrace { reads: seq![(x, initial.get(x))], writes: seq![] }];
+    let write = TracedTask { reads: seq![], writes: seq![(x, 7u64)] };
+    let stale = seq![write, TracedTask { reads: seq![(x, initial.get(x))], writes: seq![] }];
     reveal_with_fuel(replay, 2);
     reveal_with_fuel(apply_writes, 2);
     assert(stale[1].reads[0] == (x, initial.get(x)));
-    assert(!trace_ok(replay(initial, stale, 1), stale[1]));
+    assert(!traced_task_ok(replay(initial, stale, 1), stale[1]));
     assert(!sequential(initial, stale));
-    let fresh = TaskTrace { reads: seq![(x, Some(7u64))], writes: seq![] };
+    let fresh = TracedTask { reads: seq![(x, Some(7u64))], writes: seq![] };
     lemma_append(initial, seq![], write);
     lemma_append(initial, seq![write], fresh);
     assert(sequential(initial, seq![write, fresh]));
     // A read observes the state before its own writes.
-    let own = TaskTrace { reads: seq![(x, Some(7u64))], writes: seq![(x, 7u64)] };
+    let own = TracedTask { reads: seq![(x, Some(7u64))], writes: seq![(x, 7u64)] };
     assert(replay(initial, seq![own], 0).get(x) != own.reads[0].1);
     assert(!sequential(initial, seq![own]));
 }
@@ -267,7 +267,7 @@ pub fn observed_write(
             output.lemma_history_sequential(input, initial);
             // Instantiate `sequential` at T1: its read of x returned its result.
             let history = output.history();
-            assert(trace_ok(replay(initial, history, 1), history[1]));
+            assert(traced_task_ok(replay(initial, history, 1), history[1]));
             assert(history[1].reads[0].1 == output.result_values()[1]);
             reveal_with_fuel(replay, 2);
             reveal_with_fuel(apply_writes, 2);

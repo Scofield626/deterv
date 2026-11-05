@@ -1,12 +1,12 @@
 //! Join, validate, retry, and commit speculative executions in input order.
 use super::commit::commit_writes;
-use super::spec::{committed_executions, history_of, trace_of};
-use super::speculation::{does_not_panic, speculate, speculated, Execution, ReadView, Speculation};
+use super::spec::{committed_executions, history_of, traced_task_of};
+use super::speculation::{no_panic, speculate, speculated, Execution, ReadView, Speculation};
 use super::validation::validate_reads;
 use super::workers::submit_epoch;
 use super::{finish_epoch, EpochOutput};
 use crate::framework::proof::history::lemma_append;
-use crate::framework::spec::history::{replay, trace_ok};
+use crate::framework::spec::history::{replay, traced_task_ok};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{no_pool_job_panics, PoolHandle, TrustedPool};
@@ -40,7 +40,7 @@ pub fn run_epoch<
         out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
         out is Ok ==> epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
         no_pool_job_panics() && (forall|j: int|
-            0 <= j < tasks.len() ==> does_not_panic(#[trigger] tasks@[j])) ==> out is Ok,
+            0 <= j < tasks.len() ==> no_panic(#[trigger] tasks@[j])) ==> out is Ok,
 {
     let ghost initial = store;
     let ghost input = tasks@;
@@ -75,8 +75,8 @@ pub fn run_epoch<
                     initial.values(),
                 ),
             // Only a panic records a failure.
-            no_pool_job_panics() && (forall|j: int|
-                0 <= j < n ==> does_not_panic(#[trigger] input[j])) ==> failure is None,
+            no_pool_job_panics() && (forall|j: int| 0 <= j < n ==> no_panic(#[trigger] input[j]))
+                ==> failure is None,
             prefix.wf(input, initial, *epoch_local_committed),
     {
         if failure.is_none() {
@@ -140,8 +140,7 @@ impl<S: OptimisticCommitStore, R, F> CommittedPrefix<S, R, F> where
             forall|view: &mut ReadView<S>| #[trigger]
                 tasks[old(self).results.len() as int].requires((view,)),
         ensures
-            no_pool_job_panics() && does_not_panic(tasks[old(self).results.len() as int])
-                ==> out is Ok,
+            no_pool_job_panics() && no_panic(tasks[old(self).results.len() as int]) ==> out is Ok,
             // A successful step commits one more task.
             out is Ok ==> self.results.len() == old(self).results.len() + 1,
             self.wf(tasks, *store, *epoch_local_committed),
@@ -167,9 +166,9 @@ impl<S: OptimisticCommitStore, R, F> CommittedPrefix<S, R, F> where
         // One abstract step: append its trace; lemma_append keeps (I1) and (I2).
         proof {
             let history = history_of(self.committed@);
-            lemma_append(store.values(), history, trace_of(execution@));
+            lemma_append(store.values(), history, traced_task_of(execution@));
             self.committed.borrow_mut().tracked_push(execution.get());
-            assert(history_of(self.committed@) =~= history.push(trace_of(execution@)));
+            assert(history_of(self.committed@) =~= history.push(traced_task_of(execution@)));
         }
         self.results.push(result);
         Ok(())
@@ -195,14 +194,14 @@ fn accept_speculation<
         forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
         epoch_local_committed.values() == old(epoch_local_committed).values(),
-        joined is Ok && does_not_panic(task) ==> out is Ok,
+        joined is Ok && no_panic(task) ==> out is Ok,
         out matches Ok(speculation) ==> {
             let e = speculation.execution@;
             &&& speculation.wf()
             &&& e.invoked::<S>()
             &&& e.task() == task
             &&& e.task_id() == task_id
-            &&& trace_ok(store.layered_values(*epoch_local_committed), trace_of(e))
+            &&& traced_task_ok(store.layered_values(*epoch_local_committed), traced_task_of(e))
         },
 {
     let (callback, speculation) = match joined {

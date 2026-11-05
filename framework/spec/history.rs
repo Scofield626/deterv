@@ -1,4 +1,4 @@
-//! Sequential histories of task traces over object values, independent of a runtime.
+//! Sequential histories of traced tasks over object values, independent of a runtime.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
 use crate::framework::spec::task::apply_writes;
 use crate::framework::types::ObjId;
@@ -8,20 +8,20 @@ verus! {
 
 /// One task call: its reads with their observed values, then its writes.
 /// All reads precede the writes, because a call never observes its own buffered writes.
-pub struct TaskTrace<V> {
+pub struct TracedTask<V> {
     pub reads: Seq<(ObjId, Option<V>)>,
     pub writes: Seq<(ObjId, V)>,
 }
 
 /// Every read observed its object's value in `state`, the state before the call.
-pub open spec fn trace_ok<V>(state: IMap<ObjId, V>, t: TaskTrace<V>) -> bool {
+pub open spec fn traced_task_ok<V>(state: IMap<ObjId, V>, t: TracedTask<V>) -> bool {
     forall|i: int|
         #![trigger t.reads[i]]
         0 <= i < t.reads.len() ==> state.get(t.reads[i].0) == t.reads[i].1
 }
 
 /// Values after the first `n` traces of `log`, applied in order to `initial`.
-pub open spec fn replay<V>(initial: IMap<ObjId, V>, log: Seq<TaskTrace<V>>, n: int) -> IMap<
+pub open spec fn replay<V>(initial: IMap<ObjId, V>, log: Seq<TracedTask<V>>, n: int) -> IMap<
     ObjId,
     V,
 >
@@ -35,8 +35,8 @@ pub open spec fn replay<V>(initial: IMap<ObjId, V>, log: Seq<TaskTrace<V>>, n: i
 }
 
 /// Every trace observed the values that the traces before it left.
-pub open spec fn sequential<V>(initial: IMap<ObjId, V>, log: Seq<TaskTrace<V>>) -> bool {
-    forall|i: int| 0 <= i < log.len() ==> trace_ok(#[trigger] replay(initial, log, i), log[i])
+pub open spec fn sequential<V>(initial: IMap<ObjId, V>, log: Seq<TracedTask<V>>) -> bool {
+    forall|i: int| 0 <= i < log.len() ==> traced_task_ok(#[trigger] replay(initial, log, i), log[i])
 }
 
 } // verus!

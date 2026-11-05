@@ -2,7 +2,7 @@
 //!
 //! This executable theorem calls the validator through `run_epoch`.
 //! Verus proves its returning result; eventual return needs the assumptions in `docs/verus-tcb.md`.
-use super::{deterministic_optimistic_task, does_not_panic, run_epoch, EpochOutput, ReadView};
+use super::{deterministic_optimistic_task, no_panic, run_epoch, EpochOutput, ReadView};
 use crate::framework::spec::task::{sequential_outputs, values_after, TaskOutput, TaskSemantics};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
@@ -30,7 +30,7 @@ pub fn run_epoch_to_completion<
         forall|j: int, view: &mut ReadView<S>|
             0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
         no_pool_job_panics(),
-        forall|j: int| 0 <= j < tasks.len() ==> does_not_panic(#[trigger] tasks@[j]),
+        forall|j: int| 0 <= j < tasks.len() ==> no_panic(#[trigger] tasks@[j]),
         semantics.len() == tasks.len(),
         forall|j: int|
             0 <= j < tasks.len() ==> #[trigger] deterministic_optimistic_task::<S, F, R>(

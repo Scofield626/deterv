@@ -1,6 +1,6 @@
 //! The callback contract, the no-panic assumption, and the read-set and view definitions they use.
 use super::ReadView;
-use crate::framework::spec::history::TaskTrace;
+use crate::framework::spec::history::TracedTask;
 use crate::framework::spec::task::{reads_determine_output, TaskSemantics};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
@@ -44,7 +44,7 @@ pub open spec fn deterministic_optimistic_task<S: OptimisticCommitStore, F, R>(
 #[verifier::prophetic]
 pub open spec fn invoked_as<S: OptimisticCommitStore, F, R>(
     task: F,
-    trace: TaskTrace<S::Value>,
+    trace: TracedTask<S::Value>,
     result: R,
 ) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
     exists|view: &mut ReadView<S>, out: (R, Vec<(ObjId, S::Value)>)|
@@ -60,6 +60,6 @@ pub open spec fn invoked_as<S: OptimisticCommitStore, F, R>(
 /// No call of `task` panics, including its storage reads through `ReadView::get`.
 /// Callback termination is a separate liveness assumption.
 /// Verified view code can still panic; Verus never proves this no-panic assumption for a successful epoch.
-pub uninterp spec fn does_not_panic<F>(task: F) -> bool;
+pub uninterp spec fn no_panic<F>(task: F) -> bool;
 
 } // verus!

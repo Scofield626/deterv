@@ -1,6 +1,6 @@
 //! Committed-execution predicates shared by the validator and serial refinement proof.
 use super::speculation::{Execution, ReadView};
-use crate::framework::spec::history::{sequential, TaskTrace};
+use crate::framework::spec::history::{sequential, TracedTask};
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
@@ -8,17 +8,17 @@ use vstd::prelude::*;
 verus! {
 
 /// An execution as a trace: its reads with the values it observed, then its writes.
-pub(super) open spec fn trace_of<F, V, R>(e: Execution<F, V, R>) -> TaskTrace<V> {
-    TaskTrace {
+pub(super) open spec fn traced_task_of<F, V, R>(e: Execution<F, V, R>) -> TracedTask<V> {
+    TracedTask {
         reads: e.reads().map_values(|o: ObjId| (o, e.input_state().get(o))),
         writes: e.writes(),
     }
 }
 
 pub(super) open spec fn history_of<F, V, R>(committed: Seq<Execution<F, V, R>>) -> Seq<
-    TaskTrace<V>,
+    TracedTask<V>,
 > {
-    committed.map_values(|e: Execution<F, V, R>| trace_of(e))
+    committed.map_values(|e: Execution<F, V, R>| traced_task_of(e))
 }
 
 /// Each committed execution invoked its input task and returned its result.
