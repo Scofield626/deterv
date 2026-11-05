@@ -1,5 +1,5 @@
 //! Recorded execution evidence satisfies the callback contract.
-use super::spec::{deterministic_optimistic_task, read_set};
+use super::spec::{deterministic_optimistic_task, invoked_as, observed_txn, read_set};
 use super::{Execution, ReadView};
 use crate::framework::spec::task::{reads_determine_output, TaskSemantics};
 use crate::framework::store::OptimisticCommitStore;
@@ -30,6 +30,21 @@ impl<F, V, R> Execution<F, V, R> {
                 &&& output.0 == self.result
                 &&& output.1@ == self.writes
             };
+    }
+
+    /// The recorded attempt is an invocation of its task with this transaction and result.
+    pub(in crate::verified_optimistic_rt) proof fn lemma_invoked_as<
+        S: OptimisticCommitStore<Value = V>,
+    >(self) where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>)
+        requires
+            self.invoked::<S>(),
+        ensures
+            invoked_as::<S, F, R>(
+                self.task(),
+                observed_txn(self.reads(), self.input_state(), self.writes()),
+                self.result(),
+            ),
+    {
     }
 }
 

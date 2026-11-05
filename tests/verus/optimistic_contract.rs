@@ -6,6 +6,8 @@ pub mod verified_optimistic_rt;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+use framework::proof::history::lemma_append;
+use framework::spec::history::*;
 use framework::spec::task::*;
 use framework::store::{Optimistic, StoreHandle};
 use framework::types::*;
@@ -209,6 +211,69 @@ pub fn serial_results(
         assert(results@[1] == Some(7u64));
         let store = output.into_store();
         assert(store.values().get(x) == Some(7u64));
+    }
+}
+
+/// T0 writes x := 7; a T1 that observed the initial x is stale, one that observed 7 is fresh.
+proof fn stale_and_fresh_histories(x: ObjId, initial: IMap<ObjId, u64>)
+    requires
+        initial.get(x) != Some(7u64),
+{
+    let write = Txn { reads: seq![], writes: seq![(x, 7u64)] };
+    let stale = seq![write, Txn { reads: seq![(x, initial.get(x))], writes: seq![] }];
+    reveal_with_fuel(replay, 2);
+    reveal_with_fuel(apply_writes, 2);
+    assert(stale[1].reads[0] == (x, initial.get(x)));
+    assert(!txn_ok(replay(initial, stale, 1), stale[1]));
+    assert(!sequential(initial, stale));
+    let fresh = Txn { reads: seq![(x, Some(7u64))], writes: seq![] };
+    lemma_append(initial, seq![], write);
+    lemma_append(initial, seq![write], fresh);
+    assert(sequential(initial, seq![write, fresh]));
+    // A read observes the state before its own transaction's writes.
+    let own = Txn { reads: seq![(x, Some(7u64))], writes: seq![(x, 7u64)] };
+    assert(replay(initial, seq![own], 0).get(x) != own.reads[0].1);
+    assert(!sequential(initial, seq![own]));
+}
+
+/// For any callbacks, the sequential history shows the second task read the first task's write.
+pub fn observed_write(
+    pool: &TrustedPool,
+    storage: InMemoryOptimisticStore<u64>,
+    epoch_local_committed: InMemoryOptimisticStore<u64>,
+) {
+    let x = ObjId { id: 0 };
+    let task = move |view: &mut Reader| -> (out: Output)
+        ensures
+            final(view).reads() == old(view).reads().push(x),
+            out.0 == old(view).values().get(x),
+            out.1@ == seq![(x, 7u64)],
+        {
+            let value = view.get(x);
+            let mut writes = Vec::new();
+            writes.push((x, 7));
+            (value, writes)
+        };
+    let mut tasks = Vec::new();
+    tasks.push(task);
+    tasks.push(task);
+    let ghost input = tasks@;
+    let store = StoreHandle::new_optimistic(storage);
+    let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
+    epoch_local_committed.clear();
+    let ghost initial = store.values();
+    if let Ok(output) = run_epoch(store, &mut epoch_local_committed, pool, tasks) {
+        proof {
+            output.lemma_history_sequential(input, initial);
+            // Instantiate `sequential` at T1: its read of x returned its result.
+            let history = output.history();
+            assert(txn_ok(replay(initial, history, 1), history[1]));
+            assert(history[1].reads[0].1 == output.result_values()[1]);
+            reveal_with_fuel(replay, 2);
+            reveal_with_fuel(apply_writes, 2);
+        }
+        let results = output.results();
+        assert(results@[1] == Some(7u64));
     }
 }
 

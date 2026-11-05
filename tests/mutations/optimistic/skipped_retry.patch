@@ -2,8 +2,8 @@
 diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
 --- a/verified_optimistic_rt/validator.rs
 +++ b/verified_optimistic_rt/validator.rs
-@@ -268,10 +268,7 @@
-     if validate_reads(epoch_local_committed, &speculation.reads) {
+@@ -243,10 +243,7 @@
+         }
          return Ok(speculation);
      }
 -    match speculate(store, Some(&*epoch_local_committed), callback, Ghost(task_id)) {

@@ -13,8 +13,10 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/spec/versions.rs` | Current object version and version advancement |
 | `framework/spec/sequential.rs` | Reference-log accesses and sequential execution |
 | `framework/spec/task.rs` | Ordered write application, task value contracts, and sequential outputs |
+| `framework/spec/history.rs` | Transactions, length-indexed replay, and sequential histories |
 | `framework/proof/sequential.rs` | Lemmas about sequential versions, task completion, and predecessor accesses |
 | `framework/proof/task.rs` | Conditional value refinement from invocation contracts and read agreement |
+| `framework/proof/history.rs` | The append lemma and the bridge from `replay` to `values_after` |
 | `framework/proof/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
@@ -36,13 +38,13 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Public epoch output, its private completion evidence, and the final merge that constructs it |
-| `verified_optimistic_rt/spec.rs` | Committed-execution predicates shared by the validator and serial refinement |
+| `verified_optimistic_rt/spec.rs` | Committed-execution predicates and their history projection, shared by the validator and serial refinement |
 | `verified_optimistic_rt/validator.rs` | Join speculation in input order and drive validation, retries, and epoch-local commits |
 | `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation/mod.rs` | Speculate through the trusted `call_task`, track reads, and preserve callback outputs as execution evidence |
 | `verified_optimistic_rt/speculation/spec.rs` | The callback contract, the no-panic assumption, and the read-set and view definitions |
 | `verified_optimistic_rt/speculation/proof.rs` | Show that execution evidence satisfies the callback contract |
-| `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |
+| `verified_optimistic_rt/refinement.rs` | State the sequential-history theorem and derive serial results from it |
 | `verified_optimistic_rt/liveness.rs` | Compose epoch completion with serial results |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
 | `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store |
@@ -56,7 +58,7 @@ The [design book](design.md) explains the access-permit mechanism and store API.
 See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
 The [refinement implementation plan](refinement-plan.md) records the GSM design, implementation stages, and acceptance criteria.
 
-`framework/spec/` defines sequential versions, task value semantics, and reference outputs without importing their proofs.
+`framework/spec/` defines sequential versions, task value semantics, sequential histories, and reference outputs without importing their proofs.
 `framework/proof/` proves the model lemmas and conditional version and value refinement.
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.

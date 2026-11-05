@@ -2,17 +2,16 @@
 diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
 --- a/verified_optimistic_rt/validator.rs
 +++ b/verified_optimistic_rt/validator.rs
-@@ -275,13 +275,6 @@
-     commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
+@@ -172,12 +172,6 @@
+         commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
  
-     // Extend execution evidence and results together, preserving every earlier prefix.
--    proof {
--        let ghost previous_committed = *committed;
--        committed.tracked_push(execution.get());
--        assert(committed_outputs(*committed).drop_last() =~= committed_outputs(previous_committed));
--        assert forall|j: int| 0 <= j <= i implies #[trigger] committed.take(j)
--            == previous_committed.take(j) by {}
--    }
-     results.push(result);
-     Ok(())
- }
+         // Append the execution to the history; lemma_append keeps (I1) and (I2).
+-        proof {
+-            let history = history_of(self.committed@);
+-            lemma_append(store.values(), history, txn_of(execution@));
+-            self.committed.borrow_mut().tracked_push(execution.get());
+-            assert(history_of(self.committed@) =~= history.push(txn_of(execution@)));
+-        }
+         self.results.push(result);
+         Ok(())
+     }

@@ -1,0 +1,13 @@
+# expect: verified_optimistic_rt/refinement.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
+--- a/verified_optimistic_rt/mod.rs
++++ b/verified_optimistic_rt/mod.rs
+@@ -56,7 +56,7 @@
+ 
+     /// The committed executions as transactions, in input order.
+     pub closed spec fn history(&self) -> Seq<Txn<S::Value>> {
+-        history_of(self.committed@)
++        history_of(self.committed@).drop_last()
+     }
+ 
+     /// Every input task has one committed execution and its result.

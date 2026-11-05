@@ -17,7 +17,8 @@ Scope notes:
 
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
-For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes those premises in Verus for callbacks that satisfy `deterministic_optimistic_task`.
+For the optimistic runtime, `EpochOutput::lemma_history_sequential` proves, for any callbacks, that the committed history is `sequential` (`framework/spec/history.rs`).
+`EpochOutput::lemma_serial_results` derives those premises from it for callbacks that satisfy `deterministic_optimistic_task`.
 For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
 The pessimistic runtime's checked theorem covers final versions and task completion.
 Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `spawn_task` precondition.
@@ -44,7 +45,7 @@ It also counts `external_body`, `assume_specification`, and `assume` lines in an
 Lemmas inside trusted files count as proof.
 The code carries no item-level `verus::trusted` markers and no `$line_count$` comments.
 
-Trusted files are `framework/types.rs`, `framework/spec/{versions,sequential,task}.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
+Trusted files are `framework/types.rs`, `framework/spec/{versions,sequential,task,history}.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
 The tool counts only code inside `verus!`, so the plain Rust in `shared/{commit_store,fxhash,worker_pool}.rs` and other `#[verifier::external]` items are missing from the count.
 The script fails when a `#[verifier::external]` item sits outside a trusted file and does not include one.
 
@@ -60,12 +61,13 @@ An auditor reads these items as well:
   The `spawn_task` contract names `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
 - `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the statement of `finish_run`.
-- `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, result, and storage views.
-- `verified_optimistic_rt/spec.rs`: the committed-execution predicates used by completion and serial refinement.
+- `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, result, and storage views.
+- `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
 - `verified_optimistic_rt/liveness.rs`: the statement of `run_epoch_to_completion`.
-- `verified_optimistic_rt/refinement.rs`: the statement of `EpochOutput::lemma_serial_results`.
-- `verified_optimistic_rt/speculation/spec.rs`: `deterministic_optimistic_task`, the read-set and view definitions it uses, and the `does_not_panic` assumption.
+- `verified_optimistic_rt/refinement.rs`: the statements of `EpochOutput::lemma_history_sequential` and `EpochOutput::lemma_serial_results`.
+  The first also uses `Txn`, `txn_ok`, `replay` (over `apply_writes`), and `sequential` in `framework/spec/history.rs`, and `invoked_as` and `observed_txn`.
+- `verified_optimistic_rt/speculation/spec.rs`: `deterministic_optimistic_task`, `invoked_as`, `observed_txn`, the read-set and view definitions they use, and the `does_not_panic` assumption.
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` value and read views.
 - `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
 
@@ -432,6 +434,7 @@ Workers share the epoch-start store through `Arc`, and no commit changes it duri
 The validator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
 A retry runs on the validator and reads the epoch-local committed store before the store.
 Each committed execution's read values must equal those left by the preceding commits.
+As transactions, the committed executions form a history; `lemma_history_sequential` states that it is sequential and that storage holds its replay.
 The success contract exposes committed task completion.
 It also states that final storage values result from applying the committed writes in input order.
 Read-only and empty-access tasks have execution evidence even though they write no objects.
@@ -449,7 +452,7 @@ Verus proves that, when no pool job panics and no input callback panics, `run_ep
 The private `commit_next` contract states the useful progress step: a successful returning call advances a committed prefix of length `i` to length `i + 1`.
 It consumes the next job handle, joins its speculation, validates or retries once, and commits the accepted execution.
 Under the no-panic hypotheses, a returning call is `Ok` and preserves earlier results and committed executions.
-It establishes input agreement and storage values for the extended prefix.
+It extends the sequential history through `lemma_append` and establishes storage values for the extended prefix.
 On `Err`, it preserves the old prefix, results, and epoch-local committed store.
 The validator's loop composes these steps and drains later joins after a failure.
 The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.

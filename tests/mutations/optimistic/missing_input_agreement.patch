@@ -1,16 +1,12 @@
-# expect: verified_optimistic_rt/refinement.rs: assertion failed
+# expect: verified_optimistic_rt/refinement.rs: postcondition not satisfied
 diff --git a/verified_optimistic_rt/spec.rs b/verified_optimistic_rt/spec.rs
 --- a/verified_optimistic_rt/spec.rs
 +++ b/verified_optimistic_rt/spec.rs
-@@ -66,11 +66,6 @@
-             &&& e.task() == tasks[j]
+@@ -41,7 +41,6 @@
              &&& e.task_id() == j
              &&& e.result() == results[j]
--            &&& values_agree_on(
--                e.input_state(),
--                apply_committed(initial, committed.take(j)),
--                read_set(e.reads()),
--            )
          }
+-    &&& sequential(initial, history_of(committed))
  }
  
+ } // verus!

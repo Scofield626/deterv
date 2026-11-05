@@ -15,7 +15,7 @@ mod spec;
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use spec::view_values;
-pub use spec::{deterministic_optimistic_task, does_not_panic, read_set};
+pub use spec::{deterministic_optimistic_task, does_not_panic, invoked_as, observed_txn, read_set};
 use vstd::prelude::*;
 
 verus! {

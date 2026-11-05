@@ -1,31 +1,25 @@
 //! Committed-execution predicates shared by the validator and serial refinement proof.
-use super::speculation::{read_set, Execution, ReadView};
-use crate::framework::spec::task::{values_after, values_agree_on, TaskOutput};
+//!
+//! Projected to transactions, the committed executions form the validator's ghost history.
+use super::speculation::{observed_txn, Execution, ReadView};
+use crate::framework::spec::history::{sequential, Txn};
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
 
-/// Each execution's result and ordered writes.
-pub(super) open spec fn committed_outputs<F, V, R>(committed: Seq<Execution<F, V, R>>) -> Seq<
-    TaskOutput<V, R>,
-> {
-    committed.map_values(
-        |e: Execution<F, V, R>| TaskOutput { result: e.result(), writes: e.writes() },
-    )
+/// An execution as a transaction: its reads with the values it observed, then its writes.
+pub(super) open spec fn txn_of<F, V, R>(e: Execution<F, V, R>) -> Txn<V> {
+    observed_txn(e.reads(), e.input_state(), e.writes())
 }
 
-/// Values after applying each execution's writes in input order.
-pub(super) open spec fn apply_committed<F, V, R>(
-    values: IMap<ObjId, V>,
-    committed: Seq<Execution<F, V, R>>,
-) -> IMap<ObjId, V> {
-    values_after(values, committed_outputs(committed))
+pub(super) open spec fn history_of<F, V, R>(committed: Seq<Execution<F, V, R>>) -> Seq<Txn<V>> {
+    committed.map_values(|e: Execution<F, V, R>| txn_of(e))
 }
 
-/// Each committed execution read the values left by the preceding commits.
-/// Its `values_agree_on` clause is the input-agreement invariant: read objects hold prefix values.
+/// Each committed execution invoked its input task and returned its result.
+/// Their history is sequential: each read observed the values left by the preceding commits.
 #[verifier::prophetic]
 pub(super) open spec fn committed_executions<
     S: OptimisticCommitStore,
@@ -46,12 +40,8 @@ pub(super) open spec fn committed_executions<
             &&& e.task() == tasks[j]
             &&& e.task_id() == j
             &&& e.result() == results[j]
-            &&& values_agree_on(
-                e.input_state(),
-                apply_committed(initial, committed.take(j)),
-                read_set(e.reads()),
-            )
         }
+    &&& sequential(initial, history_of(committed))
 }
 
 } // verus!

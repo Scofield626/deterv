@@ -4,11 +4,13 @@
 //! Commits stay in an epoch-local committed store until the epoch ends.
 //! The validator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
+//! As transactions, the commits form a sequential history, for any callbacks.
 //! An epoch returns an error only after a panic in a pool job or an input callback.
 //!
-//! `spec.rs` defines committed-execution predicates; `validator.rs` drives the epoch.
-//! `refinement.rs` derives serial results from the private evidence retained here.
+//! `spec.rs` projects committed executions to that history; `validator.rs` drives the epoch.
+//! `refinement.rs` states the history theorem and derives serial results from it.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
+use crate::framework::spec::history::{replay, Txn};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 mod commit;
@@ -21,12 +23,15 @@ mod validation;
 mod validator;
 mod workers;
 pub use liveness::run_epoch_to_completion;
-use spec::{apply_committed, committed_executions};
+use spec::{committed_executions, history_of};
 use speculation::Execution;
-pub use speculation::{deterministic_optimistic_task, does_not_panic, read_set, ReadView};
+pub use speculation::{
+    deterministic_optimistic_task, does_not_panic, invoked_as, observed_txn, read_set, ReadView,
+};
 use std::sync::Arc;
 pub use store::InMemoryOptimisticStore;
 pub use validator::run_epoch;
+use validator::CommittedPrefix;
 use vstd::prelude::*;
 use workers::reclaim_store;
 
@@ -51,14 +56,18 @@ impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
         self.store.values()
     }
 
+    /// The committed executions as transactions, in input order.
+    pub closed spec fn history(&self) -> Seq<Txn<S::Value>> {
+        history_of(self.committed@)
+    }
+
     /// Every input task has one committed execution and its result.
-    /// Storage holds the result of applying their writes in input order.
+    /// Storage holds the values after replaying their history.
     #[verifier::prophetic]
     pub closed spec fn completed(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>) -> bool {
-        let committed = self.committed@;
         &&& self.results.len() == tasks.len()
-        &&& committed_executions::<S, F, R>(committed, tasks, self.results@, initial)
-        &&& self.store.values() == apply_committed(initial, committed)
+        &&& committed_executions::<S, F, R>(self.committed@, tasks, self.results@, initial)
+        &&& self.store.values() == replay(initial, self.history(), tasks.len() as int)
     }
 
     pub fn results(&self) -> (results: &Vec<R>)
@@ -85,17 +94,12 @@ fn finish_epoch<
 >(
     shared: Arc<StoreHandle<S, Optimistic>>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
-    results: Vec<R>,
-    Tracked(committed): Tracked<Seq<Execution<F, S::Value, R>>>,
+    prefix: CommittedPrefix<S, R, F>,
     Ghost(tasks): Ghost<Seq<F>>,
 ) -> (out: EpochOutput<S, R, F>)
     requires
-        committed.len() == tasks.len(),
-        committed_executions::<S, F, R>(committed, tasks, results@, (*shared).values()),
-        (*shared).layered_values(*old(epoch_local_committed)) == apply_committed(
-            (*shared).values(),
-            committed,
-        ),
+        prefix.results.len() == tasks.len(),
+        prefix.wf(tasks, *shared, *old(epoch_local_committed)),
     ensures
         out.completed(tasks, (*shared).values()),
         out.result_values().len() == tasks.len(),
@@ -104,7 +108,7 @@ fn finish_epoch<
     // The last-owner argument is outside Verus; see `reclaim_store` and the TCB inventory.
     let mut store = reclaim_store(shared);
     store.merge(epoch_local_committed);
-    EpochOutput { store, results, committed: Tracked(committed) }
+    EpochOutput { store, results: prefix.results, committed: prefix.committed }
 }
 
 } // verus!

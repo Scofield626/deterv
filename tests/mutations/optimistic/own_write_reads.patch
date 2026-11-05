@@ -1,0 +1,14 @@
+# expect: verified_optimistic_rt/validator.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/spec.rs b/verified_optimistic_rt/spec.rs
+--- a/verified_optimistic_rt/spec.rs
++++ b/verified_optimistic_rt/spec.rs
+@@ -11,7 +11,8 @@
+ 
+ /// An execution as a transaction: its reads with the values it observed, then its writes.
+ pub(super) open spec fn txn_of<F, V, R>(e: Execution<F, V, R>) -> Txn<V> {
+-    observed_txn(e.reads(), e.input_state(), e.writes())
++    let after = crate::framework::spec::task::apply_writes(e.input_state(), e.writes());
++    observed_txn(e.reads(), after, e.writes())
+ }
+ 
+ pub(super) open spec fn history_of<F, V, R>(committed: Seq<Execution<F, V, R>>) -> Seq<Txn<V>> {
