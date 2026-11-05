@@ -7,7 +7,6 @@ use super::types::*;
 use vstd::invariant::{AtomicInvariant, InvariantPredicate};
 use vstd::iset::ISet;
 use vstd::prelude::*;
-use vstd::seq::Seq;
 
 verus! {
 
@@ -105,7 +104,10 @@ impl PermitList {
 
     /// The accessed objects represented by this list.
     pub open spec fn objs(self) -> ISet<ObjId> {
-        permit_objs(self.view())
+        ISet::new(
+            |obj: ObjId|
+                exists|i: int| 0 <= i < self.view().len() && #[trigger] self.view()[i].obj == obj,
+        )
     }
 
     /// Every permit is well-formed and each object appears at most once.
@@ -136,13 +138,6 @@ impl PermitList {
                 &&& self.view()[i].version() == prior.view()[i].version().next_spec()
             }
     }
-}
-
-/// The objects referenced by a permit sequence.
-pub open spec fn permit_objs(permits: Seq<Permit>) -> ISet<ObjId> {
-    ISet::new(
-        |obj: ObjId| exists|i: int| 0 <= i < permits.len() && #[trigger] permits[i].obj == obj,
-    )
 }
 
 } // verus!
