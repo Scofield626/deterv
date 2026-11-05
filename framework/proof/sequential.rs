@@ -43,49 +43,26 @@ pub proof fn lemma_sequential_execution_executed_tasks(log: Seq<Transaction>)
         sequential_execution(log).executed_tasks == log_task_ids(log),
     decreases log.len(),
 {
+    broadcast use vstd::seq::group_seq_axioms;
+
     if log.len() == 0 {
-        assert(sequential_execution(log) == ExecutionState::init());
         assert(log_task_ids(log) =~= ISet::<TaskId>::empty());
     } else {
-        lemma_sequential_execution_executed_tasks(log.drop_last());
         let prefix = log.drop_last();
-        let n = log.len() as int - 1;
-        let take_prefix = log.take(n);
-        assert(prefix == take_prefix);
-        vstd::seq_lib::lemma_seq_take_len(log, n);
-        let last = log.last();
-        let prefix_state = sequential_execution(prefix);
-        let final_state = sequential_step(prefix_state, last);
-
-        assert(final_state.executed_tasks == prefix_state.executed_tasks.insert(last.task_id));
-
-        assert(log_task_ids(log) =~= log_task_ids(prefix).insert(last.task_id)) by {
-            assert forall|tid: TaskId|
-                #![auto]
+        lemma_sequential_execution_executed_tasks(prefix);
+        assert(log_task_ids(log) =~= log_task_ids(prefix).insert(log.last().task_id)) by {
+            assert forall|tid: TaskId| #[trigger]
                 log_task_ids(log).contains(tid) implies log_task_ids(prefix).contains(tid) || tid
-                == last.task_id by {
+                == log.last().task_id by {
                 let i = choose|i: int| 0 <= i < log.len() && #[trigger] log[i].task_id == tid;
                 if i < prefix.len() {
-                    vstd::seq_lib::lemma_seq_take_index(log, n, i);
                     assert(prefix[i] == log[i]);
                 }
             }
-            assert forall|tid: TaskId|
-                #![auto]
-                log_task_ids(prefix).contains(tid) || tid == last.task_id implies log_task_ids(
-                log,
-            ).contains(tid) by {
-                if log_task_ids(prefix).contains(tid) {
-                    let i = choose|i: int|
-                        0 <= i < prefix.len() && #[trigger] prefix[i].task_id == tid;
-                    vstd::seq_lib::lemma_seq_take_index(log, n, i);
-                    assert(log[i] == prefix[i]);
-                    assert(0 <= i < log.len());
-                } else {
-                    assert(tid == last.task_id);
-                    assert(0 <= log.len() - 1 < log.len());
-                    assert(log[log.len() - 1].task_id == last.task_id);
-                }
+            assert forall|tid: TaskId| #[trigger]
+                log_task_ids(prefix).contains(tid) implies log_task_ids(log).contains(tid) by {
+                let i = choose|i: int| 0 <= i < prefix.len() && #[trigger] prefix[i].task_id == tid;
+                assert(log[i] == prefix[i]);
             }
         }
     }
