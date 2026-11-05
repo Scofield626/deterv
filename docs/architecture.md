@@ -44,7 +44,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/speculation/mod.rs` | Speculate through the trusted `call_task`, track reads, and preserve callback outputs as execution evidence |
 | `verified_optimistic_rt/speculation/spec.rs` | The callback contract, the no-panic assumption, and the read-set and view definitions |
 | `verified_optimistic_rt/speculation/proof.rs` | Show that execution evidence satisfies the callback contract |
-| `verified_optimistic_rt/refinement.rs` | State the sequential-history theorem and derive serial results from it |
+| `verified_optimistic_rt/refinement.rs` | State the sequential-history and serial-result theorems |
 | `verified_optimistic_rt/liveness.rs` | Compose epoch completion with serial results |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
 | `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store |

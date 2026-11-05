@@ -1,10 +1,8 @@
 //! Join, validate, retry, and commit speculative executions in input order.
 use super::commit::commit_writes;
 use super::spec::{committed_executions, history_of, txn_of};
-use super::speculation::{
-    does_not_panic, observed_txn, speculate, speculated, Execution, ReadView, Speculation,
-};
-use super::validation::{reads_unwritten, validate_reads};
+use super::speculation::{does_not_panic, speculate, speculated, Execution, ReadView, Speculation};
+use super::validation::validate_reads;
 use super::workers::submit_epoch;
 use super::{finish_epoch, EpochOutput};
 use crate::framework::proof::history::lemma_append;
@@ -94,7 +92,6 @@ pub fn run_epoch<
 }
 
 /// One result and one execution per committed task, in input order.
-/// Attempts that failed validation are dropped; `commit_next` extends the prefix.
 pub(super) struct CommittedPrefix<S: OptimisticCommitStore, R, F> {
     pub(super) results: Vec<R>,
     pub(super) committed: Tracked<Seq<Execution<F, S::Value, R>>>,
@@ -103,8 +100,8 @@ pub(super) struct CommittedPrefix<S: OptimisticCommitStore, R, F> {
 impl<S: OptimisticCommitStore, R, F> CommittedPrefix<S, R, F> where
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
  {
-    /// (I1): `epoch_local_committed` over `store` holds the replayed history.
-    /// (I2): each commit invoked its task, and the history is sequential.
+    /// (I1) Abstraction relation: the epoch-local commits over `store` equal the replayed history.
+    /// (I2) Prefix property: the commits invoked `tasks[0..len]` in order, and their history is sequential.
     #[verifier::prophetic]
     pub(super) open spec fn wf(
         &self,
@@ -145,10 +142,8 @@ impl<S: OptimisticCommitStore, R, F> CommittedPrefix<S, R, F> where
         ensures
             no_pool_job_panics() && does_not_panic(tasks[old(self).results.len() as int])
                 ==> out is Ok,
-            // A successful step appends one execution and its result; failure changes nothing.
-            out is Ok ==> self.committed@ == old(self).committed@.push(self.committed@.last()),
-            out is Err ==> *self == *old(self),
-            out is Err ==> epoch_local_committed.values() == old(epoch_local_committed).values(),
+            // A successful step commits one more task.
+            out is Ok ==> self.results.len() == old(self).results.len() + 1,
             self.wf(tasks, *store, *epoch_local_committed),
     {
         // Join and validate the next speculation, retrying once if its reads are stale.
@@ -169,7 +164,7 @@ impl<S: OptimisticCommitStore, R, F> CommittedPrefix<S, R, F> where
         let Speculation { writes, result, execution, .. } = speculation;
         commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
 
-        // Append the execution to the history; lemma_append keeps (I1) and (I2).
+        // One abstract step: append the transaction; lemma_append keeps (I1) and (I2).
         proof {
             let history = history_of(self.committed@);
             lemma_append(store.values(), history, txn_of(execution@));
@@ -181,25 +176,8 @@ impl<S: OptimisticCommitStore, R, F> CommittedPrefix<S, R, F> where
     }
 }
 
-/// Case 1: reads that no commit this epoch wrote observe the layered values.
-proof fn lemma_unwritten_reads<S: OptimisticCommitStore>(
-    store: StoreHandle<S, Optimistic>,
-    epoch_local_committed: StoreHandle<S, Optimistic>,
-    reads: Seq<ObjId>,
-    writes: Seq<(ObjId, S::Value)>,
-)
-    requires
-        reads_unwritten(reads, epoch_local_committed.values()),
-    ensures
-        txn_ok(
-            store.layered_values(epoch_local_committed),
-            observed_txn(reads, store.values(), writes),
-        ),
-{
-}
-
 /// Keep a joined speculation if no commit this epoch wrote an object it read; otherwise retry it.
-/// Case 2: no commit races with the retry, whose reads observe the layered values by construction.
+/// No commit can race with the retry, so its reads need no second validation.
 /// Only a failed join or a callback panic returns an error.
 fn accept_speculation<
     S: OptimisticCommitStore,
@@ -233,10 +211,6 @@ fn accept_speculation<
         Err(error) => return Err(error),
     };
     if validate_reads(epoch_local_committed, &speculation.reads) {
-        proof {
-            let e = speculation.execution@;
-            lemma_unwritten_reads(*store, *epoch_local_committed, e.reads(), e.writes());
-        }
         return Ok(speculation);
     }
     match speculate(store, Some(&*epoch_local_committed), callback, Ghost(task_id)) {

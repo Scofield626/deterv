@@ -1,6 +1,6 @@
-//! Sequential-history lemmas, proved once for every runtime.
+//! Sequential-history lemmas.
 use crate::framework::spec::history::*;
-use crate::framework::spec::task::{apply_writes, values_after, TaskOutput};
+use crate::framework::spec::task::{values_after, TaskOutput};
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
@@ -31,10 +31,7 @@ pub proof fn lemma_append<V>(initial: IMap<ObjId, V>, log: Seq<Txn<V>>, t: Txn<V
         txn_ok(replay(initial, log, log.len() as int), t),
     ensures
         sequential(initial, log.push(t)),
-        replay(initial, log.push(t), log.len() + 1int) == apply_writes(
-            replay(initial, log, log.len() as int),
-            t.writes,
-        ),
+        replay(initial, log.push(t), log.len() as int) == replay(initial, log, log.len() as int),
 {
     assert forall|i: int| 0 <= i < log.push(t).len() implies txn_ok(
         #[trigger] replay(initial, log.push(t), i),

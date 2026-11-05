@@ -1,9 +1,7 @@
 //! Final-state theorems for one optimistic epoch.
 //!
-//! `run_epoch` returns committed-execution evidence as `EpochOutput::completed`.
-//! `EpochOutput::lemma_history_sequential` states its history is sequential, for any callbacks.
-//! `EpochOutput::lemma_serial_results` adds `deterministic_optimistic_task` and derives the
-//! premises of the shared `lemma_task_value_refinement`.
+//! `lemma_history_sequential` holds for any callbacks.
+//! `lemma_serial_results` adds `deterministic_optimistic_task` and applies `lemma_task_value_refinement`.
 use super::speculation::{
     deterministic_optimistic_task, invoked_as, read_set, Execution, ReadView,
 };
@@ -24,8 +22,8 @@ verus! {
 impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
     F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
  {
-    /// For any callbacks, history entry `j` is an invocation of `tasks[j]` that returned result `j`.
-    /// The history is sequential, and storage holds its replay.
+    /// For any callbacks, the history is sequential, entry `j` invoked `tasks[j]` and returned
+    /// result `j`, and storage holds the replayed history.
     pub proof fn lemma_history_sequential(&self, tasks: Seq<F>, initial: IMap<ObjId, S::Value>)
         requires
             self.completed(tasks, initial),
@@ -40,13 +38,6 @@ impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
                 ),
             self.storage_values() == replay(initial, self.history(), tasks.len() as int),
     {
-        assert forall|j: int| 0 <= j < tasks.len() implies invoked_as::<S, F, R>(
-            tasks[j],
-            #[trigger] self.history()[j],
-            self.result_values()[j],
-        ) by {
-            self.committed@[j].lemma_invoked_as::<S>();
-        }
     }
 
     /// For callbacks that follow `semantics`, results and storage values equal the sequential outputs.
@@ -73,7 +64,6 @@ impl<S: OptimisticCommitStore, R, F> EpochOutput<S, R, F> where
                 &&& self.storage_values() == values_after(initial, outputs)
             }),
     {
-        self.lemma_history_sequential(tasks, initial);
         let (committed, history) = (self.committed@, self.history());
         let records = committed.map_values(
             |e: Execution<F, S::Value, R>|

@@ -1,5 +1,4 @@
 //! Sequential transaction histories over object values, independent of a runtime.
-//! The definitions follow `docs/tutorial/sequential_exec.rs`, replayed from `initial` values.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
 use crate::framework::spec::task::apply_writes;
 use crate::framework::types::ObjId;
@@ -7,8 +6,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// One transaction as the tutorial's ops: its reads with their observed values, then its writes.
-/// Reads may precede all writes because a transaction never observes its own buffered writes.
+/// A transaction: its reads with their observed values, then its writes.
+/// All reads precede the writes, because a transaction never observes its own buffered writes.
 pub struct Txn<V> {
     pub reads: Seq<(ObjId, Option<V>)>,
     pub writes: Seq<(ObjId, V)>,

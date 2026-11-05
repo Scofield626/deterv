@@ -1,7 +1,5 @@
 //! Committed-execution predicates shared by the validator and serial refinement proof.
-//!
-//! Projected to transactions, the committed executions form the validator's ghost history.
-use super::speculation::{observed_txn, Execution, ReadView};
+use super::speculation::{Execution, ReadView};
 use crate::framework::spec::history::{sequential, Txn};
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::ObjId;
@@ -11,7 +9,7 @@ verus! {
 
 /// An execution as a transaction: its reads with the values it observed, then its writes.
 pub(super) open spec fn txn_of<F, V, R>(e: Execution<F, V, R>) -> Txn<V> {
-    observed_txn(e.reads(), e.input_state(), e.writes())
+    Txn { reads: e.reads().map_values(|o: ObjId| (o, e.input_state().get(o))), writes: e.writes() }
 }
 
 pub(super) open spec fn history_of<F, V, R>(committed: Seq<Execution<F, V, R>>) -> Seq<Txn<V>> {

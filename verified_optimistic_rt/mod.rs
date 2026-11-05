@@ -4,11 +4,10 @@
 //! Commits stay in an epoch-local committed store until the epoch ends.
 //! The validator retries stale invocations against the committed prefix, then applies their writes.
 //! Successful output connects each result to its invocation and storage to the ordered commits.
-//! As transactions, the commits form a sequential history, for any callbacks.
 //! An epoch returns an error only after a panic in a pool job or an input callback.
 //!
-//! `spec.rs` projects committed executions to that history; `validator.rs` drives the epoch.
-//! `refinement.rs` states the history theorem and derives serial results from it.
+//! `spec.rs` projects committed executions to a history; `validator.rs` drives the epoch.
+//! `refinement.rs` states the history and serial-result theorems.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::spec::history::{replay, Txn};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
@@ -26,7 +25,7 @@ pub use liveness::run_epoch_to_completion;
 use spec::{committed_executions, history_of};
 use speculation::Execution;
 pub use speculation::{
-    deterministic_optimistic_task, does_not_panic, invoked_as, observed_txn, read_set, ReadView,
+    deterministic_optimistic_task, does_not_panic, invoked_as, read_set, ReadView,
 };
 use std::sync::Arc;
 pub use store::InMemoryOptimisticStore;

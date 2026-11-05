@@ -162,7 +162,7 @@ It requires the no-panic hypotheses and deterministic task contracts, calls `run
 Its returning output completes every input task, has serial results and storage values, and leaves the epoch-local committed store empty.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and `deterministic_optimistic_task` supply the contract and read-coverage premises.
-`EpochOutput::lemma_history_sequential` supplies input agreement for any callbacks: the committed history is `sequential`, so each committed read observed the value left by the preceding commits.
+The committed history is `sequential` for any callbacks (`EpochOutput::lemma_history_sequential`), so each committed read observed the value left by the preceding commits; this supplies input agreement.
 Commits do not change the store before the epoch ends, so initial speculative reads observe epoch-start values under the no-bypass assumption.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
 `EpochOutput::results` and `into_store` expose the values the theorem describes, so verified callers can chain epochs.

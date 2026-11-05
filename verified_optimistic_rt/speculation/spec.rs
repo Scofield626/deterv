@@ -40,15 +40,6 @@ pub open spec fn deterministic_optimistic_task<S: OptimisticCommitStore, F, R>(
         }
 }
 
-/// An invocation as a transaction: each read paired with the value in `values`, then `writes`.
-pub open spec fn observed_txn<V>(
-    reads: Seq<ObjId>,
-    values: IMap<ObjId, V>,
-    writes: Seq<(ObjId, V)>,
-) -> Txn<V> {
-    Txn { reads: reads.map_values(|object: ObjId| (object, values.get(object))), writes }
-}
-
 /// Some call of `task` from a fresh view made the reads and writes of `txn` and returned `result`.
 #[verifier::prophetic]
 pub open spec fn invoked_as<S: OptimisticCommitStore, F, R>(
@@ -60,7 +51,8 @@ pub open spec fn invoked_as<S: OptimisticCommitStore, F, R>(
         {
             &&& #[trigger] task.ensures((view,), out)
             &&& view.reads().len() == 0
-            &&& txn == observed_txn(final(view).reads(), view.values(), out.1@)
+            &&& txn.reads == final(view).reads().map_values(|o: ObjId| (o, view.values().get(o)))
+            &&& txn.writes == out.1@
             &&& out.0 == result
         }
 }

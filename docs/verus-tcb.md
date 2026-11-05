@@ -18,7 +18,7 @@ Scope notes:
 Final-value equality uses the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption), no-bypass restriction, and faithful-storage assumptions.
 Verus checks the value induction in `lemma_task_value_refinement`, from per-invocation premises to reference outputs.
 For the optimistic runtime, `EpochOutput::lemma_history_sequential` proves, for any callbacks, that the committed history is `sequential` (`framework/spec/history.rs`).
-`EpochOutput::lemma_serial_results` derives those premises from it for callbacks that satisfy `deterministic_optimistic_task`.
+`EpochOutput::lemma_serial_results` establishes those premises for callbacks that satisfy `deterministic_optimistic_task`.
 For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
 The pessimistic runtime's checked theorem covers final versions and task completion.
 Pessimistic task bodies state the deterministic-task assumption as `deterministic_body`, a `spawn_task` precondition.
@@ -66,8 +66,7 @@ An auditor reads these items as well:
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
 - `verified_optimistic_rt/liveness.rs`: the statement of `run_epoch_to_completion`.
 - `verified_optimistic_rt/refinement.rs`: the statements of `EpochOutput::lemma_history_sequential` and `EpochOutput::lemma_serial_results`.
-  The first also uses `Txn`, `txn_ok`, `replay` (over `apply_writes`), and `sequential` in `framework/spec/history.rs`, and `invoked_as` and `observed_txn`.
-- `verified_optimistic_rt/speculation/spec.rs`: `deterministic_optimistic_task`, `invoked_as`, `observed_txn`, the read-set and view definitions they use, and the `does_not_panic` assumption.
+- `verified_optimistic_rt/speculation/spec.rs`: `deterministic_optimistic_task`, `invoked_as`, the read-set and view definitions they use, and the `does_not_panic` assumption.
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` value and read views.
 - `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
 
@@ -451,9 +450,8 @@ The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the 
 Verus proves that, when no pool job panics and no input callback panics, `run_epoch` can return only `Ok`.
 The private `commit_next` contract states the useful progress step: a successful returning call advances a committed prefix of length `i` to length `i + 1`.
 It consumes the next job handle, joins its speculation, validates or retries once, and commits the accepted execution.
-Under the no-panic hypotheses, a returning call is `Ok` and preserves earlier results and committed executions.
+Under the no-panic hypotheses, a returning call is `Ok`.
 It extends the sequential history through `lemma_append` and establishes storage values for the extended prefix.
-On `Err`, it preserves the old prefix, results, and epoch-local committed store.
 The validator's loop composes these steps and drains later joins after a failure.
 The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
 The `missing_completion` mutation tests the step's prefix-advancement obligation.
