@@ -318,7 +318,7 @@ Each `Runtime` owns one VDC, its history, and the handles of the tasks it spawns
 `cells.rs` verifies task handoff registration and terminal claims.
 `task_spec.rs` contains task-input validation.
 `spec.rs` contains the task-input, dependency-slot, and registered-view specifications, plus `VdcState` and its transitions; `proof.rs` contains the lemmas.
-`register_initial_permissions` retains setup permissions in tracked state without creating notification entries.
+`Runtime::new` and `VdcState::record_initial_permits` retain setup permissions in tracked state without creating notification entries.
 Verified registration removes first-access permissions from that state exactly once; later accesses use predecessor cells.
 
 `Vdc` is a verified struct with exclusively borrowed registration storage.

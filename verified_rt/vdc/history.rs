@@ -1,6 +1,4 @@
 //! Verified registration and closure steps that update `VdcState`.
-use std::vec::Vec;
-
 use super::cells::VerifiedRtExecHandleBundle;
 use super::controller::{VTaskId, Vdc};
 use super::proof::lemma_registered_match_entry_at_or_after_initial;
@@ -8,74 +6,15 @@ use super::spec::{
     obj_versions_access_set, obj_versions_match_registered_view, registered_task, VdcState, VdcView,
 };
 use super::task_spec::TaskSpec;
-use crate::framework::permissions::Permit;
 use crate::framework::spec::sequential::log_task_ids;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::cell_ids;
-use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
 
 verus! {
 
 impl Vdc {
-    /// Keep initial permissions in erased coordinator state for direct first-access transfer.
-    pub(crate) fn register_initial_permissions(
-        &self,
-        init_objs: &Vec<ObjId>,
-        Tracked(initial_permits): Tracked<IMap<ObjId, Permit>>,
-        Tracked(state): Tracked<&mut VdcState>,
-    )
-        requires
-            self.cells_match(*old(state)),
-            old(state).wf(),
-            !old(state).is_closed(),
-            forall|a: int, b: int|
-                #![auto]
-                0 <= a < b < init_objs@.len() ==> init_objs@[a] != init_objs@[b],
-            forall|i: int|
-                #![auto]
-                0 <= i < init_objs@.len() ==> initial_permits.contains_key(init_objs@[i])
-                    && initial_permits[init_objs@[i]].obj == init_objs@[i]
-                    && initial_permits[init_objs@[i]].version().value == INITIAL_VERSION
-                    && initial_permits[init_objs@[i]].wf(),
-            // Genesis is once-per-object: nothing may already be recorded.
-            forall|i: int|
-                #![auto]
-                0 <= i < init_objs@.len() ==> !old(state).auth_ids().contains_key(init_objs@[i]),
-        ensures
-            self.cells_match(*state),
-            state.wf(),
-            state@ == (VdcView { auth_ids: state@.auth_ids, ..old(state)@ }),
-            // The recorded authority ids: exactly the genesis permits' ids.
-            forall|i: int|
-                #![auto]
-                0 <= i < init_objs@.len() ==> state.auth_ids().contains_key(init_objs@[i])
-                    && state.auth_ids()[init_objs@[i]] == initial_permits[init_objs@[i]].auth_id,
-            forall|o: ObjId|
-                #![auto]
-                old(state).auth_ids().contains_key(o) ==> state.auth_ids().contains_key(o)
-                    && state.auth_ids()[o] == old(state).auth_ids()[o],
-            forall|o: ObjId|
-                #![auto]
-                state.auth_ids().contains_key(o) <==> (old(state).auth_ids().contains_key(o)
-                    || exists|i: int| 0 <= i < init_objs@.len() && init_objs@[i] == o),
-    {
-        proof {
-            broadcast use vstd::imap::group_imap_lemmas;
-            broadcast use vstd::iset::group_iset_lemmas;
-
-            let ghost objects = ISet::new(
-                |obj: ObjId|
-                    exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
-            );
-            assert(objects.subset_of(initial_permits.dom()));
-            let tracked mut available = initial_permits;
-            let tracked initial = available.tracked_remove_keys(objects);
-            state.record_initial_permits(initial);
-        }
-    }
-
     /// Register the task, record its access set, and return the cells its worker uses.
     pub(crate) fn register_task_bundle_with_state(
         &mut self,

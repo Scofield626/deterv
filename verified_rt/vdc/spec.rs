@@ -249,7 +249,7 @@ impl VdcState {
     }
 
     /// Record genesis authorities and keep their permits until each object's first registration.
-    pub(super) proof fn record_initial_permits(
+    pub(crate) proof fn record_initial_permits(
         tracked &mut self,
         tracked initial: IMap<ObjId, Permit>,
     )
