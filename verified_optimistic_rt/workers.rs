@@ -48,7 +48,7 @@ pub(super) fn submit_epoch<
     jobs
 }
 
-/// Submit one invocation and retain its task identity in the worker's output contract.
+/// Submit one speculation and retain its task identity in the worker's output contract.
 fn submit_speculation<
     S: OptimisticCommitStore + 'static,
     R: Send + 'static,

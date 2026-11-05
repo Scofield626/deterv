@@ -159,7 +159,7 @@ fn commit_next<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
         Err(error) => return Err(error),
     };
 
-    // Apply the accepted invocation's writes to the epoch-local committed store.
+    // Apply the accepted run's writes to the epoch-local committed store.
     let Speculation { writes, result, execution, .. } = speculation;
     commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
 
@@ -193,7 +193,7 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
         out matches Ok(speculation) ==> {
             let e = speculation.execution@;
             &&& speculation.wf()
-            &&& e.invoked::<S>()
+            &&& e.ran::<S>()
             &&& e.task() == task
             &&& e.task_id() == task_id
             &&& values_agree_on(

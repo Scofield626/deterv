@@ -234,9 +234,10 @@ The optimistic view's state is the whole epoch-start store, and the validator ch
 `run` is generic over the view, so one task type runs in both runtimes, and its semantics does not depend on the view.
 It takes `&self`, so the optimistic validator can run a task again on retry, and it has no precondition.
 The view trait answers the open question.
-`TaskStore` implements it with a ghost read set: `get` still checks the declared access set and panics through `reject_access` on an undeclared object.
+`TaskStore` tracks no reads: its `reads()` is the declared objects, because `get` panics through `reject_access` on any other.
 `ReadView` implements it with its existing read log, a `Vec` that the validator checks.
 `TaskStore::read` and `inputs` became `get` and `state`; `ReadView::get`'s contract moved into the trait.
+`call_task` and `Execution::invoked` became `run_task` and `Execution::ran`, so a task has one verb, run.
 `task_semantics(tasks)` lists each task's semantics in the closure form that the shared theorem takes.
 
 Two choices keep the contract plain:
@@ -256,7 +257,7 @@ The public runtime APIs take tasks instead of closures and ghost semantics:
   `lemma_serial_results` no longer takes a `semantics` argument.
 
 The optimistic proof keeps its shape.
-`Execution::invoked` names `call_ensures(T::run::<ReadView<S>>, ..)` where it named the closure's `ensures`, and the trusted `call_task` states the same for its `Some` result.
+`Execution::ran` names `call_ensures(T::run::<ReadView<S>>, ..)` where it named the closure's `ensures`, and the trusted `run_task` states the same for its `Some` result.
 `lemma_matches_semantics` derives the task's semantics and read coverage from that postcondition, so it needs no premise.
 
 Verified tests define small task types: `CopyTask` in `tests/verus/task_semantics.rs`, `Probe` in `tests/verus/optimistic_contract.rs`, `WriteBoth` and `Noop` in the refinement test, and `Noop` in `tests/verus/vdc_ownership.rs`.
@@ -282,7 +283,7 @@ The negative case `reject_optimistic_precondition`, which passed a closure with 
 
 The trusted line count rises from 473 to 496.
 `framework/spec/task.rs` grows from 83 to 109 lines: the two traits and `task_semantics`.
-`call_task` loses its closure precondition, so `verified_optimistic_rt/speculation/mod.rs` drops from 14 to 11.
+`run_task` loses its closure precondition, so `verified_optimistic_rt/speculation/mod.rs` drops from 14 to 11.
 `deterministic_body` and `deterministic_optimistic_task` sat in mixed files outside the count.
 
 **Left.**

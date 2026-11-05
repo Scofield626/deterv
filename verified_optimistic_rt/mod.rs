@@ -1,9 +1,9 @@
 //! Speculate concurrently while validating and committing transactions in input order.
 //!
-//! All initial invocations read the epoch-start store.
+//! All initial runs read the epoch-start store.
 //! Commits stay in an epoch-local committed store until the epoch ends.
-//! The validator retries stale invocations against the committed prefix, then applies their writes.
-//! Successful output connects each result to its invocation and storage to the ordered commits.
+//! The validator retries stale runs against the committed prefix, then applies their writes.
+//! Successful output connects each result to its run and storage to the ordered commits.
 //! An epoch returns an error only after a panic in a pool job or an input task.
 //!
 //! `spec.rs` defines committed-execution predicates; `validator.rs` drives the epoch.

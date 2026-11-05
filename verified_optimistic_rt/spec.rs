@@ -47,7 +47,7 @@ pub(super) open spec fn committed_executions<
     &&& forall|j: int|
         0 <= j < committed.len() ==> {
             let e = #[trigger] committed[j];
-            &&& e.invoked::<S>()
+            &&& e.ran::<S>()
             &&& e.task() == tasks[j]
             &&& e.task_id() == j
             &&& e.result() == results[j]

@@ -6,7 +6,7 @@ As in the unverified runtime, a task accesses an object at version `v` and
 releases its successor at version `v + 1`. There is no separate epoch counter
 or read/write dependency mode.
 
-The worker acquires permits for the entire access set before invoking the body,
+The worker acquires permits for the entire access set before running the task,
 applies its returned updates, advances each object's version, and publishes
 successor permits. The returned write vector specifies the store updates; it
 does not define another dependency set. Every updated key must belong to the
@@ -41,7 +41,7 @@ The final-value semantic argument requires all of the following assumptions abou
 
 For a fixed task and immutable inputs, equal declared input values produce equal results and ordered writes.
 Write this as `E_t(I) = (result, writes)`, where `I` maps each declared object to its value or `None` when absent.
-For any two successful invocations of task `t`, `I1 = I2` implies `E_t(I1) = E_t(I2)`.
+For any two successful runs of task `t`, `I1 = I2` implies `E_t(I1) = E_t(I2)`.
 Equality of `writes` means equality of the ordered vectors, including duplicate keys.
 Defaults for absent objects are part of the fixed task behavior.
 
@@ -63,7 +63,7 @@ Faithful storage applies equal write vectors in the same order and preserves obj
 The shared task value model expresses this behavior as `TaskSemantics<Value, Result>`.
 It maps a store state to a result and an ordered write vector, independently of either runtime.
 `reads_determine_output` requires the recorded reads to cover every input dependency, including branch-dependent reads.
-`valid_executions` also requires each invocation to follow its specification and its observed values to agree with preceding writes on those reads.
+`valid_executions` also requires each run to follow its specification and its observed values to agree with preceding writes on those reads.
 Given these premises, `lemma_task_value_refinement` proves that the recorded outputs equal `sequential_outputs`, the value-level reference, for an arbitrary task sequence.
 `sequential_outputs` is separate from the version-only `sequential_execution`; no lemma connects the two.
 The theorem states equality of the output sequences, not of final maps; equal batch sequences give equal `values_after` maps, including duplicate-key writes.
@@ -73,7 +73,7 @@ The [framework-only example](../tests/verus/task_semantics.rs) verifies a copy c
 It also applies the theorem to dependent tasks, absent sources, empty batches, duplicate writes, and branch-dependent reads.
 A mutation check confirms that omitting the branch read fails the theorem's read-coverage premise.
 The execution records are mathematical data, not evidence that a worker ran or storage applied a batch.
-Each runtime must separately connect its task invocations, input observations, and application evidence to the shared theorem.
+Each runtime must separately connect its task runs, input observations, and application evidence to the shared theorem.
 The optimistic runtime discharges these premises from each task's `Task::run` contract, as [described below](#optimistic-epochs).
 The pessimistic runtime now ties each task's result to the values at its input versions.
 Nothing yet relates a version's value to the preceding task's writes, so input agreement remains a written argument.
@@ -144,7 +144,7 @@ A retry runs on the validator, reads the epoch-local committed store before the 
 After the last join, the validator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store; `reclaim_store` panics if another owner remains.
 A read is stale exactly when an earlier commit in this epoch wrote its object, that is, when the epoch-local committed store holds that object.
 Validation requires that no read is stale.
-A stale read discards the invocation before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
+A stale read discards the run before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes enter the epoch-local committed store, so read-only transactions never cause a retry.
 Commit applies each write to the epoch-local committed store in the task's write order, so the last write to an object wins.
 A successful `EpochOutput` exposes task completion and final storage values.
@@ -178,8 +178,8 @@ The private `commit_next` contract proves that each successful step extends the 
 With the documented fairness, termination, and normal-completion assumptions, these no-panic hypotheses imply eventual `Ok`.
 Join completion follows from runnable-job execution and result delivery.
 With the deterministic-task, no-bypass, and faithful-storage assumptions, it commits each task once in input order and returns serial results and storage values.
-It makes at most two invocations per task: one speculation and, only when stale, one retry against the stable committed prefix.
-The finite eventuality argument and invocation bound are written arguments; Verus checks the prefix steps and their composition with serial results on return.
+It makes at most two runs per task: one speculation and, only when stale, one retry against the stable committed prefix.
+The finite eventuality argument and run bound are written arguments; Verus checks the prefix steps and their composition with serial results on return.
 The executable theorem `run_epoch_to_completion` exposes that composition; it does not prove eventual return.
 Reclaiming the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.
 The [optimistic liveness section](verus-tcb.md#optimistic-liveness) states the conditional theorem and separates these assumptions from the checked contracts.

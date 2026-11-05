@@ -253,8 +253,7 @@ pub(crate) fn reject_access() -> ! {
     panic!("access outside declared access set")
 }
 
-/// Borrowed task view. Every read checks the declared access set.
-/// Reads use the task's held permits, so their values are the task's inputs.
+/// The pessimistic runtime's `TaskView`: reads go through the task's held permits.
 #[verifier::reject_recursive_types(S)]
 pub struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
@@ -262,7 +261,6 @@ pub struct TaskStore<'a, S: CommitStore> {
     permits: Tracked<&'a Seq<Permit>>,
     auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
     versions: Ghost<IMap<ObjId, SeqNum>>,
-    reads: Ghost<ISet<ObjId>>,
 }
 
 impl<'a, S: CommitStore> TaskStore<'a, S> {
@@ -283,7 +281,7 @@ impl<'a, S: CommitStore> TaskStore<'a, S> {
         ensures
             view.state() == store.values_at(auth_ids@, versions@),
     {
-        Self { store, access, permits, auth_ids, versions, reads: Ghost(ISet::empty()) }
+        Self { store, access, permits, auth_ids, versions }
     }
 }
 
@@ -293,8 +291,9 @@ impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
         self.store.values_at(self.auth_ids@, self.versions@)
     }
 
+    /// The declared objects, which include every object read.
     closed spec fn reads(&self) -> ISet<ObjId> {
-        self.reads@
+        self.versions@.dom()
     }
 
     fn get(&mut self, object: ObjId) -> (value: Option<S::Value>) {
@@ -308,7 +307,7 @@ impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
             ),
             None => reject_access(),
         };
-        self.reads = Ghost(self.reads@.insert(object));
+        assert(self.reads().insert(object) =~= self.reads());
         value
     }
 }

@@ -181,7 +181,7 @@ pub fn serial_results(
     let x = ObjId { id: 0 };
     // Return the current value of `x`, then overwrite it with 7.
     let task = Probe { read: Some(x), write: Some((x, 7)) };
-    // Run the task twice: the second invocation must read the first one's write.
+    // Run the task twice: the second run must read the first one's write.
     let mut tasks = Vec::new();
     tasks.push(task);
     tasks.push(task);

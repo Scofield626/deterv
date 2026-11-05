@@ -1,11 +1,11 @@
-//! Conditional refinement of task invocations to sequential value semantics.
+//! Conditional refinement of task runs to sequential value semantics.
 use crate::framework::spec::task::*;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
 
-/// Valid task invocations produce the reference results and exact ordered write batches.
+/// Valid task runs produce the reference results and exact ordered write batches.
 /// A runtime must separately connect these records to its actual callbacks and storage operations.
 pub proof fn lemma_task_value_refinement<V, R>(
     initial: IMap<ObjId, V>,

@@ -17,12 +17,12 @@ pub struct TaskOutput<V, R> {
 /// A task's output on each store state.
 pub type TaskSemantics<V, R> = spec_fn(IMap<ObjId, V>) -> TaskOutput<V, R>;
 
-/// One task invocation's read access to a store state.
+/// Read access to a store state for one run of a task.
 pub trait TaskView<V> {
     /// The store state that `get` reads.
     spec fn state(&self) -> IMap<ObjId, V>;
 
-    /// Objects read so far, including absent ones.
+    /// A set holding every object read so far, including absent ones.
     spec fn reads(&self) -> ISet<ObjId>;
 
     /// Return `object`'s value in `state`, or `None` if it is absent, and record the read.
@@ -61,7 +61,7 @@ pub open spec fn task_semantics<V, T: Task<V>>(tasks: Seq<T>) -> Seq<TaskSemanti
     tasks.map_values(|task: T| (|state: IMap<ObjId, V>| task.semantics(state)))
 }
 
-/// A mathematical record of one completed invocation, not storage application evidence.
+/// A mathematical record of one completed task run, not storage application evidence.
 pub struct TaskExecution<V, R> {
     pub inputs: IMap<ObjId, V>,
     pub reads: ISet<ObjId>,
@@ -80,7 +80,7 @@ pub open spec fn values_agree_on<V>(
         objects.contains(object) ==> left.get(object) == right.get(object)
 }
 
-/// Changing values outside these reads cannot change this invocation's result or ordered writes.
+/// Changing values outside these reads cannot change this run's result or ordered writes.
 /// A runtime must retain every read that affects the task's behavior.
 pub open spec fn reads_determine_output<V, R>(
     task: TaskSemantics<V, R>,
@@ -138,7 +138,7 @@ pub open spec fn sequential_outputs<V, R>(
     }
 }
 
-/// The runtime supplies invocation contracts, read coverage, and agreement with prior writes.
+/// The runtime supplies task contracts, read coverage, and agreement with prior writes.
 /// The logical prefix does not require the physical store to equal a prefix during execution.
 pub open spec fn valid_executions<V, R>(
     initial: IMap<ObjId, V>,

@@ -14,7 +14,7 @@ impl<T, V, R> Execution<T, V, R> {
         S: OptimisticCommitStore<Value = V>,
     >(self) where T: Task<V, Output = R>
         requires
-            self.invoked::<S>(),
+            self.ran::<S>(),
         ensures
             self.task().semantics(self.input_state()).result == self.result(),
             self.task().semantics(self.input_state()).writes == self.writes(),
