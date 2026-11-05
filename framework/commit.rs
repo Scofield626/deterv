@@ -189,11 +189,7 @@ pub fn commit_effects_ghost(
         i += 1;
     }
 
-    let advanced = PermitList { len, permits: Tracked(tokens) };
-    proof {
-        lemma_advanced_versions_correspondence(prior.view(), advanced.view());
-    }
-    advanced
+    PermitList { len, permits: Tracked(tokens) }
 }
 
 } // verus!

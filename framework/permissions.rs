@@ -4,11 +4,10 @@
 //! The matching permit moves between tasks and must accompany each version advance.
 use super::gsm::ObjectVersion;
 use super::types::*;
-use vstd::imap::IMap;
 use vstd::invariant::{AtomicInvariant, InvariantPredicate};
 use vstd::iset::ISet;
 use vstd::prelude::*;
-use vstd::seq::{group_seq_lemmas, Seq};
+use vstd::seq::Seq;
 
 verus! {
 
@@ -109,11 +108,6 @@ impl PermitList {
         permit_objs(self.view())
     }
 
-    /// The per-object versions represented by this list.
-    pub open spec fn versions(self) -> IMap<ObjId, SeqNum> {
-        permit_versions(self.view())
-    }
-
     /// Every permit is well-formed and each object appears at most once.
     pub open spec fn wf(self) -> bool {
         &&& self.len == self.view().len()
@@ -131,12 +125,9 @@ impl PermitList {
     }
 
     /// Same objects and authorities in the same order, with each version advanced once.
-    /// Includes the derived object-set and version-map facts needed by callers.
     pub open spec fn advanced_from(self, prior: Self) -> bool {
         &&& self.wf()
         &&& self.len == prior.len
-        &&& self.objs() == prior.objs()
-        &&& self.versions().dom() == self.objs()
         &&& forall|i: int|
             #![auto]
             0 <= i < self.view().len() ==> {
@@ -144,10 +135,6 @@ impl PermitList {
                 &&& self.view()[i].auth_id == prior.view()[i].auth_id
                 &&& self.view()[i].version() == prior.view()[i].version().next_spec()
             }
-        &&& forall|obj: ObjId|
-            #![auto]
-            prior.objs().contains(obj) ==> self.versions().contains_key(obj) && self.versions()[obj]
-                == prior.versions()[obj].next_spec()
     }
 }
 
@@ -156,74 +143,6 @@ pub open spec fn permit_objs(permits: Seq<Permit>) -> ISet<ObjId> {
     ISet::new(
         |obj: ObjId| exists|i: int| 0 <= i < permits.len() && #[trigger] permits[i].obj == obj,
     )
-}
-
-/// The current per-object versions carried by a permit sequence.
-///
-/// Insert permits in sequence order; the last entry wins if an object repeats.
-/// `PermitList::wf` rules out repeated objects in a task's permit list.
-pub open spec fn permit_versions(permits: Seq<Permit>) -> IMap<ObjId, SeqNum>
-    decreases permits.len(),
-{
-    if permits.len() == 0 {
-        IMap::empty()
-    } else {
-        let prefix = permits.take(permits.len() - 1);
-        let last = permits[permits.len() - 1];
-        permit_versions(prefix).insert(last.obj, last.version())
-    }
-}
-
-/// Advancing each permit preserves the object set and advances its version map.
-pub(crate) proof fn lemma_advanced_versions_correspondence(before: Seq<Permit>, after: Seq<Permit>)
-    requires
-        before.len() == after.len(),
-        forall|k: int| #![auto] 0 <= k < before.len() ==> before[k].version().can_advance(),
-        forall|k: int|
-            #![trigger before[k].obj]
-            #![trigger after[k].obj]
-            0 <= k < after.len() ==> after[k].obj == before[k].obj && after[k].version()
-                == before[k].version().next_spec(),
-    ensures
-        permit_objs(after) == permit_objs(before),
-        permit_versions(after).dom() == permit_objs(after),
-        forall|obj: ObjId|
-            #![auto]
-            permit_objs(before).contains(obj) ==> permit_versions(after).contains_key(obj)
-                && permit_versions(after)[obj] == permit_versions(before)[obj].next_spec(),
-    decreases before.len(),
-{
-    broadcast use group_seq_lemmas;
-
-    assert(permit_objs(after) =~= permit_objs(before));
-    if before.len() > 0 {
-        let before_prefix = before.take(before.len() - 1);
-        let after_prefix = after.take(after.len() - 1);
-        let last = before[before.len() - 1];
-
-        lemma_advanced_versions_correspondence(before_prefix, after_prefix);
-        assert forall|o: ObjId| #[trigger] permit_objs(after).contains(o) implies permit_versions(
-            after,
-        ).contains_key(o) by {
-            let j = choose|j: int| 0 <= j < after.len() && #[trigger] after[j].obj == o;
-            if j < after_prefix.len() {
-                assert(after_prefix[j].obj == o);
-                assert(permit_objs(after_prefix).contains(o));
-            }
-        }
-        assert(permit_versions(after).dom() =~= permit_objs(after));
-
-        assert forall|obj: ObjId|
-            #![auto]
-            permit_objs(before).contains(obj) implies permit_versions(after).contains_key(obj)
-            && permit_versions(after)[obj] == permit_versions(before)[obj].next_spec() by {
-            if obj != last.obj {
-                let k = choose|k: int| 0 <= k < before.len() && #[trigger] before[k].obj == obj;
-                assert(before_prefix[k].obj == obj);
-                assert(permit_objs(before_prefix).contains(obj));
-            }
-        }
-    }
 }
 
 } // verus!
