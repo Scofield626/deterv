@@ -19,10 +19,8 @@ use crate::verified_rt::authority_cell::{cell_ids, PriorCell, PriorToken};
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
 use crate::verified_rt::spec::{agrees, Authorities};
 use crate::verified_rt::vdc::{
-    first_occurrence_map, lemma_first_occurrence_entry, lemma_next_slot_seq_entry,
-    lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj, next_slot_seq,
-    obj_versions_access_set, prior_slot_seq, registered_task, task_spec_well_formed, TaskSpec,
-    VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
+    first_occurrence_map, lemma_first_occurrence_entry, obj_versions_access_set, registered_task,
+    task_spec_well_formed, TaskSpec, VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
 };
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -109,12 +107,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     proof {
         use_type_invariant(&task_spec);
     }
-    let exec_bundle = vdc.register_task_bundle_with_state(
-        task,
-        &task_spec,
-        Ghost(auth_ids),
-        Tracked(vdc_state),
-    );
+    let exec_bundle = vdc.register_task_bundle_with_state(task, &task_spec, Tracked(vdc_state));
     let tracked authority_handles = collect_authority_handles(
         task_spec.view(),
         &authorities.handles,
@@ -124,24 +117,6 @@ pub(in crate::verified_rt) fn spawn_task_impl<
         authority_handles: Tracked(authority_handles),
     };
     proof {
-        lemma_next_slot_seq_len(task_spec.view());
-        assert forall|i: int| #![auto] 0 <= i < task_spec.view().len() implies {
-            &&& registration.authority_handles@[i].constant().0 == task_spec.view()[i].0
-            &&& registration.exec_bundle.prior_cells[i].slot() == prior_slot_seq(
-                task_spec.view(),
-            )[i]
-            &&& registration.exec_bundle.prior_cells[i].auth_id()
-                == registration.authority_handles@[i].constant().1
-            &&& registration.exec_bundle.next_cells[i].slot() == (
-                task_spec.view()[i].0,
-                task_spec.view()[i].1.next_spec(),
-            )
-            &&& registration.exec_bundle.next_cells[i].auth_id()
-                == registration.authority_handles@[i].constant().1
-        } by {
-            lemma_prior_slot_seq_entry_obj(task_spec.view(), i);
-            lemma_next_slot_seq_entry(task_spec.view(), i);
-        }
         // Each accessed object has a recorded authority.
         assert forall|i: int| 0 <= i < task_spec.view().len() implies auth_ids.contains_key(
             #[trigger] task_spec.view()[i].0,
@@ -154,6 +129,26 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     let ghost versions = first_occurrence_map(task_spec.view());
     let ghost spawned = body;
     let ghost result = spawned.semantics(store.values_at(auth_ids, versions)).result;
+    proof {
+        // Each successor slot is a declared object at its next version.
+        let next_cells = registration.exec_bundle.next_cells@;
+        let obj_versions = task_spec.view();
+        assert forall|slot: ObjKey| #[trigger]
+            outputs.contains_key(slot) <==> versions.contains_key(slot.0) && slot.1
+                == versions[slot.0].next_spec() by {
+            if outputs.contains_key(slot) {
+                let i = choose|i: int|
+                    0 <= i < next_cells.len() && #[trigger] next_cells[i].slot() == slot;
+                lemma_first_occurrence_entry(obj_versions, i);
+            }
+            if versions.contains_key(slot.0) && slot.1 == versions[slot.0].next_spec() {
+                let i = choose|i: int|
+                    0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == slot.0;
+                lemma_first_occurrence_entry(obj_versions, i);
+                assert(next_cells[i].slot() == slot);
+            }
+        }
+    }
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(R, Tracked<TaskCompletion>)>)
         ensures
@@ -208,11 +203,7 @@ async fn run_registered_task<
     body: T,
 ) -> (result: (R, Tracked<TaskCompletion>))
     requires
-        registration.wf(obj_versions@),
-        forall|i: int|
-            #![trigger obj_versions@[i]]
-            0 <= i < obj_versions.len() ==> auth_ids@.contains_key(obj_versions@[i].0)
-                && auth_ids@[obj_versions@[i].0] == registration.authority_handles@[i].constant().1,
+        registration.wf(obj_versions@, auth_ids@),
     ensures
         result.1@.task_id() == task_id,
         result.1@.outputs() == cell_ids(registration.exec_bundle.next_cells@),
@@ -257,6 +248,7 @@ async fn run_registered_task<
             // Dependency slots stay fixed while their permits are acquired.
             forall|k: int|
                 #![trigger prior_cells@[k].slot()]
+                #![trigger obj_versions@[k]]
                 0 <= k < prior_cells.len() ==> prior_cells@[k].slot() == obj_versions@[k],
             // Collected permits cover the suffix in task order.
             forall|k: int|
@@ -286,8 +278,6 @@ async fn run_registered_task<
                 initial_permits,
             ) by {
                 assert(prior_cells@[k].accepts_input(previous_caps[k], previous_initial));
-                lemma_prior_slot_seq_entry_obj(obj_versions@, k);
-                lemma_prior_slot_seq_entry_obj(obj_versions@, remaining - 1);
                 assert(prior_cells@[k].slot().0 != prior_cells@[remaining - 1].slot().0);
             }
         }
@@ -351,19 +341,6 @@ async fn run_registered_task<
             lemma_apply_writes_get(inputs, write_data@, obj);
         }
         assert(after == apply_writes(inputs, write_data@));
-    }
-    let ghost advanced = committed.permits();
-    proof {
-        lemma_next_slot_seq_len(obj_versions@);
-        assert forall|i: int| #![auto] 0 <= i < next_cells.len() implies {
-            &&& advanced.view()[i].obj == next_cells@[i].slot().0
-            &&& advanced.view()[i].version() == next_cells@[i].slot().1
-            &&& advanced.view()[i].auth_id == next_cells@[i].auth_id()
-        } by {
-            lemma_next_slot_seq_entry(obj_versions@, i);
-            // Instantiate registration at i, which links the cell's auth id to the permit's.
-            assert(next_cells@[i].slot() == next_slot_seq(obj_versions@)[i]);
-        }
     }
     let completion = publish_successor_cells(
         &next_cells,

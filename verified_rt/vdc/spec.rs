@@ -1,4 +1,4 @@
-//! Specifications for task input, dependency slots, and the registered version view,
+//! Specifications for task input and the registered version view,
 //! plus `VdcState`, the registration history, and the proof steps that change it.
 use std::sync::Arc;
 
@@ -127,24 +127,6 @@ pub open spec fn first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>) -> IMa
         |obj: ObjId| obj_versions_access_set(obj_versions).contains(obj),
         |obj: ObjId| first_seq_for_obj(obj_versions, obj),
     )
-}
-
-/// Each task slot has one permission source: its initial permission or a predecessor cell.
-pub(crate) open spec fn prior_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)> {
-    obj_versions
-}
-
-/// The concrete successor-slot sequence for `obj_versions`.
-pub(crate) open spec fn next_slot_seq(obj_versions: Seq<(ObjId, SeqNum)>) -> Seq<(ObjId, SeqNum)>
-    decreases obj_versions.len(),
-{
-    if obj_versions.len() == 0 {
-        Seq::empty()
-    } else {
-        let prefix = obj_versions.take(obj_versions.len() - 1);
-        let last = obj_versions[obj_versions.len() - 1];
-        next_slot_seq(prefix).push((last.0, last.1.next_spec()))
-    }
 }
 
 /// The ghost fields of `VdcState`. Transitions state their effect as a struct update.

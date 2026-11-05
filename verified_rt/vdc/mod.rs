@@ -11,7 +11,7 @@
 //! - `history.rs`: verified registration and closure steps that update `VdcState`
 //! - `cells.rs`: verified handoff registration and terminal claims
 //! - `task_spec.rs`: validated task input
-//! - `spec.rs`: task-input, dependency-slot, and registered-view specifications, and `VdcState` with its transitions
+//! - `spec.rs`: task-input and registered-view specifications, and `VdcState` with its transitions
 //! - `proof.rs`: lemmas over those specifications
 #![deny(unsafe_code)]
 
@@ -33,11 +33,9 @@ pub use task_spec::TaskSpec;
 
 pub(crate) use cells::VerifiedRtExecHandleBundle;
 pub(crate) use proof::{
-    lemma_first_occurrence_entry, lemma_next_slot_seq_entry, lemma_next_slot_seq_len,
-    lemma_prior_slot_seq_entry_obj, lemma_registered_match_entry_at_or_after_initial,
-    lemma_registered_view_after_verified_rt_registration_fn,
+    lemma_first_occurrence_entry, lemma_registered_match_entry_at_or_after_initial,
 };
 pub(crate) use spec::{
-    first_seq_for_obj, next_slot_seq, prior_slot_seq,
-    registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
+    first_seq_for_obj, registered_view_after_verified_rt_registration_fn, task_spec_well_formed,
+    unique_obj_ids,
 };
