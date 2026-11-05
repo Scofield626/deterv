@@ -4,21 +4,18 @@ use super::spec::{state_after, TerminalPermits};
 use super::task::TaskHandle;
 use super::vdc::{input_versions, VdcState};
 use crate::framework::gsm;
-use crate::framework::proof::refinement::{
-    head_matches_access_counts, lemma_runtime_refines_sequential,
-};
 use crate::framework::proof::sequential::{
-    lemma_access_count_take, lemma_sequential_execution_well_formed,
+    lemma_access_count_take, lemma_seq_exec_version_is_access_count,
+    lemma_sequential_execution_executed_tasks,
 };
 use crate::framework::proof::task::{lemma_apply_writes_get, lemma_task_value_refinement};
 use crate::framework::spec::sequential::{
-    access_count, log_task_ids, log_well_formed, sequential_execution, ExecutionState, Transaction,
+    access_count, log_task_ids, sequential_execution, Transaction,
 };
 use crate::framework::spec::task::{
     apply_writes, execution_outputs, sequential_outputs, task_semantics, values_after, Task,
     TaskExecution,
 };
-use crate::framework::spec::versions::head_version;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::group_imap_lemmas;
@@ -42,80 +39,20 @@ impl VdcState {
                 self.log(),
             ).object_versions,
     {
-        lemma_sequential_execution_well_formed(self.log());
-        assert(self.final_state(*terminal_permits).well_formed()) by {
-            assert forall|obj: ObjId| #[trigger]
-                terminal_permits.head().contains_key(obj) implies terminal_permits.head()[obj].value
-                > INITIAL_VERSION by {
-                assert(self.registered().contains_key(obj));
-                assert(access_count(self.log(), obj) > 0);
-            }
-        }
-        lemma_terminal_permits_refine_sequential(terminal_permits, self.completed(), self.log());
-        assert(gsm::head(terminal_permits.terminal_objects()) =~= terminal_permits.head());
-    }
-}
+        broadcast use group_imap_lemmas;
 
-/// Algebraic bridge used by `VdcState::finish` after its owned history,
-/// successful joins, and terminal permission collection have established these premises.
-/// This helper is not a standalone runtime-to-log theorem.
-pub(crate) proof fn lemma_terminal_permits_refine_sequential(
-    tracked terminal_permits: &TerminalPermits,
-    completed_tasks: ISet<TaskId>,
-    log: Seq<Transaction>,
-)
-    requires
-        terminal_permits.wf(),
-        log_well_formed(log),
-        completed_tasks == log_task_ids(log),
-        sequential_execution(log).well_formed(),
-        (ExecutionState {
-            object_versions: terminal_permits.head(),
-            executed_tasks: completed_tasks,
-        }).well_formed(),
-        forall|obj: ObjId| #![auto] INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
-        // Established by the controller history and terminal permission collection:
-        forall|obj: ObjId|
-            #![auto]
-            terminal_permits.permits.contains_key(obj)
-                ==> terminal_permits.permits[obj].version().value == INITIAL_VERSION + access_count(
-                log,
-                obj,
-            ),
-        // Coverage of every accessed object:
-        forall|obj: ObjId|
-            #![auto]
-            access_count(log, obj) > 0 ==> terminal_permits.permits.contains_key(obj),
-    ensures
-        (ExecutionState {
-            object_versions: terminal_permits.head(),
-            executed_tasks: completed_tasks,
-        }) == sequential_execution(log),
-{
-    broadcast use group_imap_lemmas;
-
-    let final_state = ExecutionState {
-        object_versions: terminal_permits.head(),
-        executed_tasks: completed_tasks,
-    };
-    assert(head_matches_access_counts(final_state, log)) by {
-        assert forall|obj: ObjId|
-            #![auto]
-            INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION implies head_version(
-            final_state.object_versions,
-            obj,
-        ).value == INITIAL_VERSION + access_count(log, obj) by {
-            if terminal_permits.permits.contains_key(obj) {
-                assert(final_state.object_versions.contains_key(obj));
-                assert(final_state.object_versions[obj] == terminal_permits.permits[obj].version());
-            } else {
-                // coverage contrapositive: no permit ==> access_count == 0
-                assert(access_count(log, obj) == 0);
-                assert(!final_state.object_versions.contains_key(obj));
-            }
+        let log = self.log();
+        let head = terminal_permits.head();
+        let model = sequential_execution(log).object_versions;
+        lemma_sequential_execution_executed_tasks(log);
+        assert forall|obj: ObjId| #[trigger]
+            head.contains_key(obj) == model.contains_key(obj) && (head.contains_key(obj)
+                ==> head[obj] == model[obj]) by {
+            lemma_seq_exec_version_is_access_count(log, obj);
         }
+        assert(head =~= model);
+        assert(gsm::head(terminal_permits.terminal_objects()) =~= head);
     }
-    lemma_runtime_refines_sequential(final_state, log);
 }
 
 /// The tasks the handles hold, in order.
