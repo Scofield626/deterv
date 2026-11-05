@@ -181,7 +181,7 @@ pub fn serial_results(
     let x = ObjId { id: 0 };
     // Return the current value of `x`, then overwrite it with 7.
     let task = Probe { read: Some(x), write: Some((x, 7)) };
-    // Run the task twice: the second run must read the first one's write.
+    // Invoke the task twice: the second execution must read the first one's write.
     let mut tasks = Vec::new();
     tasks.push(task);
     tasks.push(task);
@@ -206,7 +206,7 @@ pub fn serial_results(
     }
 }
 
-/// One task value runs in both runtimes, and both results follow its specification.
+/// Both runtimes invoke one task value, and both results follow its specification.
 pub fn shared_task<S: CommitStore<Value = u64> + 'static>(
     rt: &mut Runtime<S>,
     spec: TaskSpec,

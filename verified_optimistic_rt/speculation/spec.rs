@@ -16,7 +16,7 @@ pub(in crate::verified_optimistic_rt) open spec fn view_values<S: OptimisticComm
     }
 }
 
-/// No run of `task` panics, including its storage reads through `ReadView::get`.
+/// No execution of `task` panics, including its storage reads through `ReadView::get`.
 /// Task termination is a separate liveness assumption.
 /// Verified view code can still panic; Verus never proves this no-panic assumption for a successful epoch.
 pub uninterp spec fn does_not_panic<T>(task: T) -> bool;

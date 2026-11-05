@@ -225,19 +225,19 @@ pub trait Task<V> {
 }
 ```
 
-`semantics(state)` is the task's result and ordered writes when it runs on store state `state`.
+`semantics(state)` is the task's result and ordered writes when it is invoked on store state `state`.
 The serial reference passes the store that the preceding tasks left; a runtime passes its view's state instead.
 That state need agree with the serial one only on the objects read: the last clause says they determine the semantics, and `get` records each in `reads()`.
 The pessimistic view's state holds only the declared objects, and its `get` panics on any other.
 The optimistic view's state is the whole epoch-start store, and the validator checks the recorded reads, so it needs no declared read set.
 
-`run` is generic over the view, so one task type runs in both runtimes, and its semantics does not depend on the view.
-It takes `&self`, so the optimistic validator can run a task again on retry, and it has no precondition.
+`run` is generic over the view, so both runtimes invoke one task type, and its semantics does not depend on the view.
+It takes `&self`, so the optimistic validator can invoke a task again on retry, and it has no precondition.
 The view trait answers the open question.
 `TaskStore` tracks no reads: its `reads()` is the declared objects, because `get` panics through `reject_access` on any other.
 `ReadView` implements it with its existing read log, a `Vec` that the validator checks.
 `TaskStore::read` and `inputs` became `get` and `state`; `ReadView::get`'s contract moved into the trait.
-`call_task` and `Execution::invoked` became `run_task` and `Execution::ran`, so a task has one verb, run.
+`call_task` became `invoke_task`, matching `Execution::invoked`.
 `task_semantics(tasks)` lists each task's semantics in the closure form that the shared theorem takes.
 
 Two choices keep the contract plain:
@@ -257,7 +257,7 @@ The public runtime APIs take tasks instead of closures and ghost semantics:
   `lemma_serial_results` no longer takes a `semantics` argument.
 
 The optimistic proof keeps its shape.
-`Execution::ran` names `call_ensures(T::run::<ReadView<S>>, ..)` where it named the closure's `ensures`, and the trusted `run_task` states the same for its `Some` result.
+`Execution::invoked` names `call_ensures(T::run::<ReadView<S>>, ..)` where it named the closure's `ensures`, and the trusted `invoke_task` states the same for its `Some` result.
 `lemma_matches_semantics` derives the task's semantics and read coverage from that postcondition, so it needs no premise.
 
 Verified tests define small task types: `CopyTask` in `tests/verus/task_semantics.rs`, `Probe` in `tests/verus/optimistic_contract.rs`, `WriteBoth` and `Noop` in the refinement test, and `Noop` in `tests/verus/vdc_ownership.rs`.
@@ -281,9 +281,9 @@ Ten mutation patches changed:
 
 The negative case `reject_optimistic_precondition`, which passed a closure with `requires false` to `run_epoch`, is gone: `run` has no precondition to reject.
 
-The trusted line count rises from 473 to 496.
+The trusted line count rises from 473 to 498.
 `framework/spec/task.rs` grows from 83 to 109 lines: the two traits and `task_semantics`.
-`run_task` loses its closure precondition, so `verified_optimistic_rt/speculation/mod.rs` drops from 14 to 11.
+`invoke_task` loses its closure precondition, but its longer name wraps the signature, so `verified_optimistic_rt/speculation/mod.rs` drops only from 14 to 13.
 `deterministic_body` and `deterministic_optimistic_task` sat in mixed files outside the count.
 
 **Left.**

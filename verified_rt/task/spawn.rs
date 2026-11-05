@@ -1,4 +1,4 @@
-//! Task registration and the worker lifecycle: acquire, run, commit, and publish.
+//! Task registration and the worker lifecycle: acquire, invoke, commit, and publish.
 use std::sync::Arc;
 use std::vec::Vec;
 

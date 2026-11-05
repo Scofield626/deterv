@@ -2,7 +2,7 @@
 //!
 //! A read is stale exactly when an earlier commit in this epoch wrote its object.
 //! Repeated reads are checked separately; an absent object is stale only once a commit writes it.
-//! The validator retries a stale run before applying its writes.
+//! The validator retries a stale execution before applying its writes.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;

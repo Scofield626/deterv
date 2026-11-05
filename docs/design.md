@@ -179,7 +179,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 ```
 
 A task reads only through the `TaskView` it is given, which exposes reads but no `apply` method.
-The worker constructs this view and runs the task; the former `ReadOnly` cast and trusted wrapper have been removed.
+The worker constructs this borrowed view and invokes the task; the former `ReadOnly` cast and trusted wrapper have been removed.
 `TaskStore::get` rejects undeclared reads before reading shared store state through `StoreHandle`.
 These restrictions cover the supplied interface; access through captured references to shared store state or external writers remains excluded by the [task contract](task-semantics.md).
 
@@ -339,7 +339,7 @@ Registration history
     └─ reference-prefix versions and per-object access counts
 
 Worker acquires every predecessor permit
-    ├─ runs the task and validates returned write keys
+    ├─ invokes the task and validates returned write keys
     ├─ store.apply(task_id, writes)                     ← trusted storage
     ├─ commit_one for each object                      ← ObjectVersion::advance
     └─ publishes successor permits, returns completion evidence
@@ -353,5 +353,5 @@ Successful joins + terminal permission collection
 ```
 
 The final proof uses collected permits and registration counts; it does not construct a global execution trace.
-Reads and writes to shared store state and concurrency substrate contracts remain trusted; the task run is checked.
+Reads and writes to shared store state and concurrency substrate contracts remain trusted; the task execution is checked.
 Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.

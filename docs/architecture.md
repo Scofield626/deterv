@@ -14,7 +14,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/spec/sequential.rs` | Reference-log accesses and sequential execution |
 | `framework/spec/task.rs` | The `Task` and `TaskView` traits, ordered write application, task value contracts, and sequential outputs |
 | `framework/proof/sequential.rs` | Lemmas about sequential versions, task completion, and predecessor accesses |
-| `framework/proof/task.rs` | Conditional value refinement from task contracts and read agreement |
+| `framework/proof/task.rs` | Conditional value refinement from execution contracts and read agreement |
 | `framework/proof/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
@@ -40,7 +40,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/spec.rs` | Committed-execution predicates shared by the validator and serial refinement |
 | `verified_optimistic_rt/validator.rs` | Join speculation in input order and drive validation, retries, and epoch-local commits |
 | `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
-| `verified_optimistic_rt/speculation/mod.rs` | The `ReadView` view; speculate through the trusted `run_task`, track reads, and preserve task outputs as execution evidence |
+| `verified_optimistic_rt/speculation/mod.rs` | The `ReadView` view; speculate through the trusted `invoke_task`, track reads, and preserve task outputs as execution evidence |
 | `verified_optimistic_rt/speculation/spec.rs` | The no-panic assumption and the view definition |
 | `verified_optimistic_rt/speculation/proof.rs` | Show that execution evidence satisfies the task contract |
 | `verified_optimistic_rt/refinement.rs` | Apply the shared task value refinement to an epoch's committed executions |

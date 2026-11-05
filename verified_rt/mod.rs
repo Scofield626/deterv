@@ -1,7 +1,7 @@
 //! Experimental async runtime with verified permit and commit orchestration.
 //!
 //! Worker threads host Tokio local executors. Dependency waits suspend futures;
-//! tasks run synchronously through the access-checked `TaskStore` view.
+//! workers invoke tasks synchronously through the access-checked `TaskStore` view.
 //! Factories cross threads instead of futures because Verus currently rejects
 //! auto-trait checking for verified async functions (upstream issue #2323).
 //!

@@ -122,7 +122,7 @@ fn commit_next<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
             store.values(),
             *old(committed),
         ),
-        // The next job belongs to the next input task, which can run again on retry.
+        // The next job belongs to the next input task, which is invoked again on retry.
         forall|joined: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
             job.predicate(joined) ==> speculated::<S, T, R>(
                 joined,
@@ -159,7 +159,7 @@ fn commit_next<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
         Err(error) => return Err(error),
     };
 
-    // Apply the accepted run's writes to the epoch-local committed store.
+    // Apply the accepted execution's writes to the epoch-local committed store.
     let Speculation { writes, result, execution, .. } = speculation;
     commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
 
@@ -193,7 +193,7 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
         out matches Ok(speculation) ==> {
             let e = speculation.execution@;
             &&& speculation.wf()
-            &&& e.ran::<S>()
+            &&& e.invoked::<S>()
             &&& e.task() == task
             &&& e.task_id() == task_id
             &&& values_agree_on(

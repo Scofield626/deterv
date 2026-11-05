@@ -45,7 +45,7 @@ impl<V> Reader<'_, V> {
     }
 }
 
-/// Unchecked harness adapter: runs an unverified closure as a task.
+/// Unchecked harness adapter: an unverified closure as a task.
 /// It assumes the deterministic-task contract for an unspecified task specification.
 pub(crate) struct Unchecked<F>(pub(crate) F);
 
