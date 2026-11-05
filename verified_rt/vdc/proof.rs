@@ -88,4 +88,24 @@ pub(crate) proof fn lemma_first_occurrence_entry(obj_versions: Seq<(ObjId, SeqNu
     }
 }
 
+/// With unique objects, the first-occurrence map holds every entry.
+pub(crate) proof fn lemma_first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>)
+    requires
+        unique_obj_ids(obj_versions),
+    ensures
+        forall|i: int|
+            #![trigger obj_versions[i]]
+            0 <= i < obj_versions.len() ==> first_occurrence_map(obj_versions).contains_key(
+                obj_versions[i].0,
+            ) && first_occurrence_map(obj_versions)[obj_versions[i].0] == obj_versions[i].1,
+{
+    assert forall|i: int|
+        #![trigger obj_versions[i]]
+        0 <= i < obj_versions.len() implies first_occurrence_map(obj_versions).contains_key(
+        obj_versions[i].0,
+    ) && first_occurrence_map(obj_versions)[obj_versions[i].0] == obj_versions[i].1 by {
+        lemma_first_occurrence_entry(obj_versions, i);
+    }
+}
+
 } // verus!

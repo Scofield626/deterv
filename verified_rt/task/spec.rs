@@ -7,8 +7,10 @@ use crate::framework::spec::task::{apply_writes, reads_determine_output, TaskSem
 use crate::framework::spec::versions::advance_head;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
+use crate::verified_rt::authority_cell::cell_ids;
 use crate::verified_rt::vdc::{
-    obj_versions_access_set, obj_versions_match_registered_view, task_spec_well_formed, VdcState,
+    first_occurrence_map, lemma_first_occurrence_map, obj_versions_access_set,
+    obj_versions_match_registered_view, task_spec_well_formed, VdcState,
     VerifiedRtExecHandleBundle,
 };
 use vstd::imap::IMap;
@@ -62,6 +64,46 @@ impl TaskRegistration {
                 ==> self.exec_bundle.next_publish_caps@[i].instance_id()
                 == self.exec_bundle.next_cells[i].inst_id()
     }
+
+    /// The successor cells are the declared objects at their next versions.
+    pub(super) proof fn lemma_successor_slots(
+        self,
+        obj_versions: Seq<(ObjId, SeqNum)>,
+        auth_ids: IMap<ObjId, AuthorityId>,
+    )
+        requires
+            self.wf(obj_versions, auth_ids),
+        ensures
+            successor_slots(
+                cell_ids(self.exec_bundle.next_cells@),
+                first_occurrence_map(obj_versions),
+                auth_ids,
+            ),
+    {
+        let next_cells = self.exec_bundle.next_cells@;
+        let versions = first_occurrence_map(obj_versions);
+        lemma_first_occurrence_map(obj_versions);
+        assert forall|obj: ObjId| #[trigger] versions.contains_key(obj) implies cell_ids(
+            next_cells,
+        ).contains_key((obj, versions[obj].next_spec())) by {
+            let i = choose|i: int|
+                0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == obj;
+            assert(next_cells[i].slot() == (obj, versions[obj].next_spec()));
+        }
+    }
+}
+
+/// Successor slots are the declared objects at their next versions, each with an authority.
+pub(super) open spec fn successor_slots(
+    outputs: IMap<ObjKey, InstanceId>,
+    versions: IMap<ObjId, SeqNum>,
+    auth_ids: IMap<ObjId, AuthorityId>,
+) -> bool {
+    &&& forall|slot: ObjKey| #[trigger]
+        outputs.contains_key(slot) <==> versions.contains_key(slot.0) && slot.1
+            == versions[slot.0].next_spec()
+    &&& forall|obj: ObjId| #[trigger]
+        versions.contains_key(obj) ==> versions[obj].can_advance() && auth_ids.contains_key(obj)
 }
 
 /// The spawn precondition shared by all spawn functions, apart from the runtime's `wf`.

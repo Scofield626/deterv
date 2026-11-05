@@ -19,7 +19,7 @@ use crate::verified_rt::authority_cell::{cell_ids, PriorCell, PriorToken};
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
 use crate::verified_rt::spec::{agrees, Authorities};
 use crate::verified_rt::vdc::{
-    first_occurrence_map, lemma_first_occurrence_entry, obj_versions_access_set, registered_task,
+    first_occurrence_map, lemma_first_occurrence_map, obj_versions_access_set, registered_task,
     task_spec_well_formed, TaskSpec, VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
 };
 use vstd::imap::IMap;
@@ -123,32 +123,13 @@ pub(in crate::verified_rt) fn spawn_task_impl<
         ) by {
             assert(obj_versions_access_set(task_spec.view()).contains(task_spec.view()[i].0));
         }
+        registration.lemma_successor_slots(task_spec.view(), auth_ids);
     }
     let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
     let ghost shared = store;
     let ghost versions = first_occurrence_map(task_spec.view());
     let ghost spawned = body;
     let ghost result = spawned.semantics(store.values_at(auth_ids, versions)).result;
-    proof {
-        // Each successor slot is a declared object at its next version.
-        let next_cells = registration.exec_bundle.next_cells@;
-        let obj_versions = task_spec.view();
-        assert forall|slot: ObjKey| #[trigger]
-            outputs.contains_key(slot) <==> versions.contains_key(slot.0) && slot.1
-                == versions[slot.0].next_spec() by {
-            if outputs.contains_key(slot) {
-                let i = choose|i: int|
-                    0 <= i < next_cells.len() && #[trigger] next_cells[i].slot() == slot;
-                lemma_first_occurrence_entry(obj_versions, i);
-            }
-            if versions.contains_key(slot.0) && slot.1 == versions[slot.0].next_spec() {
-                let i = choose|i: int|
-                    0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == slot.0;
-                lemma_first_occurrence_entry(obj_versions, i);
-                assert(next_cells[i].slot() == slot);
-            }
-        }
-    }
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(R, Tracked<TaskCompletion>)>)
         ensures
@@ -292,11 +273,7 @@ async fn run_registered_task<
 
     let ghost versions = first_occurrence_map(obj_versions@);
     proof {
-        assert forall|i: int| 0 <= i < obj_versions.len() implies #[trigger] obj_versions@[i]
-            == obj_versions@[i] && versions.contains_key(obj_versions@[i].0)
-            && versions[obj_versions@[i].0] == obj_versions@[i].1 by {
-            lemma_first_occurrence_entry(obj_versions@, i);
-        }
+        lemma_first_occurrence_map(obj_versions@);
     }
     let mut view = TaskStore::new(
         &*store,
