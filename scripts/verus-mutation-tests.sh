@@ -10,15 +10,19 @@ mkdir -p "$baseline"
 cd "$ROOT/tests/mutations"
 
 # Each patch starts with `# expect: <file>: <message>`, the error Verus must report in that file.
+# A trait's postcondition fails at the trait, so `# verify: <file>` then names the failing function's file.
 expect_rejection() {
     local crate_root="$1" patch_file="$2" case_dir="$3" output="$3.out" file message module scope
     local name="${patch_file%.patch}"
     read -r _ _ file message <"$patch_file"
-    # Verify only the expected error's module; other modules cannot change whether it is reported.
-    module="${file%.rs:}"
+    # Verify only the failing function's module; other modules cannot change whether it is reported.
+    module="$(sed -n 's/^# verify: //p' "$patch_file")"
+    module="${module:-${file%:}}"
+    [[ "$module" != "$crate_root" ]] || module=""
+    module="${module%.rs}"
     module="${module%/mod}"
     scope=(--verify-module "${module//\//::}")
-    [[ "$file" != "$crate_root:" ]] || scope=(--verify-root)
+    [[ -n "$module" ]] || scope=(--verify-root)
     if ! patch --batch --forward --fuzz=0 -p1 -d "$case_dir" <"$patch_file" >"$output" 2>&1; then
         echo "error: $name patch no longer applies" >&2
         cat "$output" >&2

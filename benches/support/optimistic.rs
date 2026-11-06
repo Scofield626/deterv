@@ -1,10 +1,11 @@
 //! Optimistic adapters for the existing offered-load comparison.
 //! Timing and workload setup remain outside Verus verification.
+use super::runtime::{Reader, Unchecked};
 use super::workload::{calibrated_work, spin_until, summarize, RoundStats};
 use crate::framework::store::{Optimistic, StoreHandle};
 use crate::framework::types::ObjId;
 use crate::unverified_rt;
-use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore, ReadView};
+use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore};
 use crate::verified_rt::TrustedPool;
 use std::time::Instant;
 
@@ -77,7 +78,7 @@ pub fn run_round_verified_optimistic(
         arrivals_ns,
         |request| {
             let request = request.clone();
-            move |view: &mut ReadView<InMemoryOptimisticStore<()>>| {
+            move |view: &mut Reader<()>| {
                 let writes = execute(
                     &request,
                     spin_iters,
@@ -110,7 +111,7 @@ pub fn run_verified_epochs<Q, V, R, F>(
 where
     V: Copy + Send + Sync + 'static,
     R: Send + 'static,
-    F: Fn(&mut ReadView<InMemoryOptimisticStore<V>>) -> (R, Vec<(ObjId, V)>) + Send + 'static,
+    F: Fn(&mut Reader<V>) -> (R, Vec<(ObjId, V)>) + Send + 'static,
 {
     let pool = TrustedPool::new(workers);
     let mut store = Some(StoreHandle::new_optimistic(store));
@@ -121,7 +122,7 @@ where
         epoch_size,
         requests,
         arrivals_ns,
-        |requests| requests.iter().map(&task).collect::<Vec<_>>(),
+        |requests| requests.iter().map(|q| Unchecked(task(q))).collect::<Vec<_>>(),
         |tasks| {
             let mut output = run_epoch(
                 store.take().unwrap(),

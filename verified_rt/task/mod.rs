@@ -4,14 +4,9 @@
 //! - `completion.rs`: application evidence and successor publication
 //! - `spawn.rs`: registration and the worker lifecycle
 #![warn(unsafe_code)]
-use std::sync::Arc;
-use std::vec::Vec;
-
-use super::pool::{no_pool_job_panics, PoolHandle, Submitted, TrustedPool};
-use super::spec::{Authorities, TerminalPermits};
-use super::vdc::{registered_task, TaskSpec, VTaskId, Vdc, VdcState, VdcView};
-use crate::framework::spec::task::TaskSemantics;
-use crate::framework::store::{deterministic_body, CommitStore, ReadWrite, StoreHandle, TaskStore};
+use super::pool::{no_pool_job_panics, PoolHandle};
+use super::spec::TerminalPermits;
+use super::vdc::{Vdc, VdcState, VdcView};
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -21,10 +16,8 @@ mod spawn;
 mod spec;
 
 pub use completion::TaskCompletion;
-use spawn::{spawn_task_impl, Spawned};
-pub use spec::{
-    authority_ids, genesis_auth_ids_agree, spawn_requires, task_authority_handles, task_inputs,
-};
+pub(super) use spawn::{spawn_task_impl, Spawned};
+pub use spec::spawn_requires;
 
 verus! {
 
@@ -57,7 +50,7 @@ impl<T> TaskHandle<T> {
                 == self.outputs() && out.0 == self.result()
     }
 
-    pub fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
+    fn join_with_completion(self) -> (result: Result<(T, Tracked<TaskCompletion>), String>)
         requires
             self.wf(),
         ensures
@@ -73,10 +66,8 @@ impl<T> TaskHandle<T> {
 
     /// Retain successful completion in the controller's existing proof state.
     /// Receipts for the inputs show that each producer published first.
-    pub fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result: Result<
-        T,
-        String,
-    >)
+    pub(crate) fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result:
+        Result<T, String>)
         requires
             self.wf(),
             old(state).wf(),
@@ -103,118 +94,12 @@ impl<T> TaskHandle<T> {
             Err(error) => Err(error),
         }
     }
-
-    /// Convenience join for callers that do not retain proof of completion.
-    pub fn join(self) -> (result: Result<T, String>)
-        requires
-            self.wf(),
-        ensures
-            result is Ok ==> result->Ok_0 == self.result(),
-    {
-        match self.join_with_completion() {
-            Ok((value, _)) => Ok(value),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-/// Register a task and enqueue its async lifecycle on a worker-local executor.
-pub fn spawn_task<
-    S: CommitStore + 'static,
-    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
-    T: Send + 'static,
->(
-    pool: &TrustedPool,
-    store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: &mut Vdc,
-    task_spec: TaskSpec,
-    task: VTaskId,
-    Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(authorities): Tracked<&Authorities>,
-    Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
-    body: F,
-) -> (result: TaskHandle<T>)
-    requires
-        spawn_requires(*old(vdc), *old(vdc_state), *authorities, task.id(), task_spec.view()),
-        forall|view: &TaskStore<S>| body.requires((view,)),
-        deterministic_body(body, semantics),
-    ensures
-        registered_task(*old(vdc), *vdc, *old(vdc_state), *vdc_state, task.id(), task_spec.view()),
-        result.wf(),
-        result.task_id() == task.id(),
-        result.result() == semantics(
-            task_inputs(*store, authorities.handles, task_spec.view()),
-        ).result,
-        vdc_state.registered_outputs(task.id(), result.outputs()),
-{
-    match spawn_task_impl(
-        pool,
-        store,
-        vdc,
-        task_spec,
-        task,
-        Tracked(vdc_state),
-        Tracked(authorities),
-        Ghost(semantics),
-        body,
-        false,
-    ) {
-        Spawned::Joinable(handle) => handle,
-        Spawned::Detached(_) => vstd::pervasive::unreached(),
-    }
-}
-
-/// Detached variant of [`spawn_task`].
-///
-/// Uses the same registration and worker lifecycle without allocating a result channel.
-/// Callers provide any completion accounting they need.
-/// Pool shutdown drains these tasks through commit and successor publication.
-pub fn spawn_task_detached<
-    S: CommitStore + 'static,
-    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
-    T: Send + 'static,
->(
-    pool: &TrustedPool,
-    store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: &mut Vdc,
-    task_spec: TaskSpec,
-    task: VTaskId,
-    Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(authorities): Tracked<&Authorities>,
-    Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
-    body: F,
-) -> (submitted: Submitted<(T, Tracked<TaskCompletion>)>)
-    requires
-        spawn_requires(*old(vdc), *old(vdc_state), *authorities, task.id(), task_spec.view()),
-        forall|view: &TaskStore<S>| body.requires((view,)),
-        deterministic_body(body, semantics),
-    ensures
-        registered_task(*old(vdc), *vdc, *old(vdc_state), *vdc_state, task.id(), task_spec.view()),
-        // The pool accepted this task's worker.
-        forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
-            submitted.predicate(out) ==> out.1@.task_id() == task.id(),
-{
-    match spawn_task_impl(
-        pool,
-        store,
-        vdc,
-        task_spec,
-        task,
-        Tracked(vdc_state),
-        Tracked(authorities),
-        Ghost(semantics),
-        body,
-        true,
-    ) {
-        Spawned::Detached(submitted) => submitted,
-        Spawned::Joinable(_) => vstd::pervasive::unreached(),
-    }
 }
 
 /// Collect one object's final permit after the controller closes.
 /// The recorded receipt proves publication, so the take does not wait.
 /// The controller's recorded authority identity binds the permit to this run.
-pub fn collect_terminal_permit(
+pub(crate) fn collect_terminal_permit(
     vdc: &mut Vdc,
     obj: ObjId,
     terminal: SeqNum,

@@ -1,12 +1,14 @@
-# expect: verified_optimistic_rt/speculation/proof.rs: postcondition not satisfied
-diff --git a/verified_optimistic_rt/speculation/spec.rs b/verified_optimistic_rt/speculation/spec.rs
---- a/verified_optimistic_rt/speculation/spec.rs
-+++ b/verified_optimistic_rt/speculation/spec.rs
-@@ -38,7 +38,6 @@
-         task.ensures((view,), out) && view.reads().len() == 0 ==> {
-             &&& semantics(view.values()).result == out.0
-             &&& semantics(view.values()).writes == out.1@
--            &&& reads_determine_output(semantics, view.values(), read_set(final(view).reads()))
-         }
+# expect: verified_optimistic_rt/refinement.rs: assertion failed
+diff --git a/framework/spec/task.rs b/framework/spec/task.rs
+--- a/framework/spec/task.rs
++++ b/framework/spec/task.rs
+@@ -50,9 +50,6 @@
+         ensures
+             self.semantics(old(view).state()).result == out.0,
+             self.semantics(old(view).state()).writes == out.1@,
+-            forall|other: IMap<ObjId, V>|
+-                values_agree_on(old(view).state(), other, final(view).reads())
+-                    ==> #[trigger] self.semantics(other) == self.semantics(old(view).state()),
+     ;
  }
  

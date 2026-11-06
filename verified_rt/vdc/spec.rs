@@ -2,7 +2,6 @@
 //! plus `VdcState`, the registration history, and the proof steps that change it.
 use std::sync::Arc;
 
-use super::controller::Vdc;
 use super::proof::lemma_registered_match_entry_at_or_after_initial;
 use crate::framework::permissions::Permit;
 use crate::framework::proof::sequential::lemma_last_accessor;
@@ -560,7 +559,7 @@ impl VdcState {
 
     /// Consume evidence produced after the worker applies effects and publishes.
     /// Its receipts become the coordinator's evidence that each successor cell was published.
-    /// Requiring input receipts here also orders completions that callers record without `join_with_state`.
+    /// Requiring input receipts here also orders completions recorded without `join_with_state`.
     pub(crate) proof fn record_completion(
         tracked &mut self,
         tracked done: crate::verified_rt::task::TaskCompletion,
@@ -729,15 +728,11 @@ impl VdcState {
 
 /// The controller state after registering one task: it is logged and its objects advance.
 pub open spec fn registered_task(
-    old_vdc: Vdc,
-    vdc: Vdc,
     old_st: VdcState,
     st: VdcState,
     task_id: TaskId,
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> bool {
-    &&& vdc.cells_match(st)
-    &&& vdc.next_id() == old_vdc.next_id()
     &&& st.wf()
     &&& !st.is_closed()
     &&& st.allocated_task_ids() == old_st.allocated_task_ids()

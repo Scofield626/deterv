@@ -4,67 +4,66 @@ pub mod framework;
 pub mod verified_rt;
 
 use framework::spec::sequential::{log_task_ids, sequential_execution, Transaction};
+use framework::store::CommitStore;
 use framework::types::{ObjId, SeqNum, TaskId};
 use verified_rt::pool::no_pool_job_panics;
 use verified_rt::vdc::VdcState;
-use verified_rt::{finish_run, frontier, TaskHandle, TerminalPermits, Vdc};
+use verified_rt::{frontier, Runtime, TaskHandle, TerminalPermits};
 use vstd::prelude::*;
 
 verus! {
 
 /// The runtime completion theorem covers arbitrary finite logs, including empty input.
-pub fn completed_run<T>(
-    vdc: &mut Vdc,
+pub fn completed_run<S: CommitStore, T>(
+    rt: &mut Runtime<S>,
     handles: Vec<TaskHandle<T>>,
     terminals: Vec<(ObjId, SeqNum)>,
-    Tracked(state): Tracked<&mut VdcState>,
 ) -> (output: (Vec<T>, Tracked<TerminalPermits>))
     requires
-        old(vdc).cells_match(*old(state)),
-        old(state).wf(),
-        !old(state).is_closed(),
+        old(rt).wf(),
+        !old(rt).state().is_closed(),
         no_pool_job_panics(),
         // Handles cover the whole registration log in its order.
-        handles.len() == old(state).log().len(),
+        handles.len() == old(rt).state().log().len(),
         forall|i: int|
             0 <= i < handles.len() ==> (#[trigger] handles@[i]).wf() && handles@[i].task_id()
-                == old(state).log()[i].task_id && old(state).registered_outputs(
+                == old(rt).state().log()[i].task_id && old(rt).state().registered_outputs(
                 handles@[i].task_id(),
                 handles@[i].outputs(),
             ),
         // Terminal slots cover each registered object once, at its final version.
         forall|i: int|
-            0 <= i < terminals.len() ==> old(state).registered().contains_key(
+            0 <= i < terminals.len() ==> old(rt).state().registered().contains_key(
                 (#[trigger] terminals@[i]).0,
-            ) && old(state).registered()[terminals@[i].0] == terminals@[i].1,
+            ) && old(rt).state().registered()[terminals@[i].0] == terminals@[i].1,
         forall|i: int, j: int|
             0 <= i < j < terminals.len() ==> (#[trigger] terminals@[i]).0 != (
             #[trigger] terminals@[j]).0,
         forall|obj: ObjId| #[trigger]
-            old(state).registered().contains_key(obj) ==> exists|i: int|
+            old(rt).state().registered().contains_key(obj) ==> exists|i: int|
                 0 <= i < terminals.len() && (#[trigger] terminals@[i]).0 == obj,
     ensures
-        final(state).completed() == log_task_ids(old(state).log()),
-        final(state).final_state(output.1@) == sequential_execution(old(state).log()),
+        final(rt).state().completed() == log_task_ids(old(rt).state().log()),
+        final(rt).state().final_state(output.1@) == sequential_execution(old(rt).state().log()),
         output.0.len() == handles.len(),
 {
-    finish_run(vdc, handles, terminals, Tracked(state))
+    rt.finish(handles, terminals)
 }
 
 // After its producer completes, the registration lemma supplies the task's input receipts.
-pub fn join_after_producer(handle: TaskHandle<()>, Tracked(state): Tracked<&mut VdcState>)
+pub fn join_after_producer<S: CommitStore>(rt: &mut Runtime<S>, handle: TaskHandle<()>)
     requires
         handle.wf(),
-        old(state).wf(),
-        old(state).log().len() == 2,
-        old(state).log()[1].task_id == handle.task_id(),
-        old(state).registered_outputs(handle.task_id(), handle.outputs()),
-        old(state).completed().contains(old(state).log()[0].task_id),
+        old(rt).wf(),
+        old(rt).state().log().len() == 2,
+        old(rt).state().log()[1].task_id == handle.task_id(),
+        old(rt).state().registered_outputs(handle.task_id(), handle.outputs()),
+        old(rt).state().completed().contains(old(rt).state().log()[0].task_id),
 {
     proof {
-        state.lemma_prefix_published(1);
+        rt.state().lemma_prefix_published(1);
     }
-    let _ = handle.join_with_state(Tracked(state));
+    let _ = rt.join(handle);
 }
 
 /// Task IDs are positions plus one: with T5 done before T4, the frontier stays at T4 (position 3), then skips to T6.

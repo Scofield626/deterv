@@ -1,20 +1,67 @@
-//! Task value semantics, independent of a scheduler or storage implementation.
+//! Task semantics and the task contract, independent of a scheduler or storage.
+//! A store state maps each object to its value; an absent object has none.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
+// Postconditions name a `&mut` argument's entry value with `old` and its exit value with `final`.
+#![verifier::deprecated_postcondition_mut_ref_style(false)]
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
 
-/// A task's returned result and its ordered writes.
+/// A task's result and its ordered writes.
 pub struct TaskOutput<V, R> {
     pub result: R,
     pub writes: Seq<(ObjId, V)>,
 }
 
-/// Immutable task parameters belong in this fixed specification function.
+/// A task's output on each store state.
 pub type TaskSemantics<V, R> = spec_fn(IMap<ObjId, V>) -> TaskOutput<V, R>;
 
-/// A mathematical record of one completed invocation, not storage application evidence.
+/// One task execution's read access to a store state.
+pub trait TaskView<V> {
+    /// The store state that `get` reads.
+    spec fn state(&self) -> IMap<ObjId, V>;
+
+    /// A set holding every object read so far, including absent ones.
+    spec fn reads(&self) -> ISet<ObjId>;
+
+    /// Return `object`'s value in `state`, or `None` if it is absent, and record the read.
+    fn get(&mut self, object: ObjId) -> (value: Option<V>)
+        ensures
+            value == old(self).state().get(object),
+            final(self).state() == old(self).state(),
+            final(self).reads() == old(self).reads().insert(object),
+    ;
+}
+
+/// A deterministic task: its semantics, and code that computes them through any view.
+/// Verus checks `run` for verified tasks; for unverified ones, it is an assumption.
+pub trait Task<V> {
+    /// The type of the result returned with the writes.
+    type Output;
+
+    /// The result and ordered writes when this task is invoked on store state `state`.
+    /// In the serial reference, `state` is the store that the preceding tasks left.
+    spec fn semantics(&self, state: IMap<ObjId, V>) -> TaskOutput<V, Self::Output>;
+
+    /// Return the semantics of the view's state.
+    /// Every state that agrees with it on the objects read has the same semantics.
+    fn run<View: TaskView<V>>(&self, view: &mut View) -> (out: (Self::Output, Vec<(ObjId, V)>))
+        ensures
+            self.semantics(old(view).state()).result == out.0,
+            self.semantics(old(view).state()).writes == out.1@,
+            forall|other: IMap<ObjId, V>|
+                values_agree_on(old(view).state(), other, final(view).reads())
+                    ==> #[trigger] self.semantics(other) == self.semantics(old(view).state()),
+    ;
+}
+
+/// Each task's semantics, in order.
+pub open spec fn task_semantics<V, T: Task<V>>(tasks: Seq<T>) -> Seq<TaskSemantics<V, T::Output>> {
+    tasks.map_values(|task: T| (|state: IMap<ObjId, V>| task.semantics(state)))
+}
+
+/// A mathematical record of one completed execution, not storage application evidence.
 pub struct TaskExecution<V, R> {
     pub inputs: IMap<ObjId, V>,
     pub reads: ISet<ObjId>,
@@ -27,11 +74,13 @@ pub open spec fn values_agree_on<V>(
     right: IMap<ObjId, V>,
     objects: ISet<ObjId>,
 ) -> bool {
-    forall|object: ObjId| #[trigger]
+    forall|object: ObjId|
+        #![trigger objects.contains(object)]
+        #![trigger right.get(object)]
         objects.contains(object) ==> left.get(object) == right.get(object)
 }
 
-/// Changing values outside these reads cannot change this invocation's result or ordered writes.
+/// Changing values outside these reads cannot change this execution's result or ordered writes.
 /// A runtime must retain every read that affects the task's behavior.
 pub open spec fn reads_determine_output<V, R>(
     task: TaskSemantics<V, R>,
@@ -89,7 +138,7 @@ pub open spec fn sequential_outputs<V, R>(
     }
 }
 
-/// The runtime supplies invocation contracts, read coverage, and agreement with prior writes.
+/// The runtime supplies execution contracts, read coverage, and agreement with prior writes.
 /// The logical prefix does not require the physical store to equal a prefix during execution.
 pub open spec fn valid_executions<V, R>(
     initial: IMap<ObjId, V>,

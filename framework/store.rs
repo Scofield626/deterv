@@ -2,7 +2,7 @@
 use std::vec::Vec;
 
 use super::permissions::{Permit, PermitList};
-use super::spec::task::TaskSemantics;
+use super::spec::task::TaskView;
 use super::types::{AuthorityId, ObjId, SeqNum, TaskId};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -86,7 +86,7 @@ pub trait ExOptimisticCommitStore: CommitStore {
 }
 
 /// Runtime store owned by the framework. Tasks borrow an access-checked
-/// `TaskStore` facade; backend aliases must obey the no-bypass contract.
+/// `TaskStore` view; backend aliases must obey the no-bypass contract.
 #[verifier::reject_recursive_types(S)]
 #[verifier::reject_recursive_types(Mode)]
 pub struct StoreHandle<S, Mode> {
@@ -253,8 +253,7 @@ pub(crate) fn reject_access() -> ! {
     panic!("access outside declared access set")
 }
 
-/// Borrowed task facade. Every read checks the declared access set.
-/// Reads use the task's held permits, so their values are the task's inputs.
+/// The pessimistic runtime's `TaskView`: reads go through the task's held permits.
 #[verifier::reject_recursive_types(S)]
 pub struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
@@ -270,11 +269,6 @@ impl<'a, S: CommitStore> TaskStore<'a, S> {
         held_permits(*self.permits@, self.access@, self.auth_ids@, self.versions@)
     }
 
-    /// The values this task may read: each declared object at its held version.
-    pub closed spec fn inputs(&self) -> IMap<ObjId, S::Value> {
-        self.store.values_at(self.auth_ids@, self.versions@)
-    }
-
     pub(crate) fn new(
         store: &'a StoreHandle<S, ReadWrite>,
         access: &'a Vec<(ObjId, SeqNum)>,
@@ -285,25 +279,36 @@ impl<'a, S: CommitStore> TaskStore<'a, S> {
         requires
             held_permits(*permits@, access@, auth_ids@, versions@),
         ensures
-            view.inputs() == store.values_at(auth_ids@, versions@),
+            view.state() == store.values_at(auth_ids@, versions@),
     {
         Self { store, access, permits, auth_ids, versions }
     }
+}
 
-    pub fn read(&self, obj: &ObjId) -> (result: Option<S::Value>)
-        ensures
-            result == self.inputs().get(*obj),
-    {
+impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
+    /// Each declared object at its held version; `get` panics on any other object.
+    closed spec fn state(&self) -> IMap<ObjId, S::Value> {
+        self.store.values_at(self.auth_ids@, self.versions@)
+    }
+
+    /// The declared objects, which include every object read.
+    closed spec fn reads(&self) -> ISet<ObjId> {
+        self.versions@.dom()
+    }
+
+    fn get(&mut self, object: ObjId) -> (value: Option<S::Value>) {
         proof {
-            use_type_invariant(self);
+            use_type_invariant(&*self);
         }
-        match access_index(self.access, obj) {
+        let value = match access_index(self.access, &object) {
             Some(i) => self.store.read_held(
-                obj,
+                &object,
                 Tracked(self.permits.borrow().tracked_borrow(i as int)),
             ),
             None => reject_access(),
-        }
+        };
+        assert(self.reads().insert(object) =~= self.reads());
+        value
     }
 }
 
@@ -324,20 +329,6 @@ pub open spec fn held_permits(
             &&& auth_ids[access[i].0] == permits[i].auth_id
             &&& versions.contains_key(access[i].0)
             &&& versions[access[i].0] == access[i].1
-        }
-}
-
-/// The body returns its specification applied to `TaskStore::inputs()`, the values of its declared objects.
-/// Verus checks this for verified bodies; for unverified bodies it is the deterministic-task assumption.
-pub open spec fn deterministic_body<
-    S: CommitStore,
-    T,
-    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>),
->(body: F, task: TaskSemantics<S::Value, T>) -> bool {
-    forall|view: &TaskStore<S>, out: (T, Vec<(ObjId, S::Value)>)| #[trigger]
-        body.ensures((view,), out) ==> {
-            &&& task(view.inputs()).result == out.0
-            &&& task(view.inputs()).writes == out.1@
         }
 }
 

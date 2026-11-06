@@ -2,7 +2,7 @@
 diff --git a/verified_rt/task/mod.rs b/verified_rt/task/mod.rs
 --- a/verified_rt/task/mod.rs
 +++ b/verified_rt/task/mod.rs
-@@ -100,16 +100,7 @@
+@@ -83,16 +83,7 @@
              },
              result is Ok ==> result->Ok_0 == self.result(),
      {
@@ -18,5 +18,5 @@ diff --git a/verified_rt/task/mod.rs b/verified_rt/task/mod.rs
 -        }
 +        Err("skipped join".to_string())
      }
+ }
  
-     /// Convenience join for callers that do not retain proof of completion.
