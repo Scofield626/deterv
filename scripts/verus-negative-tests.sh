@@ -3,22 +3,24 @@
 set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
-logs="$(mktemp -d)"
-trap 'rm -rf "$logs"' EXIT
 prepare_verus_deps
 
 # check FILE [CFG PATTERN]: without CFG, FILE must verify; with it, Verus must report PATTERN.
 check() {
-    local log="$logs/$1.${2:-control}"
-    if [[ -z "$2" ]]; then
-        run_verus --crate-type lib "tests/verus/$1.rs" >"$log" 2>&1 || { cat "$log" >&2; return 1; }
-    elif run_verus --crate-type lib "tests/verus/$1.rs" --cfg "$2" >"$log" 2>&1; then
+    local out
+    if out="$(run_verus --crate-type lib "tests/verus/$1.rs" ${2:+--cfg "$2"} 2>&1)"; then
+        [[ -z "$2" ]] && return
         echo "error: $1 $2 unexpectedly verified" >&2
-        return 1
-    else
-        grep -Eq "$3" "$log" || { cat "$log" >&2; return 1; }
+    elif [[ -z "$2" ]]; then
+        echo "error: $1 failed to verify" >&2
+    elif grep -Eq "$3" <<<"$out"; then
         echo "$1 $2: rejected"
+        return
+    else
+        echo "error: $1 $2 did not report $3" >&2
     fi
+    echo "$out" >&2
+    return 1
 }
 
 pre='precondition not satisfied'

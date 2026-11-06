@@ -4,7 +4,7 @@ set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
 mutation_dir="$(mktemp -d)"
-trap 'rm -rf "$mutation_dir"' EXIT
+trap 'wait; rm -rf "$mutation_dir"' EXIT
 baseline="$mutation_dir/baseline"
 mkdir -p "$baseline"
 cd "$ROOT/tests/mutations"
