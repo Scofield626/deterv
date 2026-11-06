@@ -186,12 +186,15 @@ A step-wise refinement can then replace the count argument: a `state_machine!` f
 
 **Result.**
 `DeterministicRuntime<V, T>` in `framework/spec/runtime.rs` (trusted) states the result for tasks of type `T`: `finish` requires `wf()` and ensures that its results and `final_state()` are those of `sequential_outputs(init_state(), task_semantics(tasks()))`.
-Both runtimes stream: the pessimistic `spawn` and the optimistic `submit` append to `tasks()`, and each runtime keeps its own handles, terminal slots, store, and in-flight epoch, so `finish` takes no arguments.
+Both runtimes stream, so `finish` takes no arguments.
+The pessimistic `spawn` keeps one handle per task, and the handle holds the task, so `tasks()` reads the handles; `finish` joins them and no longer collects final permits, which only the version theorem `VdcState::finish` used.
+The optimistic `submit` queues the in-flight epoch and, once it is full, seals it and returns its results; the store changes only when an epoch seals, so `init_state()` and `final_state()` are its values.
+The store is an `Arc` shared read-only with the workers; `merge_exclusive` writes it after they join.
 A panicking task makes `finish` panic through the trusted `propagate_panic`, so the statement needs no no-panic hypothesis.
 `theorems.rs` (trusted) holds two empty theorems that name both `Runtime` types; `docs/verus-tcb.md` lists what each implementation defines.
 The pessimistic implementation rests on `lemma_serial_values`, the value refinement in `docs/task-semantics.md`.
 The step-wise `state_machine!` refinement was not added: the value proof inducts over log prefixes with `version_after`, and a state machine would duplicate the history that `VdcState` already holds.
-The trusted line count rises from 528 to 559: the 22 lines of `framework/spec/runtime.rs` and the 9 of `propagate_panic`.
+The trusted line count rises from 528 to 563: the 22 lines of `framework/spec/runtime.rs`, the 9 of `propagate_panic`, and 4 more for `merge_exclusive` than for `reclaim_store`.
 
 **Left.**
 `holds_writes` is sound only if each permit version is applied once: outside `framework/`, visibility and linear permits enforce it; inside, it is an audit of one call.

@@ -7,6 +7,7 @@ use crate::framework::types::ObjId;
 use crate::unverified_rt;
 use crate::verified_optimistic_rt::{run_epoch, InMemoryOptimisticStore};
 use crate::verified_rt::TrustedPool;
+use std::sync::Arc;
 use std::time::Instant;
 
 // The existing workload declares every key as an access that advances its version.
@@ -105,7 +106,7 @@ pub fn run_verified_epochs<Q, V, R, F>(
     task: impl Fn(&Q) -> F,
 ) -> (
     RoundStats,
-    StoreHandle<InMemoryOptimisticStore<V>, Optimistic>,
+    Arc<StoreHandle<InMemoryOptimisticStore<V>, Optimistic>>,
     Vec<R>,
 )
 where
@@ -114,7 +115,7 @@ where
     F: Fn(&mut Reader<V>) -> (R, Vec<(ObjId, V)>) + Send + 'static,
 {
     let pool = TrustedPool::new(workers);
-    let mut store = Some(StoreHandle::new_optimistic(store));
+    let mut store = Arc::new(StoreHandle::new_optimistic(store));
     let mut epoch_local_committed = StoreHandle::new_optimistic(InMemoryOptimisticStore::new());
     let mut results = Vec::with_capacity(requests.len());
     let stats = run_epochs(
@@ -124,19 +125,13 @@ where
         arrivals_ns,
         |requests| requests.iter().map(|q| Unchecked(task(q))).collect::<Vec<_>>(),
         |tasks| {
-            let mut output = run_epoch(
-                store.take().unwrap(),
-                &mut epoch_local_committed,
-                &pool,
-                tasks,
-            )
-            .expect("verified optimistic epoch failed");
+            let mut output = run_epoch(&mut store, &mut epoch_local_committed, &pool, tasks)
+                .expect("verified optimistic epoch failed");
             results.append(&mut output.results);
-            store = Some(output.into_store());
         },
     );
     pool.shutdown();
-    (stats, store.unwrap(), results)
+    (stats, store, results)
 }
 
 // Reuse the existing store implementation across the two object-ID types.

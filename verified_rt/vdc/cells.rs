@@ -168,7 +168,9 @@ impl Vdc {
                     bundle.prior_take_caps.borrow_mut().tracked_push(None);
                 }
             } else {
-                let AuthorityCellEntry { cell, take_cap: Tracked(cap) } = self.claim_consumer(obj);
+                let AuthorityCellEntry { cell, take_cap: Tracked(cap) } = self.claim_consumer(
+                    (obj, version),
+                );
                 bundle.prior_cells.push(PriorCell::Predecessor(cell));
                 proof {
                     bundle.prior_take_caps.borrow_mut().tracked_push(Some(cap));
@@ -200,7 +202,7 @@ impl Vdc {
     pub(crate) fn take_terminal_cell(
         &mut self,
         obj_id: ObjId,
-        Ghost(seq_num): Ghost<SeqNum>,
+        seq_num: SeqNum,
         Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>,
         Tracked(state): Tracked<&mut VdcState>,
     ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::take_cap>))
@@ -229,7 +231,7 @@ impl Vdc {
             state.receipt_slots() == old(state).receipt_slots(),
     {
         assert(self.pending().contains_key(obj_id));
-        let AuthorityCellEntry { cell, take_cap } = self.claim_consumer(obj_id);
+        let AuthorityCellEntry { cell, take_cap } = self.claim_consumer((obj_id, seq_num));
         proof {
             state.claim_terminal(obj_id);
         }

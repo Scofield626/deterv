@@ -4,7 +4,7 @@ pub mod framework;
 pub mod verified_rt;
 
 use framework::spec::runtime::DeterministicRuntime;
-use framework::spec::sequential::{log_task_ids, sequential_execution, Transaction};
+use framework::spec::sequential::{log_task_ids, Transaction};
 use framework::spec::task::Task;
 use framework::store::CommitStore;
 use framework::types::{ObjId, TaskId};
@@ -23,9 +23,6 @@ pub fn completed_run<S: CommitStore, T: Task<S::Value>>(rt: &mut Runtime<S, T>) 
         old(rt).wf(),
     ensures
         final(rt).state().completed() == log_task_ids(old(rt).state().log()),
-        final(rt).state().final_state(final(rt).terminal_permits()) == sequential_execution(
-            old(rt).state().log(),
-        ),
 {
     rt.finish()
 }

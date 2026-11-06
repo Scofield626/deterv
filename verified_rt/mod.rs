@@ -18,7 +18,7 @@
 //! | `refinement` | `VdcState::finish` connects completion to sequential versions; `lemma_serial_values` connects committed writes to sequential values |
 //! | `runtime` | `Runtime`: one handle for the pool, store, controller, proof state, and task handles |
 //! | `task`    | Registration and the worker lifecycle behind `Runtime::spawn` |
-//! | `liveness` | `Runtime::finish` composes joins, terminal collection, completion, and serial values |
+//! | `liveness` | `Runtime::finish` composes joins, completion, and serial values |
 //!
 //! # Trust surface
 //!
@@ -62,10 +62,10 @@
 //! after its signal, that task bodies and storage return, and that the coordinator never
 //! runs on a pool worker. Then every registered task completes and every coordinator call
 //! returns. Verus checks publication receipts, the ticketed wait, submission evidence, and
-//! producer-first joins. `Runtime::finish` composes them with `VdcState::finish` for
-//! arbitrary finite registered runs; its returning output certifies task completion,
-//! serial object versions, and serial results and stored values. Eventual return itself is
-//! a written argument, not a Verus proof.
+//! producer-first joins. `Runtime::finish` composes them with `lemma_serial_values` for
+//! arbitrary finite registered runs; its returning output certifies task completion and
+//! serial results and stored values. Eventual return itself is a written argument, not a
+//! Verus proof.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;

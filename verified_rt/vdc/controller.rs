@@ -56,27 +56,15 @@ pub struct Vdc {
 }
 
 impl Vdc {
-    /// Whether `obj` has a cell whose consumer is unassigned.
-    pub(crate) fn is_pending(&self, obj: ObjId) -> (pending: bool)
-        ensures
-            pending == self.pending().contains_key(obj),
-    {
-        proof {
-            // Trust ObjId's derived Hash, Eq, and Clone, and FxBuildHasher's hashers.
-            assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
-            assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
-        }
-        self.map.contains_key(&obj)
-    }
-
     /// Move the sole consumer capability out of the registry; publication may still be pending.
-    pub(super) fn claim_consumer(&mut self, obj: ObjId) -> (entry: AuthorityCellEntry)
+    pub(super) fn claim_consumer(&mut self, slot: ObjKey) -> (entry: AuthorityCellEntry)
         requires
-            old(self).pending().contains_key(obj),
+            old(self).pending().contains_key(slot.0),
+            old(self).pending()[slot.0].slot() == slot,
         ensures
             self.next_id() == old(self).next_id(),
-            self.pending() == old(self).pending().remove(obj),
-            entry.cell == old(self).pending()[obj],
+            self.pending() == old(self).pending().remove(slot.0),
+            entry.cell == old(self).pending()[slot.0],
             entry.take_cap@.instance_id() == entry.cell.inst_id(),
             entry.take_cap@.value(),
     {
@@ -86,10 +74,10 @@ impl Vdc {
             assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
             assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
         }
-        let entry = self.map.remove(&obj).unwrap();
+        let entry = self.map.remove(&slot.0).unwrap();
         proof {
             use_type_invariant(&entry);
-            assert(self.pending() =~= before.remove(obj));
+            assert(self.pending() =~= before.remove(slot.0));
         }
         entry
     }

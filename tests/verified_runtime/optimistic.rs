@@ -39,8 +39,8 @@ pub fn run() {
         .collect();
     // One epoch-local committed store serves every epoch; success leaves it empty.
     let mut epoch_local_committed = empty_store();
-    let output = run_epoch(empty_store(), &mut epoch_local_committed, &pool, tasks).unwrap();
-    let (store, results) = (output.store, output.results);
+    let mut store = Arc::new(empty_store());
+    let results = run_epoch(&mut store, &mut epoch_local_committed, &pool, tasks).unwrap().results;
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
     assert_eq!(store.read(&ObjId { id: 0 }), Some(9));
@@ -56,9 +56,9 @@ pub fn run() {
             })
         })
         .collect();
-    let output = run_epoch(store, &mut epoch_local_committed, &pool, tasks).unwrap();
+    let output = run_epoch(&mut store, &mut epoch_local_committed, &pool, tasks).unwrap();
     assert_eq!(output.results, [9, 10]);
-    assert_eq!(output.store.read(&ObjId { id: 0 }), Some(11));
+    assert_eq!(store.read(&ObjId { id: 0 }), Some(11));
     // Read-only commits write nothing, so shared reads stay valid.
     let calls = Arc::new(Mutex::new([0; 4]));
     let tasks = (0..4)
@@ -71,14 +71,14 @@ pub fn run() {
             })
         })
         .collect();
-    let results = run_epoch(empty_store(), &mut epoch_local_committed, &pool, tasks)
+    let results = run_epoch(&mut Arc::new(empty_store()), &mut epoch_local_committed, &pool, tasks)
         .unwrap()
         .results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1; 4]);
     type Task = Unchecked<fn(&mut Reader<u64>) -> ((), Vec<(ObjId, u64)>)>;
     let empty = run_epoch(
-        empty_store(),
+        &mut Arc::new(empty_store()),
         &mut epoch_local_committed,
         &pool,
         Vec::<Task>::new(),
@@ -235,13 +235,9 @@ fn releases_storage() {
                 Failure::None
             },
         });
+        let mut store = Arc::new(StoreHandle::new_optimistic(store));
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            run_epoch(
-                StoreHandle::new_optimistic(store),
-                &mut epoch_local_committed,
-                &pool,
-                tasks,
-            )
+            run_epoch(&mut store, &mut epoch_local_committed, &pool, tasks)
         }));
         match failure {
             Failure::None => assert_eq!(outcome.unwrap().unwrap().results, [0, 1, 2]),
@@ -250,13 +246,14 @@ fn releases_storage() {
                 assert!(outcome.unwrap().is_err());
                 // Returning Err must drain later jobs without committing their writes.
                 assert_eq!(later_calls.load(Ordering::SeqCst), 1);
-                assert_eq!(drops.load(Ordering::SeqCst), 1);
+                assert_eq!(Arc::strong_count(&store), 1);
                 assert_eq!(epoch_local_committed.read(&ObjId { id: 0 }), Some(1));
                 assert_eq!(epoch_local_committed.read(&ObjId { id: 1 }), None);
             }
         }
         // A storage panic can leave speculation running until the pool drains.
         pool.shutdown();
+        drop(store);
         assert_eq!(drops.load(Ordering::SeqCst), 1);
     }
 }

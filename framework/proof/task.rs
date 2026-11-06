@@ -30,51 +30,6 @@ pub proof fn lemma_task_value_refinement<V, R>(
     }
 }
 
-/// Applying outputs in two parts applies the second part to the values the first leaves.
-pub proof fn lemma_values_after_append<V, R>(
-    initial: IMap<ObjId, V>,
-    first: Seq<TaskOutput<V, R>>,
-    second: Seq<TaskOutput<V, R>>,
-)
-    ensures
-        values_after(initial, first + second) == values_after(values_after(initial, first), second),
-    decreases second.len(),
-{
-    if second.len() == 0 {
-        assert(first + second =~= first);
-    } else {
-        lemma_values_after_append(initial, first, second.drop_last());
-        assert((first + second).drop_last() =~= first + second.drop_last());
-    }
-}
-
-/// Running tasks in two parts runs the second part from the values the first leaves.
-pub proof fn lemma_sequential_outputs_append<V, R>(
-    initial: IMap<ObjId, V>,
-    first: Seq<TaskSemantics<V, R>>,
-    second: Seq<TaskSemantics<V, R>>,
-)
-    ensures
-        ({
-            let head = sequential_outputs(initial, first);
-            sequential_outputs(initial, first + second) == head + sequential_outputs(
-                values_after(initial, head),
-                second,
-            )
-        }),
-    decreases second.len(),
-{
-    let head = sequential_outputs(initial, first);
-    if second.len() == 0 {
-        assert(first + second =~= first);
-    } else {
-        lemma_sequential_outputs_append(initial, first, second.drop_last());
-        assert((first + second).drop_last() =~= first + second.drop_last());
-        let tail = sequential_outputs(values_after(initial, head), second.drop_last());
-        lemma_values_after_append(initial, head, tail);
-    }
-}
-
 /// An object's value after `writes` is its last write, or its earlier value if `writes` skips it.
 pub proof fn lemma_apply_writes_get<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>, obj: ObjId)
     ensures

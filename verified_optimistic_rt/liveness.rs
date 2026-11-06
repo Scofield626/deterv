@@ -1,12 +1,14 @@
 //! Compose epoch completion with serial results in the top-level `DeterministicRuntime` statement.
 //!
-//! `Runtime::finish` seals the in-flight epoch and returns the results of every sealed epoch.
+//! `Runtime::finish` seals the in-flight epoch and returns its results.
 //! Verus proves what a returning `finish` produces, not that it returns.
-use super::runtime::{lemma_nothing_sealed, Runtime};
+use super::runtime::Runtime;
+use super::{run_epoch, EpochOutput};
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::task::Task;
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::*;
+use crate::verified_rt::pool::propagate_panic;
 use vstd::prelude::*;
 
 verus! {
@@ -17,12 +19,14 @@ impl<'a, S, T> DeterministicRuntime<S::Value, T> for Runtime<'a, S, T> where
     T: Task<S::Value> + Send + 'static,
     T::Output: Send + 'static,
  {
+    /// The in-flight epoch's tasks.
     open spec fn tasks(&self) -> Seq<T> {
-        self.submitted_tasks()
+        self.inflight_tasks()
     }
 
+    /// The store's values, which the in-flight epoch starts from.
     open spec fn init_state(&self) -> IMap<ObjId, S::Value> {
-        self.start_values()
+        self.store_values()
     }
 
     /// The store's values; `finish` leaves its result there.
@@ -31,27 +35,30 @@ impl<'a, S, T> DeterministicRuntime<S::Value, T> for Runtime<'a, S, T> where
     }
 
     open spec fn wf(&self) -> bool {
-        self.sealed_serial()
+        self.epoch_local_empty()
     }
 
-    /// Run the in-flight epoch; the next submitted task starts from the final state.
+    /// Run the in-flight epoch; the next task starts a new one from the final state.
     /// Eventual return also needs fair execution and terminating tasks, storage, and trusted
     /// operations.
     fn finish(&mut self) -> (results: Vec<T::Output>)
         ensures
             self.wf(),
             self.tasks() == Seq::<T>::empty(),
-            self.init_state() == self.final_state(),
     {
-        self.seal();
-        let mut results = Vec::new();
-        core::mem::swap(&mut results, &mut self.results);
-        self.sealed = Ghost(Seq::empty());
-        self.init = Ghost(self.store_values());
-        proof {
-            lemma_nothing_sealed::<S::Value, T>(self.init@);
+        let mut epoch = Vec::new();
+        core::mem::swap(&mut epoch, &mut self.inflight);
+        let ghost (input, initial) = (epoch@, self.store_values());
+        match run_epoch(&mut self.store, &mut self.epoch_local_committed, self.pool, epoch) {
+            Ok(output) => {
+                proof {
+                    output.lemma_serial_results(input, initial);
+                }
+                let EpochOutput { results, .. } = output;
+                results
+            },
+            Err(error) => propagate_panic(error),
         }
-        results
     }
 }
 

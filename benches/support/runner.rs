@@ -77,7 +77,7 @@ pub fn run_round_verified<M, B>(
 {
     let init_objs: Vec<ObjId> = touched_objs.iter().map(|obj| obj_id(*obj)).collect();
     let store = Arc::new(DirectStore::new(InMemoryStore::new()));
-    let mut rt = Runtime::new(TrustedPool::new(workers), store.clone(), init_objs);
+    let mut rt = Runtime::new(TrustedPool::new(workers), store.clone(), &init_objs);
     // L1: detached submit. No per-task result channel / handle Vec; instead a
     // single shared barrier the task bodies count down.
     let completion = Arc::new(Completion::new(requests.len()));

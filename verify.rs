@@ -21,12 +21,12 @@
 //!      - runtime        — Runtime (pool, store, controller, and proof state behind wf)
 //!      - task           — registration and the pool-based worker lifecycle
 //!      - spec / refinement — terminal-permit views, final versions, and serial values
-//!      - liveness       — Runtime::finish (run completion, serial versions and values)
+//!      - liveness       — Runtime::finish (run completion and serial values)
 //!
 //!   3. Optimistic runtime (verified_optimistic_rt/)
 //!      - run_epoch      — speculate, validate, retry, and commit in input order
 //!      - spec / refinement — committed-execution predicates and serial results
-//!      - runtime        — Runtime (submitted tasks sealed into epochs)
+//!      - runtime        — Runtime (submitted tasks sealed into epochs by size)
 //!      - liveness       — Runtime::finish (epoch completion and serial results)
 //!
 //!   4. Theorems (theorems.rs)

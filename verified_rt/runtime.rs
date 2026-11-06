@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::pool::{Submitted, TrustedPool};
-use super::spec::{agrees, Authorities, TerminalPermits};
+use super::refinement::handle_tasks;
+use super::spec::{agrees, Authorities};
 use super::task::{spawn_requires, spawn_task_impl, Spawned, TaskCompletion, TaskHandle};
 use super::vdc::{registered_task, TaskSpec, VTaskId, Vdc, VdcState, VdcView};
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::Transaction;
-use crate::framework::spec::task::{task_semantics, Task};
+use crate::framework::spec::task::Task;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::IMap;
@@ -29,12 +30,8 @@ pub struct Runtime<S: CommitStore, T: Task<S::Value>> {
     pub(super) vdc: Vdc,
     pub(super) state: Tracked<VdcState>,
     pub(super) authorities: Tracked<Authorities>,
-    /// Each object with an authority, once; `finish` collects their final permits.
-    pub(super) objects: Vec<ObjId>,
-    /// One handle per logged task, in log order.
-    pub(super) handles: Vec<TaskHandle<S, T::Output>>,
-    pub(super) tasks: Ghost<Seq<T>>,
-    pub(super) permits: Tracked<TerminalPermits>,
+    /// One handle per logged task, in log order; each holds its task.
+    pub(super) handles: Vec<TaskHandle<S, T>>,
 }
 
 impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
@@ -50,12 +47,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
 
     /// The spawned tasks, in log order.
     pub open(super) spec fn spawned_tasks(&self) -> Seq<T> {
-        self.tasks@
-    }
-
-    /// The final permits that `finish` collects.
-    pub open(super) spec fn terminal_permits(&self) -> TerminalPermits {
-        self.permits@
+        handle_tasks(self.handles@)
     }
 
     /// Registration is open, the history is well formed, and the controller and authorities agree.
@@ -69,12 +61,10 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
         agrees(self.vdc, self.state@, self.authorities@)
     }
 
-    /// Each logged task has its handle and task, and `objects` lists each object with an authority
-    /// once.
-    pub open(super) spec fn tracks(&self) -> bool {
+    /// Handle `i` joins log entry `i`, whose worker reads this store under this run's authorities.
+    pub open(super) spec fn handles_match_log(&self) -> bool {
         let log = self.state().log();
         &&& self.handles.len() == log.len()
-        &&& self.tasks@.len() == log.len()
         &&& forall|i: int|
             0 <= i < log.len() ==> {
                 let h = #[trigger] self.handles@[i];
@@ -83,17 +73,11 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
                 &&& self.state().registered_outputs(h.task_id(), h.outputs())
                 &&& h.store() == self.store_view()
                 &&& h.auth_ids() == self.state().auth_ids()
-                &&& h.task() == task_semantics(self.tasks@)[i]
             }
-        &&& forall|i: int, j: int|
-            0 <= i < j < self.objects.len() ==> (#[trigger] self.objects@[i]) != (
-            #[trigger] self.objects@[j])
-        &&& forall|obj: ObjId| #[trigger]
-            self.state().auth_ids().contains_key(obj) <==> self.objects@.contains(obj)
     }
 
     /// Start a run whose objects begin at the initial version, each with a fresh authority.
-    pub fn new(pool: TrustedPool, store: Arc<StoreHandle<S, ReadWrite>>, objects: Vec<ObjId>) -> (rt:
+    pub fn new(pool: TrustedPool, store: Arc<StoreHandle<S, ReadWrite>>, objects: &Vec<ObjId>) -> (rt:
         Self)
         requires
             forall|i: int, j: int|
@@ -122,19 +106,17 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
         ) && head[objects@[i]].value == INITIAL_VERSION by {
             assert(objects@.contains(objects@[i]));
         }
-        vdc.register_initial_permissions(&objects, Tracked(permits), Tracked(&mut state));
-        let tracked terminal = TerminalPermits::empty();
-        Runtime {
+        vdc.register_initial_permissions(objects, Tracked(permits), Tracked(&mut state));
+        let rt = Runtime {
             pool,
             store,
             vdc,
             state: Tracked(state),
             authorities: Tracked(authorities),
-            objects,
             handles: Vec::new(),
-            tasks: Ghost(Seq::empty()),
-            permits: Tracked(terminal),
-        }
+        };
+        assert(rt.tasks() =~= Seq::<T>::empty());
+        rt
     }
 
     /// Allocate a task ID without wraparound. Exhaustion leaves the history unchanged.
@@ -209,8 +191,9 @@ impl<S: CommitStore + 'static, T: Task<S::Value> + Send + 'static> Runtime<S, T>
             Spawned::Joinable(handle) => handle,
             Spawned::Detached(_) => vstd::pervasive::unreached(),
         };
+        let ghost handles = self.handles@;
         self.handles.push(handle);
-        self.tasks = Ghost(self.tasks@.push(spawned));
+        assert(handle_tasks(self.handles@) =~= handle_tasks(handles).push(spawned));
     }
 
     /// Detached variant of [`Runtime::spawn`]; afterwards `finish` is unavailable.

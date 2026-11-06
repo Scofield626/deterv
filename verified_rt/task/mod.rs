@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::pool::{no_pool_job_panics, PoolHandle};
 use super::spec::TerminalPermits;
 use super::vdc::{input_versions, lemma_version_step, version_after, Vdc, VdcState, VdcView};
-use crate::framework::spec::task::TaskSemantics;
+use crate::framework::spec::task::Task;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::IMap;
@@ -26,20 +26,20 @@ pub use spec::{committed, spawn_requires};
 verus! {
 
 #[verifier::reject_recursive_types(S)]
-#[verifier::reject_recursive_types(R)]
-pub struct TaskHandle<S: CommitStore, R> {
-    handle: PoolHandle<(R, Tracked<TaskCompletion>)>,
+#[verifier::reject_recursive_types(T)]
+pub struct TaskHandle<S: CommitStore, T: Task<S::Value>> {
+    handle: PoolHandle<(T::Output, Tracked<TaskCompletion>)>,
     task_id: Ghost<TaskId>,
     /// The task's successor cells, whose receipts its completion carries.
     outputs: Ghost<IMap<ObjKey, InstanceId>>,
-    /// The task's specification, and the store, authorities, and versions its worker reads.
-    task: Ghost<TaskSemantics<S::Value, R>>,
+    /// The task, and the store, authorities, and versions its worker reads.
+    task: Ghost<T>,
     store: Ghost<Arc<StoreHandle<S, ReadWrite>>>,
     auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
     versions: Ghost<IMap<ObjId, SeqNum>>,
 }
 
-impl<S: CommitStore, R> TaskHandle<S, R> {
+impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
     pub closed spec fn task_id(&self) -> TaskId {
         self.task_id@
     }
@@ -48,7 +48,7 @@ impl<S: CommitStore, R> TaskHandle<S, R> {
         self.outputs@
     }
 
-    pub closed spec fn task(&self) -> TaskSemantics<S::Value, R> {
+    pub closed spec fn task(&self) -> T {
         self.task@
     }
 
@@ -69,20 +69,20 @@ impl<S: CommitStore, R> TaskHandle<S, R> {
         self.store().values_at(self.auth_ids(), self.versions())
     }
 
-    /// The task specification's result on the task's inputs.
-    pub open spec fn result(&self) -> R {
-        self.task()(self.inputs()).result
+    /// The task's result on its inputs.
+    pub open spec fn result(&self) -> T::Output {
+        self.task().semantics(self.inputs()).result
     }
 
     /// The worker's proof, which a successful join delivers.
     pub open spec fn committed(&self) -> bool {
-        committed(self.store(), self.auth_ids(), self.versions(), self.task())
+        committed(self.store(), self.auth_ids(), self.versions(), |state| self.task().semantics(state))
     }
 
     /// A successful join delivers the task's identity, result, and worker's proof.
     /// Successor slots are the declared objects at their next versions.
     pub closed spec fn wf(&self) -> bool {
-        &&& forall|out: (R, Tracked<TaskCompletion>)| #[trigger]
+        &&& forall|out: (T::Output, Tracked<TaskCompletion>)| #[trigger]
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.outputs()
                 == self.outputs() && out.0 == self.result() && self.committed()
         &&& forall|slot: ObjKey| #[trigger]
@@ -128,7 +128,7 @@ impl<S: CommitStore, R> TaskHandle<S, R> {
         assert(self.versions() =~= input_versions(log, p));
     }
 
-    fn join_with_completion(self) -> (result: Result<(R, Tracked<TaskCompletion>), String>)
+    fn join_with_completion(self) -> (result: Result<(T::Output, Tracked<TaskCompletion>), String>)
         requires
             self.wf(),
         ensures
@@ -145,7 +145,7 @@ impl<S: CommitStore, R> TaskHandle<S, R> {
     /// Retain successful completion in the controller's existing proof state.
     /// Receipts for the inputs show that each producer published first.
     pub(crate) fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result:
-        Result<R, String>)
+        Result<T::Output, String>)
         requires
             self.wf(),
             old(state).wf(),
@@ -181,7 +181,7 @@ impl<S: CommitStore, R> TaskHandle<S, R> {
 pub(crate) fn collect_terminal_permit(
     vdc: &mut Vdc,
     obj: ObjId,
-    Ghost(terminal): Ghost<SeqNum>,
+    terminal: SeqNum,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(terminal_permits): Tracked<&mut TerminalPermits>,
 )
@@ -214,7 +214,7 @@ pub(crate) fn collect_terminal_permit(
     let ghost auth_ids = vdc_state.auth_ids();
     let (cell, take_cap) = vdc.take_terminal_cell(
         obj,
-        Ghost(terminal),
+        terminal,
         Ghost(auth_ids),
         Tracked(vdc_state),
     );

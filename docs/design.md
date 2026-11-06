@@ -263,7 +263,7 @@ The worker awaits one-shot notifications from predecessor tasks, executes a pure
 Each worker polls its tasks on a local Tokio executor because Verus cannot check `Send` bounds on these futures.
 Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
-`Runtime` bundles the pool, the store, the controller, its proof state, the authorities, and the task handles; callers see `wf()`, `tasks()`, the history `state()`, and the store `store_view()`.
+`Runtime` bundles the pool, the store, the controller, its proof state, the authorities, and one handle per spawned task, which holds the task; callers see `wf()`, `tasks()`, the history `state()`, and the store `store_view()`.
 Both spawn methods share registration and worker construction in `spawn_task_impl`.
 Its private `detached` flag selects pool submission with or without a result channel.
 `Authorities` holds shared authority handles; spawning borrows it without mutation.

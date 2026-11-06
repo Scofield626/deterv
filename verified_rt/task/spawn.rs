@@ -64,10 +64,10 @@ proof fn collect_authority_handles(
 
 /// Submission evidence for one registered task.
 #[verifier::reject_recursive_types(S)]
-#[verifier::reject_recursive_types(R)]
-pub(in crate::verified_rt) enum Spawned<S: CommitStore, R> {
-    Joinable(TaskHandle<S, R>),
-    Detached(Submitted<(R, Tracked<TaskCompletion>)>),
+#[verifier::reject_recursive_types(T)]
+pub(in crate::verified_rt) enum Spawned<S: CommitStore, T: Task<S::Value>> {
+    Joinable(TaskHandle<S, T>),
+    Detached(Submitted<(T::Output, Tracked<TaskCompletion>)>),
 }
 
 /// Share registration and worker construction; only result delivery differs.
@@ -85,7 +85,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     Tracked(authorities): Tracked<&Authorities>,
     body: T,
     detached: bool,
-) -> (result: Spawned<S, R>)
+) -> (result: Spawned<S, T>)
     requires
         old(vdc_state).wf(),
         agrees(*old(vdc), *old(vdc_state), *authorities),
@@ -97,10 +97,8 @@ pub(in crate::verified_rt) fn spawn_task_impl<
         match result {
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
                 && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.task()
-                == (|state| body.semantics(state)) && handle.store() == *store && handle.auth_ids()
-                == old(vdc_state).auth_ids() && handle.versions() == first_occurrence_map(
-                task_spec.view(),
-            ),
+                == body && handle.store() == *store && handle.auth_ids() == old(vdc_state).auth_ids()
+                && handle.versions() == first_occurrence_map(task_spec.view()),
             Spawned::Detached(submitted) => detached && forall|out: (R, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
@@ -151,7 +149,8 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
     let ghost shared = store;
     let ghost versions = first_occurrence_map(task_spec.view());
-    let ghost semantics = |state| body.semantics(state);
+    let ghost spawned = body;
+    let ghost semantics = |state| spawned.semantics(state);
     let ghost result = semantics(store.values_at(auth_ids, versions)).result;
     proof {
         // Each successor slot is a declared object at its next version.
@@ -215,7 +214,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
                 handle,
                 task_id: Ghost(task_id),
                 outputs: Ghost(outputs),
-                task: Ghost(semantics),
+                task: Ghost(spawned),
                 store: Ghost(shared),
                 auth_ids: Ghost(auth_ids),
                 versions: Ghost(versions),

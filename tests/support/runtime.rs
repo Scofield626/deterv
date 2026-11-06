@@ -30,7 +30,7 @@ pub(crate) fn init_runtime<T: Task<u64>>(workers: usize, init_objs: &Vec<ObjId>)
         workers > 0,
 {
     let store = Arc::new(DirectStore::new(InMemoryStore::new()));
-    Runtime::new(TrustedPool::new(workers), store, init_objs.clone())
+    Runtime::new(TrustedPool::new(workers), store, init_objs)
 }
 
 /// Reads through any `TaskView`, for an unverified closure.

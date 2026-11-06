@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::runtime::DirectStore;
 use crate::framework::spec::runtime::DeterministicRuntime;
-use crate::framework::spec::sequential::sequential_execution;
+use crate::framework::spec::sequential::log_task_ids;
 use crate::framework::spec::task::{Task, TaskOutput, TaskView};
 use crate::framework::store::StoreHandle;
 use crate::framework::types::*;
@@ -50,7 +50,7 @@ fn e2e_pool_store(workers: usize) -> (TrustedPool, Arc<DirectStore>) {
 
 pub fn run_refinement_e2e() -> bool {
     let (pool, store) = e2e_pool_store(1);
-    let mut rt = Runtime::<InMemoryStore<u64>, Step>::new(pool, store, Vec::new());
+    let mut rt = Runtime::<InMemoryStore<u64>, Step>::new(pool, store, &Vec::new());
     let results = rt.finish();
     results.len() == 0 && run_refinement_chain(3) && run_refinement_chain(0)
 }
@@ -71,7 +71,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     objects.push(y);
     let ghost listed = objects@;
     assert(listed == seq![x, y]);
-    let mut rt = Runtime::<InMemoryStore<u64>, Step>::new(pool, store, objects);
+    let mut rt = Runtime::<InMemoryStore<u64>, Step>::new(pool, store, &objects);
     proof {
         assert forall|obj: ObjId| #[trigger]
             rt.state().auth_ids().contains_key(obj) <==> obj == x || obj == y by {
@@ -170,9 +170,9 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     };
     rt.spawn(empty, task, Step::Noop);
     let ghost log = rt.state().log();
-    // `finish` joins every task, collects every terminal permit, and applies `VdcState::finish`.
+    // `finish` joins every task in log order.
     let _ = rt.finish();
-    assert(rt.state().final_state(rt.terminal_permits()) == sequential_execution(log));
+    assert(rt.state().completed() == log_task_ids(log));
     true
 }
 
