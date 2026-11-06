@@ -4,9 +4,9 @@ What verified-ironkv proves, the ideas it is built from, and what they teach
 us about verifying a distributed deterministic runtime. Read against
 verified-ironkv `7e35ed0` (November 2026). File pointers are at the end.
 
-**In short:** verified-ironkv proves that each host *follows its
-protocol*. Whether those protocols *together* make a correct key-value store
-is left to IronFleet's original Dafny proof.
+**In short:** verified-ironkv proves that each host *follows its protocol*.
+Whether those protocols *together* make a correct key-value store is left to
+IronFleet's original Dafny proof.
 
 ______________________________________________________________________
 
@@ -34,15 +34,14 @@ redirect is harmless, why the cluster acts like one table. Below it, the proof
 is about *engineering*: does this loop, map, or serializer do what the step
 says? Neither half needs the other's details.
 
-The Verus port takes the seam at its word. It re-proves only the lower half
-and keeps the host protocol as a **trusted spec**, hand-translated from
-IronFleet's Dafny. Its README says so plainly. That the lower half could be
-redone in another language and tool, against essentially the same protocol,
-is good evidence the seam is real.
-
-The price is that nothing in the repository checks the upper half: no global
-state, no ownership invariant, no service spec. The Verus code alone shows
-"each host obeys its rules", not "the store is correct".
+The Verus port takes the seam at its word. It re-proves only the lower half:
+about 8,000 verified lines, mostly serialization, a range-based delegation
+map, and delivery bookkeeping, with no VerusSync and no `Tracked` state. The
+host protocol, which IronFleet verified, becomes a hand-translated trusted
+spec. That the lower half could be redone in another language and tool,
+against essentially the same protocol, is good evidence the seam is real.
+Nothing in the repository checks the upper half: there is no global state, no
+ownership invariant, and no service spec.
 
 ## 2. A host is a step function; the world is a log
 
@@ -61,95 +60,83 @@ concurrency lies *between* hosts, above the seam.
 
 ## 3. Atomic steps are earned by a discipline, and the discipline is a type
 
-The step function is a fiction, and the port earns it with a type. Real hosts'
-receives and sends interleave with every other host's. IronFleet's reduction
-argument says that if every step receives everything before sending anything,
-receives can slide earlier and sends later until each step looks atomic.
+Real hosts' receives and sends interleave with every other host's, so
+treating a step as atomic needs an argument. IronFleet's is reduction: if
+every step receives everything before sending anything, its receives can be
+slid later and its sends earlier until the step's events sit together. A
+receive can always wait, because a sent packet stays available. A send can
+always go sooner, because nobody can receive it before it exists.
 
-The port makes that ordering a **typestate** on the network handle. Each step
-starts *Receiving*. A send moves the handle to *Sending*, and only the trusted
-main loop can move it back, using a capability verified code cannot forge.
-Verified code therefore *cannot* write a step that sends and then receives.
+IronFleet checked this ordering on the events each step recorded. The port
+also makes the wrong order impossible to write. Each step starts with the
+network handle *Receiving*; a send ends that phase and moves the handle to
+*Sending*. Only the trusted main loop can move it back, using a capability
+verified code cannot forge.
 
-The pattern generalizes: **turn a global proof precondition into a local,
-unforgeable capability**, so verified code cannot break it even by accident.
-Note the limit: the port enforces the discipline, but the reduction theorem
-that relies on it is not proved in the repository.
+The pattern: **move a check on what a step did into a precondition on each IO
+call**, so a bad step fails to type-check instead of failing a later proof.
+The reduction theorem itself is not proved in the repository.
 
 ## 4. Ownership moves as data; uniqueness is a global invariant
 
-The first fact a per-host proof cannot see is that every key has exactly one
-owner. IronKV moves ownership as plain data and leaves uniqueness to a global
-invariant.
+IronKV shards keys across hosts and rebalances by moving key ranges: the owner
+sends a range, keys and values together, in a `Delegate` message. Each host
+keeps a possibly stale **local belief** about who owns what; a stale host
+redirects the client, which retries.
 
-Keys are sharded and rebalanced by moving key ranges: the owner sends a range,
-keys and values together, in a `Delegate` message. Each host keeps a possibly
-stale **local belief** about who owns what; a stale host redirects the client,
-which retries.
+Nothing in a message is ghost, so uniqueness must come from a **global
+invariant** over every host's state and every packet in flight. IronFleet's
+Dafny proof states it as each key being claimed in exactly one place: one host,
+or one in-flight `Delegate`.
 
-Nothing in a message is ghost, so nothing carries uniqueness. In IronFleet it
-is a **global invariant** over every host's state and every packet in flight:
-each key is owned by one host or by one in-flight `Delegate`. The Verus port
-has no global state, so this invariant does not appear there.
-
-That is one of two ways to prove "exactly one owner":
+That is one of two ways to prove a single owner:
 
 | | Ownership as data (IronFleet) | Ownership as a token (VerusSync, Iris) |
 |---|---|---|
 | A message carries | the data | the data plus a linear ghost resource |
-| Uniqueness lives in | an invariant over the global state | the linearity of the token |
-| Checked by | one proof over the whole protocol | the type checker, at every transfer |
-| Fails if | some step breaks the invariant | a trusted primitive copies or invents a token |
+| Uniqueness comes from | an inductive invariant over all hosts and packets | an inductive invariant on the token protocol, plus linearity at each transfer |
+| Guarantees | exactly one owner | at most one owner; a dropped token is lost |
+| Fails if | some step breaks the invariant | a trusted transport copies or invents a token |
 
-A useful way to hold both: **a token is the global invariant pre-split into
-pieces each party can carry; the invariant is the tokens put back together.**
-They state the same fact. Tokens are cheaper when something enforces
-linearity, such as one type checker over one process. When nothing does, as
-between independent machines, the invariant is the only option.
+A useful way to hold both: **a token is a piece of the global invariant that
+its holder can carry.** Tokens let the verifier check ownership locally, at
+each transfer, rather than over the whole system. That is cheap when the
+verifier sees every transfer, as inside one process. Across machines, tokens
+need more: a logic proved sound over a network model (Aneris, Grove), or a
+transport trusted to move them. Otherwise, the global invariant is what is
+left.
 
 ## 5. Reliability is its own protocol layer
 
 Moving ownership as data works only if a `Delegate` is neither lost nor
 applied twice, and IronKV gets that from a separate layer. The network may
 drop, delay, and duplicate packets. The application logic is written as if
-channels were reliable, and **SingleDelivery** makes them so: per-destination
-sequence numbers, a record of the last number accepted from each sender,
-cumulative acks, and retransmission of anything unacknowledged. Duplicates are
-dropped, and gaps are waited out.
+channels were reliable, and **SingleDelivery** makes them so: sequence numbers
+per sender–receiver pair, cumulative acks, and retransmission of anything
+unacknowledged. Duplicates are dropped, and gaps are waited out.
 
 The layer's real effect is to *move the network assumption*. Instead of
 trusting "exactly once", you trust "lossy but authenticated", with sender
-identity taken from TLS, and prove the rest. The port proves the
-SingleDelivery code against its trusted spec; the end-to-end claim that each
-message is processed at most once belongs to the missing upper half.
+identity taken from TLS, and prove the rest.
 
 ## 6. Trusting a spec moves the risk into the spec
 
-A trusted spec is never checked, so its quirks become the system's behavior,
-invisible to verification. Two in the host protocol are worth knowing:
+By trusting the host protocol and the per-step contract, the port makes their
+quirks invisible to verification. Two matter:
 
-- A host may silently ignore any packet. The port added this because its
-  serializer cannot prove that unparseable bytes are not a message, and it is
-  acceptable only because the port does not prove liveness.
-- A failed step is barely constrained: by reporting no IO events, it escapes
-  the history clause, so its sends go unaccounted for. The porters call this a
-  bug in IronFleet's spec and keep it for fidelity.
+- **A host may silently ignore any packet.** The port needs this because its
+  serializer cannot prove that unparseable bytes are not a message. It costs
+  only liveness, which the port does not claim. IronFleet's network is a set
+  of sent packets that only grows, so an ignored packet still counts as in
+  flight.
+- **A failed step can escape its obligations.** By reporting no sends, a
+  failing step skips both the history clause and the protocol step, so packets
+  it did send match no protocol step. The porters call this a bug in
+  IronFleet's spec and keep it for fidelity. This one is a safety gap, for any
+  application.
 
-Both are tolerable in a key-value store, where retransmission repairs lost
-packets and a failed host stops. Both would be bugs in a system that moves
-linear resources: a dropped packet carrying the only token destroys the
-resource, and a send whose fate is unknown leaves it nowhere. The general
-lesson: **the larger the trusted spec, the more the remaining risk lies in
-reading it, not in the code.**
-
-## 7. With the protocol trusted, the effort goes into engineering
-
-Most of the roughly 8,000 verified lines are plain engineering: serialization,
-a range-based delegation map, and SingleDelivery bookkeeping. The serializer's
-injectivity lemma is what lets a proof say "the bytes received parse to
-exactly the message that was sent". The port uses no VerusSync and no
-`Tracked` state; a comment in the protocol spec leaves translating it into
-Verus's state-machine form as a TODO.
+The general lesson: **the larger the trusted spec, the more the remaining
+risk lies in reading it, not in the code.**
 
 ______________________________________________________________________
 
@@ -168,27 +155,22 @@ every handoff before execution: each slot (o, v) has one producer and one
 consumer, and the owner map is exact, not a belief. Conservation becomes a
 per-slot fact with no races.
 
-**Choose the ownership view by what enforces linearity.** Inside one process,
-tokens on channels are cheap and natural; that is our in-process cluster plan.
-Across machines nothing enforces linearity. Either we trust the network
-primitive never to copy or invent a permit, or we take the IronFleet view and
-state conservation as an invariant over proxies plus messages in flight.
+**Keep permits as tokens in one process; decide at the wire.** Our
+in-process cluster gets conservation from linearity for free. Over TCP we
+either trust the transport to move permits or restate conservation as an
+invariant over proxies plus messages in flight.
 
-**Borrow the patterns, not the proof.**
+**Borrow the patterns, not the proof.** The typestate (§3) fits only if one
+sequential loop owns a proxy's network IO, since proxies run a concurrent
+runtime. SingleDelivery (§5) and the injective serializer, which lets a proof
+say the bytes received are the `Reply` that was sent, each still leave us an
+end-to-end lemma.
 
-- The Receiving/Sending typestate enforces the atomic-step discipline on a
-  proxy's network loop at little cost.
-- SingleDelivery moves the trust from "exactly once" to "lossy but
-  authenticated". We would still owe the end-to-end lemma.
-- Injective serialization lets us say "the bytes received are the `Reply`
-  that was sent".
-
-**Read our trusted spec with permits in mind.** "May ignore any packet" and
-"failed sends go unaccounted for" are tolerable for IronKV and fatal for
-permits. A dropped or failed `Reply` must leave its permit in flight, never
-destroy it. A duplicated `Reply` must never mint a second permit. A `Reply`
-should be accepted only from the producer the coordinator named, not from any
-known proxy.
+**Write our trusted spec with permits in mind.** An ignored `Reply` must keep
+its permit in flight, never destroy it. A failed send must still be accounted
+for. A duplicated `Reply` must never mint a second permit, and a `Reply` should
+be accepted only from the producer the coordinator named, not from any known
+proxy.
 
 ______________________________________________________________________
 
@@ -196,9 +178,10 @@ ______________________________________________________________________
 
 In `verified-ironkv/ironsht/src/` unless noted:
 
-- Scope statement: `README.md`, opening section
+- Scope statement: `README.md` at the repository root
 - The seam (per-step contract): `host_impl_t.rs`; host protocol: `host_protocol_t.rs`
 - Typestate network handle: `io_t.rs`; trusted main loop: `main_t.rs`
 - Delegation: `next_shard` and `next_delegate` in `host_protocol_t.rs`; `delegation_map_v.rs`
 - SingleDelivery: `single_delivery_t.rs`, `single_delivery_model_v.rs`
 - Serialization: `marshal_v.rs`
+- IronFleet's ownership invariant: `EachKeyClaimedInExactlyOnePlace` in Ironclad's `ironfleet/src/Dafny/Distributed/Protocol/SHT/RefinementProof/InvProof.i.dfy`
