@@ -4,7 +4,7 @@ diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
 @@ -107,7 +107,6 @@
  {
-     // The last-owner argument is outside Verus; see `reclaim_store` and the TCB inventory.
+     // Verus does not check that the validator holds the last `Arc`; `reclaim_store` panics if not.
      let mut store = reclaim_store(shared);
 -    store.merge(epoch_local_committed);
      EpochOutput { store, results: prefix.results, committed: prefix.committed }

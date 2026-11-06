@@ -1,7 +1,7 @@
 //! Compose epoch completion with serial results in the top-level `DeterministicRuntime` statement.
 //!
 //! `Runtime::finish` runs one epoch over the submitted tasks through `run_epoch`.
-//! Verus proves its returning result; eventual return needs the assumptions in `docs/verus-tcb.md`.
+//! Verus proves what a returning `finish` produces, not that it returns.
 use super::{run_epoch, EpochOutput};
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::task::Task;

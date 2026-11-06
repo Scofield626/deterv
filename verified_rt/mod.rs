@@ -32,7 +32,6 @@
 //! | User `Task` impls              | `Task::run`'s postcondition is checked for verified tasks and assumed for unverified ones (`framework/spec/task.rs`) |
 //!
 //! `framework/store.rs` holds the trusted store operations, including `StoreWitness` and `reject_access`.
-//! `docs/verus-tcb.md` lists every trusted item.
 //!
 //! Workers call `commit_effects` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
@@ -58,14 +57,15 @@
 //!
 //! # Liveness
 //!
-//! Consider a coordinator that joins each task after its producers. Under
-//! assumptions A1–A6 in `docs/verus-tcb.md`, including no pool-job panics, every
-//! registered task completes and every coordinator call returns. Verus checks
-//! publication receipts, the ticketed wait, submission evidence, and
+//! Consider a coordinator that joins each task after its producers. Assume that the pool
+//! runs every job and delivers its result, that no job panics, that each wait completes
+//! after its signal, that task bodies and storage return, and that the coordinator never
+//! runs on a pool worker. Then every registered task completes and every coordinator call
+//! returns. Verus checks publication receipts, the ticketed wait, submission evidence, and
 //! producer-first joins. `Runtime::finish` composes them with `VdcState::finish` for
 //! arbitrary finite registered runs; its returning output certifies task completion,
-//! serial object versions, and serial results and stored values. `docs/verus-tcb.md`
-//! states the remaining written eventual-return argument.
+//! serial object versions, and serial results and stored values. Eventual return itself is
+//! a written argument, not a Verus proof.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;

@@ -1,6 +1,7 @@
 //! Join tasks under a frontier invariant, then collect terminal permits for the completion theorem.
 //! `finish` implements the top-level `DeterministicRuntime` statement for the registration log.
-//! Eventual return also needs the scheduling and termination assumptions in `docs/verus-tcb.md`.
+//! Verus proves what a returning `finish` produces; eventual return also assumes fair scheduling
+//! and that tasks and storage terminate.
 use super::pool::propagate_panic;
 use super::refinement::{handle_tasks, lemma_serial_values};
 use super::runtime::Runtime;

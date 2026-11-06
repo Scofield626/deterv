@@ -1,7 +1,7 @@
-//! The top-level theorems: both runtimes implement `framework/spec/runtime.rs`.
+//! The top-level theorems: both runtimes are deterministic.
 //!
-//! As in VNR's `lib.rs`, each theorem is empty; it holds only if the named type implements
-//! `DeterministicRuntime` for all its parameters, and Verus checks that impl's `finish` against it.
+//! Each theorem is empty: it holds only if the named runtime implements `DeterministicRuntime`
+//! for all its parameters, and Verus checks that implementation's `finish` against the trait.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
 use crate::framework::spec::runtime::deterministic;
 use crate::framework::spec::task::Task;

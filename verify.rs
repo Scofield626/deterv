@@ -31,7 +31,7 @@
 //!   4. Theorems (theorems.rs)
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
 //!
-//! docs/verus-tcb.md lists the trusted code; scripts/verus-line-count.sh counts it.
+//! Files marked `verus::trusted` hold the trusted code.
 // Framework
 pub mod framework;
 

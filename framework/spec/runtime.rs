@@ -1,6 +1,7 @@
 //! The top-level result: a runtime finishes its tasks as if it ran them one at a time.
 //!
-//! As in VNR's `NodeReplicatedT`, the statement is a trait; `theorems.rs` names both implementations.
+//! The statement is a trait, so it names no runtime's internals: a runtime proves it by
+//! implementing the trait, and Verus checks that implementation's `finish` against it.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
 use super::task::{sequential_outputs, task_semantics, values_after, Task, TaskOutput};
 use crate::framework::types::ObjId;

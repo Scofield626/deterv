@@ -97,7 +97,7 @@ fn finish_epoch<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
         out.result_values().len() == tasks.len(),
         epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
 {
-    // The last-owner argument is outside Verus; see `reclaim_store` and the TCB inventory.
+    // Verus does not check that the validator holds the last `Arc`; `reclaim_store` panics if not.
     let mut store = reclaim_store(shared);
     store.merge(epoch_local_committed);
     EpochOutput { store, results: prefix.results, committed: prefix.committed }
