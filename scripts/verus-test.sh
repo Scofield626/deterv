@@ -5,9 +5,10 @@ set -euo pipefail
 VERUS_DEPS_FEATURES=aptos-block-stm
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
-# Later flags override compile_verus_bin's codegen-units=1, which only benchmarks need.
+# Later flags override compile_verus_bin's benchmark flags. Smoke tests run unoptimized, with
+# debug assertions and overflow checks; compare and TPC-C exercise the optimized runtimes.
 prepare_verus_deps
-spawn compile_verus_bin tests/verified_runtime/suite.rs smoke -C codegen-units=16
+spawn compile_verus_bin tests/verified_runtime/suite.rs smoke -C opt-level=0 -C codegen-units=16
 spawn compile_verus_bin benches/compare.rs compare-test -C codegen-units=16
 spawn compile_verus_bin benches/tpcc.rs tpcc-test -C codegen-units=16
 wait_jobs
