@@ -22,7 +22,7 @@ pub(crate) fn run_throughput_round(
 {
     let init_objs: Vec<ObjId> = touched_objs.iter().map(|obj| obj_id(*obj)).collect();
     let mut rt = init_runtime(workers, &init_objs);
-    let mut handles: Vec<TaskHandle<()>> = Vec::with_capacity(requests.len());
+    let mut handles: Vec<TaskHandle<InMemoryStore<u64>, ()>> = Vec::with_capacity(requests.len());
 
     let start = Instant::now();
 

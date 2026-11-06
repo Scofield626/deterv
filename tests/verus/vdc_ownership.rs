@@ -61,7 +61,7 @@ pub fn close_once<S: CommitStore + 'static>(rt: &mut Runtime<S>)
 /// `finish` claims each terminal object once.
 pub fn claim_terminal_object_once<S: CommitStore + 'static>(
     rt: &mut Runtime<S>,
-    handles: Vec<TaskHandle<()>>,
+    handles: Vec<TaskHandle<S, ()>>,
     obj: ObjId,
     seq: SeqNum,
 )
@@ -71,11 +71,8 @@ pub fn claim_terminal_object_once<S: CommitStore + 'static>(
         no_pool_job_panics(),
         handles.len() == old(rt).state().log().len(),
         forall|i: int|
-            0 <= i < handles.len() ==> (#[trigger] handles@[i]).wf() && handles@[i].task_id()
-                == old(rt).state().log()[i].task_id && old(rt).state().registered_outputs(
-                handles@[i].task_id(),
-                handles@[i].outputs(),
-            ),
+            0 <= i < handles.len() ==> old(rt).spawned(#[trigger] handles@[i])
+                && handles@[i].task_id() == old(rt).state().log()[i].task_id,
         old(rt).state().registered().dom() == ISet::<ObjId>::empty().insert(obj),
         old(rt).state().registered()[obj] == seq,
 {

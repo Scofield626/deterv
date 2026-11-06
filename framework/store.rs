@@ -2,7 +2,7 @@
 use std::vec::Vec;
 
 use super::permissions::{Permit, PermitList};
-use super::spec::task::TaskView;
+use super::spec::task::{apply_writes, TaskView};
 use super::types::{AuthorityId, ObjId, SeqNum, TaskId};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -13,16 +13,11 @@ pub use super::commit_store::{CommitStore, OptimisticCommitStore};
 
 verus! {
 
-/// Trusted proof token attesting to the store's contents after a write.
+/// Trusted proof token binding one application to its store, task, writes, and input permits.
 ///
-/// Produced *only* by [`StoreHandle::apply`]: it is the runtime's promise that
-/// the physical store now maps each written object to the value supplied. This
-/// is the value-refinement's trust boundary — the framework trusts the store to
-/// perform the write, and `apply` hands back a ghost reflection of that fact.
-///
-/// It is a fresh tracked token rather than a claim about a `&self` view, so it
-/// avoids the unsoundness of asserting that a shared `&self` store's spec view
-/// changed in place.
+/// Produced *only* by [`StoreHandle::apply`], so release can check that the physical write ran
+/// for the intended store, task, and writes. Its `store_map` describes uniquely keyed writes;
+/// the values later reads return come from `apply`'s `holds_writes` postcondition.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(V)]
 pub tracked struct StoreWitness<V> {
@@ -114,9 +109,12 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// for duplicate keys — `[(x, 1), (x, 2)]` would yield
     /// `store_map[x] == 1 && store_map[x] == 2` — and `writes` comes from an
     /// arbitrary user task body, so uniqueness cannot be a `requires` here.
-    /// Duplicated keys have no stored-value guarantee.
+    /// Duplicated keys have no stored-value guarantee in the witness.
+    /// At each permit's next version, the store holds the writes in order; see `holds_writes`.
+    /// Two applications at one permit version would contradict that claim, so `apply` is visible
+    /// only in `framework`, whose one call, in `commit_effects`, consumes the permits.
     #[verifier::external_body]
-    pub(crate) fn apply(
+    pub(super) fn apply(
         &self,
         task_id: TaskId,
         writes: &Vec<(ObjId, S::Value)>,
@@ -124,6 +122,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     ) -> (witness: Tracked<StoreWitness<S::Value>>)
         requires
             permits@.wf(),
+            permits@.no_overflow(),
             write_data_objs(writes@).subset_of(permits@.objs()),
         ensures
             witness@.matches(self.id(), task_id, writes@),
@@ -134,6 +133,11 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
                     0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
                     ==> witness@.store_map().contains_key(writes@[i].0)
                     && witness@.store_map()[writes@[i].0] == writes@[i].1,
+            forall|i: int|
+                0 <= i < permits@.view().len() ==> self.holds_writes(
+                    #[trigger] permits@.view()[i],
+                    writes@,
+                ),
     {
         self.inner.store_apply(task_id, writes.as_slice());
         Tracked::assume_new()
@@ -147,6 +151,17 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         obj: ObjId,
         version: SeqNum,
     ) -> Option<S::Value>;
+
+    /// Faithful storage: at the permit's next version, its object holds its last write in `writes`,
+    /// or, if `writes` skips it, its value at the permit's version.
+    pub open spec fn holds_writes(&self, permit: Permit, writes: Seq<(ObjId, S::Value)>) -> bool {
+        let next = self.value_at(permit.auth_id, permit.obj, permit.version().next_spec());
+        next == if write_data_objs(writes).contains(permit.obj) {
+            apply_writes(IMap::empty(), writes).get(permit.obj)
+        } else {
+            self.value_at(permit.auth_id, permit.obj, permit.version())
+        }
+    }
 
     /// Values at the given versions; objects without a version or value are absent.
     pub open spec fn values_at(
@@ -283,6 +298,14 @@ impl<'a, S: CommitStore> TaskStore<'a, S> {
     {
         Self { store, access, permits, auth_ids, versions }
     }
+
+    /// The declared objects; `get` rejects every other read.
+    pub(crate) fn access(&self) -> (access: &Vec<(ObjId, SeqNum)>)
+        ensures
+            self.reads() == write_data_objs(access@),
+    {
+        self.access
+    }
 }
 
 impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
@@ -293,7 +316,7 @@ impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
 
     /// The declared objects, which include every object read.
     closed spec fn reads(&self) -> ISet<ObjId> {
-        self.versions@.dom()
+        write_data_objs(self.access@)
     }
 
     fn get(&mut self, object: ObjId) -> (value: Option<S::Value>) {

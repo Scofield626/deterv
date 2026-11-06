@@ -116,9 +116,9 @@ The theorem also identifies the GSM projection of terminal object states with th
 There is no additional `DepState` representation or identity abstraction.
 
 Versions count every declared access, including read-only accesses.
-They do not establish stored-value equality.
-The [conditional value argument](task-semantics.md#conditional-value-determinism) uses induction over log positions under explicit task and storage assumptions.
-`lemma_task_value_refinement` checks that induction; establishing its premises from pessimistic runtime evidence remains a written argument outside Verus.
+They do not by themselves establish stored-value equality.
+`lemma_serial_values` proves it by induction over log positions, under the faithful-storage contract of `StoreHandle::apply`; see the [pessimistic value refinement](task-semantics.md#pessimistic-value-refinement).
+It discharges the premises of `lemma_task_value_refinement` from each joined worker's proof.
 Cross-object dependencies enter through each task's complete declared input map.
 
 ## Store-Integrated Exec API
@@ -161,7 +161,6 @@ struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
     access: &'a Vec<(ObjId, SeqNum)>,
     permits: Tracked<&'a Seq<Permit>>, // held for each declared object
-    reads: Ghost<ISet<ObjId>>,
 }
 
 impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
@@ -170,7 +169,7 @@ impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
 }
 
 impl<S: CommitStore> StoreHandle<S, ReadWrite> {
-    pub(crate) fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>,
+    pub(super) fn apply(&self, task_id: u64, writes: &Vec<(ObjId, S::Value)>,
         permits: Tracked<&PermitList>)
         -> Tracked<StoreWitness<S::Value>>;
     fn read(&self, obj: &ObjId) -> Option<S::Value>;
@@ -219,7 +218,7 @@ fn commit_effects<S: CommitStore>(
 `PermitList::advanced_from` preserves permit order, object and authority identities, and advances every version by one.
 `CommittedEffects` keeps the advanced permits together with their application witness until the caller checks the intended store, task, and ordered writes.
 The witness records the input permits borrowed during application, so evidence from another authority or version cannot justify release.
-Its value guarantee covers uniquely keyed writes and does not establish final value equality on its own.
+Its value guarantee covers uniquely keyed writes; `apply` also states each held object's value at its next version, which the final value proof uses.
 The full witness postcondition is in [commit.rs](../framework/commit.rs).
 
 The `CommitStore` implementation remains independent of permits; the trusted `StoreHandle::apply` call records the application context.
@@ -264,7 +263,7 @@ The worker awaits one-shot notifications from predecessor tasks, executes a pure
 Each worker polls its tasks on a local Tokio executor because Verus cannot check `Send` bounds on these futures.
 Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
-`Runtime` bundles the pool, the store, the controller, its proof state, and the authorities; callers see `wf()`, the history `state()`, the store `store_view()`, and the `inputs` and `same_inputs` built on them.
+`Runtime` bundles the pool, the store, the controller, its proof state, and the authorities; callers see `wf()`, the history `state()`, the store `store_view()`, and the `inputs`, `same_inputs`, and `spawned` built on them.
 Both spawn methods share registration and worker construction in `spawn_task_impl`.
 Its private `detached` flag selects pool submission with or without a result channel.
 `Authorities` holds shared authority handles; spawning borrows it without mutation.
@@ -350,8 +349,14 @@ Successful joins + terminal permission collection
          │    └─ lemma_runtime_refines_sequential
          │         └─ final_state == sequential_execution(log)
          └─ gsm::head(terminal_objects) == reference final versions
+
+Successful joins, each delivering its worker's `committed` proof
+    └─ lemma_serial_values
+         ├─ lemma_log_values: values after each log prefix == values_after(its outputs)
+         └─ lemma_task_value_refinement
+              └─ results and stored values == sequential_outputs in log order
 ```
 
 The final proof uses collected permits and registration counts; it does not construct a global execution trace.
 Reads and writes to shared store state and concurrency substrate contracts remain trusted; the task execution is checked.
-Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.
+Final value equality also rests on the [task and storage assumptions](task-semantics.md); Verus checks the induction from them.

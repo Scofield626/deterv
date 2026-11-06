@@ -56,6 +56,15 @@ impl<S: CommitStore> Runtime<S> {
         &&& self.state().auth_ids() == other.state().auth_ids()
     }
 
+    /// `handle` belongs to this run: its successor cells are registered, and its worker reads and
+    /// writes this store under this run's authorities.
+    pub open spec fn spawned<R>(&self, handle: TaskHandle<S, R>) -> bool {
+        &&& handle.wf()
+        &&& self.state().registered_outputs(handle.task_id(), handle.outputs())
+        &&& handle.store() == self.store_view()
+        &&& handle.auth_ids() == self.state().auth_ids()
+    }
+
     /// The history is well formed, and the controller and setup authorities agree with it.
     pub open spec fn wf(&self) -> bool {
         self.state().wf() && self.agrees()
@@ -128,7 +137,7 @@ impl<S: CommitStore> Runtime<S> {
     /// Join a task and record its completion.
     /// Receipts for its inputs show that each producer published first.
     /// The handle must come from this runtime; see `Runtime`.
-    pub fn join<T>(&mut self, handle: TaskHandle<T>) -> (result: Result<T, String>)
+    pub fn join<R>(&mut self, handle: TaskHandle<S, R>) -> (result: Result<R, String>)
         requires
             old(self).wf(),
             handle.wf(),
@@ -173,7 +182,7 @@ impl<S: CommitStore + 'static> Runtime<S> {
         task_spec: TaskSpec,
         task: VTaskId,
         body: T,
-    ) -> (handle: TaskHandle<R>)
+    ) -> (handle: TaskHandle<S, R>)
         requires
             old(self).wf(),
             spawn_requires(old(self).state(), task.id(), task_spec.view()),
@@ -181,10 +190,10 @@ impl<S: CommitStore + 'static> Runtime<S> {
             self.wf(),
             self.same_inputs(old(self)),
             registered_task(old(self).state(), self.state(), task.id(), task_spec.view()),
-            handle.wf(),
+            self.spawned(handle),
             handle.task_id() == task.id(),
+            handle.task() == (|state| body.semantics(state)),
             handle.result() == body.semantics(old(self).inputs(task_spec.view())).result,
-            self.state().registered_outputs(task.id(), handle.outputs()),
     {
         match spawn_task_impl(
             &self.pool,

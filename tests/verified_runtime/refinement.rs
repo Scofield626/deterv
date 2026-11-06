@@ -92,7 +92,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         }
         assert(rt.state().auth_ids().dom() =~= ISet::<ObjId>::empty().insert(x).insert(y));
     }
-    let mut handles: Vec<TaskHandle<()>> = Vec::new();
+    let mut handles: Vec<TaskHandle<InMemoryStore<u64>, ()>> = Vec::new();
     let mut i = 0u64;
     while i < count
         invariant
@@ -113,11 +113,8 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                 ).insert(y, SeqNum { value: (INITIAL_VERSION + i) as u64 })
             },
             forall|j: int|
-                0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].task_id()
-                    == rt.state().log()[j].task_id && rt.state().registered_outputs(
-                    handles@[j].task_id(),
-                    handles@[j].outputs(),
-                ),
+                0 <= j < handles.len() ==> rt.spawned(#[trigger] handles@[j])
+                    && handles@[j].task_id() == rt.state().log()[j].task_id,
         decreases count - i,
     {
         let input = SeqNum { value: INITIAL_VERSION + i };

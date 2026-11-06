@@ -2,10 +2,11 @@
 #![deny(unsafe_code)]
 use std::sync::Arc;
 
-use super::vdc::{Vdc, VdcState};
+use super::vdc::{version_after, Vdc, VdcState};
 use crate::framework::gsm;
 use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit};
-use crate::framework::spec::sequential::ExecutionState;
+use crate::framework::spec::sequential::{ExecutionState, Transaction};
+use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::{group_imap_lemmas, IMap};
 use vstd::iset::group_iset_lemmas;
@@ -33,6 +34,24 @@ pub(crate) open spec fn agrees(vdc: Vdc, st: VdcState, authorities: Authorities)
     &&& forall|obj: ObjId| #[trigger]
         st.auth_ids().contains_key(obj) ==> authorities.handles.contains_key(obj)
             && st.auth_ids()[obj] == authorities.handles[obj].constant().1
+}
+
+/// Each object's version after the first `p` logged tasks.
+pub open spec fn log_versions(auth_ids: IMap<ObjId, AuthorityId>, log: Seq<Transaction>, p: int) -> IMap<
+    ObjId,
+    SeqNum,
+> {
+    IMap::new(|obj: ObjId| auth_ids.contains_key(obj), |obj: ObjId| version_after(log, p, obj))
+}
+
+/// Each object's value at its version after the first `p` logged tasks.
+pub open spec fn values_after_log<S: CommitStore>(
+    store: StoreHandle<S, ReadWrite>,
+    auth_ids: IMap<ObjId, AuthorityId>,
+    log: Seq<Transaction>,
+    p: int,
+) -> IMap<ObjId, S::Value> {
+    store.values_at(auth_ids, log_versions(auth_ids, log, p))
 }
 
 /// Owned permits collected from the final publication for each accessed object.

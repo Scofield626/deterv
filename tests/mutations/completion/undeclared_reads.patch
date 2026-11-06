@@ -1,0 +1,15 @@
+# expect: verified_rt/task/spawn.rs: assertion failed
+diff --git a/verified_rt/task/spawn.rs b/verified_rt/task/spawn.rs
+--- a/verified_rt/task/spawn.rs
++++ b/verified_rt/task/spawn.rs
+@@ -345,10 +345,6 @@
+         Ghost(versions),
+     );
+     let (value, write_data) = body.run(&mut view);
+-    // `run` borrows the view mutably, so check again that it reads only declared objects.
+-    if !writes_within_access(view.access(), &obj_versions) {
+-        reject_access();
+-    }
+     if !writes_within_access(&write_data, &obj_versions) {
+         reject_access();
+     }

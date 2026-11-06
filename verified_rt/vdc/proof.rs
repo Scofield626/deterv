@@ -5,11 +5,12 @@ use super::spec::{
     obj_versions_match_registered_view, prior_slot_seq, registered_version_from_view,
     registered_view_after_verified_rt_registration,
     registered_view_after_verified_rt_registration_fn, task_spec_well_formed, unique_obj_ids,
+    version_after,
 };
 use crate::framework::proof::sequential::{
-    lemma_last_accessor, lemma_seq_exec_version_is_access_count,
+    lemma_access_count_take, lemma_last_accessor, lemma_seq_exec_version_is_access_count,
 };
-use crate::framework::spec::sequential::{access_count, sequential_execution};
+use crate::framework::spec::sequential::{access_count, sequential_execution, Transaction};
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -258,6 +259,24 @@ pub(crate) proof fn lemma_next_slot_seq_unique(obj_versions: Seq<(ObjId, SeqNum)
         assert(obj_versions[i].0.id != obj_versions[j].0.id);
         assert(next_slot_seq(obj_versions)[i].0.id != next_slot_seq(obj_versions)[j].0.id);
     }
+}
+
+/// The task at `p` advances each object it accesses by one version and keeps the others.
+pub(crate) proof fn lemma_version_step(log: Seq<Transaction>, p: int, obj: ObjId)
+    requires
+        0 <= p < log.len(),
+        INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
+    ensures
+        version_after(log, p + 1, obj) == if log[p].access_set.contains(obj) {
+            version_after(log, p, obj).next_spec()
+        } else {
+            version_after(log, p, obj)
+        },
+        log[p].access_set.contains(obj) ==> version_after(log, p, obj).can_advance(),
+{
+    lemma_access_count_take(log, p + 1, obj);
+    assert(log.take(p + 1).drop_last() =~= log.take(p));
+    assert(log.take(p + 1).last() == log[p]);
 }
 
 impl VdcState {

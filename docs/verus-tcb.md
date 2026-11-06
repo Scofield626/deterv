@@ -19,8 +19,7 @@ Final-value equality uses the [deterministic-task assumption](task-semantics.md#
 Verus checks the value induction in `lemma_task_value_refinement`, from per-execution premises to reference outputs.
 For the optimistic runtime, `EpochOutput::lemma_history_sequential` proves, for any tasks, that the committed history is `sequential` (`framework/spec/history.rs`).
 `EpochOutput::lemma_serial_results` establishes those premises in Verus from each task's contract.
-For the pessimistic runtime, establishing them from runtime evidence is a written argument, outside Verus.
-The pessimistic runtime's checked theorem covers final versions and task completion.
+For the pessimistic runtime, `lemma_serial_values` establishes them in Verus from each joined worker's proof and the faithful-storage contract of `StoreHandle::apply`.
 Both runtimes take tasks that implement the trusted `Task` trait in `framework/spec/task.rs`; the postcondition of `Task::run` states the deterministic-task assumption.
 Verus checks it for verified tasks; the unchecked harness adapter `Unchecked` assumes it.
 
@@ -52,15 +51,16 @@ The script fails when a `#[verifier::external]` item sits outside a trusted file
 Some trusted spec still lives in files that also hold verified code, so the count omits it.
 An auditor reads these items as well:
 
-- `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, and the store identity and value views.
+- `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, the store identity and value views, and `holds_writes`, which `apply` ensures.
 - `framework/gsm.rs`: `well_formed` and `head`, which `VdcState::finish` names.
-- `verified_rt/spec.rs`: `final_state`, `terminal_matches`, and the `TerminalPermits` views.
-- `verified_rt/refinement.rs`: the statement of `VdcState::finish`.
-- `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, and the accessors that `finish` names.
-- `verified_rt/runtime.rs`: `Runtime::wf`, `state`, `store_view`, `inputs`, and `same_inputs`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, `join`, and `store`, which define the log, task inputs, and completed tasks.
+- `verified_rt/spec.rs`: `final_state`, `terminal_matches`, the `TerminalPermits` views, and `values_after_log` and `log_versions`, which `Runtime::finish` names.
+- `verified_rt/refinement.rs`: the statement of `VdcState::finish`, and `handle_tasks`, which `Runtime::finish` names.
+- `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
+- `verified_rt/runtime.rs`: `Runtime::wf`, `state`, `store_view`, `inputs`, `same_inputs`, and `spawned`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, `join`, and `store`, which define the log, task inputs, and completed tasks.
   The spawn contracts name `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
 - `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the statement of `Runtime::finish`.
+- `verified_rt/task/mod.rs`: the `TaskHandle` accessors `task`, `store`, `auth_ids`, `versions`, `inputs`, and `result`, which `spawned`, `spawn`, `join`, and `finish` name.
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, result, and storage views.
 - `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
@@ -73,8 +73,9 @@ An auditor reads these items as well:
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
 
 The list omits the crate-internal controller and task contracts, such as `Vdc::with_capacity`, `next_task_id_with_state`, `close`, `join_with_state`, and `collect_terminal_permit`; the `Runtime` contracts above are verified against them.
-It also omits `agrees` in `verified_rt/spec.rs`, `VdcState::registered_outputs`, and the `TaskHandle` views, which the listed `Runtime` contracts establish.
+It also omits `agrees` in `verified_rt/spec.rs`, `VdcState::registered_outputs`, and the `TaskHandle` views `task_id` and `outputs`, which the listed `Runtime` contracts establish.
 They establish premises of `VdcState::finish` and `Runtime::finish`; the verified refinement test discharges those premises on a concrete run.
+The list also omits `committed` in `verified_rt/task/spec.rs` and `TaskHandle::wf` and `committed`: `finish` proves its value postconditions from them, so they need not be trusted.
 
 ## Inventory
 
@@ -85,24 +86,27 @@ They establish premises of `VdcState::finish` and `Runtime::finish`; the verifie
   Application witnesses preserve this identity until release checks the intended store.
 
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
-  Trusted predicate: applies concrete writes to the runtime store **and creates a
+  Trusted predicate: applies concrete writes to the runtime store and creates a
   `Tracked<StoreWitness<S::Value>>` (via `Tracked::assume_new` inside this
-  trusted body) whose `store_map()` maps each written object to the supplied
-  value**. This postcondition is the value-refinement trust boundary: the
-  framework trusts the store to perform the write, and the witness is the
-  proof-side reflection of that fact. Because the witness type has no other
-  constructor, `commit_effects` cannot return without the physical
-  write actually running.
-  The value claim is stated only for keys occurring **once** in `writes`: an
+  trusted body) that binds the application to its store, task, and writes.
+  Because the witness type has no other constructor, `commit_effects` cannot
+  return without the physical write actually running.
+  The witness's `store_map()` claim is stated only for keys occurring **once** in `writes`: an
   unconditional claim would be self-contradictory (hence unsound) for
   duplicate keys, and `writes` comes from an arbitrary user task body, so
   uniqueness cannot be required.
-  Duplicated keys have no stored-value guarantee.
+  Duplicated keys have no stored-value guarantee in the witness.
   The witness also records the handle identity, task ID, exact ordered write vector, and a historical snapshot of the borrowed input permits.
   This snapshot does not duplicate permit ownership.
   Application requires ownership of the declared permits and write authorization; the underlying `CommitStore` interface is unchanged.
+  `apply` also ensures `holds_writes` for every borrowed permit: at the permit's next version, its object holds its last write, or its value at the permit's version if `writes` skips it.
+  This is the faithful-storage assumption, stated with `value_at`, so a later task's held read returns this value.
+  Two applications at one permit version would contradict it, so `apply` is `pub(super)`, visible only in `framework/`, where its one call is in `commit_effects`.
+  That call consumes the permits and advances each one; permits are linear and versions only advance, so each next version receives one claim.
+  `apply` requires `no_overflow`, so each next version exists.
+  No runtime proof uses `store_map` any more; `tests/verus/task_semantics.rs` and the `application/stale_application` mutation still name it.
   Justification: `CommitStore::store_apply` is an external runtime effect.
-  Downstream callers: `framework/commit.rs::commit_effects`.
+  Downstream callers: `framework/commit.rs::commit_effects`, whose postcondition passes `holds_writes` to the pessimistic worker.
 
 - `StoreWitness<V>` (`external_body` tracked struct) and its metadata accessors
   (`uninterp spec`)
@@ -122,7 +126,7 @@ They establish premises of `VdcState::finish` and `Runtime::finish`; the verifie
   Trusted predicate: under a held permit, `read_held` returns the object's value at that permit's authority and version.
   The exclusive permit fixes the version while it is held, so repeated reads agree.
   The authority distinguishes runs on one store, whose versions restart.
-  Nothing yet relates `value_at` across versions, so it describes reads but not application.
+  `holds_writes`, which `apply` ensures, relates each version's value to the previous one.
   Justification: `CommitStore::store_read` is an external runtime effect.
   Downstream callers: `TaskStore::get`, whose value is the view's `state()` entry.
 
@@ -136,6 +140,8 @@ They establish premises of `VdcState::finish` and `Runtime::finish`; the verifie
   Downstream callers: `run_epoch`, `ReadView::get`, and `validate_reads`.
 
 `TaskStore::get` is verified against `TaskView::get` and checks declared access before using the trusted read above.
+Its read set is its declared objects, since `get` rejects every other object.
+`run` borrows the view mutably, so the worker checks `access()` against the task's objects again after `run`; the check cannot fail.
 `reject_access` is a trusted, unconditionally panicking failure shell.
 See [task semantics](task-semantics.md) for assumptions about access to shared store state, including through captured references.
 
@@ -161,7 +167,7 @@ The traits replace two closure contracts and the ghost semantics that callers pa
 
 `run` must meet its contract on any view, not only a fresh one.
 Exec code cannot observe `reads()`, and earlier reads only enlarge the read set, so a task that meets the contract on fresh views meets it on all views.
-Pessimistic tasks now also state read coverage, which the pessimistic runtime does not use.
+Pessimistic tasks now also state read coverage, which the pessimistic value proof uses.
 `invoke_task` changed with them: its `requires` on the closure is gone, and its `Some` result satisfies `call_ensures(T::run::<ReadView<S>>, (task, r), output)` where it satisfied `task.ensures((r,), output)`.
 
 ### `verified_rt/pool.rs` and `shared/worker_pool.rs`
@@ -457,7 +463,7 @@ entry: runtime construction, allocation, spawning, `Runtime::finish`, and loop i
 
 The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, then calls `Runtime::finish`.
 It also includes a task with no accesses, whose completion must still be recorded; the harness separately exercises a run with no tasks.
-The resulting agreement covers object versions and completed task IDs; equality of values in shared store state depends on the [task contract and semantic argument](task-semantics.md).
+The resulting agreement covers object versions, completed task IDs, and serial results and stored values; the value part rests on the [task contract and storage assumptions](task-semantics.md).
 Benchmark drivers that use the same spawn implementation still need to establish the completion and final-permit evidence before applying `finish`.
 
 Unverified closures become tasks through `Unchecked<F>` in `tests/support/runtime.rs`, the harness's one task adapter.
@@ -587,12 +593,11 @@ The eventuality induction, fairness, and last-owner argument remain outside Veru
 `Runtime::finish` in `verified_rt/liveness.rs` provides the runtime completion theorem for a finite registered run.
 It requires log-ordered handles for every registered task and a list containing each registered object's terminal slot exactly once.
 Handles must come from the same runtime.
-This API restriction is assumed; the contracts do not prove the origin of empty-access handles.
+`spawned` checks each handle's registered successor cells, store, and authorities; beyond that, the origin of empty-access handles is assumed.
 It closes registration, joins tasks in log order under a frontier invariant, and collects every terminal permit.
-The no-panic pool hypothesis makes each returning join successful; the function then applies `VdcState::finish`.
+The no-panic pool hypothesis makes each returning join successful; the function then applies `VdcState::finish` and `lemma_serial_values`.
 Its returning output certifies completion of every registered task and object versions equal to `sequential_execution`.
-It also returns the task results in join order, but does not prove equality of result values or storage values with serial execution.
-Those value claims still need the separate task-semantic argument.
+It also returns the task results in join order, and they and the stored values equal sequential execution of the tasks' specifications.
 `completed_run` in `tests/verus/completion.rs` uses the `Runtime::finish` contract for arbitrary finite input.
 Negative callers omit the no-panic hypothesis, a task handle, or terminal-object coverage; mutations skip a join or terminal collection.
 Verus checks this returning-result composition; eventual return remains the written argument below.
@@ -658,7 +663,8 @@ The `cross_worker_wakes` smoke case exercises that wakeup.
 
 Controller routing and token transfer are verified against vstd collection and atomic specifications.
 Those foundational specifications, the `ObjId` key model, runtime scheduling, notification delivery, and reads and writes to shared store state remain trusted.
-For the pessimistic runtime, establishing the premises of `lemma_task_value_refinement` from runtime evidence remains a conditional semantic argument under the explicit task/store assumptions, outside mechanization.
+Both runtimes' value theorems rest on the task and storage assumptions; for the pessimistic runtime, faithful storage is the `holds_writes` postcondition of `StoreHandle::apply`.
+That `apply` runs once per permit version rests on its visibility and its one call in `commit_effects`, as the `StoreHandle::apply` entry argues; a points-to style `apply` that updates a value carried by each permit would remove that argument.
 
 ## Verification evidence
 

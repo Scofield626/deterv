@@ -19,8 +19,8 @@
 //!      - pool           — TrustedPool, PoolHandle (worker-local Tokio executors)
 //!      - runtime        — Runtime (pool, store, controller, and proof state behind wf)
 //!      - task           — registration and the pool-based worker lifecycle
-//!      - spec / refinement — terminal-permit views and final version equality
-//!      - liveness       — Runtime::finish (run completion and serial versions)
+//!      - spec / refinement — terminal-permit views, final versions, and serial values
+//!      - liveness       — Runtime::finish (run completion, serial versions and values)
 //!
 //!   3. Optimistic runtime (verified_optimistic_rt/)
 //!      - run_epoch      — speculate, validate, retry, and commit in input order

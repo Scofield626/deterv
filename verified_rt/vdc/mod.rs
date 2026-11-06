@@ -25,9 +25,9 @@ mod task_spec;
 pub use controller::VTaskId;
 pub(crate) use controller::Vdc;
 pub use spec::{
-    first_occurrence_map, obj_versions_access_set, obj_versions_match_registered_view,
-    registered_task, registered_version_from_view, registered_view_after_verified_rt_registration,
-    VdcState, VdcView,
+    first_occurrence_map, input_versions, obj_versions_access_set,
+    obj_versions_match_registered_view, registered_task, registered_version_from_view,
+    registered_view_after_verified_rt_registration, version_after, VdcState, VdcView,
 };
 pub use task_spec::TaskSpec;
 
@@ -35,7 +35,7 @@ pub(crate) use cells::VerifiedRtExecHandleBundle;
 pub(crate) use proof::{
     lemma_first_occurrence_entry, lemma_next_slot_seq_entry, lemma_next_slot_seq_len,
     lemma_prior_slot_seq_entry_obj, lemma_registered_match_entry_at_or_after_initial,
-    lemma_registered_view_after_verified_rt_registration_fn,
+    lemma_registered_view_after_verified_rt_registration_fn, lemma_version_step,
 };
 pub(crate) use spec::{
     first_seq_for_obj, next_slot_seq, prior_slot_seq,

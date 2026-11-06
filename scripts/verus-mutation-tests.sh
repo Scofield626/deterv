@@ -90,6 +90,7 @@ patch --batch --forward --fuzz=0 -p1 -d "$baseline" <controls/version_only_commi
 verify_baseline probe.rs
 expect_rejections probe.rs caller/*.patch
 
-# Workers cannot construct completion without passing the application check.
+# Workers cannot construct completion without passing the application check,
+# and cannot prove their stored values without the read check or the storage claim.
 expect_rejections probe.rs completion/*.patch
 wait_jobs

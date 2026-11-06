@@ -5,7 +5,7 @@ Task determinism remains an explicit assumption: equal declared input values and
 Versions identify predecessor accesses; versions alone do not establish equality of values.
 
 `lemma_task_value_refinement` checks the induction over task positions in the reference log.
-A written argument establishes its per-task premises for the pessimistic runtime.
+For the pessimistic runtime, `lemma_serial_values` establishes its per-task premises in Verus from each joined worker's proof.
 For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes them in Verus from each task's `Task::run` contract.
 It does not reorder runtime traces or require each intermediate store to equal a sequential prefix.
 For example, independent tasks `T0: x = 1` and `T1: y = 1` may finish in either order.
@@ -26,13 +26,13 @@ Each task still produces its reference writes.
    State the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption): equal declared inputs produce equal results and ordered writes.
    Keep no-bypass and faithful-storage assumptions separate.
 1. **Final state.**
-   State the written final-value conclusion separately from the existing verified version-and-completion theorem.
+   State the final-value conclusion beside the existing verified version-and-completion theorem.
 
 Both runtimes state the deterministic-task assumption as the postcondition of `Task::run`, which Verus checks for verified tasks.
 Equal declared input values and fixed immutable inputs must produce equal results and ordered write vectors.
 The shared task value model and `lemma_task_value_refinement` now check the conditional induction independently of either runtime.
 Runtimes must establish the task contract, read coverage, and input agreement with prior writes before using that theorem.
-For the pessimistic runtime, final-value equality remains a written argument under these assumptions, outside the checked runtime theorem.
+For the pessimistic runtime, `Runtime::finish` proves final-value equality under these assumptions; `StoreHandle::apply` states faithful storage as `holds_writes`.
 The deterministic-task assumption alone does not establish that actual reads equal reference inputs.
 Do not model a changing shared store with an ordinary pure `view(&self)` function.
 Any trusted storage or task adapter must state its assumptions in `verus-tcb.md`.
@@ -116,18 +116,18 @@ The terminal object map is a pure projection of collected permits, not additiona
 
 The commit-granularity decision is to retain per-object transitions.
 The worker retains every permit until physical application and all version advances finish, before publishing successors.
-This supports the written conditional value argument; no whole-task atomic ghost step is claimed.
-Task completion remains a separate runtime obligation, and values remain outside the checked runtime final theorem.
+This supports the value proof in `lemma_serial_values`; no whole-task atomic ghost step is claimed.
+Task completion remains a separate runtime obligation.
 
 ## Current refinement boundary
 
 Slices 1–3 establish predecessor versions, generated object-version transitions, and their runtime ownership path.
-Slice 4 states the deterministic-task assumption; the framework now verifies the conditional value induction separately.
-Connecting either runtime's execution evidence to all premises of that theorem remains separate work.
-The runtime final theorem still proves versions and task completion, including the GSM projection of harvested permits.
-It does not establish a global runtime-to-GSM execution trace or final stored-value equality.
-The value argument requires deterministic task bodies, no bypass of declared accesses, and faithful storage.
-These boundaries are described in [task semantics](task-semantics.md#conditional-value-determinism).
+Slice 4 states the deterministic-task assumption; the framework verifies the conditional value induction separately.
+Both runtimes connect their execution evidence to all premises of that theorem.
+The pessimistic final theorem proves versions, task completion, including the GSM projection of harvested permits, and serial results and stored values.
+It does not establish a global runtime-to-GSM execution trace.
+The value proof requires deterministic task bodies, no bypass of declared accesses, and faithful storage.
+These boundaries are described in [task semantics](task-semantics.md#pessimistic-value-refinement).
 
 The refinement cleanup removes `DepState`, its identity projection, redundant version-theorem wrappers, and the unused determinism corollary.
 The runtime constructs `ExecutionState` directly; one algebraic lemma proves equality from counts, completion, and well-formedness.

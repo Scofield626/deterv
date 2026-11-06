@@ -287,9 +287,9 @@ The trusted line count rises from 473 to 498.
 `deterministic_body` and `deterministic_optimistic_task` sat in mixed files outside the count.
 
 **Left.**
-Pessimistic stored-value equality is still a written argument; L4 needs it proved.
+Pessimistic stored-value equality was a written argument; `lemma_serial_values` now proves it.
 A task cannot state a precondition; a task that needs one must establish it from its own fields.
-Pessimistic tasks must also prove read coverage, which the pessimistic runtime does not yet use.
+Pessimistic tasks also had to prove read coverage, which the pessimistic value proof now uses.
 `run` takes `&self`, so the pessimistic runtime no longer accepts `FnOnce` bodies: a task that moves captured data into its output must clone it.
 
 ## Order

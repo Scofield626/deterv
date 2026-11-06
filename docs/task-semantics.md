@@ -20,7 +20,7 @@ successors of a failed task may remain blocked.
 
 Both runtimes take tasks that implement the `Task` trait in the [task value model](../framework/spec/task.rs).
 A task pairs `spec fn semantics` with an exec `run` over any `TaskView`, the trait that both runtimes' views implement.
-The final-value semantic argument requires all of the following assumptions about tasks and shared store state, beyond the checked version protocol:
+Both runtimes' value theorems rest on the following assumptions about tasks and shared store state, beyond the checked version protocol:
 
 - Runs use the same initial map, ordered task list, and immutable task inputs.
   All tasks in one run access the same shared store state; another run must not mutate it.
@@ -33,6 +33,7 @@ The final-value semantic argument requires all of the following assumptions abou
 - `CommitStore::store_read` faithfully returns the current value from shared store state, and `CommitStore::store_apply` applies the supplied writes in vector order, leaving all other keys unchanged.
   Duplicate keys therefore have last-write-wins semantics.
   The local `StoreWitness` intentionally promises values only for keys appearing once; it is not a whole-store snapshot.
+  `StoreHandle::apply` states this assumption for the pessimistic runtime as `holds_writes`: at each held permit's next version, the object holds its last write, or its value at the held version if unwritten.
 - Successful completion includes application and successor publication, including
   tasks with empty access sets. Panicked or incomplete runs have no final-value
   conclusion.
@@ -57,7 +58,7 @@ Verus checks this contract for verified tasks; the harness's `Unchecked` adapter
 A successful join returns the specification's result on those inputs.
 `TaskStore::get` returns the corresponding input through the trusted `read_held` contract.
 The contract does not assert that concurrent execution supplies the reference input values.
-The argument below derives that correspondence from predecessor ordering under the separate no-bypass and faithful-storage assumptions.
+The [pessimistic value refinement](#pessimistic-value-refinement) derives that correspondence from predecessor ordering under the separate no-bypass and faithful-storage assumptions.
 Faithful storage applies equal write vectors in the same order and preserves objects outside those writes.
 
 The shared task value model expresses this behavior as `TaskSemantics<Value, Result>`.
@@ -75,38 +76,35 @@ A mutation check confirms that omitting the branch read fails the theorem's read
 The execution records are mathematical data, not evidence that a worker invoked a task or storage applied a batch.
 Each runtime must separately connect its task executions, input observations, and application evidence to the shared theorem.
 The optimistic runtime discharges these premises from each task's `Task::run` contract, as [described below](#optimistic-epochs).
-The pessimistic runtime now ties each task's result to the values at its input versions.
-Nothing yet relates a version's value to the preceding task's writes, so input agreement remains a written argument.
+The pessimistic runtime discharges them from each worker's proof, as [described below](#pessimistic-value-refinement).
 
-## Conditional value determinism
+## Pessimistic value refinement
 
 `VdcState::finish` proves that final versions and completed-task IDs match
-`sequential_execution` for the controller's registration log. Store values are
-outside that checked theorem. Under the assumptions above, the following
-argument, outside Verus, establishes the premises of `lemma_task_value_refinement`.
+`sequential_execution` for the controller's registration log.
+`lemma_serial_values` in `verified_rt/refinement.rs` proves the value statement: joined tasks, in log order, produce `sequential_outputs` of their specifications, and the store holds the values those outputs leave.
+Each object's values are indexed by version: `values_after_log(.., p)` is each object's value at its version after the first `p` logged tasks.
+Version `INITIAL_VERSION` holds the initial value, and the task at position `p` reads each declared object at its version after the first `p` tasks.
 
-For each task and each declared object, its permit comes from the last earlier
-accessor, after that accessor applies its effects, or protects the initial value
-if there is no earlier accessor. This is the value left by earlier writes
-applied in log order; intervening tasks do not access the object. The task holds
-all its permits through its body and application. Earlier-acquired objects
-remain stable while it waits for the rest, and the footprint/no-bypass
-assumptions exclude other accesses. Its reads therefore agree with those earlier
-writes, which is the input-agreement premise. Deterministic bodies supply the
-contract and read-coverage premises. The theorem then gives reference results
-and write vectors; faithful, ordered application gives reference values,
-including last-write-wins for duplicate keys. Read-only accesses preserve values
-while advancing versions.
+Each worker proves `committed` before it completes, and a successful join delivers that proof:
 
-After successful completion of every task, each object's last accessor leaves
-its reference final value. Untouched objects retain their initial values by the
-store's frame contract. Thus successful runs with the same initial map, task log,
-and immutable inputs have equal final maps. Empty-footprint tasks leave the map
-unchanged but still require successful completion.
+- The task's output depends only on its declared objects.
+  `Task::run` makes its reads determine its output, and `TaskStore::get` rejects undeclared reads.
+  `run` borrows the view mutably, so the worker checks the view's declared objects again after `run`; the check cannot fail.
+- At each declared object's next version, the store holds the task's writes applied to its inputs.
+  `holds_writes` gives this for each held permit; read-only accesses keep the value while advancing the version.
+
+The proof is an induction over log prefixes.
+After the first `p` tasks, the values at their versions are `values_after` of their outputs, because the task at `p` changes exactly its declared objects, each to its committed value.
+Its inputs therefore agree with the values the earlier outputs leave on its declared objects, which is the input-agreement premise of `lemma_task_value_refinement`.
+The other premises follow from each worker's proof, and the theorem gives the sequential outputs.
+Untouched objects keep their initial values at `INITIAL_VERSION`.
+Empty-footprint tasks leave the store unchanged but still require a successful join.
+`Runtime::finish` requires `spawned` for each handle, which checks its registered successor cells, store, and authorities; beyond that, the origin of empty-access handles is assumed.
 
 Physical writes are not an atomic batch.
 Compliant tasks cannot observe partial application because the worker holds all permits until after application.
-This argument neither assumes a live store equal to a sequential prefix nor establishes general linearizability.
+This proof neither assumes a live store equal to a sequential prefix nor establishes general linearizability.
 Equal final access counts alone are insufficient.
 `StoreWitness` records the store identity, task ID, exact ordered writes, and the permits borrowed during application.
 `CommittedEffects` binds that witness to the advanced permits; release requires a match with the caller's intended store, task, and writes.
@@ -119,8 +117,8 @@ Mutation checks reject omitted, substituted, or late application and reject call
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
 
-`Runtime::finish` composes producer-first joins and terminal collection with `VdcState::finish` under the no-panic pool hypothesis.
-Its returning result certifies all registered task IDs and serial object versions; it does not establish equality of task results or storage values.
+`Runtime::finish` composes producer-first joins and terminal collection with `VdcState::finish` and `lemma_serial_values` under the no-panic pool hypothesis.
+Its returning result certifies all registered task IDs, serial object versions, and serial results and stored values.
 The [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions) supply the separate eventual-return argument.
 
 ## Optimistic epochs

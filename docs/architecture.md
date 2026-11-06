@@ -15,7 +15,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/spec/task.rs` | The `Task` and `TaskView` traits, ordered write application, task value contracts, and sequential outputs |
 | `framework/spec/history.rs` | Transactions, length-indexed replay, and sequential histories |
 | `framework/proof/sequential.rs` | Lemmas about sequential versions, task completion, and predecessor accesses |
-| `framework/proof/task.rs` | Conditional value refinement from execution contracts and read agreement |
+| `framework/proof/task.rs` | Conditional value refinement from execution contracts and read agreement, and lemmas on written and stored values |
 | `framework/proof/history.rs` | The append lemma and the bridge from `replay` to `values_after` |
 | `framework/proof/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
@@ -23,8 +23,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, the access-checked `TaskStore` view, and local application witness |
 | `verified_rt/spec.rs` | Shared authority handles, their agreement with the controller, terminal permits, and the views used by refinement |
-| `verified_rt/refinement.rs` | Derive sequential versions and task completion from registration history and terminal permits |
-| `verified_rt/liveness.rs` | `Runtime::finish`: join tasks under a frontier invariant, then compose terminal collection with the final refinement proof |
+| `verified_rt/refinement.rs` | Derive sequential versions and task completion from registration history and terminal permits, and sequential values from joined workers' proofs |
+| `verified_rt/liveness.rs` | `Runtime::finish`: join tasks under a frontier invariant, then compose terminal collection with the final refinement proofs |
 | `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, and authorities behind `wf`; public `new`, `spawn`, and `join` contracts |
 | `verified_rt/task/mod.rs` | Task handles, crate-internal join and terminal collection |
 | `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
