@@ -64,8 +64,7 @@ An auditor reads these items as well:
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, result, and storage views.
 - `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
-- `verified_optimistic_rt/runtime.rs`: `inflight_tasks`, `store_values`, and `epoch_local_empty`, and the contracts of `new` and `submit`.
-- `verified_optimistic_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
+- `verified_optimistic_rt/runtime.rs`: the contracts of `new` and `submit`, and the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
 - `verified_optimistic_rt/refinement.rs`: the statements of `EpochOutput::lemma_history_sequential` and `EpochOutput::lemma_serial_results`.
 - `verified_optimistic_rt/speculation/spec.rs`: `invoked_as`, the view definition, and the `no_panic` assumption.
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` state and read views that `invoked_as` names.
@@ -180,7 +179,7 @@ Each implementation defines the four views, so an auditor reads those definition
 | Runtime | `tasks` | `init_state` | `final_state` | `wf` |
 |---|---|---|---|---|
 | `verified_rt::Runtime<S, T>` | the tasks of the handles, in log order | `state_after(.., 0)`: each object's value at `INITIAL_VERSION` | `state_after(.., log.len())`: each object's value at its final version | `is_open()` and `handles_match_log()`: one handle per logged task |
-| `verified_optimistic_rt::Runtime<'a, S, T>` | the in-flight epoch's tasks | the store's values | the store's values | `epoch_local_empty()`: the epoch-local committed store is empty |
+| `verified_optimistic_rt::Runtime<'a, S, T>` | the in-flight epoch's tasks | the store's values | the store's values | the epoch-local committed store is empty |
 
 `theorems.rs` holds two empty proof functions; each holds only if the named type implements the trait for all its parameters, and Verus checks that implementation's `finish` against the trait.
 `deterministic` is the `implements`-style marker they ensure.
@@ -523,7 +522,7 @@ The validator's loop composes these steps and drains later joins after a failure
 The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
 The `missing_completion` mutation tests the step's prefix-advancement obligation.
 
-The runtime completion theorem, the optimistic `Runtime::finish` in `verified_optimistic_rt/liveness.rs`, composes completion with serial results for generic storage, results, and tasks.
+The runtime completion theorem, the optimistic `Runtime::finish` in `verified_optimistic_rt/runtime.rs`, composes completion with serial results for generic storage, results, and tasks.
 `submit` queues each task in the in-flight epoch; once it holds `epoch_size` tasks, `submit` seals it and returns its results, and `finish` seals a partial one.
 Sealing runs `run_epoch` on the runtime's shared store, re-raises an `Err` through `propagate_panic`, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
 Its contract exposes exact serial results and storage values for the in-flight epoch, and the next epoch starts from the final state.

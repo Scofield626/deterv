@@ -15,7 +15,6 @@ use crate::framework::spec::task::Task;
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 mod commit;
-mod liveness;
 mod refinement;
 mod runtime;
 mod spec;

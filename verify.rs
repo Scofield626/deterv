@@ -26,8 +26,7 @@
 //!   3. Optimistic runtime (verified_optimistic_rt/)
 //!      - run_epoch      — speculate, validate, retry, and commit in input order
 //!      - spec / refinement — committed-execution predicates and serial results
-//!      - runtime        — Runtime (submitted tasks sealed into epochs by size)
-//!      - liveness       — Runtime::finish (epoch completion and serial results)
+//!      - runtime        — Runtime (submitted tasks sealed into epochs by size) and its finish
 //!
 //!   4. Theorems (theorems.rs)
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
