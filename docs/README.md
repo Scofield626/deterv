@@ -6,6 +6,7 @@
 - [Refinement implementation plan](refinement-plan.md) — GSM design, implementation stages, and acceptance criteria.
 - [Trusted-code inventory](verus-tcb.md).
 - [Unverified Tokio runtime](unverified-runtime.md).
+- [Verified optimistic runtime under contention](verified_opt_perf_optimization.md) — hot-set, inline-rerun, and epoch-size measurements against Block-STM.
 - [Coding style](coding-style.md).
 - [Tutorial: verifying sequential execution](tutorial/sequential_exec.rs) — a trace checker and a single-threaded map with a ghost history; run `verus docs/tutorial/sequential_exec.rs --no-cheating`.
 - [Lessons from Verified Node Replication](vnr-lessons.md) — structure to adopt, status, and refactoring order.
