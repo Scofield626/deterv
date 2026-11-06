@@ -160,8 +160,9 @@ Under that contract, `EpochOutput::lemma_serial_results` proves that results and
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
 A verified caller invokes `output.lemma_serial_results(tasks, initial)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
 Alternatively, `Runtime::finish`, the optimistic `DeterministicRuntime` implementation, composes the success and serial-result contracts in the runtime API.
-It runs `run_epoch` over the submitted tasks, re-raises a failed epoch's panic, and applies `lemma_serial_results` to its successful output.
-Its returning results are serial, the store holds the serial values, and the next epoch starts from them.
+Its `submit` queues tasks in the in-flight epoch, which seals and runs once it reaches its size; `finish` seals the rest.
+Each sealed epoch runs `run_epoch`, re-raises a failed epoch's panic, and applies `lemma_serial_results` to its successful output.
+Its returning results are serial over every submitted task, whatever the epoch boundaries, and the store holds the serial values.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and the `Task::run` postcondition supply the contract and read-coverage premises.
 The committed history is `sequential` for any tasks (`EpochOutput::lemma_history_sequential`), so each committed read observed the value left by the preceding commits; this supplies input agreement.

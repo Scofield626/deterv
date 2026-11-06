@@ -64,7 +64,8 @@ An auditor reads these items as well:
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, result, and storage views.
 - `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
-- `verified_optimistic_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the contracts of `new`, `submit`, and `finish`.
+- `verified_optimistic_rt/runtime.rs`: `submitted_tasks`, `start_values`, `store_values`, and `sealed_serial`, and the contracts of `new` and `submit`.
+- `verified_optimistic_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
 - `verified_optimistic_rt/refinement.rs`: the statements of `EpochOutput::lemma_history_sequential` and `EpochOutput::lemma_serial_results`.
 - `verified_optimistic_rt/speculation/spec.rs`: `invoked_as`, the view definition, and the `no_panic` assumption.
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` state and read views that `invoked_as` names.
@@ -179,7 +180,7 @@ Each implementation defines the four views, so an auditor reads those definition
 | Runtime | `tasks` | `init_state` | `final_state` | `wf` |
 |---|---|---|---|---|
 | `verified_rt::Runtime<S, T>` | the spawned tasks, in log order | `values_after_log(.., 0)`: each object's value at `INITIAL_VERSION` | `values_after_log(.., log.len())`: each object's value at its final version | `is_open()` and `tracks()`: one handle per logged task, each with its task's semantics |
-| `verified_optimistic_rt::Runtime<'a, S, T>` | the submitted tasks | the store's values | the store's values | the store is present and the epoch-local committed store is empty |
+| `verified_optimistic_rt::Runtime<'a, S, T>` | the sealed epochs' tasks, then the in-flight epoch's | the store's values before the first task | the store's values | `sealed_serial()`: the sealed epochs left serial results and store values, and the epoch-local committed store is empty |
 
 `theorems.rs` holds two empty proof functions; each holds only if the named type implements the trait for all its parameters, and Verus checks that implementation's `finish` against the trait.
 `deterministic` is the `implements`-style marker they ensure.
@@ -522,8 +523,10 @@ The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task
 The `missing_completion` mutation tests the step's prefix-advancement obligation.
 
 The runtime completion theorem, the optimistic `Runtime::finish` in `verified_optimistic_rt/liveness.rs`, composes completion with serial results for generic storage, results, and tasks.
-It runs `run_epoch` over the submitted tasks, re-raises an `Err` through `propagate_panic`, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
-Its contract exposes exact serial results and storage values, an empty queue, and the emptied epoch-local committed store, so the next epoch starts from the final state.
+`submit` queues each task in the in-flight epoch and seals it once it holds `epoch_size` tasks; `finish` seals the rest.
+Sealing runs `run_epoch`, re-raises an `Err` through `propagate_panic`, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
+`lemma_sequential_outputs_append` and `lemma_values_after_append` join each epoch's serial outputs to those of the epochs before it.
+Its contract exposes exact serial results and storage values over every submitted task, whatever the epoch boundaries, and the next task starts from the final state.
 The proof follows the runtime calls: `commit_next` advances each prefix, `run_epoch` composes those steps, and `finish_epoch` establishes completion.
 `lemma_serial_results` then establishes equality with serial execution, and `finish` exposes the combined contract to callers.
 This proves what a returning call produces; it does not prove eventual return or scheduling fairness.
@@ -572,7 +575,7 @@ The verified `commit_next` contract then advances the prefix to `i + 1` without 
 After `n` steps, all handles have joined; the last-owner argument and B6 permit reclamation and merging to finish normally.
 The verified `finish_epoch` contract establishes `completed`, and `EpochOutput::lemma_serial_results` gives the serial results and storage values.
 For `n = 0`, the empty epoch-local committed store makes finalization preserve the initial values.
-`streaming_epochs` in `tests/verus/optimistic_contract.rs` runs two epochs through one `Runtime`; the second reads the first one's write.
+`sealed_epochs` in `tests/verus/optimistic_contract.rs` seals two one-task epochs through one `Runtime`; the second reads the first one's write.
 The eventuality induction, fairness, and last-owner argument remain outside Verus; no temporal logic or additional trusted annotation is introduced.
 
 ## Pessimistic liveness assumptions

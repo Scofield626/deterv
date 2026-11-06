@@ -47,7 +47,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/speculation/mod.rs` | The `ReadView` view; speculate through the trusted `invoke_task`, track reads, and preserve task outputs as execution evidence |
 | `verified_optimistic_rt/speculation/spec.rs` | The no-panic assumption, the view definition, and `invoked_as` |
 | `verified_optimistic_rt/refinement.rs` | State the sequential-history and serial-result theorems |
-| `verified_optimistic_rt/liveness.rs` | `Runtime`, the `DeterministicRuntime` implementation: `submit` queues tasks, and `finish` runs them as one epoch with serial results |
+| `verified_optimistic_rt/runtime.rs` | One run handle: pool, store, epoch-local committed store, and the in-flight epoch; `submit` queues a task and seals the epoch once it reaches its size |
+| `verified_optimistic_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` seals the in-flight epoch and returns every sealed epoch's results |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
 | `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store |
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value entry per object |

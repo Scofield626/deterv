@@ -147,8 +147,8 @@ type St = InMemoryOptimisticStore<u64>;
 
 type OptRuntime<'a> = verified_optimistic_rt::Runtime<'a, St, Probe>;
 
-/// Each `finish` starts the next epoch from the previous one's final state.
-pub fn streaming_epochs(
+/// With one-task epochs, each `submit` seals an epoch, and the next epoch starts from its state.
+pub fn sealed_epochs(
     pool: &TrustedPool,
     storage: InMemoryOptimisticStore<u64>,
     epoch_local_committed: InMemoryOptimisticStore<u64>,
@@ -162,18 +162,18 @@ pub fn streaming_epochs(
         pool,
         StoreHandle::new_optimistic(storage),
         epoch_local_committed,
+        1,
     );
     rt.submit(task);
-    let _ = rt.finish();
     rt.submit(task);
     let results = rt.finish();
     proof {
-        reveal_with_fuel(sequential_outputs, 2);
+        reveal_with_fuel(sequential_outputs, 3);
         reveal_with_fuel(values_after, 2);
         reveal_with_fuel(apply_writes, 2);
     }
-    // The second epoch reads the first epoch's write.
-    assert(results@[0] == Some(7u64));
+    // The second task reads the first one's write.
+    assert(results@[1] == Some(7u64));
 }
 
 /// A task that follows its specification gets the sequential results and stored values.

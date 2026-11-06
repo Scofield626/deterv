@@ -186,7 +186,7 @@ A step-wise refinement can then replace the count argument: a `state_machine!` f
 
 **Result.**
 `DeterministicRuntime<V, T>` in `framework/spec/runtime.rs` (trusted) states the result for tasks of type `T`: `finish` requires `wf()` and ensures that its results and `final_state()` are those of `sequential_outputs(init_state(), task_semantics(tasks()))`.
-Both runtimes stream: the pessimistic `spawn` and the optimistic `submit` append to `tasks()`, and each runtime keeps its own handles, terminal slots, store, and queue, so `finish` takes no arguments.
+Both runtimes stream: the pessimistic `spawn` and the optimistic `submit` append to `tasks()`, and each runtime keeps its own handles, terminal slots, store, and in-flight epoch, so `finish` takes no arguments.
 A panicking task makes `finish` panic through the trusted `propagate_panic`, so the statement needs no no-panic hypothesis.
 `theorems.rs` (trusted) holds two empty theorems that name both `Runtime` types; `docs/verus-tcb.md` lists what each implementation defines.
 The pessimistic implementation rests on `lemma_serial_values`, the value refinement in `docs/task-semantics.md`.

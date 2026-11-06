@@ -6,7 +6,8 @@
 //! Successful output connects each result to its execution and storage to the ordered commits.
 //! An epoch returns an error only after a panic in a pool job or an input task.
 //!
-//! `spec.rs` projects committed executions to a history; `validator.rs` drives the epoch.
+//! `runtime.rs` seals submitted tasks into epochs; `validator.rs` drives each epoch.
+//! `spec.rs` projects committed executions to a history.
 //! `refinement.rs` states the history and serial-result theorems.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 use crate::framework::spec::history::{replay, TracedTask};
@@ -16,13 +17,14 @@ use crate::framework::types::ObjId;
 mod commit;
 mod liveness;
 mod refinement;
+mod runtime;
 mod spec;
 mod speculation;
 mod store;
 mod validation;
 mod validator;
 mod workers;
-pub use liveness::Runtime;
+pub use runtime::Runtime;
 use spec::{committed_executions, history_of};
 use speculation::Execution;
 pub use speculation::{invoked_as, no_panic, ReadView};
