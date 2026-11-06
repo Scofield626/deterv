@@ -108,7 +108,7 @@ The GSM composes the object protocols mathematically and projects their authorit
 This establishes per-object transitions, not one atomic whole-task step or a global runtime execution trace.
 
 `VdcState::finish` proves final version and completion equality from registration history, successful joins, and collected terminal permits.
-It compares the terminal permits' head with the sequential model's closed form, without a bridge lemma.
+It compares the terminal permits' head with the sequential model's closed form.
 By `lemma_seq_exec_version_is_access_count`, an object is present in `sequential_execution` exactly when accessed, at `INITIAL_VERSION` plus its access count.
 The theorem also identifies the GSM projection of terminal object states with the final reference version map.
 There is no additional `DepState` representation or identity abstraction.
@@ -345,7 +345,7 @@ Worker acquires every predecessor permit
 
 Successful joins + terminal permission collection
     └─ VdcState::finish
-         ├─ lemma_seq_exec_version_is_access_count
+         ├─ lemma_seq_exec_version_is_access_count, lemma_sequential_execution_executed_tasks
          │    └─ final_state == sequential_execution(log)
          └─ gsm::head(terminal_objects) == reference final versions
 

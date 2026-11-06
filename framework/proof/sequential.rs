@@ -43,11 +43,7 @@ pub proof fn lemma_sequential_execution_executed_tasks(log: Seq<Transaction>)
         sequential_execution(log).executed_tasks == log_task_ids(log),
     decreases log.len(),
 {
-    broadcast use vstd::seq::group_seq_axioms;
-
-    if log.len() == 0 {
-        assert(log_task_ids(log) =~= ISet::<TaskId>::empty());
-    } else {
+    if log.len() > 0 {
         let prefix = log.drop_last();
         lemma_sequential_execution_executed_tasks(prefix);
         assert(log_task_ids(log) =~= log_task_ids(prefix).insert(log.last().task_id)) by {
@@ -58,11 +54,6 @@ pub proof fn lemma_sequential_execution_executed_tasks(log: Seq<Transaction>)
                 if i < prefix.len() {
                     assert(prefix[i] == log[i]);
                 }
-            }
-            assert forall|tid: TaskId| #[trigger]
-                log_task_ids(prefix).contains(tid) implies log_task_ids(log).contains(tid) by {
-                let i = choose|i: int| 0 <= i < prefix.len() && #[trigger] prefix[i].task_id == tid;
-                assert(log[i] == prefix[i]);
             }
         }
     }

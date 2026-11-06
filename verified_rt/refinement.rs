@@ -18,7 +18,6 @@ use crate::framework::spec::task::{
 };
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
-use vstd::imap::group_imap_lemmas;
 use vstd::prelude::*;
 
 verus! {
@@ -39,8 +38,6 @@ impl VdcState {
                 self.log(),
             ).object_versions,
     {
-        broadcast use group_imap_lemmas;
-
         let log = self.log();
         let head = terminal_permits.head();
         let model = sequential_execution(log).object_versions;
@@ -51,7 +48,6 @@ impl VdcState {
             lemma_seq_exec_version_is_access_count(log, obj);
         }
         assert(head =~= model);
-        assert(gsm::head(terminal_permits.terminal_objects()) =~= head);
     }
 }
 
