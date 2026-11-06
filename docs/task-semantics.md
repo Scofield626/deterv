@@ -146,7 +146,7 @@ Validation requires that no read is stale.
 A stale read discards the execution before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes enter the epoch-local committed store, so read-only transactions never cause a retry.
 Commit applies each write to the epoch-local committed store in the task's write order, so the last write to an object wins.
-A successful `EpochOutput` exposes task completion and final storage values.
+On success, `run_epoch` ensures `completed` and leaves the store at the replay of the committed history.
 It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.
 
@@ -156,7 +156,7 @@ Its recorded read set must cover every input dependency, including branch-depend
 Verus checks this contract for verified tasks; for unverified tasks, it is the deterministic-task assumption.
 Results and values are compared with spec equality, so their types need structural equality; `Vec` and `String` results cannot discharge it.
 
-Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for `task_semantics(tasks)`, the tasks' specifications.
+Under that contract, `EpochOutput::lemma_serial_results` proves that the results and the replayed history's values equal those of `sequential_outputs` for `task_semantics(tasks)`, the tasks' specifications.
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
 A verified caller invokes `output.lemma_serial_results(tasks, initial)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
 Alternatively, `Runtime::finish`, the optimistic `DeterministicRuntime` implementation, composes the success and serial-result contracts in the runtime API.

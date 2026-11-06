@@ -22,10 +22,13 @@ verus! {
 #[verifier::reject_recursive_types(S)]
 #[verifier::reject_recursive_types(T)]
 pub struct Runtime<'a, S: OptimisticCommitStore, T: Task<S::Value>> {
+    /// Workers that run speculative executions.
     pool: &'a TrustedPool,
-    /// Shared read-only with the workers while an epoch runs; it changes only when one seals.
+    /// Object values; workers read it, and only sealing an epoch writes it.
     store: Arc<StoreHandle<S, Optimistic>>,
+    /// The sealing epoch's commits, merged into `store` at its end; empty between epochs.
     epoch_local_committed: StoreHandle<S, Optimistic>,
+    /// `submit` seals the in-flight epoch once it holds this many tasks.
     epoch_size: usize,
     /// The tasks of the epoch that has not sealed.
     inflight: Vec<T>,

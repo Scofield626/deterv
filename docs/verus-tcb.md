@@ -61,7 +61,7 @@ An auditor reads these items as well:
   The spawn contracts name `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
 - `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
-- `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, result, and storage views.
+- `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, and result views.
 - `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
 - `verified_optimistic_rt/runtime.rs`: the contracts of `new` and `submit`, and the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
@@ -500,9 +500,9 @@ Workers share the epoch-start store through `Arc`, and no commit changes it duri
 The validator commits into a caller-owned epoch-local committed store and merges it after recovering exclusive ownership of the store.
 A retry runs on the validator and reads the epoch-local committed store before the store.
 Each committed execution's read values must equal those left by the preceding commits.
-As traces, the committed executions form a history; `lemma_history_sequential` states that it is sequential and that storage holds its replay.
+As traces, the committed executions form a history; `lemma_history_sequential` states that it is sequential.
 The success contract exposes committed task completion.
-It also states that final storage values result from applying the committed writes in input order.
+It also states that the store ends at that history's replay, the committed writes applied in input order.
 Read-only and empty-access tasks have execution evidence even though they write no objects.
 
 Tasks must support execution at epoch start and during retries, read only through the view's `get`, and have no external effects or mutable store aliases.
@@ -573,7 +573,7 @@ Validation either accepts its initial execution or runs one terminating retry ag
 No commit races with that retry, so it needs no further validation.
 The verified `commit_next` contract then advances the prefix to `i + 1` without changing earlier commits.
 After `n` steps, all handles have joined; the last-owner argument and B6 permit reclamation and merging to finish normally.
-The verified `finish_epoch` contract establishes `completed`, and `EpochOutput::lemma_serial_results` gives the serial results and storage values.
+The verified `finish_epoch` contract establishes `completed` and leaves the store at the replayed history, and `EpochOutput::lemma_serial_results` gives the serial results and values.
 For `n = 0`, the empty epoch-local committed store makes finalization preserve the initial values.
 `sealed_epochs` in `tests/verus/optimistic_contract.rs` seals two epochs through one `Runtime`; the second reads the first one's write.
 The eventuality induction, fairness, and last-owner argument remain outside Verus; no temporal logic or additional trusted annotation is introduced.

@@ -37,7 +37,11 @@ pub fn run_epoch<
         old(epoch_local_committed).values() == IMap::<ObjId, S::Value>::empty(),
     ensures
         out is Ok ==> out->Ok_0.completed(tasks@, (**old(store)).values()),
-        out is Ok ==> out->Ok_0.storage_values() == (**store).values(),
+        out is Ok ==> (**store).values() == replay(
+            (**old(store)).values(),
+            out->Ok_0.history(),
+            tasks.len() as int,
+        ),
         out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
         out is Ok ==> epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
         no_pool_job_panics() && (forall|j: int|

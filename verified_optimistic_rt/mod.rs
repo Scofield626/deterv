@@ -3,7 +3,7 @@
 //! All initial executions read the epoch-start store.
 //! Commits stay in an epoch-local committed store until the epoch ends.
 //! The validator retries stale executions against the committed prefix, then applies their writes.
-//! Successful output connects each result to its execution and storage to the ordered commits.
+//! A successful epoch connects each result to its execution and the store to the ordered commits.
 //! An epoch returns an error only after a panic in a pool job or an input task.
 //!
 //! `runtime.rs` seals submitted tasks into epochs; `validator.rs` drives each epoch.
@@ -41,17 +41,11 @@ verus! {
 pub struct EpochOutput<S: OptimisticCommitStore, R, T> {
     pub results: Vec<R>,
     committed: Tracked<Seq<Execution<T, S::Value, R>>>,
-    /// The store's values once the epoch's commits are merged.
-    storage: Ghost<IMap<ObjId, S::Value>>,
 }
 
 impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value, Output = R> {
     pub closed spec fn result_values(&self) -> Seq<R> {
         self.results@
-    }
-
-    pub closed spec fn storage_values(&self) -> IMap<ObjId, S::Value> {
-        self.storage@
     }
 
     /// The committed executions as traces, in input order.
@@ -60,12 +54,10 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
     }
 
     /// Every input task has one committed execution and its result.
-    /// Storage holds the values after replaying their history.
     #[verifier::prophetic]
     pub closed spec fn completed(&self, tasks: Seq<T>, initial: IMap<ObjId, S::Value>) -> bool {
         &&& self.results.len() == tasks.len()
         &&& committed_executions::<S, T, R>(self.committed@, tasks, self.results@, initial)
-        &&& self.storage@ == replay(initial, self.history(), tasks.len() as int)
     }
 
     pub fn results(&self) -> (results: &Vec<R>)
@@ -88,17 +80,13 @@ fn finish_epoch<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
         prefix.wf(tasks, **old(store), *old(epoch_local_committed)),
     ensures
         out.completed(tasks, (**old(store)).values()),
-        out.storage_values() == (**store).values(),
+        (**store).values() == replay((**old(store)).values(), out.history(), tasks.len() as int),
         out.result_values().len() == tasks.len(),
         epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
 {
     // Verus does not check that the validator holds the last `Arc`; `merge_exclusive` panics if not.
     merge_exclusive(store, epoch_local_committed);
-    EpochOutput {
-        results: prefix.results,
-        committed: prefix.committed,
-        storage: Ghost((**store).values()),
-    }
+    EpochOutput { results: prefix.results, committed: prefix.committed }
 }
 
 } // verus!

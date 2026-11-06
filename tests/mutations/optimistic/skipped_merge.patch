@@ -2,11 +2,11 @@
 diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
 --- a/verified_optimistic_rt/mod.rs
 +++ b/verified_optimistic_rt/mod.rs
-@@ -94,7 +94,6 @@
+@@ -85,7 +85,6 @@
          epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
  {
      // Verus does not check that the validator holds the last `Arc`; `merge_exclusive` panics if not.
 -    merge_exclusive(store, epoch_local_committed);
-     EpochOutput {
-         results: prefix.results,
-         committed: prefix.committed,
+     EpochOutput { results: prefix.results, committed: prefix.committed }
+ }
+ 
