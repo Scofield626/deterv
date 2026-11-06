@@ -15,10 +15,10 @@
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `spec`   | `Authorities`, their controller agreement, `TerminalPermits`, and refinement views |
-//! | `refinement` | `VdcState::finish` connects completion to sequential versions |
+//! | `refinement` | `VdcState::finish` connects completion to sequential versions; `lemma_serial_values` connects committed writes to sequential values |
 //! | `runtime` | `Runtime`: one handle for the pool, store, controller, and proof state |
 //! | `task`    | Registration and the worker lifecycle behind `Runtime::spawn` |
-//! | `liveness` | `Runtime::finish` composes joins, terminal collection, and completion |
+//! | `liveness` | `Runtime::finish` composes joins, terminal collection, completion, and serial values |
 //!
 //! # Trust surface
 //!
@@ -52,8 +52,9 @@
 //! receipts of joined tasks. Closing freezes registration; collection takes each
 //! terminal permit with its recorded receipt, without waiting. Its `finish`
 //! theorem derives version/count and completion correspondence for arbitrary
-//! logs. Final store-value equality additionally needs the workload assumptions
-//! and semantic induction in `docs/task-semantics.md`.
+//! logs. Each joined task also delivers its worker's proof that its writes reached
+//! the store at its successor versions; `lemma_serial_values` turns these proofs into
+//! sequential results and stored values in log order.
 //!
 //! # Liveness
 //!
@@ -62,9 +63,9 @@
 //! registered task completes and every coordinator call returns. Verus checks
 //! publication receipts, the ticketed wait, submission evidence, and
 //! producer-first joins. `Runtime::finish` composes them with `VdcState::finish` for
-//! arbitrary finite registered runs; its returning output certifies task completion
-//! and serial object versions. `docs/verus-tcb.md` states the remaining written
-//! eventual-return argument.
+//! arbitrary finite registered runs; its returning output certifies task completion,
+//! serial object versions, and serial results and stored values. `docs/verus-tcb.md`
+//! states the remaining written eventual-return argument.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;

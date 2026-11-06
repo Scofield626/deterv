@@ -179,6 +179,11 @@ pub open spec fn version_after(log: Seq<Transaction>, p: int, obj: ObjId) -> Seq
     SeqNum { value: (INITIAL_VERSION + access_count(log.take(p), obj)) as u64 }
 }
 
+/// The versions of the objects that the task at `p` accesses, before it runs.
+pub open spec fn input_versions(log: Seq<Transaction>, p: int) -> IMap<ObjId, SeqNum> {
+    IMap::new(|obj: ObjId| log[p].access_set.contains(obj), |obj: ObjId| version_after(log, p, obj))
+}
+
 /// A cell produced by the task at `q` has level `q`.
 /// Each input of the task at `p` comes from its producer `q < p`, the last earlier accessor, at the version it reads.
 pub proof fn lemma_producer_level(log: Seq<Transaction>, p: int, obj: ObjId) -> (q: int)

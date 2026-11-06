@@ -16,7 +16,7 @@ verus! {
 /// The runtime completion theorem covers arbitrary finite logs, including empty input.
 pub fn completed_run<S: CommitStore, T>(
     rt: &mut Runtime<S>,
-    handles: Vec<TaskHandle<T>>,
+    handles: Vec<TaskHandle<S, T>>,
     terminals: Vec<(ObjId, SeqNum)>,
 ) -> (output: (Vec<T>, Tracked<TerminalPermits>))
     requires
@@ -26,11 +26,8 @@ pub fn completed_run<S: CommitStore, T>(
         // Handles cover the whole registration log in its order.
         handles.len() == old(rt).state().log().len(),
         forall|i: int|
-            0 <= i < handles.len() ==> (#[trigger] handles@[i]).wf() && handles@[i].task_id()
-                == old(rt).state().log()[i].task_id && old(rt).state().registered_outputs(
-                handles@[i].task_id(),
-                handles@[i].outputs(),
-            ),
+            0 <= i < handles.len() ==> old(rt).spawned(#[trigger] handles@[i])
+                && handles@[i].task_id() == old(rt).state().log()[i].task_id,
         // Terminal slots cover each registered object once, at its final version.
         forall|i: int|
             0 <= i < terminals.len() ==> old(rt).state().registered().contains_key(
@@ -51,7 +48,7 @@ pub fn completed_run<S: CommitStore, T>(
 }
 
 // After its producer completes, the registration lemma supplies the task's input receipts.
-pub fn join_after_producer<S: CommitStore>(rt: &mut Runtime<S>, handle: TaskHandle<()>)
+pub fn join_after_producer<S: CommitStore>(rt: &mut Runtime<S>, handle: TaskHandle<S, ()>)
     requires
         handle.wf(),
         old(rt).wf(),

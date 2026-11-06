@@ -217,6 +217,22 @@ pub proof fn lemma_access_count_drop_last(log: Seq<Transaction>, obj: ObjId)
 {
 }
 
+/// A log prefix has no more accesses than the log.
+pub proof fn lemma_access_count_take(log: Seq<Transaction>, k: int, obj: ObjId)
+    requires
+        0 <= k <= log.len(),
+    ensures
+        access_count(log.take(k), obj) <= access_count(log, obj),
+    decreases log.len() - k,
+{
+    if k == log.len() {
+        assert(log.take(k) =~= log);
+    } else {
+        lemma_access_count_take(log, k + 1, obj);
+        assert(log.take(k + 1).drop_last() =~= log.take(k));
+    }
+}
+
 /// The sequential model's committed version for `obj` is exactly
 /// `INITIAL_VERSION + access_count(log, obj)`.
 ///

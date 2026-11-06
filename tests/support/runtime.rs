@@ -67,7 +67,7 @@ pub(crate) fn spawn_task<T, F>(
     rt: &mut DirectRuntime,
     obj_versions: Vec<(ObjId, SeqNum)>,
     body: F,
-) -> (handle: TaskHandle<T>) where
+) -> (handle: TaskHandle<InMemoryStore<u64>, T>) where
     F: Fn(&mut Reader<u64>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
     T: Send + 'static,
  {
