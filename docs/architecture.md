@@ -36,8 +36,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/history.rs` | Verified registration and closure steps that update `VdcState` |
 | `verified_rt/vdc/cells.rs` | Task handoff registration and terminal claims |
 | `verified_rt/vdc/task_spec.rs` | Task input validation |
-| `verified_rt/vdc/spec.rs` | Task-input, dependency-slot, and registered-view specifications; `VdcState` and its transitions |
-| `verified_rt/vdc/proof.rs` | Lemmas over the dependency-slot and registered-view specifications |
+| `verified_rt/vdc/spec.rs` | Task-input and registered-view specifications; `VdcState` and its transitions |
+| `verified_rt/vdc/proof.rs` | Lemmas over the task-input and registered-view specifications |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Public epoch output, its private completion evidence, and the final merge that constructs it |

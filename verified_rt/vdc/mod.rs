@@ -32,11 +32,5 @@ pub use spec::{
 pub use task_spec::TaskSpec;
 
 pub(crate) use cells::VerifiedRtExecHandleBundle;
-pub(crate) use proof::{
-    lemma_first_occurrence_entry, lemma_first_occurrence_map,
-    lemma_registered_match_entry_at_or_after_initial,
-};
-pub(crate) use spec::{
-    first_seq_for_obj, registered_view_after_verified_rt_registration_fn, task_spec_well_formed,
-    unique_obj_ids,
-};
+pub(crate) use proof::{lemma_first_occurrence_entry, lemma_first_occurrence_map};
+pub(crate) use spec::{first_seq_for_obj, task_spec_well_formed};

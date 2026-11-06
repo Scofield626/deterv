@@ -31,25 +31,19 @@ impl TaskRegistration {
         self,
         obj_versions: Seq<(ObjId, SeqNum)>,
         auth_ids: IMap<ObjId, AuthorityId>,
+        ids: IMap<ObjKey, InstanceId>,
     ) -> bool {
         &&& task_spec_well_formed(obj_versions)
+        &&& self.exec_bundle.matches(obj_versions, auth_ids, ids)
         &&& self.authority_handles@.len() == obj_versions.len()
-        &&& self.exec_bundle.prior_cells.len() == obj_versions.len()
-        &&& self.exec_bundle.next_cells.len() == obj_versions.len()
         &&& forall|i: int|
             #![trigger self.authority_handles@[i].constant()]
-            #![trigger self.exec_bundle.prior_cells[i].slot()]
-            #![trigger self.exec_bundle.next_cells[i].slot()]
-            0 <= i < obj_versions.len() ==> {
-                let obj = obj_versions[i].0;
-                &&& auth_ids.contains_key(obj)
-                &&& self.authority_handles@[i].constant() == (obj, auth_ids[obj])
-                &&& self.exec_bundle.prior_cells[i].slot() == obj_versions[i]
-                &&& self.exec_bundle.prior_cells[i].auth_id() == auth_ids[obj]
-                &&& self.exec_bundle.next_cells[i].slot() == (obj, obj_versions[i].1.next_spec())
-                &&& self.exec_bundle.next_cells[i].auth_id() == auth_ids[obj]
-            }
-        &&& self.exec_bundle.prior_take_caps@.len() == self.exec_bundle.prior_cells.len()
+            #![trigger obj_versions[i]]
+            0 <= i < obj_versions.len() ==> auth_ids.contains_key(obj_versions[i].0)
+                && self.authority_handles@[i].constant() == (
+                obj_versions[i].0,
+                auth_ids[obj_versions[i].0],
+            )
         &&& forall|i: int|
             #![auto]
             0 <= i < self.exec_bundle.prior_cells.len()
@@ -57,12 +51,6 @@ impl TaskRegistration {
                 self.exec_bundle.prior_take_caps@[i],
                 self.exec_bundle.initial_permits@,
             )
-        &&& self.exec_bundle.next_publish_caps@.len() == self.exec_bundle.next_cells.len()
-        &&& forall|i: int|
-            #![trigger self.exec_bundle.next_publish_caps@[i].instance_id()]
-            0 <= i < self.exec_bundle.next_cells.len()
-                ==> self.exec_bundle.next_publish_caps@[i].instance_id()
-                == self.exec_bundle.next_cells[i].inst_id()
     }
 
     /// The successor cells are the declared objects at their next versions.
@@ -70,9 +58,10 @@ impl TaskRegistration {
         self,
         obj_versions: Seq<(ObjId, SeqNum)>,
         auth_ids: IMap<ObjId, AuthorityId>,
+        ids: IMap<ObjKey, InstanceId>,
     )
         requires
-            self.wf(obj_versions, auth_ids),
+            self.wf(obj_versions, auth_ids, ids),
         ensures
             successor_slots(
                 cell_ids(self.exec_bundle.next_cells@),

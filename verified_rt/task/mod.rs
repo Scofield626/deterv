@@ -82,7 +82,6 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
     }
 
     /// A successful join delivers the task's identity, result, and worker's proof.
-    /// Successor slots are the declared objects at their next versions.
     pub closed spec fn wf(&self) -> bool {
         &&& forall|out: (T::Output, Tracked<TaskCompletion>)| #[trigger]
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.outputs()

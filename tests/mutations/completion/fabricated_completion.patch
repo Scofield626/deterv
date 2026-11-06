@@ -2,9 +2,9 @@
 diff --git a/verified_rt/task/spawn.rs b/verified_rt/task/spawn.rs
 --- a/verified_rt/task/spawn.rs
 +++ b/verified_rt/task/spawn.rs
-@@ -362,14 +362,7 @@
+@@ -317,14 +317,7 @@
          }
-         lemma_get_ext(store.values_at(auth_ids@, next), apply_writes(inputs, write_data@));
+         assert(after == apply_writes(inputs, write_data@));
      }
 -    let completion = publish_successor_cells(
 -        &next_cells,

@@ -104,6 +104,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
 {
     let task_id = task.get_id();
     let ghost auth_ids = vdc_state.auth_ids();
+    let ghost ids = vdc_state.cells();
     proof {
         use_type_invariant(&task_spec);
     }
@@ -117,13 +118,9 @@ pub(in crate::verified_rt) fn spawn_task_impl<
         authority_handles: Tracked(authority_handles),
     };
     proof {
-        // Each accessed object has a recorded authority.
-        assert forall|i: int| 0 <= i < task_spec.view().len() implies auth_ids.contains_key(
-            #[trigger] task_spec.view()[i].0,
-        ) by {
-            assert(obj_versions_access_set(task_spec.view()).contains(task_spec.view()[i].0));
-        }
-        registration.lemma_successor_slots(task_spec.view(), auth_ids);
+        // Declared objects are in the access set, so each has an authority.
+        lemma_first_occurrence_map(task_spec.view());
+        registration.lemma_successor_slots(task_spec.view(), auth_ids, ids);
     }
     let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
     let ghost shared = store;
@@ -149,6 +146,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
                     obj_versions,
                     registration,
                     Ghost(auth_ids),
+                    Ghost(ids),
                     body,
                 ),
             )
@@ -181,10 +179,11 @@ async fn run_registered_task<
     obj_versions: Vec<(ObjId, SeqNum)>,
     registration: TaskRegistration,
     auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
+    ids: Ghost<IMap<ObjKey, InstanceId>>,
     body: T,
 ) -> (result: (R, Tracked<TaskCompletion>))
     requires
-        registration.wf(obj_versions@, auth_ids@),
+        registration.wf(obj_versions@, auth_ids@, ids@),
     ensures
         result.1@.task_id() == task_id,
         result.1@.outputs() == cell_ids(registration.exec_bundle.next_cells@),
@@ -229,7 +228,6 @@ async fn run_registered_task<
             // Dependency slots stay fixed while their permits are acquired.
             forall|k: int|
                 #![trigger prior_cells@[k].slot()]
-                #![trigger obj_versions@[k]]
                 0 <= k < prior_cells.len() ==> prior_cells@[k].slot() == obj_versions@[k],
             // Collected permits cover the suffix in task order.
             forall|k: int|
