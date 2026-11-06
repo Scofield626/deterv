@@ -5,64 +5,45 @@ pub mod verified_rt;
 
 use framework::spec::runtime::DeterministicRuntime;
 use framework::spec::sequential::{log_task_ids, sequential_execution, Transaction};
+use framework::spec::task::Task;
 use framework::store::CommitStore;
-use framework::types::{ObjId, SeqNum, TaskId};
-use verified_rt::pool::no_pool_job_panics;
+use framework::types::{ObjId, TaskId};
+use verified_rt::task::spawn_requires;
 use verified_rt::vdc::VdcState;
-use verified_rt::{frontier, Runtime, TaskHandle, TerminalPermits};
+use verified_rt::{frontier, Runtime, TaskSpec, TerminalPermits, VTaskId};
 use vstd::prelude::*;
 
 verus! {
 
 /// The runtime completion theorem covers arbitrary finite logs, including empty input.
-/// Missing success or coverage premises must fail at its call.
-pub fn completed_run<S: CommitStore, T>(
-    rt: &mut Runtime<S>,
-    handles: Vec<TaskHandle<S, T>>,
-    terminals: Vec<(ObjId, SeqNum)>,
-) -> (output: (Vec<T>, Tracked<TerminalPermits>))
+pub fn completed_run<S: CommitStore, T: Task<S::Value>>(rt: &mut Runtime<S, T>) -> (results: Vec<
+    T::Output,
+>)
     requires
         old(rt).wf(),
-        !old(rt).state().is_closed(),
-        !cfg!(reject_pessimistic_pool_success) ==> no_pool_job_panics(),
-        // Handles cover the whole registration log in its order.
-        !cfg!(reject_run_handle_coverage) ==> handles.len() == old(rt).state().log().len(),
-        forall|i: int|
-            0 <= i < handles.len() ==> old(rt).spawned(#[trigger] handles@[i])
-                && handles@[i].task_id() == old(rt).state().log()[i].task_id,
-        // Terminal slots cover each registered object once, at its final version.
-        forall|i: int|
-            0 <= i < terminals.len() ==> old(rt).state().registered().contains_key(
-                (#[trigger] terminals@[i]).0,
-            ) && old(rt).state().registered()[terminals@[i].0] == terminals@[i].1,
-        forall|i: int, j: int|
-            0 <= i < j < terminals.len() ==> (#[trigger] terminals@[i]).0 != (
-            #[trigger] terminals@[j]).0,
-        forall|obj: ObjId| #[trigger]
-            old(rt).state().registered().contains_key(obj) && !cfg!(reject_run_terminal_coverage)
-                ==> exists|i: int| 0 <= i < terminals.len() && (#[trigger] terminals@[i]).0 == obj,
     ensures
         final(rt).state().completed() == log_task_ids(old(rt).state().log()),
-        final(rt).state().final_state(output.1@) == sequential_execution(old(rt).state().log()),
-        output.0.len() == handles.len(),
+        final(rt).state().final_state(final(rt).terminal_permits()) == sequential_execution(
+            old(rt).state().log(),
+        ),
 {
-    rt.finish((handles, terminals))
+    rt.finish()
 }
 
-// After its producer completes, the registration lemma supplies the task's input receipts.
-pub fn join_after_producer<S: CommitStore>(rt: &mut Runtime<S>, handle: TaskHandle<S, ()>)
+// A detached task has no handle, so `finish` cannot join it.
+#[cfg(reject_detached_finish)]
+pub fn finish_after_detached<S: CommitStore + 'static, T: Task<S::Value> + Send + 'static>(
+    rt: &mut Runtime<S, T>,
+    spec: TaskSpec,
+    id: VTaskId,
+    task: T,
+) where T::Output: Send + 'static
     requires
-        handle.wf(),
         old(rt).wf(),
-        old(rt).state().log().len() == 2,
-        old(rt).state().log()[1].task_id == handle.task_id(),
-        old(rt).state().registered_outputs(handle.task_id(), handle.outputs()),
-        old(rt).state().completed().contains(old(rt).state().log()[0].task_id),
+        spawn_requires(old(rt).state(), id.id(), spec.view()),
 {
-    proof {
-        rt.state().lemma_prefix_published(1);
-    }
-    let _ = rt.join(handle);
+    let _ = rt.spawn_detached(spec, id, task);
+    let _ = rt.finish();
 }
 
 /// Task IDs are positions plus one: with T5 done before T4, the frontier stays at T4 (position 3), then skips to T6.
@@ -75,26 +56,6 @@ pub proof fn frontier_skips_done_tasks() {
     reveal_with_fuel(frontier, 6);
     assert(frontier(log, done) == 3);
     assert(frontier(log, done.insert(4)) == 5);
-}
-
-// Without the producer's completion, the task's input receipt is missing.
-#[cfg(reject_join_before_producer)]
-pub fn join_before_producer<S: CommitStore>(
-    rt: &mut Runtime<S>,
-    handle: TaskHandle<S, ()>,
-    obj: ObjId,
-)
-    requires
-        handle.wf(),
-        old(rt).wf(),
-        old(rt).state().log().len() == 2,
-        old(rt).state().log()[0].access_set.contains(obj),
-        old(rt).state().log()[1].access_set.contains(obj),
-        old(rt).state().log()[1].task_id == handle.task_id(),
-        old(rt).state().registered_outputs(handle.task_id(), handle.outputs()),
-        !old(rt).state().completed().contains(old(rt).state().log()[0].task_id),
-{
-    let _ = rt.join(handle);
 }
 
 // Recording a completion directly also needs the task's input receipts.

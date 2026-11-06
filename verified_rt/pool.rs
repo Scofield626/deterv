@@ -109,6 +109,15 @@ pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (
         no_pool_job_panics() ==> result is Ok,
 ;
 
+/// Re-raise a failed job's panic on the caller's thread; it never returns.
+#[verifier::external_body]
+pub fn propagate_panic<A>(error: String) -> (never: A)
+    ensures
+        false,
+{
+    panic!("{error}")
+}
+
 } // verus!
 #[verifier::external]
 impl TrustedPool {

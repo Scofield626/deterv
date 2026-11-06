@@ -7,8 +7,7 @@ use framework::spec::runtime::DeterministicRuntime;
 use framework::spec::task::{Task, TaskOutput, TaskView};
 use framework::store::CommitStore;
 use framework::types::*;
-use verified_rt::pool::no_pool_job_panics;
-use verified_rt::{Runtime, TaskHandle, TaskSpec};
+use verified_rt::{Runtime, TaskSpec};
 use vstd::prelude::*;
 
 verus! {
@@ -28,7 +27,7 @@ impl<V> Task<V> for Noop {
     }
 }
 
-pub fn allocation<S: CommitStore + 'static>(rt: &mut Runtime<S>)
+pub fn allocation<S: CommitStore + 'static>(rt: &mut Runtime<S, Noop>)
     requires
         old(rt).wf(),
         !old(rt).state().is_closed(),
@@ -45,48 +44,19 @@ pub fn allocation<S: CommitStore + 'static>(rt: &mut Runtime<S>)
 }
 
 /// `finish` closes registration once; a closed run allocates no task IDs.
-pub fn close_once<S: CommitStore + 'static>(rt: &mut Runtime<S>)
+pub fn close_once<S: CommitStore + 'static>(rt: &mut Runtime<S, Noop>)
     requires
         old(rt).wf(),
-        !old(rt).state().is_closed(),
-        old(rt).state().log().len() == 0,
-        no_pool_job_panics(),
 {
-    let _ = rt.finish((Vec::<TaskHandle<S, ()>>::new(), Vec::new()));
+    let _ = rt.finish();
     #[cfg(reject_double_close)]
-    let _ = rt.finish((Vec::<TaskHandle<S, ()>>::new(), Vec::new()));
+    let _ = rt.finish();
     #[cfg(reject_closed_allocation)]
     let _ = rt.next_task_id();
 }
 
-/// `finish` claims each terminal object once.
-pub fn claim_terminal_object_once<S: CommitStore + 'static>(
-    rt: &mut Runtime<S>,
-    handles: Vec<TaskHandle<S, ()>>,
-    obj: ObjId,
-    seq: SeqNum,
-)
-    requires
-        old(rt).wf(),
-        !old(rt).state().is_closed(),
-        no_pool_job_panics(),
-        handles.len() == old(rt).state().log().len(),
-        forall|i: int|
-            0 <= i < handles.len() ==> old(rt).spawned(#[trigger] handles@[i])
-                && handles@[i].task_id() == old(rt).state().log()[i].task_id,
-        old(rt).state().registered().dom() == ISet::<ObjId>::empty().insert(obj),
-        old(rt).state().registered()[obj] == seq,
-{
-    let mut terminals = Vec::new();
-    terminals.push((obj, seq));
-    #[cfg(reject_double_terminal_claim)]
-    terminals.push((obj, seq));
-    assert(terminals@[0].0 == obj);
-    let _ = rt.finish((handles, terminals));
-}
-
 /// Register a task that accesses `obj` at its initial version and writes nothing.
-fn spawn_first_access<S: CommitStore + 'static>(rt: &mut Runtime<S>, obj: ObjId) -> (ok: bool)
+fn spawn_first_access<S: CommitStore + 'static>(rt: &mut Runtime<S, Noop>, obj: ObjId) -> (ok: bool)
     requires
         old(rt).wf(),
         !old(rt).state().is_closed(),
@@ -110,12 +80,12 @@ fn spawn_first_access<S: CommitStore + 'static>(rt: &mut Runtime<S>, obj: ObjId)
         None => return false,
     };
     assert(spec.view()[0].0 == obj);
-    let _ = rt.spawn(spec, task, Noop);
+    rt.spawn(spec, task, Noop);
     true
 }
 
 /// An object's initial permit serves only its first registered access.
-pub fn first_access_once<S: CommitStore + 'static>(rt: &mut Runtime<S>, obj: ObjId)
+pub fn first_access_once<S: CommitStore + 'static>(rt: &mut Runtime<S, Noop>, obj: ObjId)
     requires
         old(rt).wf(),
         !old(rt).state().is_closed(),
@@ -129,7 +99,7 @@ pub fn first_access_once<S: CommitStore + 'static>(rt: &mut Runtime<S>, obj: Obj
             let mut slots = Vec::new();
             slots.push((obj, SeqNum { value: INITIAL_VERSION }));
             if let (Some(spec), Some(task)) = (TaskSpec::try_new(slots), rt.next_task_id()) {
-                let _ = rt.spawn(spec, task, Noop);
+                rt.spawn(spec, task, Noop);
             }
         }
     }

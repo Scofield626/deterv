@@ -1,16 +1,16 @@
 //! Join tasks under a frontier invariant, then collect terminal permits for the completion theorem.
 //! `finish` implements the top-level `DeterministicRuntime` statement for the registration log.
 //! Eventual return also needs the scheduling and termination assumptions in `docs/verus-tcb.md`.
-use super::pool::no_pool_job_panics;
+use super::pool::propagate_panic;
 use super::refinement::{handle_tasks, lemma_serial_values};
 use super::runtime::Runtime;
 use super::spec::{agrees, values_after_log};
 use super::task::collect_terminal_permit;
 use super::vdc::input_versions;
-use super::{TaskHandle, TerminalPermits};
+use super::TerminalPermits;
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::{log_task_ids, sequential_execution, Transaction};
-use crate::framework::spec::task::{sequential_outputs, TaskOutput, TaskSemantics};
+use crate::framework::spec::task::{sequential_outputs, task_semantics, Task, TaskOutput};
 use crate::framework::store::CommitStore;
 use crate::framework::types::*;
 use vstd::prelude::*;
@@ -55,58 +55,18 @@ pub proof fn lemma_frontier_monotone(log: Seq<Transaction>, done: ISet<TaskId>, 
     lemma_frontier(log, later);
 }
 
-impl<S: CommitStore, R> DeterministicRuntime<
-    S::Value,
-    (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>),
-> for Runtime<S> {
-    type Result = R;
-
-    type Done = (Vec<R>, Tracked<TerminalPermits>);
-
-    /// Handles cover the registration log in its order; terminal slots cover each registered
-    /// object once, at its final version.
-    open spec fn ready(&self, pending: (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>)) -> bool {
-        let (handles, terminals) = pending;
-        &&& self.wf()
-        &&& !self.state().is_closed()
-        &&& no_pool_job_panics()
-        &&& handles.len() == self.state().log().len()
-        &&& forall|i: int|
-            0 <= i < handles.len() ==> self.spawned(#[trigger] handles@[i]) && handles@[i].task_id()
-                == self.state().log()[i].task_id
-        &&& forall|i: int|
-            0 <= i < terminals.len() ==> self.state().registered().contains_key(
-                (#[trigger] terminals@[i]).0,
-            ) && self.state().registered()[terminals@[i].0] == terminals@[i].1
-        &&& forall|i: int, j: int|
-            0 <= i < j < terminals.len() ==> (#[trigger] terminals@[i]).0 != (
-            #[trigger] terminals@[j]).0
-        &&& forall|obj: ObjId| #[trigger]
-            self.state().registered().contains_key(obj) ==> exists|i: int|
-                0 <= i < terminals.len() && (#[trigger] terminals@[i]).0 == obj
+impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S::Value, T> for Runtime<S, T> {
+    open spec fn tasks(&self) -> Seq<T> {
+        self.spawned_tasks()
     }
 
-    /// Each object's value at its initial version.
-    open spec fn initial(&self, pending: (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>)) -> IMap<
-        ObjId,
-        S::Value,
-    > {
+    /// Each object's value at the initial version.
+    open spec fn init_state(&self) -> IMap<ObjId, S::Value> {
         values_after_log(self.store_view(), self.state().auth_ids(), self.state().log(), 0)
     }
 
-    /// Each logged task's specification, in log order.
-    open spec fn tasks(&self, pending: (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>)) -> Seq<
-        TaskSemantics<S::Value, R>,
-    > {
-        handle_tasks(pending.0@)
-    }
-
-    open spec fn results(&self, done: (Vec<R>, Tracked<TerminalPermits>)) -> Seq<R> {
-        done.0@
-    }
-
-    /// Each object's value at its final version; terminal permits hold those of accessed objects.
-    open spec fn values(&self, done: (Vec<R>, Tracked<TerminalPermits>)) -> IMap<ObjId, S::Value> {
+    /// Each object's value at its version after every logged task.
+    open spec fn final_state(&self) -> IMap<ObjId, S::Value> {
         values_after_log(
             self.store_view(),
             self.state().auth_ids(),
@@ -115,27 +75,29 @@ impl<S: CommitStore, R> DeterministicRuntime<
         )
     }
 
-    /// Complete a registered run, joining tasks in log order and collecting every terminal permit.
-    /// The returning result also certifies all task IDs and serial object versions.
-    fn finish(&mut self, pending: (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>)) -> (output: (
-        Vec<R>,
-        Tracked<TerminalPermits>,
-    ))
+    open spec fn wf(&self) -> bool {
+        self.is_open() && self.tracks()
+    }
+
+    /// Close registration, join tasks in log order, and collect every final permit.
+    /// Its return also certifies all task IDs and serial object versions.
+    fn finish(&mut self) -> (results: Vec<T::Output>)
         ensures
-            self.wf(),
-            self.same_inputs(old(self)),
             self.state().is_closed(),
             self.state().log() == old(self).state().log(),
-            self.state().registered() == old(self).state().registered(),
             self.state().completed() == log_task_ids(old(self).state().log()),
-            self.state().terminal_matches(output.1@),
-            self.state().final_state(output.1@) == sequential_execution(old(self).state().log()),
-            output.0.len() == pending.0.len(),
+            self.state().terminal_matches(self.terminal_permits()),
+            self.state().final_state(self.terminal_permits()) == sequential_execution(
+                old(self).state().log(),
+            ),
     {
         broadcast use vstd::seq::group_seq_lemmas;
 
-        let (handles, terminals) = pending;
+        let mut handles = Vec::new();
+        core::mem::swap(&mut handles, &mut self.handles);
         let ghost store = self.store_view();
+        let ghost tasks = self.tasks@;
+        let ghost objects = self.objects@;
         let vdc = &mut self.vdc;
         let tracked state = self.state.borrow_mut();
         let ghost authorities = self.authorities@;
@@ -156,7 +118,6 @@ impl<S: CommitStore, R> DeterministicRuntime<
                 join.seq() == jobs,
                 jobs.len() == log.len(),
                 results.len() == join.index(),
-                no_pool_job_panics(),
                 state.wf(),
                 state.is_closed(),
                 state.log() == log,
@@ -183,7 +144,11 @@ impl<S: CommitStore, R> DeterministicRuntime<
                 lemma_frontier(log, state.completed());
                 state.lemma_prefix_published(join.index());
             }
-            results.push(handle.join_with_state(Tracked(state)).unwrap());
+            let value = match handle.join_with_state(Tracked(state)) {
+                Ok(value) => value,
+                Err(error) => propagate_panic(error),
+            };
+            results.push(value);
             proof {
                 // Recording the joined task keeps the join index at or below the frontier.
                 lemma_frontier_monotone(log, before, state.completed());
@@ -199,18 +164,25 @@ impl<S: CommitStore, R> DeterministicRuntime<
                 jobs[i].lemma_input_versions(*state, i);
             }
             lemma_serial_values(store, auth_ids, log, jobs);
+            assert(handle_tasks(jobs) =~= task_semantics(tasks));
             assert(results@ =~= sequential_outputs(
                 values_after_log(store, auth_ids, log, 0),
                 handle_tasks(jobs),
-            ).map_values(|o: TaskOutput<S::Value, R>| o.result));
+            ).map_values(|o: TaskOutput<S::Value, T::Output>| o.result));
+            // Before any claim, each registered object has a pending cell, so it has an authority.
+            assert forall|obj: ObjId| #[trigger]
+                registered.contains_key(obj) implies auth_ids.contains_key(obj) by {
+                assert(vdc.pending().contains_key(obj));
+            }
         }
 
         // The last accessor's receipt lets collection take each final permit without waiting.
-        let ghost slots = terminals@;
         let tracked mut permits = TerminalPermits::empty();
-        for terminal in collect: terminals.into_iter()
+        let mut i = 0;
+        while i < self.objects.len()
             invariant
-                collect.seq() == slots,
+                self.objects@ == objects,
+                0 <= i <= objects.len(),
                 state.wf(),
                 state.is_closed(),
                 state.log() == log,
@@ -221,31 +193,31 @@ impl<S: CommitStore, R> DeterministicRuntime<
                 state.terminal_matches(permits),
                 state.claimed_terminal_objects() == ISet::new(
                     |obj: ObjId|
-                        exists|i: int| 0 <= i < collect.index() && (#[trigger] slots[i]).0 == obj,
+                        registered.contains_key(obj) && exists|k: int|
+                            0 <= k < i && #[trigger] objects[k] == obj,
                 ),
-                forall|i: int|
-                    0 <= i < slots.len() ==> registered.contains_key((#[trigger] slots[i]).0)
-                        && registered[slots[i].0] == slots[i].1,
-                forall|i: int, j: int|
-                    0 <= i < j < slots.len() ==> (#[trigger] slots[i]).0 != (#[trigger] slots[j]).0,
+                forall|k: int, l: int|
+                    0 <= k < l < objects.len() ==> (#[trigger] objects[k]) != (#[trigger] objects[l]),
+                forall|obj: ObjId| #[trigger] auth_ids.contains_key(obj) <==> objects.contains(obj),
                 forall|obj: ObjId| #[trigger]
-                    registered.contains_key(obj) ==> exists|i: int|
-                        0 <= i < slots.len() && (#[trigger] slots[i]).0 == obj,
+                    registered.contains_key(obj) ==> auth_ids.contains_key(obj),
                 forall|obj: ObjId| #[trigger]
                     registered.contains_key(obj) ==> state.receipt_slots().contains(
                         (obj, registered[obj]),
                     ),
+            decreases objects.len() - i,
         {
-            proof {
-                assert(vdc.pending().contains_key(terminal.0));
+            let obj = self.objects[i];
+            if vdc.is_pending(obj) {
+                collect_terminal_permit(
+                    vdc,
+                    obj,
+                    Ghost(registered[obj]),
+                    Tracked(state),
+                    Tracked(&mut permits),
+                );
             }
-            collect_terminal_permit(
-                vdc,
-                terminal.0,
-                terminal.1,
-                Tracked(state),
-                Tracked(&mut permits),
-            );
+            i += 1;
         }
 
         // Full completion and terminal ownership discharge the existing safety theorem.
@@ -253,7 +225,8 @@ impl<S: CommitStore, R> DeterministicRuntime<
             assert(state.claimed_terminal_objects() =~= registered.dom());
             state.finish(&permits);
         }
-        (results, Tracked(permits))
+        self.permits = Tracked(permits);
+        results
     }
 }
 

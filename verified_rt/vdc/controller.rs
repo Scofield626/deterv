@@ -56,15 +56,27 @@ pub struct Vdc {
 }
 
 impl Vdc {
+    /// Whether `obj` has a cell whose consumer is unassigned.
+    pub(crate) fn is_pending(&self, obj: ObjId) -> (pending: bool)
+        ensures
+            pending == self.pending().contains_key(obj),
+    {
+        proof {
+            // Trust ObjId's derived Hash, Eq, and Clone implementations; see docs/verus-tcb.md.
+            assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
+            assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
+        }
+        self.map.contains_key(&obj)
+    }
+
     /// Move the sole consumer capability out of the registry; publication may still be pending.
-    pub(super) fn claim_consumer(&mut self, slot: ObjKey) -> (entry: AuthorityCellEntry)
+    pub(super) fn claim_consumer(&mut self, obj: ObjId) -> (entry: AuthorityCellEntry)
         requires
-            old(self).pending().contains_key(slot.0),
-            old(self).pending()[slot.0].slot() == slot,
+            old(self).pending().contains_key(obj),
         ensures
             self.next_id() == old(self).next_id(),
-            self.pending() == old(self).pending().remove(slot.0),
-            entry.cell == old(self).pending()[slot.0],
+            self.pending() == old(self).pending().remove(obj),
+            entry.cell == old(self).pending()[obj],
             entry.take_cap@.instance_id() == entry.cell.inst_id(),
             entry.take_cap@.value(),
     {
@@ -74,10 +86,10 @@ impl Vdc {
             assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
             assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
         }
-        let entry = self.map.remove(&slot.0).unwrap();
+        let entry = self.map.remove(&obj).unwrap();
         proof {
             use_type_invariant(&entry);
-            assert(self.pending() =~= before.remove(slot.0));
+            assert(self.pending() =~= before.remove(obj));
         }
         entry
     }

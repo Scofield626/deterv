@@ -37,7 +37,6 @@ vdc_ownership
 vdc_ownership reject_contradiction $assert|$pre
 vdc_ownership reject_double_close $assert|$pre
 vdc_ownership reject_closed_allocation $assert|$pre
-vdc_ownership reject_double_terminal_claim $assert|$pre
 vdc_ownership reject_repeated_first_access $assert|$pre
 access_contract
 access_contract reject_unpermitted_write $pre
@@ -45,11 +44,8 @@ completion
 completion reject_missing_completion $pre
 completion reject_foreign_terminal $pre
 completion reject_wrong_terminal_version $pre
-completion reject_join_before_producer $pre
 completion reject_record_before_producer $pre
-completion reject_pessimistic_pool_success $pre
-completion reject_run_handle_coverage $pre
-completion reject_run_terminal_coverage $pre
+completion reject_detached_finish $pre
 predecessor
 predecessor reject_stale_predecessor $assert
 predecessor reject_stale_version $assert
@@ -71,8 +67,6 @@ application reject_reordered_writes $pre|$moved
 application reject_reused_application $pre|$moved
 optimistic_contract
 optimistic_contract reject_uncleared_epoch_local_committed $pre
-optimistic_contract reject_optimistic_pool_success $pre
-optimistic_contract reject_optimistic_callback_success $pre
 optimistic_read_set
 EOF
 wait_jobs

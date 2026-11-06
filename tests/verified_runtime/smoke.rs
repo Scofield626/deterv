@@ -1,8 +1,22 @@
 use std::process;
 
-use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
+use super::runtime::{init_runtime, obj_id, seq_num, spawn_task, DirectRuntime, Reader};
 use crate::framework::spec::runtime::DeterministicRuntime;
+use crate::framework::types::{ObjId, SeqNum};
 use vstd::prelude::*;
+
+/// A boxed closure, so one run can spawn different closures.
+type Boxed<R> = Box<dyn Fn(&mut Reader<u64>) -> (R, Vec<(ObjId, u64)>) + Send>;
+
+/// Spawn `body` into a run of boxed closures.
+#[verifier::external]
+fn spawn<R: Send + 'static>(
+    rt: &mut DirectRuntime<Boxed<R>>,
+    obj_versions: Vec<(ObjId, SeqNum)>,
+    body: impl Fn(&mut Reader<u64>) -> (R, Vec<(ObjId, u64)>) + Send + 'static,
+) {
+    spawn_task(rt, obj_versions, Box::new(body) as Boxed<R>)
+}
 
 pub struct SmokeCaseResult {
     pub name: &'static str,
@@ -101,23 +115,11 @@ pub fn smoke_independent_tasks() -> (ok: bool) {
     let init_objs = vec![obj_id(10), obj_id(11), obj_id(12)];
     let mut rt = init_runtime(4, &init_objs);
 
-    let h1 = spawn_task(
-        &mut rt,
-        vec![(obj_id(10), seq_num(2))],
-        move |_store| ((), vec![(obj_id(10), 100)]),
-    );
-    let h2 = spawn_task(
-        &mut rt,
-        vec![(obj_id(11), seq_num(2))],
-        move |_store| ((), vec![(obj_id(11), 101)]),
-    );
-    let h3 = spawn_task(
-        &mut rt,
-        vec![(obj_id(12), seq_num(2))],
-        move |_store| ((), vec![(obj_id(12), 102)]),
-    );
+    spawn(&mut rt, vec![(obj_id(10), seq_num(2))], move |_store| ((), vec![(obj_id(10), 100)]));
+    spawn(&mut rt, vec![(obj_id(11), seq_num(2))], move |_store| ((), vec![(obj_id(11), 101)]));
+    spawn(&mut rt, vec![(obj_id(12), seq_num(2))], move |_store| ((), vec![(obj_id(12), 102)]));
 
-    let joined = [h1, h2, h3].into_iter().all(|h| rt.join(h).is_ok());
+    let joined = rt.finish().len() == 3;
     let store = rt.store();
     let store_ok = store.read(&obj_id(10)) == Some(100) && store.read(&obj_id(11)) == Some(101)
         && store.read(&obj_id(12)) == Some(102);
@@ -130,8 +132,8 @@ pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
     let a = obj_id(1);
     let b = obj_id(2);
     let mut rt = init_runtime(1, &vec![a, b]);
-    let first = spawn_task(&mut rt, vec![(a, seq_num(2))], move |_| ((), vec![(a, 7)]));
-    let mixed = spawn_task(
+    spawn(&mut rt, vec![(a, seq_num(2))], move |_| (0, vec![(a, 7)]));
+    spawn(
         &mut rt,
         vec![(a, seq_num(3)), (b, seq_num(2))],
         move |view|
@@ -140,8 +142,7 @@ pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
                 (value, vec![(b, value + 1)])
             },
     );
-    let joined = rt.join(first).is_ok() && rt.join(mixed) == Ok(7);
-    let passed = joined && rt.store().read(&b) == Some(8);
+    let passed = rt.finish() == vec![0, 7] && rt.store().read(&b) == Some(8);
     rt.into_pool(|pool| pool.shutdown());
     passed
 }
@@ -153,7 +154,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
     let mut rt = init_runtime(4, &init_objs);
 
     let (release, wait) = std::sync::mpsc::channel();
-    let h1 = spawn_task(
+    spawn(
         &mut rt,
         vec![(obj, seq_num(2))],
         move |_store|
@@ -162,14 +163,13 @@ pub fn smoke_linear_chain() -> (ok: bool) {
                 ((), vec![(obj, 1)])
             },
     );
-    let h2 = spawn_task(&mut rt, vec![(obj, seq_num(3))], move |_store| ((), vec![(obj, 2)]));
-    let h3 = spawn_task(&mut rt, vec![(obj, seq_num(4))], move |_store| ((), vec![(obj, 3)]));
+    spawn(&mut rt, vec![(obj, seq_num(3))], move |_store| ((), vec![(obj, 2)]));
+    spawn(&mut rt, vec![(obj, seq_num(4))], move |_store| ((), vec![(obj, 3)]));
 
     // Register the whole chain before the first publication.
     release.send(()).expect("first publisher is waiting");
     // `finish` closes registration, joins in log order, and collects the final permit.
-    let (results, _) = rt.finish((vec![h1, h2, h3], vec![(obj, seq_num(5))]));
-    let store_ok = results.len() == 3 && rt.store().read(&obj) == Some(3);
+    let store_ok = rt.finish().len() == 3 && rt.store().read(&obj) == Some(3);
     rt.into_pool(|pool| pool.shutdown());
     store_ok
 }
@@ -181,20 +181,20 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
     let init_objs = vec![obj_a, obj_b];
     let mut rt = init_runtime(4, &init_objs);
 
-    let t1 = spawn_task(
+    spawn(
         &mut rt,
         vec![(obj_a, seq_num(2)), (obj_b, seq_num(2))],
         move |_store| ((), vec![(obj_a, 10), (obj_b, 20)]),
     );
-    let t2 = spawn_task(&mut rt, vec![(obj_a, seq_num(3))], move |_store| ((), vec![(obj_a, 11)]));
-    let t3 = spawn_task(&mut rt, vec![(obj_b, seq_num(3))], move |_store| ((), vec![(obj_b, 21)]));
-    let t4 = spawn_task(
+    spawn(&mut rt, vec![(obj_a, seq_num(3))], move |_store| ((), vec![(obj_a, 11)]));
+    spawn(&mut rt, vec![(obj_b, seq_num(3))], move |_store| ((), vec![(obj_b, 21)]));
+    spawn(
         &mut rt,
         vec![(obj_a, seq_num(4)), (obj_b, seq_num(4))],
         move |_store| ((), vec![(obj_a, 12), (obj_b, 22)]),
     );
 
-    let joined = [t1, t2, t3, t4].into_iter().all(|t| rt.join(t).is_ok());
+    let joined = rt.finish().len() == 4;
     let store_ok = rt.store().read(&obj_a) == Some(12) && rt.store().read(&obj_b) == Some(22);
     rt.into_pool(|pool| pool.shutdown());
     joined && store_ok
@@ -206,31 +206,21 @@ pub fn smoke_store_visibility() -> (ok: bool) {
     let init_objs = vec![obj];
     let mut rt = init_runtime(4, &init_objs);
 
-    let t1 = spawn_task(&mut rt, vec![(obj, seq_num(2))], move |_store| ((), vec![(obj, 55)]));
-    let t2 = spawn_task(
+    spawn(&mut rt, vec![(obj, seq_num(2))], move |_store| (true, vec![(obj, 55)]));
+    spawn(
         &mut rt,
         vec![(obj, seq_num(3))],
-        move |read_store|
-            {
-                let observed = read_store.get(obj) == Some(55);
-                (observed, vec![])
-            },
+        move |read_store| (read_store.get(obj) == Some(55), vec![]),
     );
-
-    let t3 = spawn_task(
+    spawn(
         &mut rt,
         vec![(obj, seq_num(4))],
         move |read_store| (read_store.get(obj) == Some(55), vec![(obj, 99)]),
     );
-    let first_ok = rt.join(t1).is_ok();
-    let second_ok = match rt.join(t2) {
-        Ok(result) => result,
-        Err(_) => false,
-    };
-    let third_ok = rt.join(t3) == Ok(true);
+    let joined = rt.finish() == vec![true, true, true];
     let store_ok = rt.store().read(&obj) == Some(99);
     rt.into_pool(|pool| pool.shutdown());
-    first_ok && second_ok && third_ok && store_ok
+    joined && store_ok
 }
 
 #[verifier::external_body]
@@ -238,9 +228,10 @@ pub fn smoke_access_rejection() -> (ok: bool) {
     let x = obj_id(81);
     let y = obj_id(82);
     let mut rt = init_runtime(2, &vec![x, y]);
-    let writer = spawn_task(&mut rt, vec![(x, seq_num(2))], move |_| ((), vec![(y, 1)]));
-    let reader = spawn_task(&mut rt, vec![(y, seq_num(2))], move |view| (view.get(x), vec![]));
-    let rejected = rt.join(writer).is_err() && rt.join(reader).is_err();
+    spawn(&mut rt, vec![(x, seq_num(2))], move |_| (None, vec![(y, 1)]));
+    spawn(&mut rt, vec![(y, seq_num(2))], move |view| (view.get(x), vec![]));
+    // The first rejected task panics its worker, and `finish` propagates the panic.
+    let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.finish())).is_err();
     let untouched = rt.store().read(&x).is_none() && rt.store().read(&y).is_none();
     rt.into_pool(|pool| pool.shutdown());
     rejected && untouched

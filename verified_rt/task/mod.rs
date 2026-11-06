@@ -181,7 +181,7 @@ impl<S: CommitStore, R> TaskHandle<S, R> {
 pub(crate) fn collect_terminal_permit(
     vdc: &mut Vdc,
     obj: ObjId,
-    terminal: SeqNum,
+    Ghost(terminal): Ghost<SeqNum>,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(terminal_permits): Tracked<&mut TerminalPermits>,
 )
@@ -214,7 +214,7 @@ pub(crate) fn collect_terminal_permit(
     let ghost auth_ids = vdc_state.auth_ids();
     let (cell, take_cap) = vdc.take_terminal_cell(
         obj,
-        terminal,
+        Ghost(terminal),
         Ghost(auth_ids),
         Tracked(vdc_state),
     );

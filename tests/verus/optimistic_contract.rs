@@ -10,10 +10,10 @@ use framework::proof::history::lemma_append;
 use framework::spec::history::*;
 use framework::spec::runtime::DeterministicRuntime;
 use framework::spec::task::*;
-use framework::store::{CommitStore, Optimistic, StoreHandle};
+use framework::store::{CommitStore, StoreHandle};
 use framework::types::*;
 use verified_optimistic_rt::{
-    invoked_as, no_panic, run_epoch, EpochOutput, InMemoryOptimisticStore, ReadView,
+    invoked_as, no_panic, run_epoch, InMemoryOptimisticStore, ReadView,
 };
 use verified_rt::pool::no_pool_job_panics;
 use verified_rt::task::spawn_requires;
@@ -145,33 +145,35 @@ pub fn chained_epochs(
 
 type St = InMemoryOptimisticStore<u64>;
 
-/// The runtime completion theorem exposes completion and serial results for arbitrary finite input.
-/// Omitting either no-panic premise must fail.
-pub fn conditional_serial_completion<'a, T: Task<u64, Output = Option<u64>> + Send + 'static>(
-    rt: &mut verified_optimistic_rt::Runtime<'a, St>,
-    store: StoreHandle<St, Optimistic>,
-    tasks: Vec<T>,
-) -> (output: EpochOutput<St, Option<u64>, T>)
-    requires
-        !cfg!(reject_optimistic_pool_success) ==> no_pool_job_panics(),
-        forall|j: int|
-            0 <= j < tasks.len() && !cfg!(reject_optimistic_callback_success) ==> no_panic(
-                #[trigger] tasks@[j],
-            ),
-        old(rt).epoch_local_committed.values() == IMap::<ObjId, u64>::empty(),
-    ensures
-        output.completed(tasks@, store.values()),
-        output.result_values() == sequential_outputs(
-            store.values(),
-            task_semantics(tasks@),
-        ).map_values(|o: TaskOutput<u64, Option<u64>>| o.result),
-        output.storage_values() == values_after(
-            store.values(),
-            sequential_outputs(store.values(), task_semantics(tasks@)),
-        ),
-        final(rt).epoch_local_committed.values() == IMap::<ObjId, u64>::empty(),
-{
-    rt.finish((store, tasks))
+type OptRuntime<'a> = verified_optimistic_rt::Runtime<'a, St, Probe>;
+
+/// Each `finish` starts the next epoch from the previous one's final state.
+pub fn streaming_epochs(
+    pool: &TrustedPool,
+    storage: InMemoryOptimisticStore<u64>,
+    epoch_local_committed: InMemoryOptimisticStore<u64>,
+) {
+    let x = ObjId { id: 0 };
+    // Return the current value of `x`, then overwrite it with 7.
+    let task = Probe { read: Some(x), write: Some((x, 7)) };
+    let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
+    epoch_local_committed.clear();
+    let mut rt: OptRuntime = verified_optimistic_rt::Runtime::new(
+        pool,
+        StoreHandle::new_optimistic(storage),
+        epoch_local_committed,
+    );
+    rt.submit(task);
+    let _ = rt.finish();
+    rt.submit(task);
+    let results = rt.finish();
+    proof {
+        reveal_with_fuel(sequential_outputs, 2);
+        reveal_with_fuel(values_after, 2);
+        reveal_with_fuel(apply_writes, 2);
+    }
+    // The second epoch reads the first epoch's write.
+    assert(results@[0] == Some(7u64));
 }
 
 /// A task that follows its specification gets the sequential results and stored values.
@@ -282,37 +284,34 @@ pub fn observed_write(
     }
 }
 
-/// Both runtimes invoke one task value, and both results follow its specification.
+/// Both runtimes run one task value, and both results follow its specification.
 pub fn shared_task<S: CommitStore<Value = u64> + 'static>(
-    rt: &mut Runtime<S>,
+    rt: &mut Runtime<S, Probe>,
     spec: TaskSpec,
     id: VTaskId,
-    pool: &TrustedPool,
-    storage: InMemoryOptimisticStore<u64>,
-    epoch_local_committed: InMemoryOptimisticStore<u64>,
+    opt: &mut OptRuntime,
 )
     requires
         old(rt).wf(),
+        old(rt).tasks().len() == 0,
         spawn_requires(old(rt).state(), id.id(), spec.view()),
+        old(opt).wf(),
+        old(opt).tasks().len() == 0,
 {
     let task = Probe { read: Some(ObjId { id: 0 }), write: None };
-    let ghost inputs = rt.inputs(spec.view());
-    let handle = rt.spawn(spec, id, task);
-    assert(handle.result() == task.semantics(inputs).result);
-    let mut tasks = Vec::new();
-    tasks.push(task);
-    let ghost input = tasks@;
-    let store = StoreHandle::new_optimistic(storage);
-    let ghost initial = store.values();
-    let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
-    epoch_local_committed.clear();
-    if let Ok(output) = run_epoch(store, &mut epoch_local_committed, pool, tasks) {
-        proof {
-            output.lemma_serial_results(input, initial);
-            reveal_with_fuel(sequential_outputs, 2);
-        }
-        assert(output.result_values()[0] == task.semantics(initial).result);
+    proof {
+        reveal_with_fuel(sequential_outputs, 2);
     }
+    let ghost initial = rt.init_state();
+    rt.spawn(spec, id, task);
+    assert(rt.tasks() =~= seq![task]);
+    let results = rt.finish();
+    assert(results@[0] == task.semantics(initial).result);
+    let ghost initial = opt.init_state();
+    opt.submit(task);
+    assert(opt.tasks() =~= seq![task]);
+    let results = opt.finish();
+    assert(results@[0] == task.semantics(initial).result);
 }
 
 } // verus!

@@ -1,17 +1,17 @@
 # expect: verified_rt/liveness.rs: invariant not satisfied at end of loop body
 --- a/verified_rt/liveness.rs
 +++ b/verified_rt/liveness.rs
-@@ -182,13 +182,6 @@
-             proof {
-                 assert(vdc.pending().contains_key(terminal.0));
+@@ -209,13 +209,6 @@
+         {
+             let obj = self.objects[i];
+             if vdc.is_pending(obj) {
+-                collect_terminal_permit(
+-                    vdc,
+-                    obj,
+-                    Ghost(registered[obj]),
+-                    Tracked(state),
+-                    Tracked(&mut permits),
+-                );
              }
--            collect_terminal_permit(
--                vdc,
--                terminal.0,
--                terminal.1,
--                Tracked(state),
--                Tracked(&mut permits),
--            );
+             i += 1;
          }
- 
-         // Full completion and terminal ownership discharge the existing safety theorem.

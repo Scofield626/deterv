@@ -1,55 +1,45 @@
-//! The top-level result: a runtime finishes its tasks as if it ran their specifications in order.
+//! The top-level result: a runtime finishes its tasks as if it ran them one at a time.
 //!
 //! As in VNR's `NodeReplicatedT`, the statement is a trait; `theorems.rs` names both implementations.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
-use super::task::{sequential_outputs, values_after, TaskOutput, TaskSemantics};
+use super::task::{sequential_outputs, task_semantics, values_after, Task, TaskOutput};
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
 
-/// A runtime whose `finish` completes `Pending` tasks with the results and stored values
-/// of running their specifications one at a time, in the runtime's serial order.
-/// `Pending` holds the tasks to run, or handles to tasks already spawned.
-pub trait DeterministicRuntime<V, Pending> {
-    /// Each task's result.
-    type Result;
+/// Runs tasks, possibly concurrently, with the effect of running them one at a time in order.
+pub trait DeterministicRuntime<V, T: Task<V>> {
+    /// Submitted tasks, in order.
+    spec fn tasks(&self) -> Seq<T>;
 
-    /// What `finish` returns: the results and access to the stored values.
-    type Done;
+    /// State before the first task.
+    spec fn init_state(&self) -> IMap<ObjId, V>;
 
-    /// `finish` may complete `pending`.
-    spec fn ready(&self, pending: Pending) -> bool;
+    /// State after `finish`.
+    spec fn final_state(&self) -> IMap<ObjId, V>;
 
-    /// Stored values before the pending tasks run.
-    spec fn initial(&self, pending: Pending) -> IMap<ObjId, V>;
+    /// The well-formedness invariant: physical fields with spec view.
+    spec fn wf(&self) -> bool;
 
-    /// Each pending task's specification, in serial order.
-    spec fn tasks(&self, pending: Pending) -> Seq<TaskSemantics<V, Self::Result>>;
-
-    /// Each task's result, in serial order.
-    spec fn results(&self, done: Self::Done) -> Seq<Self::Result>;
-
-    /// Stored values after the pending tasks run.
-    spec fn values(&self, done: Self::Done) -> IMap<ObjId, V>;
-
-    fn finish(&mut self, pending: Pending) -> (done: Self::Done)
+    /// Returns each task's result as if run one at a time; panics if a task panics.
+    fn finish(&mut self) -> (results: Vec<T::Output>)
         requires
-            old(self).ready(pending),
+            old(self).wf(),
         ensures
             ({
-                let initial = old(self).initial(pending);
-                let outputs = sequential_outputs(initial, old(self).tasks(pending));
-                &&& self.results(done) == outputs.map_values(
-                    |o: TaskOutput<V, Self::Result>| o.result,
-                )
-                &&& self.values(done) == values_after(initial, outputs)
+                let serial = sequential_outputs(
+                    old(self).init_state(),
+                    task_semantics(old(self).tasks()),
+                );
+                &&& results@ == serial.map_values(|o: TaskOutput<V, T::Output>| o.result)
+                &&& self.final_state() == values_after(old(self).init_state(), serial)
             }),
     ;
 }
 
-/// Holds only where `X` implements the statement above; Verus checks that impl's `finish`.
-pub open spec fn deterministic<V, Pending, X: DeterministicRuntime<V, Pending>>() -> bool {
+/// Holds only if `X` implements `DeterministicRuntime`.
+pub open spec fn deterministic<V, T: Task<V>, X: DeterministicRuntime<V, T>>() -> bool {
     true
 }
 

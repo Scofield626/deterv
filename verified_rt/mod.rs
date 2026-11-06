@@ -16,7 +16,7 @@
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `spec`   | `Authorities`, their controller agreement, `TerminalPermits`, and refinement views |
 //! | `refinement` | `VdcState::finish` connects completion to sequential versions; `lemma_serial_values` connects committed writes to sequential values |
-//! | `runtime` | `Runtime`: one handle for the pool, store, controller, and proof state |
+//! | `runtime` | `Runtime`: one handle for the pool, store, controller, proof state, and task handles |
 //! | `task`    | Registration and the worker lifecycle behind `Runtime::spawn` |
 //! | `liveness` | `Runtime::finish` composes joins, terminal collection, completion, and serial values |
 //!

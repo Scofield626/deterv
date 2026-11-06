@@ -100,7 +100,7 @@ Its inputs therefore agree with the values the earlier outputs leave on its decl
 The other premises follow from each worker's proof, and the theorem gives the sequential outputs.
 Untouched objects keep their initial values at `INITIAL_VERSION`.
 Empty-footprint tasks leave the store unchanged but still require a successful join.
-`Runtime::finish` requires `spawned` for each handle, which checks its registered successor cells, store, and authorities; beyond that, the origin of empty-access handles is assumed.
+The runtime creates and keeps every task's handle, so no handle comes from another run.
 
 Physical writes are not an atomic batch.
 Compliant tasks cannot observe partial application because the worker holds all permits until after application.
@@ -117,7 +117,7 @@ Mutation checks reject omitted, substituted, or late application and reject call
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
 
-`Runtime::finish` composes producer-first joins and terminal collection with `VdcState::finish` and `lemma_serial_values` under the no-panic pool hypothesis.
+`Runtime::finish` composes producer-first joins and terminal collection with `VdcState::finish` and `lemma_serial_values`; a failed join re-raises its panic.
 Its returning result certifies all registered task IDs, serial object versions, and serial results and stored values.
 It implements `DeterministicRuntime`, the top-level statement in `framework/spec/runtime.rs`, which `theorems.rs` names for both runtimes.
 The [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions) supply the separate eventual-return argument.
@@ -160,8 +160,8 @@ Under that contract, `EpochOutput::lemma_serial_results` proves that results and
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
 A verified caller invokes `output.lemma_serial_results(tasks, initial)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
 Alternatively, `Runtime::finish`, the optimistic `DeterministicRuntime` implementation, composes the success and serial-result contracts in the runtime API.
-It requires the no-panic hypotheses, calls `run_epoch`, and applies `lemma_serial_results` to its successful output.
-Its returning output completes every input task, has serial results and storage values, and leaves the epoch-local committed store empty.
+It runs `run_epoch` over the submitted tasks, re-raises a failed epoch's panic, and applies `lemma_serial_results` to its successful output.
+Its returning results are serial, the store holds the serial values, and the next epoch starts from them.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and the `Task::run` postcondition supply the contract and read-coverage premises.
 The committed history is `sequential` for any tasks (`EpochOutput::lemma_history_sequential`), so each committed read observed the value left by the preceding commits; this supplies input agreement.
