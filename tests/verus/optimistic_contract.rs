@@ -97,7 +97,7 @@ pub fn completion_contract(
     let mut store = Arc::new(StoreHandle::new_optimistic(storage));
     let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
     epoch_local_committed.clear();
-    let ghost initial = (*store).values();
+    let ghost initial = store.values();
     match run_epoch(&mut store, &mut epoch_local_committed, pool, tasks) {
         Ok(output) => {
             assert(output.completed(input, initial));
@@ -187,7 +187,7 @@ pub fn serial_results(
     let mut store = Arc::new(StoreHandle::new_optimistic(storage));
     let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
     epoch_local_committed.clear();
-    let ghost initial = (*store).values();
+    let ghost initial = store.values();
     if let Ok(output) = run_epoch(&mut store, &mut epoch_local_committed, pool, tasks) {
         // Apply the epoch theorem with each task's specification.
         proof {
@@ -199,7 +199,7 @@ pub fn serial_results(
         let results = output.results();
         assert(results@[0] == initial.get(x));
         assert(results@[1] == Some(7u64));
-        assert((*store).values().get(x) == Some(7u64));
+        assert(store.values().get(x) == Some(7u64));
     }
 }
 
@@ -240,7 +240,7 @@ pub fn observed_write(
     let mut store = Arc::new(StoreHandle::new_optimistic(storage));
     let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
     epoch_local_committed.clear();
-    let ghost initial = (*store).values();
+    let ghost initial = store.values();
     if let Ok(output) = run_epoch(&mut store, &mut epoch_local_committed, pool, tasks) {
         proof {
             output.lemma_history_sequential(input, initial);

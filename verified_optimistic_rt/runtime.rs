@@ -108,12 +108,12 @@ impl<'a, S, T> DeterministicRuntime<S, T> for Runtime<'a, S, T> where
 
     /// The store's values, which the in-flight epoch starts from.
     closed spec fn init_state(&self) -> IMap<ObjId, S::Value> {
-        (*self.store).values()
+        self.store.values()
     }
 
     /// The store's values; `finish` leaves its result there.
     closed spec fn final_state(&self) -> IMap<ObjId, S::Value> {
-        (*self.store).values()
+        self.store.values()
     }
 
     /// The epoch-local committed store is empty between epochs.

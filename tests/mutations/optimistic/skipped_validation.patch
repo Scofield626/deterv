@@ -10,4 +10,4 @@ diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/valida
 +    if true {
          return Ok(speculation);
      }
-     match speculate(store, Some(&*epoch_local_committed), callback, Ghost(task_id)) {
+     match speculate(store, Some(epoch_local_committed), callback, Ghost(task_id)) {

@@ -77,10 +77,10 @@ fn finish_epoch<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
 ) -> (out: EpochOutput<S, R, T>)
     requires
         prefix.results.len() == tasks.len(),
-        prefix.wf(tasks, **old(store), *old(epoch_local_committed)),
+        prefix.wf(tasks, old(store), old(epoch_local_committed)),
     ensures
-        out.completed(tasks, (**old(store)).values()),
-        (**store).values() == replay((**old(store)).values(), out.history(), tasks.len() as int),
+        out.completed(tasks, old(store).values()),
+        store.values() == replay(old(store).values(), out.history(), tasks.len() as int),
         out.result_values().len() == tasks.len(),
         epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
 {
