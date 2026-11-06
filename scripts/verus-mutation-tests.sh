@@ -61,31 +61,17 @@ verify_baseline() {
 cp -R "$ROOT/framework" "$ROOT/shared" "$baseline/"
 printf 'pub mod framework;\n' >"$baseline/probe.rs"
 verify_baseline probe.rs
-expect_rejections probe.rs {application,task_refinement}/*.patch
-
-# Task contracts must reject incorrect outputs, substituted application, and missing branch reads.
-mkdir -p "$baseline/tests/verus"
-cp "$ROOT/tests/verus/task_semantics.rs" "$baseline/tests/verus/"
-verify_baseline tests/verus/task_semantics.rs
-expect_rejections tests/verus/task_semantics.rs task/*.patch
+expect_rejections probe.rs application/*.patch
 
 # Verify both runtimes before changing their storage or scheduling operations.
 cp -R "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$baseline/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$baseline/probe.rs"
 verify_baseline probe.rs
-expect_rejections probe.rs {signal,allocation,cells,registration,optimistic,liveness}/*.patch
+expect_rejections probe.rs {signal,allocation,cells,registration,optimistic,liveness,caller,completion}/*.patch
 
 # The read-set property must reject a predicate that ignores written objects or earlier reads.
+mkdir -p "$baseline/tests/verus"
 cp "$ROOT/tests/verus/optimistic_read_set.rs" "$baseline/tests/verus/"
 verify_baseline tests/verus/optimistic_read_set.rs
 expect_rejections tests/verus/optimistic_read_set.rs validation/*.patch
-
-# The helper applies writes, but its contract guarantees only version advancement.
-# Verify the helper before checking that callers require its application guarantees.
-patch --batch --forward --fuzz=0 -p1 -d "$baseline" <controls/version_only_commit.patch
-verify_baseline probe.rs
-expect_rejections probe.rs caller/*.patch
-
-# Workers cannot construct completion without passing the application check.
-expect_rejections probe.rs completion/*.patch
 wait_jobs

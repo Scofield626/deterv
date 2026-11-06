@@ -104,9 +104,7 @@ There is no separate `TaskPermit` type in the implementation.
 ## Refinement
 
 The GSM composes the object protocols mathematically and projects their authorities through `gsm::head`.
-Its `lemma_init` and `lemma_next` prove the initial projection and each local step's global effect, preserving all other objects.
 `commit_one` invokes the generated transition with the actual authority and permit tokens.
-The two-object proof in `tests/verus/gsm.rs` composes these calls with the projection lemmas.
 This establishes per-object transitions, not one atomic whole-task step or a global runtime execution trace.
 
 `VdcState::finish` proves final version and completion equality from registration history, successful joins, and collected terminal permits.

@@ -113,7 +113,55 @@ fn generated_blocks_match_an_independent_map_and_exact_application_trace() {
             assert_eq!(*runtime.store().values.lock().unwrap(), expected);
             assert_eq!(*runtime.store().batches.lock().unwrap(), batches);
         }
+        assert!(runtime.run_block(vec![]).unwrap().results.is_empty());
     }
+}
+
+#[test]
+fn duplicate_ids_are_rejected_without_poisoning_the_runtime() {
+    let mut runtime = BlockStmRuntime::new(Store::default(), 2.try_into().unwrap(), || {
+        executor_fn(execute)
+    });
+    let read = |id| {
+        let key = ObjId { id: 0 };
+        (
+            id,
+            Transaction {
+                key,
+                operation: Operation::Read,
+            },
+        )
+    };
+    assert!(matches!(
+        runtime.run_block(vec![read(1), read(1)]),
+        Err(BlockError::DuplicateTaskId(1))
+    ));
+    assert_eq!(
+        runtime.run_block(vec![read(1), read(2)]).unwrap().results,
+        [None, None]
+    );
+}
+
+#[test]
+fn worker_panic_leaves_storage_unchanged_and_disables_reuse() {
+    let mut runtime = BlockStmRuntime::new(Store::default(), 3.try_into().unwrap(), || {
+        executor_fn(
+            |fail: &bool,
+             _: &mut BlockStmReadView<'_, Store>|
+             -> AttemptResult<Value, (), String> {
+                assert!(!fail, "worker failure");
+                Ok(((), vec![(ObjId { id: 0 }, Some(1))]))
+            },
+        )
+    });
+    let error = runtime.run_block(vec![(8, false), (9, true)]).unwrap_err();
+    assert!(matches!(error, BlockError::Worker(_)));
+    assert!(error.to_string().contains("worker failure"));
+    assert!(runtime.store().batches.lock().unwrap().is_empty());
+    assert!(matches!(
+        runtime.run_block(vec![]),
+        Err(BlockError::Unusable)
+    ));
 }
 
 #[test]

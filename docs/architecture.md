@@ -18,7 +18,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/proof/task.rs` | Conditional value refinement from invocation contracts and read agreement |
 | `framework/proof/history.rs` | The append lemma and the bridge from `replay` to `values_after` |
 | `framework/proof/refinement.rs` | Derive sequential-state equality from counts and completion |
-| `framework/gsm.rs` | Object-version protocol, global committed-version projection, and transition proofs |
+| `framework/gsm.rs` | Object-version protocol and global committed-version projection |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, checked task facade, and local application witness |
@@ -93,7 +93,6 @@ Keeping harnesses outside `verified_rt/` makes this distinction visible and avoi
 The mutation runner verifies each unchanged entry point before applying its mutation patches.
 Each mutation starts from a fresh copy of that verified source.
 The runner requires verification failure and the error named in the patch's first line, reported in the named file.
-The `controls/` patch adds a helper that applies writes but guarantees only version advancement; the runner verifies this helper before testing its callers.
 
 To add a mutation, put a unified `.patch` file in the group with the required entry point.
 Start the patch with `# expect: <file>: <message>`, for example `# expect: framework/commit.rs: postcondition not satisfied`.
@@ -102,6 +101,10 @@ Create another group when the entry point differs.
 Use paths relative to the repository root, with `a/` and `b/` prefixes, and include unchanged context around each edit.
 Patches must match all context lines; update a patch when changes to nearby source prevent it from applying.
 Run `scripts/verus-mutation-tests.sh` to check the controls and all mutation cases.
+
+A rejection or mutation check belongs here only if a plausible regression could make it pass.
+Verus checks code against its specification, not whether that specification is strong enough, so a spec fact that no later proof uses needs a check here.
+A check adds nothing when it only negates a fact the control already proves, or removes a precondition the body needs.
 
 The comparison benchmark uses jemalloc for every runtime.
 Under glibc malloc, worker threads free dispatcher allocations through the dispatcher's arena lock, which limited unverified pessimistic submission to about 200k requests/s.

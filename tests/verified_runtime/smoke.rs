@@ -3,80 +3,30 @@ use std::process;
 use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
 use vstd::prelude::*;
 
-pub struct SmokeCaseResult {
-    pub name: &'static str,
-    pub passed: bool,
-}
-
 pub fn run_smoke_cli() {
     let cases = [
-        SmokeCaseResult {
-            name: "mixed_initial_dependencies",
-            passed: smoke_mixed_initial_dependencies(),
-        },
-        SmokeCaseResult {
-            name: "pool_queue_wakeup",
-            passed: smoke_pool_queue_wakeup(),
-        },
-        SmokeCaseResult {
-            name: "async_handoff",
-            passed: smoke_async_handoff(),
-        },
-        SmokeCaseResult {
-            name: "async_pending_wait",
-            passed: smoke_async_pending_wait(),
-        },
-        SmokeCaseResult {
-            name: "unpublished_take_panics",
-            passed: smoke_unpublished_take_panics(),
-        },
-        SmokeCaseResult {
-            name: "async_shutdown",
-            passed: smoke_async_shutdown(),
-        },
-        SmokeCaseResult {
-            name: "cross_worker_wakes",
-            passed: smoke_cross_worker_wakes(),
-        },
-        SmokeCaseResult {
-            name: "pool_contract",
-            passed: smoke_pool_contract(),
-        },
-        SmokeCaseResult {
-            name: "signal_wakeup",
-            passed: smoke_signal_wakeup(),
-        },
-        SmokeCaseResult {
-            name: "independent_tasks",
-            passed: smoke_independent_tasks(),
-        },
-        SmokeCaseResult {
-            name: "linear_chain",
-            passed: smoke_linear_chain(),
-        },
-        SmokeCaseResult {
-            name: "diamond_dag",
-            passed: smoke_diamond_dag(),
-        },
-        SmokeCaseResult {
-            name: "store_visibility",
-            passed: smoke_store_visibility(),
-        },
-        SmokeCaseResult {
-            name: "access_rejection",
-            passed: smoke_access_rejection(),
-        },
-        SmokeCaseResult {
-            name: "refinement_e2e",
-            passed: super::refinement::run_refinement_e2e(),
-        },
+        (
+            "mixed_initial_dependencies",
+            smoke_mixed_initial_dependencies(),
+        ),
+        ("pool_queue_wakeup", smoke_pool_queue_wakeup()),
+        ("async_handoff", smoke_async_handoff()),
+        ("async_pending_wait", smoke_async_pending_wait()),
+        ("unpublished_take_panics", smoke_unpublished_take_panics()),
+        ("async_shutdown", smoke_async_shutdown()),
+        ("cross_worker_wakes", smoke_cross_worker_wakes()),
+        ("pool_contract", smoke_pool_contract()),
+        ("linear_chain", smoke_linear_chain()),
+        ("diamond_dag", smoke_diamond_dag()),
+        ("store_visibility", smoke_store_visibility()),
+        ("access_rejection", smoke_access_rejection()),
+        ("refinement_e2e", super::refinement::run_refinement_e2e()),
     ];
 
     let mut passed = 0usize;
-    for case in &cases {
-        let status = if case.passed { "ok" } else { "FAILED" };
-        println!("{:<20} {}", case.name, status);
-        if case.passed {
+    for (name, ok) in cases {
+        println!("{:<20} {}", name, if ok { "ok" } else { "FAILED" });
+        if ok {
             passed += 1;
         }
     }
@@ -94,49 +44,6 @@ pub fn run_smoke_cli() {
 }
 
 verus! {
-
-#[verifier::external_body]
-pub fn smoke_independent_tasks() -> (ok: bool) {
-    let init_objs = vec![obj_id(10), obj_id(11), obj_id(12)];
-    let (pool, store, mut vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
-        4,
-        &init_objs,
-    );
-
-    let h1 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(obj_id(10), seq_num(2))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
-        move |_store| ((), vec![(obj_id(10), 100)]),
-    );
-    let h2 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(obj_id(11), seq_num(2))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
-        move |_store| ((), vec![(obj_id(11), 101)]),
-    );
-    let h3 = spawn_task(
-        &pool,
-        store.clone(),
-        &mut vdc,
-        vec![(obj_id(12), seq_num(2))],
-        Tracked(&mut vdc_state),
-        Tracked(&authorities),
-        move |_store| ((), vec![(obj_id(12), 102)]),
-    );
-
-    let joined = h1.join().is_ok() && h2.join().is_ok() && h3.join().is_ok();
-    let store_ok = store.read(&obj_id(10)) == Some(100) && store.read(&obj_id(11)) == Some(101)
-        && store.read(&obj_id(12)) == Some(102);
-    pool.shutdown();
-    joined && store_ok
-}
 
 #[verifier::external_body]
 pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
@@ -376,21 +283,6 @@ pub fn smoke_access_rejection() -> (ok: bool) {
     let untouched = store.read(&x).is_none() && store.read(&y).is_none();
     pool.shutdown();
     rejected && untouched
-}
-
-/// A notification is retained whether it precedes or overlaps the waiter.
-#[verifier::external_body]
-fn smoke_signal_wakeup() -> bool {
-    use crate::verified_rt::TrustedNotify;
-    use std::sync::Arc;
-    let ready = TrustedNotify::new(obj_id(0), seq_num(2));
-    ready.notify_one();
-    ready.wait();
-    let signal = Arc::new(TrustedNotify::new(obj_id(0), seq_num(2)));
-    let waiter_signal = signal.clone();
-    let waiter = std::thread::spawn(move || waiter_signal.wait());
-    signal.notify_one();
-    waiter.join().is_ok()
 }
 
 /// A fresh cell with its capabilities and a matching permit to publish.

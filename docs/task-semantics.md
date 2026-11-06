@@ -67,7 +67,6 @@ The optimistic runtime defines its committed storage values with the same `value
 
 The [framework-only example](../tests/verus/task_semantics.rs) verifies a copy computation and connects its output to the witness released by `commit_effects`.
 It also applies the theorem to dependent tasks, absent sources, empty batches, duplicate writes, and branch-dependent reads.
-A mutation check confirms that omitting the branch read fails the theorem's read-coverage premise.
 The execution records are mathematical data, not evidence that a worker ran or storage applied a batch.
 Each runtime must separately connect its callbacks, input observations, and application evidence to the shared theorem.
 The optimistic runtime discharges these premises for callbacks that satisfy `deterministic_optimistic_task`, as [described below](#optimistic-epochs).
@@ -111,7 +110,7 @@ That completion carries one publication receipt per successor cell.
 Empty-access tasks also require application evidence.
 The pessimistic runtime shares one VDC across its tasks and allocates task IDs from that controller.
 The optimistic validator uses the input index as the task ID and applies writes through `StoreHandle<S, Optimistic>::write` instead.
-Mutation checks reject omitted, substituted, or late application and reject callers that rely only on the version contract.
+Mutation checks reject omitted, substituted, or late application, and a rejection check rejects evidence from another store.
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
 

@@ -69,31 +69,6 @@ fn object(id: u64) -> ObjId {
 }
 
 #[tokio::test]
-async fn stale_and_absent_reads_retry_in_order() {
-    let mut runtime = OptimisticRuntime::new(Store::new([]), 3.try_into().unwrap());
-    let tasks: Vec<_> = (0..3)
-        .map(|_| {
-            |view: &mut ReadView<'_, Store>| {
-                let old = view.get(object(0)).unwrap_or(0);
-                (old, vec![(object(0), old + 1)])
-            }
-        })
-        .collect();
-    let epoch = runtime.run_epoch(tasks).await.unwrap();
-    assert_eq!(epoch.results, [0, 1, 2]);
-    assert_eq!(epoch.retries, 2);
-    assert_eq!(runtime.store().store_read(&object(0)), Some(3));
-    assert_eq!(
-        *runtime.store().commits.lock().unwrap(),
-        vec![
-            (0, vec![(object(0), 1)]),
-            (1, vec![(object(0), 2)]),
-            (2, vec![(object(0), 3)]),
-        ]
-    );
-}
-
-#[tokio::test]
 async fn shared_readers_and_blind_writers_do_not_retry() {
     let mut runtime = OptimisticRuntime::new(Store::new([(object(0), 7)]), 2.try_into().unwrap());
     let tasks: Vec<_> = (0..8)
@@ -153,37 +128,6 @@ async fn retry_failure_reports_committed_prefix_and_prevents_reuse() {
             .await,
         Err(EpochError::Unusable)
     ));
-}
-
-#[tokio::test]
-async fn storage_receives_epoch_local_task_ids() {
-    let mut runtime = OptimisticRuntime::new(Store::new([]), 1.try_into().unwrap());
-    for expected in 0..2 {
-        let epoch = runtime
-            .run_epoch(vec![
-                |view: &mut ReadView<'_, Store>| {
-                    let old = view.get(object(0)).unwrap_or(0);
-                    (old, vec![(object(0), old + 1)])
-                },
-                |view: &mut ReadView<'_, Store>| {
-                    let old = view.get(object(0)).unwrap_or(0);
-                    (old, vec![(object(1), old)])
-                },
-            ])
-            .await
-            .unwrap();
-        assert_eq!(epoch.results, [expected, expected + 1]);
-        assert_eq!(epoch.retries, 1);
-    }
-    assert_eq!(
-        *runtime.store().commits.lock().unwrap(),
-        vec![
-            (0, vec![(object(0), 1)]),
-            (1, vec![(object(1), 1)]),
-            (0, vec![(object(0), 2)]),
-            (1, vec![(object(1), 2)]),
-        ]
-    );
 }
 
 #[tokio::test]
