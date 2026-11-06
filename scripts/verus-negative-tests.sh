@@ -5,10 +5,10 @@ source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
 prepare_verus_deps
 
-# check FILE [CFG PATTERN]: without CFG, FILE must verify; with it, Verus must report PATTERN.
+# check FILE [CFG PATTERN]: without CFG, FILE must verify; with it, its root module must fail with PATTERN.
 check() {
     local out
-    if out="$(run_verus --crate-type lib "tests/verus/$1.rs" ${2:+--cfg "$2"} 2>&1)"; then
+    if out="$(run_verus --crate-type lib "tests/verus/$1.rs" ${2:+--cfg "$2" --verify-root} 2>&1)"; then
         [[ -z "$2" ]] && return
         echo "error: $1 $2 unexpectedly verified" >&2
     elif [[ -z "$2" ]]; then
