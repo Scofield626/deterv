@@ -59,7 +59,7 @@ An auditor reads these items as well:
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, and the accessors that `finish` names.
 - `verified_rt/task/mod.rs`: the contracts of `spawn_task`, `join_with_state`, and `collect_terminal_permit`, which define the log, completed tasks, and terminal permits.
   The `spawn_task` contract names `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
-- `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
+- `verified_rt/signal.rs`: the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the statement of `finish_run`.
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, result, and storage views.
 - `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
@@ -209,32 +209,6 @@ The final theorem requires successful completion evidence and terminal permits; 
 These are safety contracts for completed runs, not verified scheduling or recovery guarantees.
 
 ### `verified_rt/signal.rs`
-
-- `TrustedNotify` (`external_body`)
-  Trusted predicate: owns one concrete blocking one-shot signal.
-  Justification: backed by `std::sync::Mutex` and `Condvar`.
-  Downstream callers: none on the verified path (`AuthorityCell` uses `Wakeup`;
-  retained for harness use).
-
-- `TrustedNotify::slot` (`uninterp spec`)
-  Trusted predicate: names the `(ObjId, SeqNum)` slot tracked by the signal.
-  Justification: spec-only identifier for the opaque runtime object.
-  Downstream callers: `TrustedNotify::new` and legacy harness callers.
-
-- `TrustedNotify::new` (`external_body`)
-  Trusted predicate: constructs a signal tagged with the requested slot.
-  Justification: concrete `Mutex`/`Condvar` allocation is outside Verus.
-  Downstream callers: legacy harness only.
-
-- `TrustedNotify::wait` (`external_body`)
-  Trusted predicate: blocks until the signal fires.
-  Justification: concrete blocking semantics live in `std::sync`.
-  Downstream callers: none on the verified path (retained for harness use).
-
-- `TrustedNotify::notify_one` (`external_body`)
-  Trusted predicate: wakes one waiter on the signal.
-  Justification: concrete wakeup semantics live in `std::sync`.
-  Downstream callers: none on the verified path (retained for harness use).
 
 - `Wakeup` (`external_body` struct), `id` (`uninterp spec`), and `new`/`signal`/`wait` (`external_body`)
   Trusted predicate: `new` consumes a `wakeup_cap` and records its instance as `id`.

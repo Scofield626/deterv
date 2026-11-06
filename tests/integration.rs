@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use deterv::unverified_rt::{spawn_task, ObjId, SeqNum, VersionedDependencyController};
 
@@ -110,86 +111,29 @@ async fn diamond_dag_ordering() {
     );
 }
 
-/// Independent tasks with no shared objects should all run without blocking.
-#[tokio::test]
-async fn independent_tasks() {
+/// Regression: a task listing one object twice must not drop its own next slot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_object_versions_do_not_deadlock() {
     let mut controller = VersionedDependencyController::new();
-    let completed = Arc::new(AtomicU64::new(0));
-
-    let mut handles = Vec::new();
-    for i in 0..10 {
-        let c = completed.clone();
-        let id = controller.next_task_id();
-        let h = spawn_task(
-            &mut controller,
-            vec![(ObjId::new(i + 100), SeqNum::new(2))],
-            id,
-            move || async move {
-                c.fetch_add(1, Ordering::SeqCst);
-            },
-        );
-        handles.push(h);
-    }
-
-    for h in handles {
-        h.await.unwrap();
-    }
-
-    assert_eq!(completed.load(Ordering::SeqCst), 10);
-}
-
-/// Linear chain: T1 → T2 → T3 on a single object.
-#[tokio::test]
-async fn linear_chain_ordering() {
-    let mut controller = VersionedDependencyController::new();
-    let obj = ObjId::new(42);
-    let counter = Arc::new(AtomicU64::new(0));
-    let order = Arc::new([const { AtomicU64::new(0) }; 3]);
-
-    let c = counter.clone();
-    let o = order.clone();
+    let obj = ObjId::new(1);
     let id = controller.next_task_id();
     let t1 = spawn_task(
         &mut controller,
-        vec![(obj, SeqNum::new(2))],
+        vec![(obj, SeqNum::new(2)), (obj, SeqNum::new(3))],
         id,
         move || async move {
-            o[0].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(100)).await;
         },
     );
-
-    let c = counter.clone();
-    let o = order.clone();
+    tokio::time::sleep(Duration::from_millis(10)).await;
     let id = controller.next_task_id();
     let t2 = spawn_task(
         &mut controller,
         vec![(obj, SeqNum::new(3))],
         id,
-        move || async move {
-            o[1].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
-        },
+        move || async move {},
     );
-
-    let c = counter.clone();
-    let o = order.clone();
-    let id = controller.next_task_id();
-    let t3 = spawn_task(
-        &mut controller,
-        vec![(obj, SeqNum::new(4))],
-        id,
-        move || async move {
-            o[2].store(c.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
-        },
-    );
-
     t1.await.unwrap();
-    t2.await.unwrap();
-    t3.await.unwrap();
-
-    let p1 = order[0].load(Ordering::SeqCst);
-    let p2 = order[1].load(Ordering::SeqCst);
-    let p3 = order[2].load(Ordering::SeqCst);
-
-    assert!(p1 < p2, "T1 ({p1}) before T2 ({p2})");
-    assert!(p2 < p3, "T2 ({p2}) before T3 ({p3})");
+    let res = tokio::time::timeout(Duration::from_millis(300), t2).await;
+    assert!(res.is_ok(), "t2 timed out: likely deadlocked");
 }

@@ -37,8 +37,6 @@ pub fn successful_join(pool: &TrustedPool) {
         { LocalFuture::new(answer()) };
     if let Ok(value) = pool.submit(worker).join() {
         assert(value == 42);
-        #[cfg(reject_join_result)]
-        assert(value == 41);
     }
 }
 

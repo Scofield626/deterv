@@ -108,6 +108,9 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
         output: TaskOutput { result, writes: writes@ },
     };
     let committed = commit_effects(store, task_id, &writes, invariants, permits);
+    // Application evidence must name the store it was applied to.
+    #[cfg(reject_foreign_store)]
+    assert(committed.matches(store.id() + 1, task_id, writes@));
     let (_, witness) = committed.release(Ghost(store.id()), Ghost(task_id), Ghost(writes@));
     proof {
         lemma_copy_reads(inputs, source, destination);
@@ -124,6 +127,9 @@ pub fn copy_body<S: CommitStore<Value = u64>>(source: ObjId, destination: ObjId)
             copy_spec(view.inputs(), source, destination).writes == out.1@,
         { copy(view.read(&source), destination) };
     assert(deterministic_body(body, |values| copy_spec(values, source, destination)));
+    // The predicate must bind the body to its stated semantics.
+    #[cfg(reject_wrong_body_task)]
+    assert(deterministic_body(body, |values| copy_spec(values, source, source)));
 }
 
 /// Two dependent tasks use the same theorem, including absent sources and aliased objects.

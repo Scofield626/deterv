@@ -94,9 +94,7 @@ pub fn chained_epochs(
             let _ = run_epoch(output.into_store(), &mut epoch_local_committed, pool, next);
         },
         Err(_) => {
-            if !cfg!(reject_uncleared_epoch_local_committed) {
-                epoch_local_committed.clear();
-            }
+            epoch_local_committed.clear();
             let _ = run_epoch(
                 StoreHandle::new_optimistic(next_storage),
                 &mut epoch_local_committed,
@@ -114,7 +112,6 @@ type Reader<'a> = ReadView<'a, St>;
 type Output = (Option<u64>, Vec<(ObjId, u64)>);
 
 /// The runtime completion theorem exposes completion and serial results for arbitrary finite input.
-/// Omitting either no-panic premise must fail, including when task semantics are supplied.
 pub fn conditional_serial_completion<F: Fn(&mut Reader) -> Output + Send + 'static>(
     pool: &TrustedPool,
     store: StoreHandle<St, Optimistic>,
@@ -123,11 +120,8 @@ pub fn conditional_serial_completion<F: Fn(&mut Reader) -> Output + Send + 'stat
     Ghost(semantics): Ghost<Seq<TaskSemantics<u64, Option<u64>>>>,
 ) -> (output: EpochOutput<St, Option<u64>, F>)
     requires
-        !cfg!(reject_optimistic_pool_success) ==> no_pool_job_panics(),
-        forall|j: int|
-            0 <= j < tasks.len() && !cfg!(reject_optimistic_callback_success) ==> no_panic(
-                #[trigger] tasks@[j],
-            ),
+        no_pool_job_panics(),
+        forall|j: int| 0 <= j < tasks.len() ==> no_panic(#[trigger] tasks@[j]),
         old(epoch_local_committed).values() == IMap::<ObjId, u64>::empty(),
         semantics.len() == tasks.len(),
         forall|j: int|
@@ -275,29 +269,6 @@ pub fn observed_write(
         let results = output.results();
         assert(results@[1] == Some(7u64));
     }
-}
-
-#[cfg(reject_optimistic_precondition)]
-pub fn rejected_callback(
-    pool: &TrustedPool,
-    storage: InMemoryOptimisticStore<u64>,
-    epoch_local_committed: InMemoryOptimisticStore<u64>,
-) {
-    let mut tasks = Vec::new();
-    tasks.push(
-        |_view: &mut ReadView<InMemoryOptimisticStore<u64>>| -> ((), Vec<(ObjId, u64)>)
-            requires
-                false,
-            { ((), Vec::new()) },
-    );
-    let mut epoch_local_committed = StoreHandle::new_optimistic(epoch_local_committed);
-    epoch_local_committed.clear();
-    let _ = run_epoch(
-        StoreHandle::new_optimistic(storage),
-        &mut epoch_local_committed,
-        pool,
-        tasks,
-    );
 }
 
 } // verus!

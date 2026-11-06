@@ -10,7 +10,7 @@
 //! | Module    | Contents                                              |
 //! |-----------|-------------------------------------------------------|
 //! | `authority_cell` | Internal per-slot authority-transfer substrate |
-//! | `signal`  | `TrustedNotify` + `Wakeup` (legacy blocking signal / Tokio wakeup for authority cells) |
+//! | `signal`  | `Wakeup` (Tokio wakeup for authority cells) |
 //! | `vdc`     | `Vdc` (`HashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
@@ -78,7 +78,6 @@ pub mod vdc;
 
 pub use liveness::{finish_run, frontier};
 pub use pool::{PoolHandle, TrustedPool};
-pub use signal::TrustedNotify;
 pub use spec::{Authorities, TerminalPermits};
 pub use store::InMemoryStore;
 pub use task::{
