@@ -1,6 +1,7 @@
 use std::process;
 
 use super::runtime::{init_runtime, obj_id, seq_num, spawn_task};
+use crate::framework::spec::runtime::DeterministicRuntime;
 use vstd::prelude::*;
 
 pub struct SmokeCaseResult {
@@ -167,7 +168,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
     // Register the whole chain before the first publication.
     release.send(()).expect("first publisher is waiting");
     // `finish` closes registration, joins in log order, and collects the final permit.
-    let (results, _) = rt.finish(vec![h1, h2, h3], vec![(obj, seq_num(5))]);
+    let (results, _) = rt.finish((vec![h1, h2, h3], vec![(obj, seq_num(5))]));
     let store_ok = results.len() == 3 && rt.store().read(&obj) == Some(3);
     rt.into_pool(|pool| pool.shutdown());
     store_ok

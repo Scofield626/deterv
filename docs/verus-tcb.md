@@ -20,6 +20,7 @@ Verus checks the value induction in `lemma_task_value_refinement`, from per-exec
 For the optimistic runtime, `EpochOutput::lemma_history_sequential` proves, for any tasks, that the committed history is `sequential` (`framework/spec/history.rs`).
 `EpochOutput::lemma_serial_results` establishes those premises in Verus from each task's contract.
 For the pessimistic runtime, `lemma_serial_values` establishes them in Verus from each joined worker's proof and the faithful-storage contract of `StoreHandle::apply`.
+One trusted trait, `DeterministicRuntime` in `framework/spec/runtime.rs`, states the top-level result for both runtimes, and `theorems.rs` names both implementations.
 Both runtimes take tasks that implement the trusted `Task` trait in `framework/spec/task.rs`; the postcondition of `Task::run` states the deterministic-task assumption.
 Verus checks it for verified tasks; the unchecked harness adapter `Unchecked` assumes it.
 
@@ -41,10 +42,10 @@ Trusted lines are the code an auditor must read: trusted operations, assumptions
 The Trusted column counts two kinds of lines.
 It counts every line of a file that carries `#![cfg_attr(verus_keep_ghost, verus::trusted)]` after its module documentation.
 It also counts `external_body`, `assume_specification`, and `assume` lines in any file, which the tool detects without a marker.
-Lemmas inside trusted files count as proof.
+Lemmas inside trusted files count as proof, so the two theorems in `theorems.rs` count as Spec and Proof lines.
 The code carries no item-level `verus::trusted` markers and no `$line_count$` comments.
 
-Trusted files are `framework/types.rs`, `framework/spec/{versions,sequential,task,history}.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
+Trusted files are `framework/types.rs`, `framework/spec/{versions,sequential,task,history,runtime}.rs`, `theorems.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
 The tool counts only code inside `verus!`, so the plain Rust in `shared/{commit_store,fxhash,worker_pool}.rs` and other `#[verifier::external]` items are missing from the count.
 The script fails when a `#[verifier::external]` item sits outside a trusted file and does not include one.
 
@@ -53,18 +54,18 @@ An auditor reads these items as well:
 
 - `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, the store identity and value views, and `holds_writes`, which `apply` ensures.
 - `framework/gsm.rs`: `well_formed` and `head`, which `VdcState::finish` names.
-- `verified_rt/spec.rs`: `final_state`, `terminal_matches`, the `TerminalPermits` views, and `values_after_log` and `log_versions`, which `Runtime::finish` names.
-- `verified_rt/refinement.rs`: the statement of `VdcState::finish`, and `handle_tasks`, which `Runtime::finish` names.
+- `verified_rt/spec.rs`: `final_state`, `terminal_matches`, the `TerminalPermits` views, and `values_after_log` and `log_versions`, which the pessimistic `initial` and `values` name.
+- `verified_rt/refinement.rs`: the statement of `VdcState::finish`, and `handle_tasks`, which `tasks` names.
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
 - `verified_rt/runtime.rs`: `Runtime::wf`, `state`, `store_view`, `inputs`, `same_inputs`, and `spawned`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, `join`, and `store`, which define the log, task inputs, and completed tasks.
   The spawn contracts name `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
 - `verified_rt/signal.rs`: `TrustedNotify::slot` and the `Wakeup` instance view `id`.
-- `verified_rt/liveness.rs`: the statement of `Runtime::finish`.
-- `verified_rt/task/mod.rs`: the `TaskHandle` accessors `task`, `store`, `auth_ids`, `versions`, `inputs`, and `result`, which `spawned`, `spawn`, `join`, and `finish` name.
+- `verified_rt/liveness.rs`: the `DeterministicRuntime` implementation's `ready`, `initial`, `tasks`, `results`, and `values`, and the extra postconditions of `Runtime::finish`.
+- `verified_rt/task/mod.rs`: the `TaskHandle` accessors `task`, `store`, `auth_ids`, `versions`, `inputs`, and `result`, which `spawned`, `spawn`, `join`, and `tasks` name.
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, result, and storage views.
 - `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
-- `verified_optimistic_rt/liveness.rs`: the statement of `run_epoch_to_completion`.
+- `verified_optimistic_rt/liveness.rs`: the `DeterministicRuntime` implementation's `ready`, `initial`, `tasks`, `results`, and `values`, and the extra postconditions of `Runtime::finish`.
 - `verified_optimistic_rt/refinement.rs`: the statements of `EpochOutput::lemma_history_sequential` and `EpochOutput::lemma_serial_results`.
 - `verified_optimistic_rt/speculation/spec.rs`: `invoked_as`, the view definition, and the `no_panic` assumption.
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` state and read views that `invoked_as` names.
@@ -170,6 +171,24 @@ Exec code cannot observe `reads()`, and earlier reads only enlarge the read set,
 Pessimistic tasks now also state read coverage, which the pessimistic value proof uses.
 `invoke_task` changed with them: its `requires` on the closure is gone, and its `Some` result satisfies `call_ensures(T::run::<ReadView<S>>, (task, r), output)` where it satisfied `task.ensures((r,), output)`.
 
+### `framework/spec/runtime.rs` and `theorems.rs`: the top-level result
+
+`DeterministicRuntime<V, Pending>` is the one statement both runtimes prove, in the style of VNR's `NodeReplicatedT`.
+Its `finish` requires `ready(pending)` and ensures that `results(done)` are the results of `sequential_outputs(initial(pending), tasks(pending))` and that `values(done)` is `values_after` of those outputs.
+Each implementation defines `ready`, `initial`, `tasks`, `results`, and `values`, so an auditor reads those definitions with the trait:
+
+| Runtime | `Pending` | `ready` | `initial` | `tasks` | `results`, `values` |
+|---|---|---|---|---|---|
+| `verified_rt::Runtime<S>` | handles in log order, terminal slots | the old `finish` precondition, with `spawned` per handle | `values_after_log(.., 0)`: each object's value at `INITIAL_VERSION` | `handle_tasks`: each handle's `task()` | the joined results; `values_after_log(.., log.len())`, each object's value at its final version |
+| `verified_optimistic_rt::Runtime<'a, S>` | the store, the tasks | the old `run_epoch_to_completion` precondition | the store's values | `task_semantics(tasks)` | `result_values`, `storage_values` |
+
+`theorems.rs` holds two empty proof functions; each holds only if the named type implements the trait for all its parameters, and Verus checks that implementation's `finish` against the trait.
+`deterministic` is the `implements`-style marker they ensure.
+
+The pessimistic `ready` is the old `finish` precondition, with `spawned` per handle, which also checks the handle's store and authorities; `spawn` ensures it.
+The optimistic `ready` is the old `run_epoch_to_completion` precondition.
+Both `finish` methods keep their old postconditions as extra ones.
+
 ### `verified_rt/pool.rs` and `shared/worker_pool.rs`
 
 - `LocalFuture<T>` (`external_body`) and `predicate` (`uninterp spec`)
@@ -203,9 +222,9 @@ Pessimistic tasks now also state read coverage, which the pessimistic value proo
   Trusted predicate: no job submitted to any pool in the program panics, including its factory, its future, and the pool code that runs them.
   Jobs include verified code, such as `speculate`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
   Verus never proves it; success clauses use it as a hypothesis.
-  `run_epoch_to_completion` and `Runtime::finish` require it for their completion contracts.
+  Both `Runtime::finish` implementations require it for their completion contracts.
   Absence of panic does not establish termination.
-  Downstream callers: `PoolHandle::join`, `TaskHandle` join methods, `run_epoch`, `run_epoch_to_completion`, and `Runtime::finish`.
+  Downstream callers: `PoolHandle::join`, `TaskHandle` join methods, `run_epoch`, and both `Runtime::finish` implementations.
 
 - `TrustedPool::submit` (`assume_specification`)
   Trusted predicate: requires the factory precondition and binds successful handle results to a future satisfying the factory postcondition.
@@ -498,7 +517,7 @@ After a panic, including a panic in a storage read through the view, it returns 
 Task termination is a separate assumption.
 Such a call also runs the verified `ReadView::get` and `read_layered`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
 Verus never proves `no_panic`; success clauses use it as a hypothesis.
-`run_epoch_to_completion` requires both no-panic predicates to establish `run_epoch`'s success.
+The optimistic `Runtime::finish` requires both no-panic predicates to establish `run_epoch`'s success.
 `run_epoch`'s completion contract on `Ok` and `EpochOutput::lemma_serial_results` do not depend on either predicate.
 The private execution evidence connects the task's postcondition to the storage it read, its ordered writes, result, and task identity.
 `ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the task left behind.
@@ -534,11 +553,11 @@ The validator's loop composes these steps and drains later joins after a failure
 The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
 The `missing_completion` mutation tests the step's prefix-advancement obligation.
 
-The runtime completion theorem `run_epoch_to_completion` in `verified_optimistic_rt/liveness.rs` composes completion with serial results for generic storage, results, and tasks.
+The runtime completion theorem, the optimistic `Runtime::finish` in `verified_optimistic_rt/liveness.rs`, composes completion with serial results for generic storage, results, and tasks.
 It calls `run_epoch`, derives `Ok` from the no-panic hypotheses, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
 Its contract exposes completed tasks, exact serial results and storage values, and the emptied epoch-local committed store.
 The proof follows the runtime calls: `commit_next` advances each prefix, `run_epoch` composes those steps, and `finish_epoch` establishes completion.
-`lemma_serial_results` then establishes equality with serial execution, and `run_epoch_to_completion` exposes the combined contract to callers.
+`lemma_serial_results` then establishes equality with serial execution, and `finish` exposes the combined contract to callers.
 This proves what a returning call produces; it does not prove eventual return or scheduling fairness.
 
 That `run_epoch` returns at all is a written argument from the assumptions below.
@@ -585,7 +604,7 @@ The verified `commit_next` contract then advances the prefix to `i + 1` without 
 After `n` steps, all handles have joined; the last-owner argument and B6 permit reclamation and merging to finish normally.
 The verified `finish_epoch` contract establishes `completed`, and `EpochOutput::lemma_serial_results` gives the serial results and storage values.
 For `n = 0`, the empty epoch-local committed store makes finalization preserve the initial values.
-`conditional_serial_completion` in `tests/verus/optimistic_contract.rs` uses the `run_epoch_to_completion` contract for arbitrary finite input, including empty input.
+`conditional_serial_completion` in `tests/verus/optimistic_contract.rs` uses the optimistic `Runtime::finish` contract for arbitrary finite input, including empty input.
 The eventuality induction, fairness, and last-owner argument remain outside Verus; no temporal logic or additional trusted annotation is introduced.
 
 ## Pessimistic liveness assumptions

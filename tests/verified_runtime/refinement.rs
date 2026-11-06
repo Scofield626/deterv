@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use super::runtime::DirectStore;
+use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::sequential_execution;
 use crate::framework::spec::task::{Task, TaskOutput, TaskView};
 use crate::framework::store::StoreHandle;
@@ -62,7 +63,7 @@ pub fn run_refinement_e2e() -> bool
 {
     let (pool, store) = e2e_pool_store(1);
     let mut rt = Runtime::new(pool, store, &Vec::new());
-    let (results, _) = rt.finish::<()>(Vec::new(), Vec::new());
+    let (results, _) = rt.finish((Vec::<TaskHandle<InMemoryStore<u64>, ()>>::new(), Vec::new()));
     results.len() == 0 && run_refinement_chain(3) && run_refinement_chain(0)
 }
 
@@ -209,7 +210,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             }
         }
     }
-    let (results, Tracked(permits)) = rt.finish(handles, terminals);
+    let (results, Tracked(permits)) = rt.finish((handles, terminals));
     proof {
         assert(results.len() == count + 1);
         assert(rt.state().final_state(permits) == sequential_execution(log));

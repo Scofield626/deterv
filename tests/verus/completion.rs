@@ -3,6 +3,7 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+use framework::spec::runtime::DeterministicRuntime;
 use framework::spec::sequential::{log_task_ids, sequential_execution, Transaction};
 use framework::store::CommitStore;
 use framework::types::{ObjId, SeqNum, TaskId};
@@ -45,7 +46,7 @@ pub fn completed_run<S: CommitStore, T>(
         final(rt).state().final_state(output.1@) == sequential_execution(old(rt).state().log()),
         output.0.len() == handles.len(),
 {
-    rt.finish(handles, terminals)
+    rt.finish((handles, terminals))
 }
 
 // After its producer completes, the registration lemma supplies the task's input receipts.

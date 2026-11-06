@@ -1,4 +1,5 @@
 //! Join tasks under a frontier invariant, then collect terminal permits for the completion theorem.
+//! `finish` implements the top-level `DeterministicRuntime` statement for the registration log.
 //! Eventual return also needs the scheduling and termination assumptions in `docs/verus-tcb.md`.
 use super::pool::no_pool_job_panics;
 use super::refinement::{handle_tasks, lemma_serial_values};
@@ -7,8 +8,9 @@ use super::spec::{agrees, values_after_log};
 use super::task::collect_terminal_permit;
 use super::vdc::input_versions;
 use super::{TaskHandle, TerminalPermits};
+use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::{log_task_ids, sequential_execution, Transaction};
-use crate::framework::spec::task::{sequential_outputs, values_after, TaskOutput};
+use crate::framework::spec::task::{sequential_outputs, TaskOutput, TaskSemantics};
 use crate::framework::store::CommitStore;
 use crate::framework::types::*;
 use vstd::prelude::*;
@@ -53,38 +55,72 @@ pub proof fn lemma_frontier_monotone(log: Seq<Transaction>, done: ISet<TaskId>, 
     lemma_frontier(log, later);
 }
 
-impl<S: CommitStore> Runtime<S> {
+impl<S: CommitStore, R> DeterministicRuntime<
+    S::Value,
+    (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>),
+> for Runtime<S> {
+    type Result = R;
+
+    type Done = (Vec<R>, Tracked<TerminalPermits>);
+
+    /// Handles cover the registration log in its order; terminal slots cover each registered
+    /// object once, at its final version.
+    open spec fn ready(&self, pending: (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>)) -> bool {
+        let (handles, terminals) = pending;
+        &&& self.wf()
+        &&& !self.state().is_closed()
+        &&& no_pool_job_panics()
+        &&& handles.len() == self.state().log().len()
+        &&& forall|i: int|
+            0 <= i < handles.len() ==> self.spawned(#[trigger] handles@[i]) && handles@[i].task_id()
+                == self.state().log()[i].task_id
+        &&& forall|i: int|
+            0 <= i < terminals.len() ==> self.state().registered().contains_key(
+                (#[trigger] terminals@[i]).0,
+            ) && self.state().registered()[terminals@[i].0] == terminals@[i].1
+        &&& forall|i: int, j: int|
+            0 <= i < j < terminals.len() ==> (#[trigger] terminals@[i]).0 != (
+            #[trigger] terminals@[j]).0
+        &&& forall|obj: ObjId| #[trigger]
+            self.state().registered().contains_key(obj) ==> exists|i: int|
+                0 <= i < terminals.len() && (#[trigger] terminals@[i]).0 == obj
+    }
+
+    /// Each object's value at its initial version.
+    open spec fn initial(&self, pending: (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>)) -> IMap<
+        ObjId,
+        S::Value,
+    > {
+        values_after_log(self.store_view(), self.state().auth_ids(), self.state().log(), 0)
+    }
+
+    /// Each logged task's specification, in log order.
+    open spec fn tasks(&self, pending: (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>)) -> Seq<
+        TaskSemantics<S::Value, R>,
+    > {
+        handle_tasks(pending.0@)
+    }
+
+    open spec fn results(&self, done: (Vec<R>, Tracked<TerminalPermits>)) -> Seq<R> {
+        done.0@
+    }
+
+    /// Each object's value at its final version; terminal permits hold those of accessed objects.
+    open spec fn values(&self, done: (Vec<R>, Tracked<TerminalPermits>)) -> IMap<ObjId, S::Value> {
+        values_after_log(
+            self.store_view(),
+            self.state().auth_ids(),
+            self.state().log(),
+            self.state().log().len() as int,
+        )
+    }
+
     /// Complete a registered run, joining tasks in log order and collecting every terminal permit.
-    /// The returning result certifies all task IDs, serial object versions, and serial results
-    /// and stored values.
-    /// The caller supplies each registered object's terminal slot exactly once.
-    /// Handles must come from this runtime; `spawned` checks their store and authorities.
-    /// Beyond that, the contracts do not prove the origin of empty-access handles.
-    pub fn finish<R>(
-        &mut self,
-        handles: Vec<TaskHandle<S, R>>,
-        terminals: Vec<(ObjId, SeqNum)>,
-    ) -> (output: (Vec<R>, Tracked<TerminalPermits>))
-        requires
-            old(self).wf(),
-            !old(self).state().is_closed(),
-            no_pool_job_panics(),
-            // Handles cover the whole registration log in its order.
-            handles.len() == old(self).state().log().len(),
-            forall|i: int|
-                0 <= i < handles.len() ==> old(self).spawned(#[trigger] handles@[i])
-                    && handles@[i].task_id() == old(self).state().log()[i].task_id,
-            // Terminal slots cover each registered object once, at its final version.
-            forall|i: int|
-                0 <= i < terminals.len() ==> old(self).state().registered().contains_key(
-                    (#[trigger] terminals@[i]).0,
-                ) && old(self).state().registered()[terminals@[i].0] == terminals@[i].1,
-            forall|i: int, j: int|
-                0 <= i < j < terminals.len() ==> (#[trigger] terminals@[i]).0 != (
-                #[trigger] terminals@[j]).0,
-            forall|obj: ObjId| #[trigger]
-                old(self).state().registered().contains_key(obj) ==> exists|i: int|
-                    0 <= i < terminals.len() && (#[trigger] terminals@[i]).0 == obj,
+    /// The returning result also certifies all task IDs and serial object versions.
+    fn finish(&mut self, pending: (Vec<TaskHandle<S, R>>, Vec<(ObjId, SeqNum)>)) -> (output: (
+        Vec<R>,
+        Tracked<TerminalPermits>,
+    ))
         ensures
             self.wf(),
             self.same_inputs(old(self)),
@@ -94,29 +130,11 @@ impl<S: CommitStore> Runtime<S> {
             self.state().completed() == log_task_ids(old(self).state().log()),
             self.state().terminal_matches(output.1@),
             self.state().final_state(output.1@) == sequential_execution(old(self).state().log()),
-            output.0.len() == handles.len(),
-            // Results and each object's value at its final version are those of running the
-            // tasks' specifications in log order from each object's value at its initial version.
-            ({
-                let log = old(self).state().log();
-                let initial = values_after_log(
-                    old(self).store_view(),
-                    old(self).state().auth_ids(),
-                    log,
-                    0,
-                );
-                let outputs = sequential_outputs(initial, handle_tasks(handles@));
-                &&& output.0@ == outputs.map_values(|o: TaskOutput<S::Value, R>| o.result)
-                &&& values_after_log(
-                    self.store_view(),
-                    self.state().auth_ids(),
-                    log,
-                    log.len() as int,
-                ) == values_after(initial, outputs)
-            }),
+            output.0.len() == pending.0.len(),
     {
         broadcast use vstd::seq::group_seq_lemmas;
 
+        let (handles, terminals) = pending;
         let ghost store = self.store_view();
         let vdc = &mut self.vdc;
         let tracked state = self.state.borrow_mut();

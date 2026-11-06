@@ -8,12 +8,12 @@ pub mod verified_rt;
 
 use framework::proof::history::lemma_append;
 use framework::spec::history::*;
+use framework::spec::runtime::DeterministicRuntime;
 use framework::spec::task::*;
 use framework::store::{CommitStore, Optimistic, StoreHandle};
 use framework::types::*;
 use verified_optimistic_rt::{
-    invoked_as, no_panic, run_epoch, run_epoch_to_completion, EpochOutput, InMemoryOptimisticStore,
-    ReadView,
+    invoked_as, no_panic, run_epoch, EpochOutput, InMemoryOptimisticStore, ReadView,
 };
 use verified_rt::pool::no_pool_job_panics;
 use verified_rt::task::spawn_requires;
@@ -147,10 +147,9 @@ type St = InMemoryOptimisticStore<u64>;
 
 /// The runtime completion theorem exposes completion and serial results for arbitrary finite input.
 /// Omitting either no-panic premise must fail.
-pub fn conditional_serial_completion<T: Task<u64, Output = Option<u64>> + Send + 'static>(
-    pool: &TrustedPool,
+pub fn conditional_serial_completion<'a, T: Task<u64, Output = Option<u64>> + Send + 'static>(
+    rt: &mut verified_optimistic_rt::Runtime<'a, St>,
     store: StoreHandle<St, Optimistic>,
-    epoch_local_committed: &mut StoreHandle<St, Optimistic>,
     tasks: Vec<T>,
 ) -> (output: EpochOutput<St, Option<u64>, T>)
     requires
@@ -159,7 +158,7 @@ pub fn conditional_serial_completion<T: Task<u64, Output = Option<u64>> + Send +
             0 <= j < tasks.len() && !cfg!(reject_optimistic_callback_success) ==> no_panic(
                 #[trigger] tasks@[j],
             ),
-        old(epoch_local_committed).values() == IMap::<ObjId, u64>::empty(),
+        old(rt).epoch_local_committed.values() == IMap::<ObjId, u64>::empty(),
     ensures
         output.completed(tasks@, store.values()),
         output.result_values() == sequential_outputs(
@@ -170,9 +169,9 @@ pub fn conditional_serial_completion<T: Task<u64, Output = Option<u64>> + Send +
             store.values(),
             sequential_outputs(store.values(), task_semantics(tasks@)),
         ),
-        final(epoch_local_committed).values() == IMap::<ObjId, u64>::empty(),
+        final(rt).epoch_local_committed.values() == IMap::<ObjId, u64>::empty(),
 {
-    run_epoch_to_completion(store, epoch_local_committed, pool, tasks)
+    rt.finish((store, tasks))
 }
 
 /// A task that follows its specification gets the sequential results and stored values.

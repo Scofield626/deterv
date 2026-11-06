@@ -22,7 +22,7 @@ mod store;
 mod validation;
 mod validator;
 mod workers;
-pub use liveness::run_epoch_to_completion;
+pub use liveness::Runtime;
 use spec::{committed_executions, history_of};
 use speculation::Execution;
 pub use speculation::{invoked_as, no_panic, ReadView};

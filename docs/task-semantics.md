@@ -119,6 +119,7 @@ The separate Tokio runtime has no machine-checked refinement to this verified ru
 
 `Runtime::finish` composes producer-first joins and terminal collection with `VdcState::finish` and `lemma_serial_values` under the no-panic pool hypothesis.
 Its returning result certifies all registered task IDs, serial object versions, and serial results and stored values.
+It implements `DeterministicRuntime`, the top-level statement in `framework/spec/runtime.rs`, which `theorems.rs` names for both runtimes.
 The [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions) supply the separate eventual-return argument.
 
 ## Optimistic epochs
@@ -158,7 +159,7 @@ Results and values are compared with spec equality, so their types need structur
 Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for `task_semantics(tasks)`, the tasks' specifications.
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
 A verified caller invokes `output.lemma_serial_results(tasks, initial)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
-Alternatively, `run_epoch_to_completion` composes the success and serial-result contracts in the runtime API.
+Alternatively, `Runtime::finish`, the optimistic `DeterministicRuntime` implementation, composes the success and serial-result contracts in the runtime API.
 It requires the no-panic hypotheses, calls `run_epoch`, and applies `lemma_serial_results` to its successful output.
 Its returning output completes every input task, has serial results and storage values, and leaves the epoch-local committed store empty.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
@@ -178,7 +179,7 @@ Join completion follows from runnable-job execution and result delivery.
 With the deterministic-task, no-bypass, and faithful-storage assumptions, it commits each task once in input order and returns serial results and storage values.
 It makes at most two executions per task: one speculation and, only when stale, one retry against the stable committed prefix.
 The finite eventuality argument and execution bound are written arguments; Verus checks the prefix steps and their composition with serial results on return.
-The executable theorem `run_epoch_to_completion` exposes that composition; it does not prove eventual return.
+The executable theorem `Runtime::finish` exposes that composition; it does not prove eventual return.
 Reclaiming the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.
 The [optimistic liveness section](verus-tcb.md#optimistic-liveness) states the conditional theorem and separates these assumptions from the checked contracts.
 

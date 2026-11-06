@@ -3,6 +3,7 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+use framework::spec::runtime::DeterministicRuntime;
 use framework::spec::task::{Task, TaskOutput, TaskView};
 use framework::store::CommitStore;
 use framework::types::*;
@@ -51,9 +52,9 @@ pub fn close_once<S: CommitStore + 'static>(rt: &mut Runtime<S>)
         old(rt).state().log().len() == 0,
         no_pool_job_panics(),
 {
-    let _ = rt.finish::<()>(Vec::new(), Vec::new());
+    let _ = rt.finish((Vec::<TaskHandle<S, ()>>::new(), Vec::new()));
     #[cfg(reject_double_close)]
-    let _ = rt.finish::<()>(Vec::new(), Vec::new());
+    let _ = rt.finish((Vec::<TaskHandle<S, ()>>::new(), Vec::new()));
     #[cfg(reject_closed_allocation)]
     let _ = rt.next_task_id();
 }
@@ -81,7 +82,7 @@ pub fn claim_terminal_object_once<S: CommitStore + 'static>(
     #[cfg(reject_double_terminal_claim)]
     terminals.push((obj, seq));
     assert(terminals@[0].0 == obj);
-    let _ = rt.finish(handles, terminals);
+    let _ = rt.finish((handles, terminals));
 }
 
 /// Register a task that accesses `obj` at its initial version and writes nothing.
