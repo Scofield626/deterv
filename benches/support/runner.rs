@@ -1,9 +1,8 @@
 //! Benchmark scheduling over the actual verified runtime.
-use super::runtime::{init_runtime, obj_id, seq_num, spawn_task, DirectStore};
+use super::runtime::{init_runtime, obj_id, seq_num, spawn_task, DirectStore, Reader, Unchecked};
 use super::workload::{calibrated_work, spin_until, CachePadded, Completion};
-use crate::framework::store::TaskStore;
 use crate::framework::types::{ObjId, SeqNum};
-use crate::verified_rt::{self, InMemoryStore, TaskHandle, TaskSpec};
+use crate::verified_rt::{InMemoryStore, Runtime, TaskHandle, TaskSpec, TrustedPool};
 use std::sync::Arc;
 use std::time::Instant;
 use std::vec::Vec;
@@ -22,10 +21,7 @@ pub(crate) fn run_throughput_round(
         workers > 0,
 {
     let init_objs: Vec<ObjId> = touched_objs.iter().map(|obj| obj_id(*obj)).collect();
-    let (pool, store, mut vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
-        workers,
-        &init_objs,
-    );
+    let mut rt = init_runtime(workers, &init_objs);
     let mut handles: Vec<TaskHandle<()>> = Vec::with_capacity(requests.len());
 
     let start = Instant::now();
@@ -35,12 +31,8 @@ pub(crate) fn run_throughput_round(
             |(obj, seq)| (obj_id(*obj), seq_num(*seq)),
         ).collect();
         let handle = spawn_task(
-            &pool,
-            store.clone(),
-            &mut vdc,
+            &mut rt,
             obj_versions,
-            Tracked(&mut vdc_state),
-            Tracked(&authorities),
             move |_store|
                 {
                     for _ in std::iter::repeat_n((), spin_iters as usize) {
@@ -53,11 +45,11 @@ pub(crate) fn run_throughput_round(
     }
 
     for handle in handles {
-        handle.join().expect("verified throughput task panicked");
+        rt.join(handle).expect("verified throughput task panicked");
     }
 
     let elapsed = start.elapsed().as_secs_f64();
-    pool.shutdown();
+    rt.into_pool(|pool| pool.shutdown());
     requests.len() as f64 / elapsed
 }
 
@@ -82,15 +74,13 @@ pub fn run_round_verified<M, B>(
     mut make_body: M,
 ) -> (out: (Vec<u64>, u64, Arc<DirectStore>)) where
     M: FnMut(usize) -> B,
-    B: FnOnce(&TaskStore<InMemoryStore<u64>>) -> Vec<(ObjId, u64)> + Send + 'static,
+    B: Fn(&mut Reader<u64>) -> Vec<(ObjId, u64)> + Send + 'static,
     requires
         workers > 0,
 {
     let init_objs: Vec<ObjId> = touched_objs.iter().map(|obj| obj_id(*obj)).collect();
-    let (pool, store, mut vdc, Tracked(mut vdc_state), Tracked(authorities)) = init_runtime(
-        workers,
-        &init_objs,
-    );
+    let store = Arc::new(DirectStore::new(InMemoryStore::new()));
+    let mut rt = Runtime::new(TrustedPool::new(workers), store.clone(), &init_objs);
     // L1: detached submit. No per-task result channel / handle Vec; instead a
     // single shared barrier the task bodies count down.
     let completion = Arc::new(Completion::new(requests.len()));
@@ -132,29 +122,23 @@ pub fn run_round_verified<M, B>(
         let completion_body = completion.clone();
         let body = make_body(idx);
         let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
-        let task = vdc.next_task_id_with_state(Tracked(&mut vdc_state)).expect(
-            "task IDs exhausted",
-        );
-        verified_rt::spawn_task_detached(
-            &pool,
-            store.clone(),
-            &mut vdc,
+        let task = rt.next_task_id().expect("task IDs exhausted");
+        rt.spawn_detached(
             task_spec,
             task,
-            Tracked(&mut vdc_state),
-            Tracked(&authorities),
-            Ghost::assume_new(),
-            move |store|
-                {
-                    let writes = body(store);
-                    calibrated_work(spin_iters);
-                    if let Some((lat, slot)) = lat {
-                        let done = start.elapsed().as_nanos() as u64;
-                        lat[slot].store(done.saturating_sub(sched));
-                    }
-                    completion_body.complete_one();
-                    ((), writes)
-                },
+            Unchecked(
+                move |reader: &mut Reader<u64>|
+                    {
+                        let writes = body(reader);
+                        calibrated_work(spin_iters);
+                        if let Some((lat, slot)) = &lat {
+                            let done = start.elapsed().as_nanos() as u64;
+                            lat[*slot].store(done.saturating_sub(sched));
+                        }
+                        completion_body.complete_one();
+                        ((), writes)
+                    },
+            ),
         );
         idx += 1;
     }
@@ -162,8 +146,13 @@ pub fn run_round_verified<M, B>(
     completion.wait();
 
     // Drain commit and publication as well as task bodies before stopping the timer.
-    pool.shutdown();
-    let wall = start.elapsed();
+    let wall = rt.into_pool(
+        |pool|
+            {
+                pool.shutdown();
+                start.elapsed()
+            },
+    );
 
     let latencies_ns: Vec<u64> = latencies.iter().map(|a| a.load()).collect();
     (latencies_ns, wall.as_nanos() as u64, store)

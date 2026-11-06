@@ -3,93 +3,135 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
+use framework::spec::task::{Task, TaskOutput, TaskView};
+use framework::store::CommitStore;
 use framework::types::*;
-use verified_rt::vdc::{Vdc, VdcState};
+use verified_rt::pool::no_pool_job_panics;
+use verified_rt::{Runtime, TaskHandle, TaskSpec};
 use vstd::prelude::*;
 
 verus! {
 
-pub fn allocation() {
-    let (mut vdc, Tracked(mut state)) = Vdc::new();
-    let ghost before = state.allocated_task_ids();
-    if let Some(task) = vdc.next_task_id_with_state(Tracked(&mut state)) {
+/// Neither read nor write.
+pub struct Noop;
+
+impl<V> Task<V> for Noop {
+    type Output = ();
+
+    open spec fn semantics(&self, state: IMap<ObjId, V>) -> TaskOutput<V, ()> {
+        TaskOutput { result: (), writes: Seq::empty() }
+    }
+
+    fn run<View: TaskView<V>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, V)>)) {
+        ((), Vec::new())
+    }
+}
+
+pub fn allocation<S: CommitStore + 'static>(rt: &mut Runtime<S>)
+    requires
+        old(rt).wf(),
+        !old(rt).state().is_closed(),
+{
+    let ghost before = rt.state().allocated_task_ids();
+    if let Some(task) = rt.next_task_id() {
         proof {
             assert(!before.contains(task.id()));
-            assert(state.allocated_task_ids().contains(task.id()));
+            assert(rt.state().allocated_task_ids().contains(task.id()));
             #[cfg(reject_contradiction)]
             assert(false);
         }
     }
 }
 
-pub fn close_once() {
-    let (mut vdc, Tracked(mut state)) = Vdc::new();
-    proof {
-        vdc.close(&mut state);
-        #[cfg(reject_double_close)]
-        vdc.close(&mut state);
-    }
+/// `finish` closes registration once; a closed run allocates no task IDs.
+pub fn close_once<S: CommitStore + 'static>(rt: &mut Runtime<S>)
+    requires
+        old(rt).wf(),
+        !old(rt).state().is_closed(),
+        old(rt).state().log().len() == 0,
+        no_pool_job_panics(),
+{
+    let _ = rt.finish::<()>(Vec::new(), Vec::new());
+    #[cfg(reject_double_close)]
+    let _ = rt.finish::<()>(Vec::new(), Vec::new());
     #[cfg(reject_closed_allocation)]
-    let _ = vdc.next_task_id_with_state(Tracked(&mut state));
+    let _ = rt.next_task_id();
 }
 
-pub fn claim_terminal_object_once(
-    vdc: &mut Vdc,
+/// `finish` claims each terminal object once.
+pub fn claim_terminal_object_once<S: CommitStore + 'static>(
+    rt: &mut Runtime<S>,
+    handles: Vec<TaskHandle<()>>,
     obj: ObjId,
     seq: SeqNum,
-    Tracked(state): Tracked<&mut VdcState>,
 )
     requires
-        old(vdc).cells_match(*old(state)),
-        old(state).wf(),
-        old(state).is_closed(),
-        !old(state).claimed_terminal_objects().contains(obj),
-        old(state).registered().contains_key(obj),
-        old(state).registered()[obj] == seq,
-        old(state).auth_ids().contains_key(obj),
+        old(rt).wf(),
+        !old(rt).state().is_closed(),
+        no_pool_job_panics(),
+        handles.len() == old(rt).state().log().len(),
+        forall|i: int|
+            0 <= i < handles.len() ==> (#[trigger] handles@[i]).wf() && handles@[i].task_id()
+                == old(rt).state().log()[i].task_id && old(rt).state().registered_outputs(
+                handles@[i].task_id(),
+                handles@[i].outputs(),
+            ),
+        old(rt).state().registered().dom() == ISet::<ObjId>::empty().insert(obj),
+        old(rt).state().registered()[obj] == seq,
 {
-    let ghost auth_ids = state.auth_ids();
-    let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
+    let mut terminals = Vec::new();
+    terminals.push((obj, seq));
     #[cfg(reject_double_terminal_claim)]
-    let _ = vdc.take_terminal_cell(obj, seq, Ghost(auth_ids), Tracked(state));
+    terminals.push((obj, seq));
+    assert(terminals@[0].0 == obj);
+    let _ = rt.finish(handles, terminals);
 }
 
-pub fn first_access_once(vdc: &mut Vdc, obj: ObjId, Tracked(state): Tracked<&mut VdcState>)
+/// Register a task that accesses `obj` at its initial version and writes nothing.
+fn spawn_first_access<S: CommitStore + 'static>(rt: &mut Runtime<S>, obj: ObjId) -> (ok: bool)
     requires
-        old(vdc).cells_match(*old(state)),
-        old(vdc).allocations_wf(*old(state)),
-        old(state).wf(),
-        !old(state).is_closed(),
-        !old(state).registered().contains_key(obj),
-        old(state).auth_ids().contains_key(obj),
+        old(rt).wf(),
+        !old(rt).state().is_closed(),
+        !old(rt).state().registered().contains_key(obj),
+        old(rt).state().auth_ids().contains_key(obj),
+    ensures
+        final(rt).wf(),
+        !final(rt).state().is_closed(),
+        final(rt).state().auth_ids() == old(rt).state().auth_ids(),
+        ok ==> final(rt).state().registered().contains_key(obj)
+            && final(rt).state().registered()[obj].value == INITIAL_VERSION + 1,
 {
     let mut slots = Vec::new();
     slots.push((obj, SeqNum { value: INITIAL_VERSION }));
-    if let Some(spec) = verified_rt::TaskSpec::try_new(slots) {
-        if let Some(task) = vdc.next_task_id_with_state(Tracked(state)) {
-            let ghost ids = state.auth_ids();
-            let bundle = vdc.register_task_bundle_with_state(
-                task,
-                &spec,
-                Ghost(ids),
-                Tracked(state),
-            );
-            assert(bundle.prior_cells@[0] is Initial);
-            assert(bundle.prior_cells@[0].slot().0 == obj);
-            assert(bundle.prior_cells@[0].accepts_input(
-                bundle.prior_take_caps@[0],
-                bundle.initial_permits@,
-            ));
-            assert(bundle.initial_permits@.contains_key(obj));
-            assert(bundle.initial_permits@[obj].version().value == INITIAL_VERSION);
-            #[cfg(reject_repeated_first_access)]
-            if let Some(next) = vdc.next_task_id_with_state(Tracked(state)) {
-                let _ = vdc.register_task_bundle_with_state(
-                    next,
-                    &spec,
-                    Ghost(ids),
-                    Tracked(state),
-                );
+    let spec = match TaskSpec::try_new(slots) {
+        Some(spec) => spec,
+        None => return false,
+    };
+    let task = match rt.next_task_id() {
+        Some(task) => task,
+        None => return false,
+    };
+    assert(spec.view()[0].0 == obj);
+    let _ = rt.spawn(spec, task, Noop);
+    true
+}
+
+/// An object's initial permit serves only its first registered access.
+pub fn first_access_once<S: CommitStore + 'static>(rt: &mut Runtime<S>, obj: ObjId)
+    requires
+        old(rt).wf(),
+        !old(rt).state().is_closed(),
+        !old(rt).state().registered().contains_key(obj),
+        old(rt).state().auth_ids().contains_key(obj),
+{
+    if spawn_first_access(rt, obj) {
+        // A second task at the initial version must fail at the spawn precondition.
+        #[cfg(reject_repeated_first_access)]
+        {
+            let mut slots = Vec::new();
+            slots.push((obj, SeqNum { value: INITIAL_VERSION }));
+            if let (Some(spec), Some(task)) = (TaskSpec::try_new(slots), rt.next_task_id()) {
+                let _ = rt.spawn(spec, task, Noop);
             }
         }
     }

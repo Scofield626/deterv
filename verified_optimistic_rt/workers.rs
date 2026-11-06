@@ -2,9 +2,9 @@
 //!
 //! Initial tasks share the epoch-start store, which no commit changes before the epoch ends.
 //! `reclaim_store` is the trusted adapter that returns exclusive ownership after workers join.
-use super::speculation::{speculate, speculated, ReadView, Speculation};
+use super::speculation::{speculate, speculated, Speculation};
+use crate::framework::spec::task::Task;
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
-use crate::framework::types::ObjId;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 use std::sync::Arc;
 use vstd::prelude::*;
@@ -15,17 +15,14 @@ verus! {
 pub(super) fn submit_epoch<
     S: OptimisticCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
->(store: &Arc<StoreHandle<S, Optimistic>>, pool: &TrustedPool, tasks: Vec<F>) -> (jobs: Vec<
-    PoolHandle<(F, Option<Speculation<F, S::Value, R>>)>,
+    T: Task<S::Value, Output = R> + Send + 'static,
+>(store: &Arc<StoreHandle<S, Optimistic>>, pool: &TrustedPool, tasks: Vec<T>) -> (jobs: Vec<
+    PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>,
 >) where S::Value: 'static
-    requires
-        forall|j: int, view: &mut ReadView<S>|
-            0 <= j < tasks.len() ==> #[trigger] tasks@[j].requires((view,)),
     ensures
         jobs.len() == tasks.len(),
-        forall|j: int, out: (F, Option<Speculation<F, S::Value, R>>)|
-            0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, F, R>(
+        forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
+            0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                 out,
                 tasks@[j],
                 j as nat,
@@ -33,15 +30,13 @@ pub(super) fn submit_epoch<
             ),
 {
     let ghost input = tasks@;
-    let mut jobs: Vec<PoolHandle<(F, Option<Speculation<F, S::Value, R>>)>> = Vec::new();
+    let mut jobs: Vec<PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>> = Vec::new();
     for task in submit: tasks.into_iter()
         invariant
             jobs.len() == submit.index(),
             submit.seq() == input,
-            forall|j: int, view: &mut ReadView<S>|
-                0 <= j < input.len() ==> #[trigger] input[j].requires((view,)),
-            forall|j: int, out: (F, Option<Speculation<F, S::Value, R>>)|
-                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, F, R>(
+            forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
+                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                     out,
                     input[j],
                     j as nat,
@@ -53,29 +48,27 @@ pub(super) fn submit_epoch<
     jobs
 }
 
-/// Submit one invocation and retain its task identity in the worker's output contract.
+/// Submit one execution and retain its task identity in the worker's output contract.
 fn submit_speculation<
     S: OptimisticCommitStore + 'static,
     R: Send + 'static,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) + Send + 'static,
+    T: Task<S::Value, Output = R> + Send + 'static,
 >(
     store: &Arc<StoreHandle<S, Optimistic>>,
     pool: &TrustedPool,
-    task: F,
+    task: T,
     Ghost(task_id): Ghost<nat>,
-) -> (job: PoolHandle<(F, Option<Speculation<F, S::Value, R>>)>) where S::Value: 'static
-    requires
-        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
+) -> (job: PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>) where S::Value: 'static
     ensures
-        forall|out: (F, Option<Speculation<F, S::Value, R>>)| #[trigger]
-            job.predicate(out) ==> speculated::<S, F, R>(out, task, task_id, (**store).values()),
+        forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
+            job.predicate(out) ==> speculated::<S, T, R>(out, task, task_id, (**store).values()),
 {
     let shared = store.clone();
     pool.submit(
-        move || -> (future: LocalFuture<(F, Option<Speculation<F, S::Value, R>>)>)
+        move || -> (future: LocalFuture<(T, Option<Speculation<T, S::Value, R>>)>)
             ensures
-                forall|out: (F, Option<Speculation<F, S::Value, R>>)| #[trigger]
-                    future.predicate(out) ==> speculated::<S, F, R>(
+                forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
+                    future.predicate(out) ==> speculated::<S, T, R>(
                         out,
                         task,
                         task_id,
@@ -90,15 +83,13 @@ fn submit_speculation<
 async fn speculate_shared<
     S: OptimisticCommitStore,
     R,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(store: Arc<StoreHandle<S, Optimistic>>, task: F, task_id: Ghost<nat>) -> (out: (
-    F,
-    Option<Speculation<F, S::Value, R>>,
+    T: Task<S::Value, Output = R>,
+>(store: Arc<StoreHandle<S, Optimistic>>, task: T, task_id: Ghost<nat>) -> (out: (
+    T,
+    Option<Speculation<T, S::Value, R>>,
 ))
-    requires
-        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
     ensures
-        speculated::<S, F, R>(out, task, task_id@, (*store).values()),
+        speculated::<S, T, R>(out, task, task_id@, (*store).values()),
 {
     speculate(&store, None, task, task_id)
 }

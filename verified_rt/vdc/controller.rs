@@ -154,26 +154,8 @@ impl Vdc {
             state.allocated_task_ids().contains(id) ==> id < self.next_id()
     }
 
-    /// Create the exclusively owned controller and its tracked history together.
-    pub fn new() -> (result: (Self, Tracked<VdcState>))
-        ensures
-            result.1@.wf(),
-            result.0.pending() == Map::<ObjId, Arc<AuthorityCell>>::empty(),
-            result.0.allocations_wf(result.1@),
-            result.0.cells_match(result.1@),
-            !result.1@.is_closed(),
-            result.1@.claimed_terminal_objects() == ISet::<ObjId>::empty(),
-            result.1@.registered() == IMap::<ObjId, SeqNum>::empty(),
-            result.1@.log() == Seq::<Transaction>::empty(),
-            result.1@.completed() == ISet::<TaskId>::empty(),
-            result.1@.allocated_task_ids() == ISet::<TaskId>::empty(),
-            result.1@.auth_ids() == IMap::<ObjId, AuthorityId>::empty(),
-    {
-        Self::with_capacity(0)
-    }
-
-    /// Reserve dependency entries for the expected number of distinct objects.
-    pub fn with_capacity(capacity: usize) -> (result: (Self, Tracked<VdcState>))
+    /// Create the controller and its tracked history, reserving entries for distinct objects.
+    pub(crate) fn with_capacity(capacity: usize) -> (result: (Self, Tracked<VdcState>))
         ensures
             result.1@.wf(),
             result.0.pending() == Map::<ObjId, Arc<AuthorityCell>>::empty(),
@@ -193,8 +175,10 @@ impl Vdc {
     }
 
     /// Allocate without wraparound. Exhaustion leaves the history unchanged.
-    pub fn next_task_id_with_state(&mut self, Tracked(state): Tracked<&mut VdcState>) -> (result:
-        Option<VTaskId>)
+    pub(crate) fn next_task_id_with_state(
+        &mut self,
+        Tracked(state): Tracked<&mut VdcState>,
+    ) -> (result: Option<VTaskId>)
         requires
             old(state).wf(),
             old(self).allocations_wf(*old(state)),

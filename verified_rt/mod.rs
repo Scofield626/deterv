@@ -1,7 +1,7 @@
 //! Experimental async runtime with verified permit and commit orchestration.
 //!
 //! Worker threads host Tokio local executors. Dependency waits suspend futures;
-//! task bodies retain the synchronous, access-checked callback API.
+//! workers invoke tasks synchronously through the access-checked `TaskStore` view.
 //! Factories cross threads instead of futures because Verus currently rejects
 //! auto-trait checking for verified async functions (upstream issue #2323).
 //!
@@ -14,10 +14,11 @@
 //! | `vdc`     | `Vdc` (`HashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
-//! | `spec`   | `Authorities`, `TerminalPermits`, and their refinement views |
+//! | `spec`   | `Authorities`, their controller agreement, `TerminalPermits`, and refinement views |
 //! | `refinement` | `VdcState::finish` connects completion to sequential versions |
-//! | `task`    | `spawn_task` orchestration       |
-//! | `liveness` | `finish_run` composes joins, terminal collection, and completion |
+//! | `runtime` | `Runtime`: one handle for the pool, store, controller, and proof state |
+//! | `task`    | Registration and the worker lifecycle behind `Runtime::spawn` |
+//! | `liveness` | `Runtime::finish` composes joins, terminal collection, and completion |
 //!
 //! # Trust surface
 //!
@@ -28,7 +29,7 @@
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` and the assumed `ObjId` key model |
 //! | `TrustedPool`, `PoolHandle`, `LocalFuture`, `block_on` | Tokio local executors + `std::thread` |
 //! | `InMemoryStore`                | Sample `CommitStore` implementation   |
-//! | User-supplied `body` closure   | Orthogonal to ghost protocol          |
+//! | User `Task` impls              | `Task::run`'s postcondition is checked for verified tasks and assumed for unverified ones (`framework/spec/task.rs`) |
 //!
 //! `framework/store.rs` holds the trusted store operations, including `StoreWitness` and `reject_access`.
 //! `docs/verus-tcb.md` lists every trusted item.
@@ -60,7 +61,7 @@
 //! assumptions A1–A6 in `docs/verus-tcb.md`, including no pool-job panics, every
 //! registered task completes and every coordinator call returns. Verus checks
 //! publication receipts, the ticketed wait, submission evidence, and
-//! producer-first joins. `finish_run` composes them with `VdcState::finish` for
+//! producer-first joins. `Runtime::finish` composes them with `VdcState::finish` for
 //! arbitrary finite registered runs; its returning output certifies task completion
 //! and serial object versions. `docs/verus-tcb.md` states the remaining written
 //! eventual-return argument.
@@ -70,18 +71,18 @@ pub(crate) mod authority_protocol;
 mod liveness;
 pub mod pool;
 mod refinement;
+mod runtime;
 pub mod signal;
 mod spec;
 pub mod store;
 pub mod task;
 pub mod vdc;
 
-pub use liveness::{finish_run, frontier};
+pub use liveness::frontier;
 pub use pool::{PoolHandle, TrustedPool};
+pub use runtime::Runtime;
 pub use signal::TrustedNotify;
-pub use spec::{Authorities, TerminalPermits};
+pub use spec::TerminalPermits;
 pub use store::InMemoryStore;
-pub use task::{
-    collect_terminal_permit, spawn_task, spawn_task_detached, TaskCompletion, TaskHandle,
-};
-pub use vdc::{TaskSpec, VTaskId, Vdc, VdcState};
+pub use task::{TaskCompletion, TaskHandle};
+pub use vdc::{TaskSpec, VTaskId, VdcState};

@@ -17,9 +17,10 @@
 //!      - signal         — trusted Tokio wakeup for authority cells
 //!      - vdc            — Vdc (dependency controller over HashMap with FxBuildHasher)
 //!      - pool           — TrustedPool, PoolHandle (worker-local Tokio executors)
-//!      - task           — spawn_task (pool-based lifecycle)
+//!      - runtime        — Runtime (pool, store, controller, and proof state behind wf)
+//!      - task           — registration and the pool-based worker lifecycle
 //!      - spec / refinement — terminal-permit views and final version equality
-//!      - liveness       — finish_run (run completion and serial versions)
+//!      - liveness       — Runtime::finish (run completion and serial versions)
 //!
 //!   3. Optimistic runtime (verified_optimistic_rt/)
 //!      - run_epoch      — speculate, validate, retry, and commit in input order

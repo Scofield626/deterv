@@ -2,8 +2,8 @@
 diff --git a/verified_optimistic_rt/speculation/mod.rs b/verified_optimistic_rt/speculation/mod.rs
 --- a/verified_optimistic_rt/speculation/mod.rs
 +++ b/verified_optimistic_rt/speculation/mod.rs
-@@ -61,9 +61,9 @@
-             value == self.values().get(*object),
+@@ -62,9 +62,9 @@
+             value == self.state().get(*object),
      {
          match self.epoch_local_committed {
 -            Some(epoch_local_committed) => match epoch_local_committed.read(object) {

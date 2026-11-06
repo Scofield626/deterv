@@ -6,7 +6,7 @@ Versions identify predecessor accesses; versions alone do not establish equality
 
 `lemma_task_value_refinement` checks the induction over task positions in the reference log.
 A written argument establishes its per-task premises for the pessimistic runtime.
-For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes them in Verus for callbacks that satisfy `deterministic_optimistic_task`.
+For the optimistic runtime, `EpochOutput::lemma_serial_results` establishes them in Verus from each task's `Task::run` contract.
 It does not reorder runtime traces or require each intermediate store to equal a sequential prefix.
 For example, independent tasks `T0: x = 1` and `T1: y = 1` may finish in either order.
 Each task still produces its reference writes.
@@ -28,10 +28,10 @@ Each task still produces its reference writes.
 1. **Final state.**
    State the written final-value conclusion separately from the existing verified version-and-completion theorem.
 
-The pessimistic runtime states the deterministic-task assumption as the `deterministic_body` precondition of `spawn_task`.
+Both runtimes state the deterministic-task assumption as the postcondition of `Task::run`, which Verus checks for verified tasks.
 Equal declared input values and fixed immutable inputs must produce equal results and ordered write vectors.
 The shared task value model and `lemma_task_value_refinement` now check the conditional induction independently of either runtime.
-Runtime callers must establish the callback contract, read coverage, and input agreement with prior writes before using that theorem.
+Runtimes must establish the task contract, read coverage, and input agreement with prior writes before using that theorem.
 For the pessimistic runtime, final-value equality remains a written argument under these assumptions, outside the checked runtime theorem.
 The deterministic-task assumption alone does not establish that actual reads equal reference inputs.
 Do not model a changing shared store with an ordinary pure `view(&self)` function.

@@ -97,7 +97,7 @@ Consider a task that reads object A and writes object B.
 The `commit_one` call for B only checks B's permit version; nothing in that call verifies that A's writer has already committed.
 The runtime discharges this ordering obligation by acquiring the exact predecessor permit for every object in the task's declared access set.
 Registration binds those permits to the reference-prefix versions and the run's object authorities.
-The worker holds the full set through callback execution, physical application, and all version advances.
+The worker holds the full set through task execution, physical application, and all version advances.
 It then publishes successor permits and constructs completion evidence.
 There is no separate `TaskPermit` type in the implementation.
 
@@ -146,10 +146,10 @@ For example, suppose a task declares access only to object `A`:
 | Interface given to the task | What happens |
 |---|---|
 | `&impl CommitStore` | It can call `store_read(B)` or `store_apply(...)` directly. |
-| `&TaskStore` | Reading `B` is rejected, and no write method is exposed. |
+| `&mut TaskStore` | Reading `B` is rejected, and no write method is exposed. |
 
 A `StoreHandle` wrapper, parameterized by a typestate marker, keeps the store in a private field.
-Tasks borrow a `TaskStore` facade that checks reads against the declared access list:
+Tasks borrow a `TaskStore` view that checks reads against the declared access list:
 
 ```rust
 struct ReadWrite;  // marker: framework can read and write
@@ -161,11 +161,12 @@ struct TaskStore<'a, S: CommitStore> {
     store: &'a StoreHandle<S, ReadWrite>,
     access: &'a Vec<(ObjId, SeqNum)>,
     permits: Tracked<&'a Seq<Permit>>, // held for each declared object
+    reads: Ghost<ISet<ObjId>>,
 }
 
-impl<'a, S: CommitStore> TaskStore<'a, S> {
-    fn read(&self, obj: &ObjId) -> Option<S::Value>; // checks declared access; returns inputs().get(obj)
-    // No apply method: the body returns writes as data
+impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
+    fn get(&mut self, obj: ObjId) -> Option<S::Value>; // checks declared access; returns state().get(obj)
+    // No apply method: the task returns writes as data
 }
 
 impl<S: CommitStore> StoreHandle<S, ReadWrite> {
@@ -177,15 +178,16 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 }
 ```
 
-The task body's type requires `&TaskStore<S>`, which exposes reads but no `apply` method.
-The worker constructs this borrowed facade and invokes the callback with a checked precondition; the former `ReadOnly` cast and trusted invocation wrapper have been removed.
-`TaskStore::read` rejects undeclared reads before reading shared store state through `StoreHandle`.
+A task reads only through the `TaskView` it is given, which exposes reads but no `apply` method.
+The worker constructs this borrowed view and invokes the task; the former `ReadOnly` cast and trusted wrapper have been removed.
+`TaskStore::get` rejects undeclared reads before reading shared store state through `StoreHandle`.
 These restrictions cover the supplied interface; access through captured references to shared store state or external writers remains excluded by the [task contract](task-semantics.md).
 
 ### Pure computation and the linking precondition
 
 The task interface enables a clean task model.
-The body has type `FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, Value)>)`: it reads from the store and returns its writes as data.
+A task implements `Task<Value>`, whose `run<View: TaskView<Value>>(&self, &mut View) -> (Output, Vec<(ObjId, Value)>)` reads from the view and returns its writes as data.
+Its postcondition states that the output is the `semantics` of the view's state, so one task type serves both runtimes.
 Under the task contract's determinism and no-bypass assumptions, the returned write vector is the only channel for effects.
 `writes_within_access` checks the linking precondition, `write_data_objs(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired permit.
 The write set may be a strict subset of the access set, including empty for a read-only task; all permits still advance.
@@ -262,7 +264,8 @@ The worker awaits one-shot notifications from predecessor tasks, executes a pure
 Each worker polls its tasks on a local Tokio executor because Verus cannot check `Send` bounds on these futures.
 Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
-Both spawn APIs share registration and worker construction in `spawn_task_impl`.
+`Runtime` bundles the pool, the store, the controller, its proof state, and the authorities; callers see `wf()`, the history `state()`, the store `store_view()`, and the `inputs` and `same_inputs` built on them.
+Both spawn methods share registration and worker construction in `spawn_task_impl`.
 Its private `detached` flag selects pool submission with or without a result channel.
 `Authorities` holds shared authority handles; spawning borrows it without mutation.
 `TaskRegistration` carries dependency cells and tracked authority handles in task order.
@@ -272,11 +275,10 @@ Harvest checks each permit against the authority ID and final version recorded i
 
 ```rust
 // Coordinator (sequential, defines the reference order)
-fn spawn_task(pool, store, vdc, task_spec, task_id,
-    Tracked(vdc_state), Tracked(authorities), body)
+fn Runtime::spawn(&mut self, task_spec, task_id, body: impl Task)
 {
-    match spawn_task_impl(pool, store, vdc, task_spec, task_id,
-        Tracked(vdc_state), Tracked(authorities), body, false) {
+    match spawn_task_impl(&self.pool, self.store.clone(), &mut self.vdc, task_spec, task_id,
+        Tracked(self.state.borrow_mut()), Tracked(self.authorities.borrow()), body, false) {
         Spawned::Joinable(handle) => handle,
         Spawned::Detached(_) => unreached(),
     }
@@ -289,8 +291,8 @@ async fn run_registered_task(store, task_id, obj_versions, registration, body)
         exec_bundle, authority_handles: Tracked(authority_handles)
     } = registration;
     let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
-    let view = TaskStore::new(&store, &obj_versions);
-    let (value, writes) = body(&view);
+    let mut view = TaskStore::new(&store, &obj_versions);
+    let (value, writes) = body.run(&mut view);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
     let committed = commit_effects(&store, task_id, &writes,
         Tracked(&authority_handles), permits);              // store + ghost commit
@@ -305,7 +307,7 @@ Registration removes each predecessor entry when transferring it to its consumer
 The worker returns `TaskCompletion` only after publishing successors.
 Only `publish_successor_cells` can construct `TaskCompletion`; it consumes matching application evidence and retains the task ID.
 Task handles remain independent of the value type.
-Successful `TaskHandle::join_with_state` calls record this evidence in the controller state.
+Successful `Runtime::join` calls record this evidence in the controller state.
 
 **Ghost state at each phase.**
 At registration, the coordinator computes the prior and next authority slots and returns the matching `AuthorityCell`s plus their one-shot SM tokens.
@@ -337,7 +339,7 @@ Registration history
     └─ reference-prefix versions and per-object access counts
 
 Worker acquires every predecessor permit
-    ├─ invokes callback and validates returned write keys
+    ├─ invokes the task and validates returned write keys
     ├─ store.apply(task_id, writes)                     ← trusted storage
     ├─ commit_one for each object                      ← ObjectVersion::advance
     └─ publishes successor permits, returns completion evidence
@@ -351,5 +353,5 @@ Successful joins + terminal permission collection
 ```
 
 The final proof uses collected permits and registration counts; it does not construct a global execution trace.
-Reads and writes to shared store state and concurrency substrate contracts remain trusted; the callback invocation is checked.
+Reads and writes to shared store state and concurrency substrate contracts remain trusted; the task execution is checked.
 Final value equality requires the separate [semantic argument](task-semantics.md), outside Verus mechanization.

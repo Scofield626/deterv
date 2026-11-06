@@ -2,12 +2,12 @@
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -114,7 +114,7 @@
-     let second = |values| copy_spec(values, middle, destination);
+@@ -111,7 +111,7 @@
+     let second = CopyTask { source: middle, destination };
      let value = copied_value(initial.get(source));
      // Only the observed object matters; other input-map entries need not match the prefix.
 -    let second_inputs = IMap::empty().insert(middle, value);
 +    let second_inputs = IMap::empty().insert(middle, 99u64);
      let executions = seq![
-         TaskExecution { inputs: initial, reads: iset![source], output: first(initial) },
+         TaskExecution { inputs: initial, reads: iset![source], output: first.semantics(initial) },
          TaskExecution {

@@ -199,7 +199,7 @@ impl Vdc {
     /// Consume a terminal slot once, after registration is closed.
     ///
     /// Registry agreement proves the final slot exists and belongs to this authority.
-    pub fn take_terminal_cell(
+    pub(crate) fn take_terminal_cell(
         &mut self,
         obj_id: ObjId,
         seq_num: SeqNum,

@@ -1,13 +1,14 @@
-# expect: tests/verus/task_semantics.rs: unable to prove post-condition of closure
+# expect: tests/verus/../../framework/spec/task.rs: postcondition not satisfied
+# verify: tests/verus/task_semantics.rs
 diff --git a/tests/verus/task_semantics.rs b/tests/verus/task_semantics.rs
 --- a/tests/verus/task_semantics.rs
 +++ b/tests/verus/task_semantics.rs
-@@ -121,7 +121,7 @@
-         ensures
-             copy_spec(view.inputs(), source, destination).result == out.0,
-             copy_spec(view.inputs(), source, destination).writes == out.1@,
--        { copy(view.read(&source), destination) };
-+        { copy(view.read(&destination), destination) };
-     assert(deterministic_body(body, |values| copy_spec(values, source, destination)));
+@@ -35,7 +35,7 @@
+     }
+ 
+     fn run<View: TaskView<u64>>(&self, view: &mut View) -> (out: (u64, Vec<(ObjId, u64)>)) {
+-        copy(view.get(self.source), self.destination)
++        copy(view.get(self.destination), self.destination)
+     }
  }
  

@@ -70,7 +70,6 @@ application reject_wrong_empty_task $pre|$moved
 application reject_reordered_writes $pre|$moved
 application reject_reused_application $pre|$moved
 optimistic_contract
-optimistic_contract reject_optimistic_precondition $pre
 optimistic_contract reject_uncleared_epoch_local_committed $pre
 optimistic_contract reject_optimistic_pool_success $pre
 optimistic_contract reject_optimistic_callback_success $pre

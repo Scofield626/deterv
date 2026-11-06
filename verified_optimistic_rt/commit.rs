@@ -1,6 +1,6 @@
 //! Apply one transaction's writes to the validator-owned epoch-local committed store.
 //!
-//! Writes keep their callback order, so the last write to an object wins.
+//! Writes keep their task order, so the last write to an object wins.
 //! The contract connects these operations to the epoch's value invariant.
 use crate::framework::spec::task::apply_writes;
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
