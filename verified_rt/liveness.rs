@@ -54,7 +54,7 @@ pub proof fn lemma_frontier_monotone(log: Seq<Transaction>, done: ISet<TaskId>, 
     lemma_frontier(log, later);
 }
 
-impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S::Value, T> for Runtime<S, T> {
+impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S, T> {
     open spec fn tasks(&self) -> Seq<T> {
         self.spawned_tasks()
     }

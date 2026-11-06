@@ -92,7 +92,7 @@ impl<'a, S, T> Runtime<'a, S, T> where
     }
 }
 
-impl<'a, S, T> DeterministicRuntime<S::Value, T> for Runtime<'a, S, T> where
+impl<'a, S, T> DeterministicRuntime<S, T> for Runtime<'a, S, T> where
     S: OptimisticCommitStore + 'static,
     S::Value: 'static,
     T: Task<S::Value> + Send + 'static,

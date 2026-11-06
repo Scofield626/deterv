@@ -13,7 +13,7 @@ verus! {
 /// The pessimistic runtime finishes its tasks as sequential execution in log order.
 pub proof fn pessimistic_runtime_is_deterministic<S: CommitStore, T: Task<S::Value>>()
     ensures
-        deterministic::<S::Value, T, crate::verified_rt::Runtime<S, T>>(),
+        deterministic::<S, T, crate::verified_rt::Runtime<S, T>>(),
 {
 }
 
@@ -24,7 +24,7 @@ pub proof fn optimistic_runtime_is_deterministic<
     T: Task<S::Value> + Send + 'static,
 >() where S::Value: 'static, T::Output: Send + 'static
     ensures
-        deterministic::<S::Value, T, crate::verified_optimistic_rt::Runtime<'a, S, T>>(),
+        deterministic::<S, T, crate::verified_optimistic_rt::Runtime<'a, S, T>>(),
 {
 }
 

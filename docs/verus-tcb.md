@@ -171,7 +171,8 @@ Pessimistic tasks now also state read coverage, which the pessimistic value proo
 
 ### `framework/spec/runtime.rs` and `theorems.rs`: the top-level result
 
-`DeterministicRuntime<V, T>` is the one statement both runtimes prove, in the style of VNR's `NodeReplicatedT`.
+`DeterministicRuntime<S, T>` is the one statement both runtimes prove, in the style of VNR's `NodeReplicatedT`.
+`S` is the type of the store that tasks read and write, and `init_state()` and `final_state()` are its states.
 Its `finish` requires `wf()` and ensures that the results are those of `sequential_outputs(init_state(), task_semantics(tasks()))`, and that `final_state()` is `values_after` of those outputs.
 A task that panics makes `finish` panic, so every return satisfies this postcondition; no no-panic hypothesis appears.
 Each implementation defines the four views, so an auditor reads those definitions with the trait:
