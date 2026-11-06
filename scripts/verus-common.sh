@@ -8,6 +8,7 @@ VERUS_DEPS_TARGET_DIR="$ROOT/target/verus-deps"
 VERUS_BIN_DIR="$ROOT/target/verus-bin"
 
 prepare_verus_deps() {
+    [[ -z "${DETERV_RLIB:-}" ]] || return 0
     # Build dependency rlibs OPTIMIZED (--release). The runnable benchmark
     # binaries link against these, so a debug (opt-level=0) build of tokio /
     # dashmap silently caps measured throughput by ~4-5x (see commit message).
@@ -30,6 +31,21 @@ prepare_verus_deps() {
         echo "error: could not find rlibs in $VERUS_DEPS_TARGET_DIR" >&2
         exit 1
     fi
+    export DASHMAP_RLIB TOKIO_RLIB CROSSBEAM_RLIB JEMALLOC_RLIB DETERV_RLIB DEPS_DIR
+}
+
+# Run "$@" in the background, at most VERUS_JOBS (default: CPU count) at once;
+# wait_jobs fails if any job failed.
+JOB_PIDS=()
+spawn() {
+    while (( $(jobs -rp | wc -l) >= ${VERUS_JOBS:-$(nproc)} )); do wait -n || true; done
+    "$@" &
+    JOB_PIDS+=($!)
+}
+wait_jobs() {
+    local pid failed=0
+    for pid in "${JOB_PIDS[@]}"; do wait "$pid" || failed=1; done
+    return "$failed"
 }
 
 run_verus() {

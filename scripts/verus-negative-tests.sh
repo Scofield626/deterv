@@ -1,138 +1,79 @@
 #!/usr/bin/env bash
-# Positive controls must verify; unsound callers must fail at their precondition.
+# Positive controls must verify; unsound callers must fail with the expected error.
 set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/verus-common.sh"
 
-output="$(mktemp)"
-trap 'rm -f "$output"' EXIT
-run_verus --crate-type lib tests/verus/pool_preconditions.rs
-for case in reject_submit reject_detached; do
-    if run_verus --crate-type lib tests/verus/pool_preconditions.rs \
-        --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
+prepare_verus_deps
+
+# check FILE [CFG PATTERN]: without CFG, FILE must verify; with it, its root module must fail with PATTERN.
+check() {
+    local out
+    if out="$(run_verus --crate-type lib "tests/verus/$1.rs" ${2:+--cfg "$2" --verify-root} 2>&1)"; then
+        [[ -z "$2" ]] && return
+        echo "error: $1 $2 unexpectedly verified" >&2
+    elif [[ -z "$2" ]]; then
+        echo "error: $1 failed to verify" >&2
+    elif grep -Eq "$3" <<<"$out"; then
+        echo "$1 $2: rejected"
+        return
+    else
+        echo "error: $1 $2 did not report $3" >&2
     fi
-    if ! grep -q 'precondition not satisfied' "$output"; then
-        cat "$output" >&2
-        exit 1
-    fi
-    echo "$case: rejected at the submission precondition"
-done
+    echo "$out" >&2
+    return 1
+}
 
-if run_verus --crate-type lib tests/verus/pool_preconditions.rs --cfg reject_join_result >"$output" 2>&1; then
-    echo "error: wrong join result unexpectedly verified" >&2
-    exit 1
-fi
-grep -q 'assertion failed' "$output" || { cat "$output"; exit 1; }
-echo "wrong join result: rejected"
-
-run_verus --crate-type lib tests/verus/vdc_ownership.rs
-for case in reject_contradiction reject_double_close \
-    reject_closed_allocation reject_double_terminal_claim \
-    reject_repeated_first_access; do
-    if run_verus --crate-type lib tests/verus/vdc_ownership.rs \
-        --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
-    fi
-    grep -Eq 'assertion failed|precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-    echo "$case: rejected"
-done
-
-run_verus --crate-type lib tests/verus/access_contract.rs
-if run_verus --crate-type lib tests/verus/access_contract.rs --cfg reject_unpermitted_write >"$output" 2>&1; then
-    echo "error: unpermitted write unexpectedly verified" >&2
-    exit 1
-fi
-grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "unpermitted write: rejected"
-
-run_verus --crate-type lib tests/verus/completion.rs
-for case in reject_missing_completion reject_foreign_terminal reject_wrong_terminal_version \
-    reject_join_before_producer reject_record_before_producer \
-    reject_pessimistic_pool_success reject_run_handle_coverage reject_run_terminal_coverage; do
-    if run_verus --crate-type lib tests/verus/completion.rs \
-        --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
-    fi
-    grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-    echo "$case: rejected at the completion precondition"
-done
-
-run_verus --crate-type lib tests/verus/predecessor.rs
-for case in reject_stale_predecessor reject_stale_version; do
-    if run_verus --crate-type lib tests/verus/predecessor.rs \
-        --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
-    fi
-    grep -q 'assertion failed' "$output" || { cat "$output"; exit 1; }
-    echo "$case: rejected"
-done
-
-run_verus --crate-type lib tests/verus/gsm.rs
-for case in reject_foreign_authority reject_version_jump reject_reused_permit reject_overflow; do
-    if run_verus --crate-type lib tests/verus/gsm.rs \
-        --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
-    fi
-    grep -Eq 'precondition not satisfied|assertion failed|use of moved value' "$output" || {
-        cat "$output"; exit 1;
-    }
-    echo "$case: rejected"
-done
-
-run_verus --crate-type lib tests/verus/async_contract.rs
-for case in reject_async_token_identity reject_async_token_reuse reject_async_precondition \
-    reject_initial_reuse reject_initial_version; do
-    if run_verus --crate-type lib tests/verus/async_contract.rs \
-        --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
-    fi
-    grep -Eq 'assertion failed|precondition not satisfied|use of moved value' "$output" || {
-        cat "$output"; exit 1;
-    }
-    echo "$case: rejected"
-done
-
-run_verus --crate-type lib tests/verus/application.rs
-for case in reject_foreign_store reject_wrong_empty_task reject_reordered_writes reject_reused_application; do
-    if run_verus --crate-type lib tests/verus/application.rs \
-        --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
-    fi
-    grep -Eq 'precondition not satisfied|use of moved value' "$output" || { cat "$output"; exit 1; }
-    echo "$case: rejected at application release"
-done
-
-run_verus --crate-type lib tests/verus/optimistic_contract.rs
-if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
-    --cfg reject_optimistic_precondition >"$output" 2>&1; then
-    echo "error: optimistic callback precondition unexpectedly verified" >&2
-    exit 1
-fi
-grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "optimistic callback precondition: rejected"
-if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
-    --cfg reject_uncleared_epoch_local_committed >"$output" 2>&1; then
-    echo "error: uncleared epoch-local committed store unexpectedly verified" >&2
-    exit 1
-fi
-grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-echo "reject_uncleared_epoch_local_committed: rejected"
-
-for case in reject_optimistic_pool_success reject_optimistic_callback_success; do
-    if run_verus --crate-type lib tests/verus/optimistic_contract.rs \
-        --cfg "$case" >"$output" 2>&1; then
-        echo "error: $case unexpectedly verified" >&2
-        exit 1
-    fi
-    grep -q 'precondition not satisfied' "$output" || { cat "$output"; exit 1; }
-    echo "$case: rejected at the successful-result precondition"
-done
-
-run_verus --crate-type lib tests/verus/optimistic_read_set.rs
+pre='precondition not satisfied'
+assert='assertion failed'
+moved='use of moved value'
+while read -r file cfg pattern; do
+    spawn check "$file" "$cfg" "$pattern"
+done <<EOF
+pool_preconditions
+pool_preconditions reject_submit $pre
+pool_preconditions reject_detached $pre
+pool_preconditions reject_join_result $assert
+vdc_ownership
+vdc_ownership reject_contradiction $assert|$pre
+vdc_ownership reject_double_close $assert|$pre
+vdc_ownership reject_closed_allocation $assert|$pre
+vdc_ownership reject_double_terminal_claim $assert|$pre
+vdc_ownership reject_repeated_first_access $assert|$pre
+access_contract
+access_contract reject_unpermitted_write $pre
+completion
+completion reject_missing_completion $pre
+completion reject_foreign_terminal $pre
+completion reject_wrong_terminal_version $pre
+completion reject_join_before_producer $pre
+completion reject_record_before_producer $pre
+completion reject_pessimistic_pool_success $pre
+completion reject_run_handle_coverage $pre
+completion reject_run_terminal_coverage $pre
+predecessor
+predecessor reject_stale_predecessor $assert
+predecessor reject_stale_version $assert
+gsm
+gsm reject_foreign_authority $pre|$assert|$moved
+gsm reject_version_jump $pre|$assert|$moved
+gsm reject_reused_permit $pre|$assert|$moved
+gsm reject_overflow $pre|$assert|$moved
+async_contract
+async_contract reject_async_token_identity $assert|$pre|$moved
+async_contract reject_async_token_reuse $assert|$pre|$moved
+async_contract reject_async_precondition $assert|$pre|$moved
+async_contract reject_initial_reuse $assert|$pre|$moved
+async_contract reject_initial_version $assert|$pre|$moved
+application
+application reject_foreign_store $pre|$moved
+application reject_wrong_empty_task $pre|$moved
+application reject_reordered_writes $pre|$moved
+application reject_reused_application $pre|$moved
+optimistic_contract
+optimistic_contract reject_optimistic_precondition $pre
+optimistic_contract reject_uncleared_epoch_local_committed $pre
+optimistic_contract reject_optimistic_pool_success $pre
+optimistic_contract reject_optimistic_callback_success $pre
+optimistic_read_set
+EOF
+wait_jobs

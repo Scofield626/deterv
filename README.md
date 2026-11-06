@@ -92,6 +92,7 @@ cargo test             # Test the unverified runtimes
 ```
 
 Verification should report zero errors.
+`scripts/verus-test.sh` runs independent Verus checks in parallel; set `VERUS_JOBS` to limit them (default: CPU count).
 The rejection checks confirm that invalid uses fail verification.
 The mutation checks reject omitted, substituted, or late store application and callers that rely only on version advancement.
 The trusted-line checks count [trusted code](docs/verus-tcb.md#counting-trusted-lines) and fail when external code sits outside a trusted file.
