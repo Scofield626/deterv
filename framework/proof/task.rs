@@ -30,7 +30,7 @@ pub proof fn lemma_task_value_refinement<V, R>(
     }
 }
 
-/// An object's value after `writes` is its last write, or its earlier value if `writes` skips it.
+/// After `writes`, `obj` holds its last write, or its old value if unwritten.
 pub proof fn lemma_apply_writes_get<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>, obj: ObjId)
     ensures
         apply_writes(values, writes).get(obj) == if write_data_objs(writes).contains(obj) {
@@ -45,21 +45,7 @@ pub proof fn lemma_apply_writes_get<V>(values: IMap<ObjId, V>, writes: Seq<(ObjI
         let prefix = writes.drop_last();
         lemma_apply_writes_get(values, prefix, obj);
         lemma_apply_writes_get(IMap::empty(), prefix, obj);
-        // `writes` writes `obj` exactly when its prefix or its last write does.
-        assert(write_data_objs(writes).contains(obj) <==> write_data_objs(prefix).contains(obj)
-            || writes.last().0 == obj) by {
-            if write_data_objs(writes).contains(obj) && writes.last().0 != obj {
-                let i = choose|i: int| 0 <= i < writes.len() && #[trigger] writes[i].0 == obj;
-                assert(prefix[i].0 == obj);
-            }
-            if write_data_objs(prefix).contains(obj) {
-                let i = choose|i: int| 0 <= i < prefix.len() && #[trigger] prefix[i].0 == obj;
-                assert(writes[i].0 == obj);
-            }
-            if writes.last().0 == obj {
-                assert(writes[writes.len() - 1].0 == obj);
-            }
-        }
+        assert(forall|i: int| 0 <= i < prefix.len() ==> #[trigger] writes[i] == prefix[i]);
     }
 }
 
