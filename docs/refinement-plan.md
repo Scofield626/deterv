@@ -84,7 +84,7 @@ Split a step further when necessary, but keep each PR independently verifiable.
 
 Slice numbers specify review order, not a requirement to add one module per slice.
 Keep reference definitions in `framework/spec/`, model lemmas in `framework/proof/`, and runtime connections near their callers.
-Extend `framework/proof/refinement.rs` only with obligations used by the composed theorem.
+Extend `framework/proof/` only with obligations used by the composed theorem.
 Add `framework/gsm.rs` only when the protocol design is established.
 Do not add a runtime value mirror, a trace history, or an intermediate state machine without a proof obligation that needs it.
 
@@ -128,5 +128,5 @@ The value proof requires deterministic task bodies, no bypass of declared access
 These boundaries are described in [task semantics](task-semantics.md#pessimistic-value-refinement).
 
 The refinement cleanup removes `DepState`, its identity projection, redundant version-theorem wrappers, and the unused determinism corollary.
-The runtime constructs `ExecutionState` directly; one algebraic lemma proves equality from counts, completion, and well-formedness.
-The GSM projection, access-count and predecessor lemmas, and sparse-map equality proof remain necessary.
+The runtime constructs `ExecutionState` directly and compares it with the sequential model's closed form.
+The GSM projection and the access-count and predecessor lemmas remain necessary.

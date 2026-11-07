@@ -19,7 +19,6 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/proof/sequential.rs` | Lemmas about sequential versions, task completion, and predecessor accesses |
 | `framework/proof/task.rs` | Conditional value refinement from execution contracts and read agreement, and lemmas on written and stored values |
 | `framework/proof/history.rs` | The append lemma and the bridge from `replay` to `values_after` |
-| `framework/proof/refinement.rs` | Derive sequential-state equality from counts and completion |
 | `framework/gsm.rs` | Object-version protocol and global committed-version projection |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
