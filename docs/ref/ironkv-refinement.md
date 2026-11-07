@@ -23,29 +23,29 @@ do in one step.
    distributed protocol  every host protocol, run together over the network
         ▲
         │  composition
-   host protocol         what one host may do in one step   ◄── the seam
+   host protocol         what one host may do in one step   ◄── where the halves meet
         ▲
         │  systems reasoning: one host, one step at a time
    host implementation   loops, buffers, maps, serialization
 ```
 
-Above the seam, the proof is about *ideas*: who owns a key, why a stale
+Above the host protocol, the proof is about *ideas*: who owns a key, why a stale
 redirect is harmless, why the cluster acts like one table. Below it, the proof
 is about *engineering*: does this loop, map, or serializer do what the step
 says? Neither half needs the other's details.
 
-The Verus port takes the seam at its word. It re-proves only the lower half:
+The Verus port relies on this split. It re-proves only the lower half:
 about 8,000 verified lines, mostly serialization, a range-based delegation
 map, and delivery bookkeeping, with no VerusSync and no `Tracked` state. The
 host protocol, which IronFleet verified, becomes a hand-translated trusted
 spec. That the lower half could be redone in another language and tool,
-against essentially the same protocol, is good evidence the seam is real.
+against essentially the same protocol, is good evidence the split is real.
 Nothing in the repository checks the upper half: there is no global state, no
 ownership invariant, and no service spec.
 
 ## 2. A host is a step function; the world is a log
 
-Below the seam, a host is a single-threaded loop, and each iteration is one
+Below the host protocol, a host is a single-threaded loop, and each iteration is one
 protocol step. A step reads some packets, reads the clock at most once,
 updates local state, and sends some packets. Every interaction with the
 outside world is appended to a ghost **IO history**.
@@ -56,7 +56,7 @@ With no shared memory or interleaving inside a host, the bridge from code to
 protocol is one abstraction function and one postcondition, with no tokens.
 
 This is IronFleet's bet: keep each host sequential, so the only hard
-concurrency lies *between* hosts, above the seam.
+concurrency lies *between* hosts, in the upper half.
 
 ## 3. Atomic steps are earned by a discipline, and the discipline is a type
 
@@ -143,7 +143,7 @@ ______________________________________________________________________
 ## Lessons for Remora
 
 **We need exactly the half IronKV-Verus left out.** Our contribution sits
-above the seam: a global protocol with a conservation invariant, stated and
+in the upper half: a global protocol with a conservation invariant, stated and
 proved in Verus. IronKV-Verus offers no template for that layer. IronFleet's
 Dafny proofs are the closest precedent, and Anvil's cluster model is the
 nearest relative in Verus.
@@ -155,7 +155,7 @@ every handoff before execution: each slot (o, v) has one producer and one
 consumer, and the owner map is exact, not a belief. Conservation becomes a
 per-slot fact with no races.
 
-**Keep permits as tokens in one process; decide at the wire.** Our
+**Keep permits as tokens in one process; decide what crosses machines.** Our
 in-process cluster gets conservation from linearity for free. Over TCP we
 either trust the transport to move permits or restate conservation as an
 invariant over proxies plus messages in flight.
@@ -179,7 +179,7 @@ ______________________________________________________________________
 In `verified-ironkv/ironsht/src/` unless noted:
 
 - Scope statement: `README.md` at the repository root
-- The seam (per-step contract): `host_impl_t.rs`; host protocol: `host_protocol_t.rs`
+- The per-step contract: `host_impl_t.rs`; host protocol: `host_protocol_t.rs`
 - Typestate network handle: `io_t.rs`; trusted main loop: `main_t.rs`
 - Delegation: `next_shard` and `next_delegate` in `host_protocol_t.rs`; `delegation_map_v.rs`
 - SingleDelivery: `single_delivery_t.rs`, `single_delivery_model_v.rs`
