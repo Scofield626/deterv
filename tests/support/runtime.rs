@@ -1,22 +1,14 @@
 use std::sync::Arc;
 use std::vec::Vec;
 
-use crate::framework::store::{ReadWrite, StoreHandle, TaskStore};
-use crate::framework::types::{ObjId, SeqNum, INITIAL_VERSION};
-use crate::verified_rt::{
-    self, Authorities, InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc, VdcState,
-};
-use vstd::imap::IMap;
+use crate::framework::spec::task::{Task, TaskOutput, TaskView};
+use crate::framework::store::{ReadWrite, StoreHandle};
+use crate::framework::types::{ObjId, SeqNum};
+use crate::verified_rt::{InMemoryStore, Runtime, TaskHandle, TaskSpec, TrustedPool};
 use vstd::prelude::*;
 
 pub(crate) type DirectStore = StoreHandle<InMemoryStore<u64>, ReadWrite>;
-pub(crate) type RuntimeHandles = (
-    TrustedPool,
-    Arc<DirectStore>,
-    Vdc,
-    Tracked<VdcState>,
-    Tracked<Authorities>,
-);
+pub(crate) type DirectRuntime = Runtime<InMemoryStore<u64>>;
 
 #[inline]
 pub(crate) fn obj_id(id: u64) -> ObjId {
@@ -31,51 +23,57 @@ pub(crate) fn seq_num(value: u64) -> SeqNum {
 verus! {
 
 #[verifier::external_body]
-pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: RuntimeHandles)
+pub(crate) fn init_runtime(workers: usize, init_objs: &Vec<ObjId>) -> (result: DirectRuntime)
     requires
         workers > 0,
 {
-    let pool = TrustedPool::new(workers);
-    let store = Arc::new(StoreHandle::new(InMemoryStore::new()));
-    let (mut vdc, Tracked(mut vdc_state)) = Vdc::with_capacity(init_objs.len());
-    let ghost init_head = IMap::new(
-        |obj: ObjId| exists|i: int| 0 <= i < init_objs@.len() && #[trigger] init_objs@[i] == obj,
-        |_obj: ObjId| SeqNum { value: INITIAL_VERSION },
-    );
-    let tracked (authorities, initial_permits) = Authorities::new(init_head);
-    vdc.register_initial_permissions(init_objs, Tracked(initial_permits), Tracked(&mut vdc_state));
-    (pool, store, vdc, Tracked(vdc_state), Tracked(authorities))
+    let store = Arc::new(DirectStore::new(InMemoryStore::new()));
+    Runtime::new(TrustedPool::new(workers), store, init_objs)
+}
+
+/// Reads through any `TaskView`, for an unverified closure.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(V)]
+pub(crate) struct Reader<'a, V> {
+    get: &'a mut dyn FnMut(ObjId) -> Option<V>,
+}
+
+impl<V> Reader<'_, V> {
+    #[verifier::external_body]
+    pub(crate) fn get(&mut self, object: ObjId) -> Option<V> {
+        (self.get)(object)
+    }
+}
+
+/// Unchecked harness adapter: an unverified closure as a task.
+/// It assumes the deterministic-task contract for an unspecified task specification.
+pub(crate) struct Unchecked<F>(pub(crate) F);
+
+impl<V, R, F: Fn(&mut Reader<V>) -> (R, Vec<(ObjId, V)>)> Task<V> for Unchecked<F> {
+    type Output = R;
+
+    uninterp spec fn semantics(&self, state: IMap<ObjId, V>) -> TaskOutput<V, R>;
+
+    #[verifier::external_body]
+    fn run<View: TaskView<V>>(&self, view: &mut View) -> (R, Vec<(ObjId, V)>) {
+        (self.0)(&mut Reader { get: &mut |object| view.get(object) })
+    }
 }
 
 /// Unchecked harness adapter: validate the footprint and allocate an ID before spawning.
 /// The shared spawn path maintains history; this adapter does not verify its callers.
-/// It assumes the deterministic-task contract for an unspecified task specification.
 #[verifier::external_body]
 pub(crate) fn spawn_task<T, F>(
-    pool: &TrustedPool,
-    store: Arc<DirectStore>,
-    vdc: &mut Vdc,
+    rt: &mut DirectRuntime,
     obj_versions: Vec<(ObjId, SeqNum)>,
-    Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(authorities): Tracked<&Authorities>,
     body: F,
 ) -> (handle: TaskHandle<T>) where
-    F: FnOnce(&TaskStore<InMemoryStore<u64>>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
+    F: Fn(&mut Reader<u64>) -> (T, Vec<(ObjId, u64)>) + Send + 'static,
     T: Send + 'static,
  {
     let task_spec = TaskSpec::try_new(obj_versions).expect("invalid direct verified task spec");
-    let task = vdc.next_task_id_with_state(Tracked(vdc_state)).expect("task IDs exhausted");
-    verified_rt::spawn_task(
-        pool,
-        store,
-        vdc,
-        task_spec,
-        task,
-        Tracked(vdc_state),
-        Tracked(authorities),
-        Ghost::assume_new(),
-        body,
-    )
+    let task = rt.next_task_id().expect("task IDs exhausted");
+    rt.spawn(task_spec, task, Unchecked(body))
 }
 
 } // verus!

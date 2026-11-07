@@ -1,17 +1,12 @@
-//! The callback contract, the no-panic assumption, and the read-set and view definitions they use.
+//! The no-panic assumption, the view definition, and the invocation a trace records.
 use super::ReadView;
 use crate::framework::spec::history::TracedTask;
-use crate::framework::spec::task::{reads_determine_output, TaskSemantics};
+use crate::framework::spec::task::{Task, TaskView};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
-
-/// Objects named by a read sequence.
-pub open spec fn read_set(reads: Seq<ObjId>) -> ISet<ObjId> {
-    ISet::new(|obj: ObjId| exists|i: int| 0 <= i < reads.len() && #[trigger] reads[i] == obj)
-}
 
 /// Values a view reads; a retry also sees objects this epoch committed in `epoch_local_committed`.
 pub(in crate::verified_optimistic_rt) open spec fn view_values<S: OptimisticCommitStore>(
@@ -24,42 +19,28 @@ pub(in crate::verified_optimistic_rt) open spec fn view_values<S: OptimisticComm
     }
 }
 
-/// Callback contract: from a fresh view, the callback returns `semantics` of the view's values.
-/// Its read set must cover every object that output depends on, including branch-dependent reads.
-/// Verus checks it for verified callbacks; otherwise it is the deterministic-task assumption.
+/// Some execution of `task` from a fresh view made the reads and writes of `trace` and returned `result`.
 #[verifier::prophetic]
-pub open spec fn deterministic_optimistic_task<S: OptimisticCommitStore, F, R>(
-    task: F,
-    semantics: TaskSemantics<S::Value, R>,
-) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
-    forall|view: &mut ReadView<S>, out: (R, Vec<(ObjId, S::Value)>)| #[trigger]
-        task.ensures((view,), out) && view.reads().len() == 0 ==> {
-            &&& semantics(view.values()).result == out.0
-            &&& semantics(view.values()).writes == out.1@
-            &&& reads_determine_output(semantics, view.values(), read_set(final(view).reads()))
-        }
-}
-
-/// Some call of `task` from a fresh view made the reads and writes of `trace` and returned `result`.
-#[verifier::prophetic]
-pub open spec fn invoked_as<S: OptimisticCommitStore, F, R>(
-    task: F,
+pub open spec fn invoked_as<S: OptimisticCommitStore, T, R>(
+    task: T,
     trace: TracedTask<S::Value>,
     result: R,
-) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
+) -> bool where T: Task<S::Value, Output = R> {
     exists|view: &mut ReadView<S>, out: (R, Vec<(ObjId, S::Value)>)|
         {
-            &&& #[trigger] task.ensures((view,), out)
-            &&& view.reads().len() == 0
-            &&& trace.reads == final(view).reads().map_values(|o: ObjId| (o, view.values().get(o)))
+            &&& #[trigger] call_ensures(T::run::<ReadView<S>>, (&task, view), out)
+            &&& view.read_seq().len() == 0
+            &&& trace.reads == final(view).read_seq().map_values(
+                |o: ObjId| (o, view.state().get(o)),
+            )
             &&& trace.writes == out.1@
             &&& out.0 == result
         }
 }
 
-/// No call of `task` panics, including its storage reads through `ReadView::get`.
-/// Callback termination is a separate liveness assumption.
+/// No execution of `task` panics, including its storage reads through `ReadView::get`.
+/// Task termination is a separate liveness assumption.
 /// Verified view code can still panic; Verus never proves this no-panic assumption for a successful epoch.
-pub uninterp spec fn no_panic<F>(task: F) -> bool;
+pub uninterp spec fn no_panic<T>(task: T) -> bool;
 
 } // verus!

@@ -50,6 +50,7 @@ use optimistic::{
     run_round_block_stm, run_round_unverified_optimistic, run_round_verified_optimistic,
 };
 use runner::run_round_verified;
+use runtime::Reader;
 use workload::{
     calibrate_spin_iters, calibrated_work, die, generate_workload, measure_work, median_stats,
     poisson_arrivals, spin_until, summarize, CachePadded, Completion, Dist, RoundStats,
@@ -442,7 +443,7 @@ fn main() {
                                 &workload.touched_objs,
                                 &workload.requests,
                                 &arrivals,
-                                |_| |_: &_| Vec::new(),
+                                |_| |_: &mut Reader<u64>| Vec::new(),
                             );
                             summarize(
                                 latencies_ns,

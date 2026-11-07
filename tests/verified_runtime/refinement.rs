@@ -3,18 +3,52 @@ use std::sync::Arc;
 
 use super::runtime::DirectStore;
 use crate::framework::spec::sequential::sequential_execution;
-use crate::framework::spec::task::TaskOutput;
-use crate::framework::store::{StoreHandle, TaskStore};
+use crate::framework::spec::task::{Task, TaskOutput, TaskView};
+use crate::framework::store::StoreHandle;
 use crate::framework::types::*;
 use crate::verified_rt::pool::no_pool_job_panics;
-use crate::verified_rt::task::spawn_task;
 use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
-use crate::verified_rt::{
-    finish_run, Authorities, InMemoryStore, TaskHandle, TaskSpec, TrustedPool, Vdc,
-};
+use crate::verified_rt::{InMemoryStore, Runtime, TaskHandle, TaskSpec, TrustedPool};
 use vstd::prelude::*;
 
 verus! {
+
+/// Write `value` to `x` and `y` without reading.
+pub struct WriteBoth {
+    pub x: ObjId,
+    pub y: ObjId,
+    pub value: u64,
+}
+
+impl Task<u64> for WriteBoth {
+    type Output = ();
+
+    open spec fn semantics(&self, state: IMap<ObjId, u64>) -> TaskOutput<u64, ()> {
+        TaskOutput { result: (), writes: seq![(self.x, self.value), (self.y, self.value)] }
+    }
+
+    fn run<View: TaskView<u64>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, u64)>)) {
+        let mut writes = Vec::new();
+        writes.push((self.x, self.value));
+        writes.push((self.y, self.value));
+        ((), writes)
+    }
+}
+
+/// Neither read nor write.
+pub struct Noop;
+
+impl Task<u64> for Noop {
+    type Output = ();
+
+    open spec fn semantics(&self, state: IMap<ObjId, u64>) -> TaskOutput<u64, ()> {
+        TaskOutput { result: (), writes: Seq::empty() }
+    }
+
+    fn run<View: TaskView<u64>>(&self, view: &mut View) -> (out: ((), Vec<(ObjId, u64)>)) {
+        ((), Vec::new())
+    }
+}
 
 /// Construction only; carries no history, execution, or completion claims.
 #[verifier::external_body]
@@ -26,8 +60,9 @@ pub fn run_refinement_e2e() -> bool
     requires
         no_pool_job_panics(),
 {
-    let (mut vdc, Tracked(mut state)) = Vdc::new();
-    let (results, _) = finish_run::<()>(&mut vdc, Vec::new(), Vec::new(), Tracked(&mut state));
+    let (pool, store) = e2e_pool_store(1);
+    let mut rt = Runtime::new(pool, store, &Vec::new());
+    let (results, _) = rt.finish::<()>(Vec::new(), Vec::new());
     results.len() == 0 && run_refinement_chain(3) && run_refinement_chain(0)
 }
 
@@ -42,57 +77,34 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
 
     let x = ObjId { id: 1 };
     let y = ObjId { id: 2 };
-    let initial = SeqNum { value: INITIAL_VERSION };
     let (pool, store) = e2e_pool_store(2);
-    let (mut vdc, Tracked(mut state)) = Vdc::with_capacity(2);
-    let ghost head = IMap::<ObjId, SeqNum>::empty().insert(x, initial).insert(y, initial);
-    let tracked (authorities, permits) = Authorities::new(head);
     let mut objects = Vec::new();
     objects.push(x);
     objects.push(y);
-    proof {
-        assert(head.contains_key(x));
-        assert(head[x] == initial);
-        assert(head.contains_key(y));
-        assert(head[y] == initial);
-        assert(objects@ == seq![x, y]);
-        assert(permits[y].wf());
-        assert(permits[x].wf());
-    }
-    let ghost authority = permits[x].auth_id;
-    let ghost authority_y = permits[y].auth_id;
-    vdc.register_initial_permissions(&objects, Tracked(permits), Tracked(&mut state));
+    let mut rt = Runtime::new(pool, store, &objects);
     proof {
         assert(objects@ == seq![x, y]);
         assert forall|obj: ObjId| #[trigger]
-            state.auth_ids().contains_key(obj) <==> obj == x || obj == y by {}
-        assert(state.auth_ids().dom() =~= ISet::<ObjId>::empty().insert(x).insert(y));
-        assert(state.auth_ids()[x] == authority);
-        assert(authorities.handles[x].constant().1 == authority);
-        assert(state.auth_ids()[y] == authority_y);
-        assert(authorities.handles[y].constant().1 == authority_y);
+            rt.state().auth_ids().contains_key(obj) <==> obj == x || obj == y by {
+            if obj == y {
+                assert(objects@[1] == obj);
+            }
+        }
+        assert(rt.state().auth_ids().dom() =~= ISet::<ObjId>::empty().insert(x).insert(y));
     }
-    let ghost auth_ids = state.auth_ids();
     let mut handles: Vec<TaskHandle<()>> = Vec::new();
     let mut i = 0u64;
     while i < count
         invariant
             i <= count,
             count < MAX_VERSION - INITIAL_VERSION,
-            state.wf(),
-            vdc.cells_match(state),
-            vdc.allocations_wf(state),
-            authorities.wf(),
-            state.auth_ids() == auth_ids,
-            forall|obj: ObjId| #[trigger]
-                auth_ids.contains_key(obj) ==> authorities.handles.contains_key(obj)
-                    && auth_ids[obj] == authorities.handles[obj].constant().1,
-            !state.is_closed(),
-            state.completed() == ISet::<TaskId>::empty(),
-            state.auth_ids().dom() == ISet::<ObjId>::empty().insert(x).insert(y),
-            state.log().len() == i,
+            rt.wf(),
+            !rt.state().is_closed(),
+            rt.state().completed() == ISet::<TaskId>::empty(),
+            rt.state().auth_ids().dom() == ISet::<ObjId>::empty().insert(x).insert(y),
+            rt.state().log().len() == i,
             handles.len() == i,
-            state.registered() == if i == 0 {
+            rt.state().registered() == if i == 0 {
                 IMap::<ObjId, SeqNum>::empty()
             } else {
                 IMap::<ObjId, SeqNum>::empty().insert(
@@ -102,7 +114,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             },
             forall|j: int|
                 0 <= j < handles.len() ==> (#[trigger] handles@[j]).wf() && handles@[j].task_id()
-                    == state.log()[j].task_id && state.registered_outputs(
+                    == rt.state().log()[j].task_id && rt.state().registered_outputs(
                     handles@[j].task_id(),
                     handles@[j].outputs(),
                 ),
@@ -153,34 +165,13 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             }
         }
 
-        let task = match vdc.next_task_id_with_state(Tracked(&mut state)) {
+        let task = match rt.next_task_id() {
             Some(task) => task,
             None => return false,
         };
-        let handle = spawn_task(
-            &pool,
-            store.clone(),
-            &mut vdc,
-            spec,
-            task,
-            Tracked(&mut state),
-            Tracked(&authorities),
-            Ghost(
-                |_inputs: IMap<ObjId, u64>| TaskOutput { result: (), writes: seq![(x, i), (y, i)] },
-            ),
-            move |_view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
-                ensures
-                    out.1@ == seq![(x, i), (y, i)],
-                {
-                    let mut writes = Vec::new();
-                    writes.push((x, i));
-                    writes.push((y, i));
-                    assert(writes@ =~= seq![(x, i), (y, i)]);
-                    ((), writes)
-                },
-        );
+        let handle = rt.spawn(spec, task, WriteBoth { x, y, value: i });
         proof {
-            assert(state.registered() =~= IMap::<ObjId, SeqNum>::empty().insert(
+            assert(rt.state().registered() =~= IMap::<ObjId, SeqNum>::empty().insert(
                 x,
                 SeqNum { value: (INITIAL_VERSION + i + 1) as u64 },
             ).insert(y, SeqNum { value: (INITIAL_VERSION + i + 1) as u64 }));
@@ -194,39 +185,23 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         Some(spec) => spec,
         None => return false,
     };
-    let task = match vdc.next_task_id_with_state(Tracked(&mut state)) {
+    let task = match rt.next_task_id() {
         Some(task) => task,
         None => return false,
     };
-    let empty_handle = spawn_task(
-        &pool,
-        store,
-        &mut vdc,
-        empty,
-        task,
-        Tracked(&mut state),
-        Tracked(&authorities),
-        Ghost(
-            |_inputs: IMap<ObjId, u64>|
-                TaskOutput { result: (), writes: Seq::<(ObjId, u64)>::empty() },
-        ),
-        |_view: &TaskStore<InMemoryStore<u64>>| -> (out: ((), Vec<(ObjId, u64)>))
-            ensures
-                out.1@ == Seq::<(ObjId, u64)>::empty(),
-            { ((), Vec::new()) },
-    );
+    let empty_handle = rt.spawn(empty, task, Noop);
     handles.push(empty_handle);
-    let ghost log = state.log();
+    let ghost log = rt.state().log();
+    let ghost registered = rt.state().registered();
     let mut terminals = Vec::new();
     if count > 0 {
         let terminal = SeqNum { value: INITIAL_VERSION + count };
         terminals.push((x, terminal));
         terminals.push((y, terminal));
     }
-    // `finish_run` joins every task, collects every terminal permit, and applies finish.
-
+    // `finish` joins every task, collects every terminal permit, and applies `VdcState::finish`.
     proof {
-        assert forall|obj: ObjId| #[trigger] state.registered().contains_key(obj) implies exists|
+        assert forall|obj: ObjId| #[trigger] registered.contains_key(obj) implies exists|
             i: int,
         |
             0 <= i < terminals.len() && (#[trigger] terminals@[i]).0 == obj by {
@@ -237,10 +212,10 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             }
         }
     }
-    let (results, Tracked(permits)) = finish_run(&mut vdc, handles, terminals, Tracked(&mut state));
+    let (results, Tracked(permits)) = rt.finish(handles, terminals);
     proof {
         assert(results.len() == count + 1);
-        assert(state.final_state(permits) == sequential_execution(log));
+        assert(rt.state().final_state(permits) == sequential_execution(log));
     }
     true
 }

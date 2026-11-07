@@ -2,7 +2,7 @@
 #![deny(unsafe_code)]
 use std::sync::Arc;
 
-use super::vdc::VdcState;
+use super::vdc::{Vdc, VdcState};
 use crate::framework::gsm;
 use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit};
 use crate::framework::spec::sequential::ExecutionState;
@@ -23,6 +23,16 @@ impl Authorities {
         forall|obj: ObjId| #[trigger]
             self.handles.contains_key(obj) ==> self.handles[obj].constant().0 == obj
     }
+}
+
+/// The controller and the setup authorities agree with the run's history.
+pub(crate) open spec fn agrees(vdc: Vdc, st: VdcState, authorities: Authorities) -> bool {
+    &&& vdc.cells_match(st)
+    &&& vdc.allocations_wf(st)
+    &&& authorities.wf()
+    &&& forall|obj: ObjId| #[trigger]
+        st.auth_ids().contains_key(obj) ==> authorities.handles.contains_key(obj)
+            && st.auth_ids()[obj] == authorities.handles[obj].constant().1
 }
 
 /// Owned permits collected from the final publication for each accessed object.

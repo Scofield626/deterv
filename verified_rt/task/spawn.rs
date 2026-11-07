@@ -1,23 +1,21 @@
-//! Task registration and the worker lifecycle: acquire, run, commit, and publish.
+//! Task registration and the worker lifecycle: acquire, invoke, commit, and publish.
 use std::sync::Arc;
 use std::vec::Vec;
 
 use super::completion::{publish_successor_cells, TaskCompletion};
-use super::spec::{
-    authority_ids, spawn_requires, task_authority_handles, task_inputs, TaskRegistration,
-};
+use super::spec::{spawn_requires, task_authority_handles, TaskRegistration};
 use super::TaskHandle;
 use crate::framework::commit::commit_effects;
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
-use crate::framework::spec::task::TaskSemantics;
+use crate::framework::spec::task::Task;
 use crate::framework::store::{
-    deterministic_body, reject_access, write_data_objs, writes_within_access, CommitStore,
-    ReadWrite, StoreHandle, TaskStore,
+    reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
+    TaskStore,
 };
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, PriorCell, PriorToken};
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
-use crate::verified_rt::spec::Authorities;
+use crate::verified_rt::spec::{agrees, Authorities};
 use crate::verified_rt::vdc::{
     first_occurrence_map, lemma_first_occurrence_entry, lemma_next_slot_seq_entry,
     lemma_next_slot_seq_len, lemma_prior_slot_seq_entry_obj, next_slot_seq,
@@ -63,17 +61,17 @@ proof fn collect_authority_handles(
 }
 
 /// Submission evidence for one registered task.
-#[verifier::reject_recursive_types(T)]
-pub(super) enum Spawned<T> {
-    Joinable(TaskHandle<T>),
-    Detached(Submitted<(T, Tracked<TaskCompletion>)>),
+#[verifier::reject_recursive_types(R)]
+pub(in crate::verified_rt) enum Spawned<R> {
+    Joinable(TaskHandle<R>),
+    Detached(Submitted<(R, Tracked<TaskCompletion>)>),
 }
 
 /// Share registration and worker construction; only result delivery differs.
-pub(super) fn spawn_task_impl<
+pub(in crate::verified_rt) fn spawn_task_impl<
     S: CommitStore + 'static,
-    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
-    T: Send + 'static,
+    R: Send + 'static,
+    T: Task<S::Value, Output = R> + Send + 'static,
 >(
     pool: &TrustedPool,
     store: Arc<StoreHandle<S, ReadWrite>>,
@@ -82,28 +80,30 @@ pub(super) fn spawn_task_impl<
     task: VTaskId,
     Tracked(vdc_state): Tracked<&mut VdcState>,
     Tracked(authorities): Tracked<&Authorities>,
-    Ghost(semantics): Ghost<TaskSemantics<S::Value, T>>,
-    body: F,
+    body: T,
     detached: bool,
-) -> (result: Spawned<T>)
+) -> (result: Spawned<R>)
     requires
-        spawn_requires(*old(vdc), *old(vdc_state), *authorities, task.id(), task_spec.view()),
-        forall|view: &TaskStore<S>| body.requires((view,)),
-        deterministic_body(body, semantics),
+        old(vdc_state).wf(),
+        agrees(*old(vdc), *old(vdc_state), *authorities),
+        spawn_requires(*old(vdc_state), task.id(), task_spec.view()),
     ensures
-        registered_task(*old(vdc), *vdc, *old(vdc_state), *vdc_state, task.id(), task_spec.view()),
+        agrees(*vdc, *vdc_state, *authorities),
+        registered_task(*old(vdc_state), *vdc_state, task.id(), task_spec.view()),
         // Both branches submit the worker, so the registered task can run.
         match result {
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
                 && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.result()
-                == semantics(task_inputs(*store, authorities.handles, task_spec.view())).result,
-            Spawned::Detached(submitted) => detached && forall|out: (T, Tracked<TaskCompletion>)|
+                == body.semantics(
+                store.values_at(old(vdc_state).auth_ids(), first_occurrence_map(task_spec.view())),
+            ).result,
+            Spawned::Detached(submitted) => detached && forall|out: (R, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
         },
 {
     let task_id = task.get_id();
-    let ghost auth_ids = authority_ids(authorities.handles);
+    let ghost auth_ids = vdc_state.auth_ids();
     proof {
         use_type_invariant(&task_spec);
     }
@@ -137,13 +137,20 @@ pub(super) fn spawn_task_impl<
             lemma_prior_slot_seq_entry_obj(task_spec.view(), i);
             lemma_next_slot_seq_entry(task_spec.view(), i);
         }
+        // Each accessed object has a recorded authority.
+        assert forall|i: int| 0 <= i < task_spec.view().len() implies auth_ids.contains_key(
+            #[trigger] task_spec.view()[i].0,
+        ) by {
+            assert(obj_versions_access_set(task_spec.view()).contains(task_spec.view()[i].0));
+        }
     }
     let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
-    let ghost result = semantics(task_inputs(*store, authorities.handles, task_spec.view())).result;
+    let ghost inputs = store.values_at(auth_ids, first_occurrence_map(task_spec.view()));
+    let ghost result = body.semantics(inputs).result;
     let obj_versions = task_spec.into_vec();
-    let worker = move || -> (future: LocalFuture<(T, Tracked<TaskCompletion>)>)
+    let worker = move || -> (future: LocalFuture<(R, Tracked<TaskCompletion>)>)
         ensures
-            forall|out: (T, Tracked<TaskCompletion>)| #[trigger]
+            forall|out: (R, Tracked<TaskCompletion>)| #[trigger]
                 future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.outputs()
                     == outputs && out.0 == result,
         {
@@ -154,7 +161,6 @@ pub(super) fn spawn_task_impl<
                     obj_versions,
                     registration,
                     Ghost(auth_ids),
-                    Ghost(semantics),
                     body,
                 ),
             )
@@ -176,20 +182,17 @@ pub(super) fn spawn_task_impl<
 
 async fn run_registered_task<
     S: CommitStore + 'static,
-    F: FnOnce(&TaskStore<S>) -> (T, Vec<(ObjId, S::Value)>) + Send + 'static,
-    T: Send + 'static,
+    R: Send + 'static,
+    T: Task<S::Value, Output = R> + Send + 'static,
 >(
     store: Arc<StoreHandle<S, ReadWrite>>,
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
     registration: TaskRegistration,
     auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
-    semantics: Ghost<TaskSemantics<S::Value, T>>,
-    body: F,
-) -> (result: (T, Tracked<TaskCompletion>))
+    body: T,
+) -> (result: (R, Tracked<TaskCompletion>))
     requires
-        forall|view: &TaskStore<S>| body.requires((view,)),
-        deterministic_body(body, semantics@),
         registration.wf(obj_versions@),
         forall|i: int|
             #![trigger obj_versions@[i]]
@@ -198,7 +201,7 @@ async fn run_registered_task<
     ensures
         result.1@.task_id() == task_id,
         result.1@.outputs() == cell_ids(registration.exec_bundle.next_cells@),
-        result.0 == semantics@(
+        result.0 == body.semantics(
             store.values_at(auth_ids@, first_occurrence_map(obj_versions@)),
         ).result,
 {
@@ -284,14 +287,14 @@ async fn run_registered_task<
             lemma_first_occurrence_entry(obj_versions@, i);
         }
     }
-    let view = TaskStore::new(
+    let mut view = TaskStore::new(
         &*store,
         &obj_versions,
         Tracked(&prior_permits),
         auth_ids,
         Ghost(versions),
     );
-    let (value, write_data) = body(&view);
+    let (value, write_data) = body.run(&mut view);
     if !writes_within_access(&write_data, &obj_versions) {
         reject_access();
     }

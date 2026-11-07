@@ -1,27 +1,26 @@
 //! Speculative execution for one transaction.
-//! Each invocation records reads and buffers writes; a retry creates a fresh speculative output.
+//! Each execution records reads and buffers writes; a retry creates a fresh speculative output.
 //! The validator checks the reads before committing the writes and returning the result.
-//! Execution evidence binds a callback's complete output and read sequence to the storage it read.
-//! `call_task` is the trusted adapter that turns a callback panic into `None`.
+//! Execution evidence binds a task's complete output and read sequence to the storage it read.
+//! `invoke_task` is the trusted adapter that turns a task panic into `None`.
 //!
-//! - `spec.rs`: the callback contract, the no-panic assumption, and the read-set and view definitions they use
-//! - `proof.rs`: recorded execution evidence satisfies that contract
+//! `spec.rs` holds the no-panic assumption, the view definition, and `invoked_as`.
 // Postconditions name a `&mut` argument's entry value with `old` and its exit value with `final`.
 #![verifier::deprecated_postcondition_mut_ref_style(false)]
 
-mod proof;
 mod spec;
 
+use crate::framework::spec::task::{Task, TaskView};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
+use crate::verified_optimistic_rt::spec::read_set;
 use spec::view_values;
-pub use spec::{deterministic_optimistic_task, invoked_as, no_panic, read_set};
+pub use spec::{invoked_as, no_panic};
 use vstd::prelude::*;
 
 verus! {
 
-/// Read access for one callback invocation, with a fresh read sequence.
-/// Each read records its object, including repeated reads and absent objects.
+/// Read access for one task execution, with a fresh read sequence.
 /// `get` is the only way to read storage through the view, and it always records the read.
 #[verifier::reject_recursive_types(S)]
 pub struct ReadView<'a, S: OptimisticCommitStore> {
@@ -31,32 +30,39 @@ pub struct ReadView<'a, S: OptimisticCommitStore> {
     reads: Vec<ObjId>,
 }
 
-impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
-    pub closed spec fn values(&self) -> IMap<ObjId, S::Value> {
+impl<'a, S: OptimisticCommitStore> TaskView<S::Value> for ReadView<'a, S> {
+    /// The epoch-start store; on retry, under this epoch's commits.
+    closed spec fn state(&self) -> IMap<ObjId, S::Value> {
         view_values(*self.store, self.epoch_local_committed)
     }
 
-    /// Objects read so far, in order.
-    pub closed spec fn reads(&self) -> Seq<ObjId> {
-        self.reads@
+    open spec fn reads(&self) -> ISet<ObjId> {
+        read_set(self.read_seq())
     }
 
     /// Return the current value and record the read, even when the object is absent.
-    pub fn get(&mut self, object: ObjId) -> (value: Option<S::Value>)
-        ensures
-            value == old(self).values().get(object),
-            final(self).values() == old(self).values(),
-            final(self).reads() == old(self).reads().push(object),
-    {
+    fn get(&mut self, object: ObjId) -> (value: Option<S::Value>) {
+        proof {
+            broadcast use vstd::seq_lib::lemma_seq_contains_after_push;
+
+            assert(read_set(self.reads@.push(object)) =~= read_set(self.reads@).insert(object));
+        }
         let value = self.read_layered(&object);
         self.reads.push(object);
         value
+    }
+}
+
+impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
+    /// Objects read so far, in order, including repeated reads.
+    pub closed spec fn read_seq(&self) -> Seq<ObjId> {
+        self.reads@
     }
 
     /// Read the epoch-local committed store first on retry, otherwise the store.
     fn read_layered(&self, object: &ObjId) -> (value: Option<S::Value>)
         ensures
-            value == self.values().get(*object),
+            value == self.state().get(*object),
     {
         match self.epoch_local_committed {
             Some(epoch_local_committed) => match epoch_local_committed.read(object) {
@@ -69,43 +75,43 @@ impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
 }
 
 /// A retry can change reads, writes, and result without changing the transaction identity.
-/// Only `speculate` constructs this evidence, binding all three to the invocation that `call_task` reports.
+/// Only `speculate` constructs this evidence, binding all three to the execution that `invoke_task` reports.
 /// Private fields prevent the validator from relabeling or mixing initial and retry outputs.
-pub(super) tracked struct Execution<F, V, R> {
-    ghost task: F,
+pub(super) tracked struct Execution<T, V, R> {
+    ghost task: T,
     ghost task_id: nat,
-    // Shared store state visible to this callback, including objects it did not read.
-    // This proof-only map binds the callback's input view to its output; it is not copied at runtime.
+    // Shared store state visible to this task, including objects it did not read.
+    // This proof-only map binds the task's input view to its output; it is not copied at runtime.
     ghost input_state: IMap<ObjId, V>,
     // Objects read in order; each read value is input_state.get(object).
     ghost reads: Seq<ObjId>,
-    // Buffered (object, value) pairs returned by the callback.
+    // Buffered (object, value) pairs returned by the task.
     ghost writes: Seq<(ObjId, V)>,
     ghost result: R,
 }
 
-impl<F, V, R> Execution<F, V, R> {
-    // Some call from a fresh view of `input_state` made these reads and returned this output.
-    // Only `speculate` constructs the evidence, so the call is the one that ran.
-    // `view` is the view at entry; `final(view)` is the view when the callback's borrow ends.
+impl<T, V, R> Execution<T, V, R> {
+    // An execution from a fresh view of `input_state` made these reads and returned this output.
+    // Only `speculate` constructs the evidence, so the execution took place.
+    // `view` is the view at entry; `final(view)` is the view when the task's borrow ends.
     // `final` refers to a future value, so this spec and its callers are prophetic.
     #[verifier::prophetic]
     pub(super) open spec fn invoked<S: OptimisticCommitStore<Value = V>>(self) -> bool where
-        F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, V)>),
+        T: Task<V, Output = R>,
      {
         exists|view: &mut ReadView<S>, output: (R, Vec<(ObjId, V)>)|
             {
-                &&& #[trigger] self.task().ensures((view,), output)
-                &&& view.values() == self.input_state()
-                &&& view.reads() == Seq::<ObjId>::empty()
-                &&& final(view).reads() == self.reads()
+                &&& #[trigger] call_ensures(T::run::<ReadView<S>>, (&self.task(), view), output)
+                &&& view.state() == self.input_state()
+                &&& view.read_seq() == Seq::<ObjId>::empty()
+                &&& final(view).read_seq() == self.reads()
                 &&& output.0 == self.result()
                 &&& output.1@ == self.writes()
             }
     }
 
     // Open contracts expose these identity facts without exposing private fields.
-    pub(super) closed spec fn task(self) -> F {
+    pub(super) closed spec fn task(self) -> T {
         self.task
     }
 
@@ -131,16 +137,16 @@ impl<F, V, R> Execution<F, V, R> {
     }
 }
 
-/// Output of one callback invocation; writes remain buffered until commit.
+/// Output of one task execution; writes remain buffered until commit.
 /// A retry replaces this entire value, including its reads, writes, and result.
-pub(super) struct Speculation<F, V, R> {
+pub(super) struct Speculation<T, V, R> {
     pub(super) reads: Vec<ObjId>,
     pub(super) writes: Vec<(ObjId, V)>,
     pub(super) result: R,
-    pub(super) execution: Tracked<Execution<F, V, R>>,
+    pub(super) execution: Tracked<Execution<T, V, R>>,
 }
 
-impl<F, V, R> Speculation<F, V, R> {
+impl<T, V, R> Speculation<T, V, R> {
     pub(super) open spec fn wf(self) -> bool {
         &&& self.reads@ == self.execution@.reads()
         &&& self.writes@ == self.execution@.writes()
@@ -148,31 +154,30 @@ impl<F, V, R> Speculation<F, V, R> {
     }
 }
 
-/// Run one callback invocation; a panic, including one in a storage read, becomes `None`.
+/// Invoke `task` once; a panic, including one in a storage read, becomes `None`.
 /// `Some` states only what Verus derives for a direct call, which passes a reborrow of `view`.
 #[verifier::external_body]
-fn call_task<S: OptimisticCommitStore, T, F: Fn(&mut ReadView<S>) -> T>(
-    task: &F,
+fn invoke_task<S: OptimisticCommitStore, T: Task<S::Value>>(
+    task: &T,
     view: &mut ReadView<S>,
-) -> (out: Option<T>)
-    requires
-        forall|r: &mut ReadView<S>| #[trigger] task.requires((r,)),
+) -> (out: Option<(T::Output, Vec<(ObjId, S::Value)>)>)
     ensures
         out matches Some(output) ==> exists|r: &mut ReadView<S>| #[trigger]
-            task.ensures((r,), output) && *r == *old(view) && *final(r) == *final(view),
+            call_ensures(T::run::<ReadView<S>>, (task, r), output) && *r == *old(view) && *final(r)
+                == *final(view),
         no_panic(*task) ==> out is Some,
 {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(view))).ok()
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task.run(view))).ok()
 }
 
-/// `task` came back with one invocation that read `values`, or with none after it panicked.
+/// `task` came back with one execution that read `values`, or with none after it panicked.
 #[verifier::prophetic]
-pub(super) open spec fn speculated<S: OptimisticCommitStore, F, R>(
-    out: (F, Option<Speculation<F, S::Value, R>>),
-    task: F,
+pub(super) open spec fn speculated<S: OptimisticCommitStore, T, R>(
+    out: (T, Option<Speculation<T, S::Value, R>>),
+    task: T,
     task_id: nat,
     values: IMap<ObjId, S::Value>,
-) -> bool where F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>) {
+) -> bool where T: Task<S::Value, Output = R> {
     &&& out.0 == task
     &&& match out.1 {
         Some(speculation) => {
@@ -188,26 +193,20 @@ pub(super) open spec fn speculated<S: OptimisticCommitStore, F, R>(
 }
 
 /// Speculate with a fresh read sequence, including on retry.
-/// Return the task for possible retry, and no speculation if the callback panicked.
-pub(super) fn speculate<
-    S: OptimisticCommitStore,
-    R,
-    F: Fn(&mut ReadView<S>) -> (R, Vec<(ObjId, S::Value)>),
->(
+/// Return the task for possible retry, and no speculation if it panicked.
+pub(super) fn speculate<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
-    task: F,
+    task: T,
     task_id: Ghost<nat>,
-) -> (out: (F, Option<Speculation<F, S::Value, R>>))
-    requires
-        forall|view: &mut ReadView<S>| #[trigger] task.requires((view,)),
+) -> (out: (T, Option<Speculation<T, S::Value, R>>))
     ensures
-        speculated::<S, F, R>(out, task, task_id@, view_values(*store, epoch_local_committed)),
+        speculated::<S, T, R>(out, task, task_id@, view_values(*store, epoch_local_committed)),
 {
-    // Run the callback on a fresh view; `fresh` keeps the entry state for the proof below.
+    // Invoke the task on a fresh view; `fresh` keeps the entry state for the proof below.
     let mut view = ReadView::<S> { store, epoch_local_committed, reads: Vec::new() };
     let ghost fresh = view;
-    let output = match call_task(&task, &mut view) {
+    let output = match invoke_task(&task, &mut view) {
         Some(output) => output,
         None => return (task, None),
     };
@@ -225,11 +224,12 @@ pub(super) fn speculate<
         result,
     };
 
-    // Witness `invoked` with the call's `&mut` argument: it started as `fresh` and ended as `view`.
+    // Witness `invoked` with `invoke_task`'s `&mut` argument: it started as `fresh` and ended as `view`.
     proof {
         let v = choose|v: &mut ReadView<S>| #[trigger]
-            task.ensures((v,), output) && *v == fresh && *final(v) == view;
-        assert(execution.task().ensures((v,), output));
+            call_ensures(T::run::<ReadView<S>>, (&task, v), output) && *v == fresh && *final(v)
+                == view;
+        assert(call_ensures(T::run::<ReadView<S>>, (&execution.task(), v), output));
     }
     (task, Some(Speculation { reads, writes, result, execution: Tracked(execution) }))
 }

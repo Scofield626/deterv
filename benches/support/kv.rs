@@ -8,14 +8,13 @@ use std::time::Duration;
 
 use super::optimistic::{run_epochs, run_verified_epochs};
 use super::runner::run_round_verified;
+use super::runtime::Reader;
 use super::workload::{
     calibrate_spin_iters, calibrated_work, die, median_stats, poisson_arrivals, summarize,
     RoundStats, INITIAL_VERSION,
 };
-use crate::framework::store::TaskStore;
 use crate::framework::types::ObjId;
-use crate::verified_optimistic_rt::{InMemoryOptimisticStore, ReadView};
-use crate::verified_rt::InMemoryStore;
+use crate::verified_optimistic_rt::InMemoryOptimisticStore;
 use deterv::unverified_rt::block_stm::{
     executor_fn, AttemptResult, BlockStmReadView, BlockStmRuntime,
 };
@@ -332,9 +331,9 @@ where
                 arrivals,
                 |i| {
                     let (txn, outputs) = (txns[i].clone(), outputs.clone());
-                    move |store: &TaskStore<InMemoryStore<u64>>| {
+                    move |reader: &mut Reader<u64>| {
                         let (out, writes) = exec(&txn, &mut |id| {
-                            store.read(&ObjId { id }).unwrap_or(initial[id as usize])
+                            reader.get(ObjId { id }).unwrap_or(initial[id as usize])
                         });
                         outputs[i].store(out, Ordering::Relaxed);
                         to_obj(writes)
@@ -356,7 +355,7 @@ where
                 arrivals,
                 |txn| {
                     let txn = txn.clone();
-                    move |view: &mut ReadView<InMemoryOptimisticStore<u64>>| {
+                    move |view: &mut Reader<u64>| {
                         CALLS.fetch_add(1, Ordering::Relaxed);
                         let (out, writes) = exec(&txn, &mut |id| {
                             view.get(ObjId { id }).unwrap_or(initial[id as usize])

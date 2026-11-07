@@ -2,9 +2,9 @@
 diff --git a/verified_optimistic_rt/spec.rs b/verified_optimistic_rt/spec.rs
 --- a/verified_optimistic_rt/spec.rs
 +++ b/verified_optimistic_rt/spec.rs
-@@ -10,7 +10,7 @@
+@@ -16,7 +16,7 @@
  /// An execution as a trace: its reads with the values it observed, then its writes.
- pub(super) open spec fn traced_task_of<F, V, R>(e: Execution<F, V, R>) -> TracedTask<V> {
+ pub(super) open spec fn traced_task_of<T, V, R>(e: Execution<T, V, R>) -> TracedTask<V> {
      TracedTask {
 -        reads: e.reads().map_values(|o: ObjId| (o, e.input_state().get(o))),
 +        reads: Seq::empty(),
