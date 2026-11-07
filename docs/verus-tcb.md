@@ -98,7 +98,7 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
   The witness also records the handle identity, task ID, exact ordered write vector, and a historical snapshot of the borrowed input permits.
   This snapshot does not duplicate permit ownership.
   Application requires ownership of the declared permits and write authorization; the underlying `CommitStore` interface is unchanged.
-  `apply` also ensures `holds_writes` for every borrowed permit: at the permit's next version, its object holds its last write, or its value at the permit's version if `writes` skips it.
+  `apply` also ensures `holds_writes` over its borrowed permits: at each permit's next version, its object holds its last write, or its value at the permit's version if `writes` skips it.
   This is the faithful-storage assumption, stated with `value_at`, so a later task's held read returns this value.
   Two applications at one permit version would contradict it, so `apply` is `pub(super)`, visible only in `framework/`, where its one call is in `commit_effects`.
   That call consumes the permits and advances each one; permits are linear and versions only advance, so each next version receives one claim.

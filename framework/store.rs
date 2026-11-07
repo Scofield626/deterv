@@ -134,11 +134,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
                     0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
                     ==> witness@.store_map().contains_key(writes@[i].0)
                     && witness@.store_map()[writes@[i].0] == writes@[i].1,
-            forall|i: int|
-                0 <= i < permits@.view().len() ==> self.holds_writes(
-                    #[trigger] permits@.view()[i],
-                    writes@,
-                ),
+            self.holds_writes(permits@.view(), writes@),
     {
         self.inner.store_apply(task_id, writes.as_slice());
         Tracked::assume_new()
@@ -153,15 +149,23 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         version: SeqNum,
     ) -> Option<S::Value>;
 
-    /// Faithful storage: at the permit's next version, its object holds its last write in `writes`,
-    /// or, if `writes` skips it, its value at the permit's version.
-    pub open spec fn holds_writes(&self, permit: Permit, writes: Seq<(ObjId, S::Value)>) -> bool {
-        let next = self.value_at(permit.auth_id, permit.obj, permit.version().next_spec());
-        next == if write_data_objs(writes).contains(permit.obj) {
-            apply_writes(IMap::empty(), writes).get(permit.obj)
-        } else {
-            self.value_at(permit.auth_id, permit.obj, permit.version())
-        }
+    /// Faithful storage: at each permit's next version, its object holds its last write in
+    /// `writes`, or, if `writes` skips it, its value at the permit's version.
+    pub open spec fn holds_writes(
+        &self,
+        permits: Seq<Permit>,
+        writes: Seq<(ObjId, S::Value)>,
+    ) -> bool {
+        forall|i: int|
+            0 <= i < permits.len() ==> {
+                let permit = #[trigger] permits[i];
+                let next = self.value_at(permit.auth_id, permit.obj, permit.version().next_spec());
+                next == if write_data_objs(writes).contains(permit.obj) {
+                    apply_writes(IMap::empty(), writes).get(permit.obj)
+                } else {
+                    self.value_at(permit.auth_id, permit.obj, permit.version())
+                }
+            }
     }
 
     /// Values at the given versions; objects without a version or value are absent.

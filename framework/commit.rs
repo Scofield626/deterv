@@ -78,11 +78,7 @@ pub fn commit_effects<S: CommitStore>(
         result.application().input_permits() == permits,
         // Each held object's next version holds the task's last write to it,
         // or its old value if unwritten.
-        forall|i: int|
-            0 <= i < permits.view().len() ==> store.holds_writes(
-                #[trigger] permits.view()[i],
-                writes@,
-            ),
+        store.holds_writes(permits.view(), writes@),
         // The witness describes values for keys written exactly once.
         forall|i: int|
             #![trigger writes@[i]]
