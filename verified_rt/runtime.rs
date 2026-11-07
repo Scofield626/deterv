@@ -107,16 +107,14 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
             assert(objects@.contains(objects@[i]));
         }
         vdc.register_initial_permissions(objects, Tracked(permits), Tracked(&mut state));
-        let rt = Runtime {
+        Runtime {
             pool,
             store,
             vdc,
             state: Tracked(state),
             authorities: Tracked(authorities),
             handles: Vec::new(),
-        };
-        assert(rt.tasks() =~= Seq::<T>::empty());
-        rt
+        }
     }
 
     /// Allocate a task ID without wraparound. Exhaustion leaves the history unchanged.
@@ -176,7 +174,6 @@ impl<S: CommitStore + 'static, T: Task<S::Value> + Send + 'static> Runtime<S, T>
             self.store_view() == old(self).store_view(),
             registered_task(old(self).state(), self.state(), id.id(), task_spec.view()),
     {
-        let ghost spawned = task;
         let handle = match spawn_task_impl(
             &self.pool,
             self.store.clone(),
@@ -191,9 +188,7 @@ impl<S: CommitStore + 'static, T: Task<S::Value> + Send + 'static> Runtime<S, T>
             Spawned::Joinable(handle) => handle,
             Spawned::Detached(_) => vstd::pervasive::unreached(),
         };
-        let ghost handles = self.handles@;
         self.handles.push(handle);
-        assert(handle_tasks(self.handles@) =~= handle_tasks(handles).push(spawned));
     }
 
     /// Detached variant of [`Runtime::spawn`]; afterwards `finish` is unavailable.

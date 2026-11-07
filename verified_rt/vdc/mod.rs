@@ -35,7 +35,7 @@ pub(crate) use cells::VerifiedRtExecHandleBundle;
 pub(crate) use proof::{
     lemma_first_occurrence_entry, lemma_next_slot_seq_entry, lemma_next_slot_seq_len,
     lemma_prior_slot_seq_entry_obj, lemma_registered_match_entry_at_or_after_initial,
-    lemma_registered_view_after_verified_rt_registration_fn, lemma_version_step,
+    lemma_registered_view_after_verified_rt_registration_fn,
 };
 pub(crate) use spec::{
     first_seq_for_obj, next_slot_seq, prior_slot_seq,

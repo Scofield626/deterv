@@ -7,8 +7,8 @@ use super::spec::{committed, spawn_requires, task_authority_handles, TaskRegistr
 use super::TaskHandle;
 use crate::framework::commit::commit_effects;
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
-use crate::framework::proof::task::{lemma_apply_writes_get, lemma_get_ext, lemma_values_at_get};
-use crate::framework::spec::task::{apply_writes, values_agree_on, Task, TaskView};
+use crate::framework::proof::task::lemma_apply_writes_get;
+use crate::framework::spec::task::{apply_writes, reads_determine_output, Task};
 use crate::framework::spec::versions::advance_head;
 use crate::framework::store::{
     reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
@@ -132,7 +132,10 @@ pub(in crate::verified_rt) fn spawn_task_impl<
             )[i]
             &&& registration.exec_bundle.prior_cells[i].auth_id()
                 == registration.authority_handles@[i].constant().1
-            &&& registration.exec_bundle.next_cells[i].slot() == next_slot_seq(task_spec.view())[i]
+            &&& registration.exec_bundle.next_cells[i].slot() == (
+                task_spec.view()[i].0,
+                task_spec.view()[i].1.next_spec(),
+            )
             &&& registration.exec_bundle.next_cells[i].auth_id()
                 == registration.authority_handles@[i].constant().1
         } by {
@@ -150,48 +153,17 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     let ghost shared = store;
     let ghost versions = first_occurrence_map(task_spec.view());
     let ghost spawned = body;
-    let ghost semantics = |state| spawned.semantics(state);
-    let ghost result = semantics(store.values_at(auth_ids, versions)).result;
-    proof {
-        // Each successor slot is a declared object at its next version.
-        let next_cells = registration.exec_bundle.next_cells@;
-        let obj_versions = task_spec.view();
-        assert forall|slot: ObjKey| #[trigger]
-            outputs.contains_key(slot) <==> versions.contains_key(slot.0) && slot.1
-                == versions[slot.0].next_spec() by {
-            if outputs.contains_key(slot) {
-                let i = choose|i: int|
-                    0 <= i < next_cells.len() && #[trigger] next_cells[i].slot() == slot;
-                lemma_next_slot_seq_entry(obj_versions, i);
-                lemma_first_occurrence_entry(obj_versions, i);
-            }
-            if versions.contains_key(slot.0) && slot.1 == versions[slot.0].next_spec() {
-                let i = choose|i: int|
-                    0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == slot.0;
-                lemma_next_slot_seq_entry(obj_versions, i);
-                lemma_first_occurrence_entry(obj_versions, i);
-                assert(next_cells[i].slot() == slot);
-            }
-        }
-        assert forall|obj: ObjId| #[trigger]
-            versions.contains_key(obj) implies versions[obj].can_advance() && auth_ids.contains_key(
-            obj,
-        ) by {
-            let i = choose|i: int|
-                0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == obj;
-            lemma_first_occurrence_entry(obj_versions, i);
-        }
-    }
+    let ghost result = spawned.semantics(store.values_at(auth_ids, versions)).result;
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(R, Tracked<TaskCompletion>)>)
         ensures
             forall|out: (R, Tracked<TaskCompletion>)| #[trigger]
-                future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.outputs()
-                    == outputs && out.0 == result && committed(
+                future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.outputs() == outputs
+                    && out.0 == result && committed(
                     *shared,
                     auth_ids,
                     versions,
-                    semantics,
+                    |state| spawned.semantics(state),
                 ),
         {
             LocalFuture::new(
@@ -351,15 +323,6 @@ async fn run_registered_task<
     if !writes_within_access(&write_data, &obj_versions) {
         reject_access();
     }
-    let ghost inputs = store.values_at(auth_ids@, versions);
-    proof {
-        // Reads stay within the declared objects, so those objects determine the output.
-        assert forall|other: IMap<ObjId, S::Value>| #[trigger]
-            values_agree_on(inputs, other, versions.dom()) implies body.semantics(inputs)
-            == body.semantics(other) by {
-            assert(values_agree_on(inputs, other, view.reads()));
-        }
-    }
     let permits = PermitList { len: obj_versions.len(), permits: Tracked(prior_permits) };
     proof {
         assert forall|i: int|
@@ -377,22 +340,17 @@ async fn run_registered_task<
     );
 
     proof {
+        let inputs = store.values_at(auth_ids@, versions);
+        // Reads stay within the declared objects, so those objects determine the output.
+        assert(reads_determine_output(|state| body.semantics(state), inputs, versions.dom()));
         // At each declared object's next version, the store holds the writes applied to the inputs.
-        let next = advance_head(versions, versions.dom());
-        assert forall|obj: ObjId| #[trigger]
-            store.values_at(auth_ids@, next).get(obj) == apply_writes(inputs, write_data@).get(
-                obj,
-            ) by {
-            lemma_values_at_get(*store, auth_ids@, next, obj);
-            lemma_values_at_get(*store, auth_ids@, versions, obj);
+        let after = store.values_at(auth_ids@, advance_head(versions, versions.dom()));
+        assert forall|obj: ObjId|
+            #![trigger after.contains_key(obj)]
+            after.get(obj) == apply_writes(inputs, write_data@).get(obj) by {
             lemma_apply_writes_get(inputs, write_data@, obj);
-            if versions.contains_key(obj) {
-                let i = choose|i: int|
-                    0 <= i < obj_versions.len() && #[trigger] obj_versions@[i].0 == obj;
-                lemma_first_occurrence_entry(obj_versions@, i);
-            }
         }
-        lemma_get_ext(store.values_at(auth_ids@, next), apply_writes(inputs, write_data@));
+        assert(after == apply_writes(inputs, write_data@));
     }
     let ghost advanced = committed.permits();
     proof {

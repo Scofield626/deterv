@@ -1,7 +1,7 @@
 //! Conditional refinement of task executions to sequential value semantics.
 use crate::framework::spec::task::*;
-use crate::framework::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle};
-use crate::framework::types::{AuthorityId, ObjId, SeqNum};
+use crate::framework::store::write_data_objs;
+use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
@@ -46,40 +46,6 @@ pub proof fn lemma_apply_writes_get<V>(values: IMap<ObjId, V>, writes: Seq<(ObjI
         lemma_apply_writes_get(values, prefix, obj);
         lemma_apply_writes_get(IMap::empty(), prefix, obj);
         assert(forall|i: int| 0 <= i < prefix.len() ==> #[trigger] writes[i] == prefix[i]);
-    }
-}
-
-/// Each object with a version holds its value at that version.
-pub proof fn lemma_values_at_get<S: CommitStore>(
-    store: StoreHandle<S, ReadWrite>,
-    auth_ids: IMap<ObjId, AuthorityId>,
-    versions: IMap<ObjId, SeqNum>,
-    obj: ObjId,
-)
-    ensures
-        store.values_at(auth_ids, versions).get(obj) == if versions.contains_key(obj) {
-            store.value_at(auth_ids[obj], obj, versions[obj])
-        } else {
-            None
-        },
-{
-}
-
-/// Maps with the same entries are equal.
-pub proof fn lemma_get_ext<V>(left: IMap<ObjId, V>, right: IMap<ObjId, V>)
-    requires
-        forall|obj: ObjId| #[trigger] left.get(obj) == right.get(obj),
-    ensures
-        left == right,
-{
-    assert forall|obj: ObjId| #[trigger] left.contains_key(obj) == right.contains_key(obj) by {
-        assert(left.get(obj) == right.get(obj));
-    }
-    assert(left =~= right) by {
-        assert forall|obj: ObjId| #[trigger] left.contains_key(obj) implies left[obj]
-            == right[obj] by {
-            assert(left.get(obj) == right.get(obj));
-        }
     }
 }
 

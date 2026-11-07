@@ -1,24 +1,24 @@
 //! Connect completed registration history and terminal permits to sequential execution,
 //! and joined tasks' committed writes to sequential task values.
-use super::spec::{log_versions, state_after, TerminalPermits};
+use super::spec::{state_after, TerminalPermits};
 use super::task::TaskHandle;
-use super::vdc::{input_versions, lemma_version_step, VdcState};
+use super::vdc::{input_versions, VdcState};
 use crate::framework::gsm;
 use crate::framework::proof::refinement::{
     head_matches_access_counts, lemma_runtime_refines_sequential,
 };
-use crate::framework::proof::sequential::lemma_sequential_execution_well_formed;
-use crate::framework::proof::task::{
-    lemma_apply_writes_get, lemma_get_ext, lemma_task_value_refinement, lemma_values_at_get,
+use crate::framework::proof::sequential::{
+    lemma_access_count_take, lemma_sequential_execution_well_formed,
 };
+use crate::framework::proof::task::{lemma_apply_writes_get, lemma_task_value_refinement};
 use crate::framework::spec::sequential::{
     access_count, log_task_ids, log_well_formed, sequential_execution, ExecutionState, Transaction,
 };
 use crate::framework::spec::task::{
-    apply_writes, execution_outputs, reads_determine_output, sequential_outputs, task_semantics,
-    values_after, values_agree_on, Task, TaskExecution,
+    apply_writes, execution_outputs, sequential_outputs, task_semantics, values_after, Task,
+    TaskExecution,
 };
-use crate::framework::spec::versions::{advance_head, head_version};
+use crate::framework::spec::versions::head_version;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::group_imap_lemmas;
@@ -177,37 +177,24 @@ proof fn lemma_log_values<S: CommitStore, T: Task<S::Value>>(
     decreases p,
 {
     let records = handle_executions(handles);
-    if p == 0 {
-        assert(execution_outputs(records.take(0)) =~= Seq::empty());
-    } else {
+    if p > 0 {
         let q = p - 1;
         lemma_log_values(store, auth_ids, log, handles, q);
-        let h = handles[q];
         let writes = records[q].output.writes;
         let before = state_after(store, auth_ids, log, q);
-        let next = advance_head(h.versions(), h.versions().dom());
-        let outputs = execution_outputs(records.take(p));
-        assert(outputs.drop_last() =~= execution_outputs(records.take(q)));
-        assert(outputs.last() == records[q].output);
+        assert(execution_outputs(records.take(p)).drop_last() =~= execution_outputs(
+            records.take(q),
+        ));
+        assert(log.take(p).drop_last() =~= log.take(q));
         // The task at `q` changes only its declared objects, each to its committed value.
-        assert forall|obj: ObjId| #[trigger]
-            state_after(store, auth_ids, log, p).get(obj) == apply_writes(before, writes).get(
-                obj,
-            ) by {
-            lemma_values_at_get(store, auth_ids, log_versions(auth_ids, log, p), obj);
-            lemma_values_at_get(store, auth_ids, log_versions(auth_ids, log, q), obj);
-            lemma_values_at_get(store, auth_ids, h.versions(), obj);
-            lemma_values_at_get(store, auth_ids, next, obj);
+        let after = state_after(store, auth_ids, log, p);
+        assert forall|obj: ObjId|
+            #![trigger after.contains_key(obj)]
+            after.get(obj) == apply_writes(before, writes).get(obj) by {
             lemma_apply_writes_get(before, writes, obj);
-            lemma_apply_writes_get(h.inputs(), writes, obj);
-            if auth_ids.contains_key(obj) {
-                lemma_version_step(log, q, obj);
-            }
-            assert(store.values_at(auth_ids, next).get(obj) == apply_writes(h.inputs(), writes).get(
-                obj,
-            ));
+            lemma_apply_writes_get(records[q].inputs, writes, obj);
+            lemma_access_count_take(log, p, obj);
         }
-        lemma_get_ext(state_after(store, auth_ids, log, p), apply_writes(before, writes));
     }
 }
 
@@ -234,33 +221,14 @@ pub proof fn lemma_serial_values<S: CommitStore, T: Task<S::Value>>(
 {
     let initial = state_after(store, auth_ids, log, 0);
     let records = handle_executions(handles);
-    let semantics = task_semantics(handle_tasks(handles));
-    // Each task read the values that the earlier tasks left on its declared objects.
-    assert forall|i: int| 0 <= i < records.len() implies {
-        let record = #[trigger] records[i];
-        &&& record.output == semantics[i](record.inputs)
-        &&& reads_determine_output(semantics[i], record.inputs, record.reads)
-        &&& values_agree_on(
-            record.inputs,
-            values_after(initial, execution_outputs(records.take(i))),
-            record.reads,
-        )
-    } by {
+    // After each log prefix, the store holds the values its outputs leave.
+    assert forall|i: int| 0 <= i <= records.len() implies values_after(
+        initial,
+        #[trigger] execution_outputs(records.take(i)),
+    ) == state_after(store, auth_ids, log, i) by {
         lemma_log_values(store, auth_ids, log, handles, i);
-        let h = handles[i];
-        assert forall|obj: ObjId| #[trigger]
-            h.versions().dom().contains(obj) implies h.inputs().get(obj) == state_after(
-            store,
-            auth_ids,
-            log,
-            i,
-        ).get(obj) by {
-            lemma_values_at_get(store, auth_ids, h.versions(), obj);
-            lemma_values_at_get(store, auth_ids, log_versions(auth_ids, log, i), obj);
-        }
     }
-    lemma_task_value_refinement(initial, semantics, records);
-    lemma_log_values(store, auth_ids, log, handles, log.len() as int);
+    lemma_task_value_refinement(initial, task_semantics(handle_tasks(handles)), records);
     assert(records.take(log.len() as int) =~= records);
 }
 

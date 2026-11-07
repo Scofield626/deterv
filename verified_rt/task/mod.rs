@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use super::pool::{no_pool_job_panics, PoolHandle};
 use super::spec::TerminalPermits;
-use super::vdc::{input_versions, lemma_version_step, version_after, Vdc, VdcState, VdcView};
+use super::vdc::{input_versions, version_after, Vdc, VdcState, VdcView};
+use crate::framework::proof::sequential::lemma_access_count_take;
 use crate::framework::spec::task::Task;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
@@ -106,26 +107,19 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             self.versions().dom().subset_of(self.auth_ids().dom()),
     {
         let log = state.log();
+        assert(log.take(p + 1).drop_last() =~= log.take(p));
         // Registration and the handle name the same successor slots.
-        assert forall|obj: ObjId| #[trigger]
-            self.versions().contains_key(obj) <==> log[p].access_set.contains(obj) by {
+        assert forall|obj: ObjId|
+            #![trigger self.versions().contains_key(obj)]
+            self.versions().get(obj) == input_versions(log, p).get(obj) by {
             if self.versions().contains_key(obj) {
                 assert(self.outputs().contains_key((obj, self.versions()[obj].next_spec())));
+                lemma_access_count_take(log, p + 1, obj);
             }
             if log[p].access_set.contains(obj) {
                 assert(self.outputs().contains_key((obj, version_after(log, p + 1, obj))));
             }
         }
-        assert forall|obj: ObjId| #[trigger]
-            self.versions().contains_key(obj) implies self.versions()[obj] == version_after(
-            log,
-            p,
-            obj,
-        ) by {
-            assert(self.outputs().contains_key((obj, version_after(log, p + 1, obj))));
-            lemma_version_step(log, p, obj);
-        }
-        assert(self.versions() =~= input_versions(log, p));
     }
 
     fn join_with_completion(self) -> (result: Result<(T::Output, Tracked<TaskCompletion>), String>)

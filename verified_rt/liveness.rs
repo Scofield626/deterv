@@ -3,13 +3,13 @@
 //! Verus proves what a returning `finish` produces; eventual return also assumes fair scheduling
 //! and that tasks and storage terminate.
 use super::pool::propagate_panic;
-use super::refinement::{handle_tasks, lemma_serial_values};
+use super::refinement::lemma_serial_values;
 use super::runtime::Runtime;
 use super::spec::{agrees, state_after};
 use super::vdc::input_versions;
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
-use crate::framework::spec::task::{sequential_outputs, task_semantics, Task, TaskOutput};
+use crate::framework::spec::task::Task;
 use crate::framework::store::CommitStore;
 use crate::framework::types::*;
 use vstd::prelude::*;
@@ -153,10 +153,6 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
                 jobs[i].lemma_input_versions(*state, i);
             }
             lemma_serial_values(store, auth_ids, log, jobs);
-            assert(results@ =~= sequential_outputs(
-                state_after(store, auth_ids, log, 0),
-                task_semantics(handle_tasks(jobs)),
-            ).map_values(|o: TaskOutput<S::Value, T::Output>| o.result));
         }
         results
     }

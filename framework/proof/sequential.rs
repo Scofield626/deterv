@@ -225,12 +225,11 @@ pub proof fn lemma_access_count_take(log: Seq<Transaction>, k: int, obj: ObjId)
         access_count(log.take(k), obj) <= access_count(log, obj),
     decreases log.len() - k,
 {
-    if k == log.len() {
-        assert(log.take(k) =~= log);
-    } else {
+    if k < log.len() {
         lemma_access_count_take(log, k + 1, obj);
         assert(log.take(k + 1).drop_last() =~= log.take(k));
     }
+    assert(log.take(log.len() as int) =~= log);
 }
 
 /// The sequential model's committed version for `obj` is exactly
