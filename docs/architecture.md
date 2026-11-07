@@ -2,7 +2,7 @@
 
 DeterV has separate Cargo and Verus build entry points.
 `lib.rs` exposes the unverified Tokio runtime to Cargo.
-`verify.rs` verifies the shared framework, async dependency runtime, and optimistic runtime with Verus.
+`verify.rs` verifies the shared framework, async dependency runtime, optimistic runtime, and the top-level theorems with Verus.
 Test and benchmark binaries include those same source modules; they do not contain another implementation of the runtime.
 
 ## Code ownership
@@ -14,6 +14,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/spec/sequential.rs` | Reference-log accesses and sequential execution |
 | `framework/spec/task.rs` | The `Task` and `TaskView` traits, ordered write application, task value contracts, and sequential outputs |
 | `framework/spec/history.rs` | Transactions, length-indexed replay, and sequential histories |
+| `framework/spec/runtime.rs` | `DeterministicRuntime`, the top-level result: finishing gives sequential results and stored values |
+| `theorems.rs` | The two theorems that name each runtime's `DeterministicRuntime` implementation |
 | `framework/proof/sequential.rs` | Lemmas about sequential versions, task completion, and predecessor accesses |
 | `framework/proof/task.rs` | Conditional value refinement from execution contracts and read agreement, and lemmas on written and stored values |
 | `framework/proof/history.rs` | The append lemma and the bridge from `replay` to `values_after` |
@@ -24,8 +26,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, the access-checked `TaskStore` view, and local application witness |
 | `verified_rt/spec.rs` | Shared authority handles, their agreement with the controller, terminal permits, and the views used by refinement |
 | `verified_rt/refinement.rs` | Derive sequential versions and task completion from registration history and terminal permits, and sequential values from joined workers' proofs |
-| `verified_rt/liveness.rs` | `Runtime::finish`: join tasks under a frontier invariant, then compose terminal collection with the final refinement proofs |
-| `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, and authorities behind `wf`; public `new`, `spawn`, and `join` contracts |
+| `verified_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` joins tasks under a frontier invariant, then applies `lemma_serial_values` |
+| `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, authorities, and one handle per spawned task behind `wf`; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts |
 | `verified_rt/task/mod.rs` | Task handles, crate-internal join and terminal collection |
 | `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
 | `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
@@ -45,7 +47,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/speculation/mod.rs` | The `ReadView` view; speculate through the trusted `invoke_task`, track reads, and preserve task outputs as execution evidence |
 | `verified_optimistic_rt/speculation/spec.rs` | The no-panic assumption, the view definition, and `invoked_as` |
 | `verified_optimistic_rt/refinement.rs` | State the sequential-history and serial-result theorems |
-| `verified_optimistic_rt/liveness.rs` | Compose epoch completion with serial results |
+| `verified_optimistic_rt/runtime.rs` | One run handle: pool, shared store, epoch-local committed store, and the in-flight epoch; `submit` queues a task and, once the epoch reaches its size, seals it and returns its results; the `DeterministicRuntime` implementation, whose `finish` seals a partial epoch |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
 | `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store |
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value entry per object |

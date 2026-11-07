@@ -82,7 +82,7 @@ The pessimistic runtime discharges them from each worker's proof, as [described 
 `VdcState::finish` proves that final versions and completed-task IDs match
 `sequential_execution` for the controller's registration log.
 `lemma_serial_values` in `verified_rt/refinement.rs` proves the value statement: joined tasks, in log order, produce `sequential_outputs` of their specifications, and the store holds the values those outputs leave.
-Each object's values are indexed by version: `values_after_log(.., p)` is each object's value at its version after the first `p` logged tasks.
+Each object's values are indexed by version: `state_after(.., p)` is each object's value at its version after the first `p` logged tasks.
 Version `INITIAL_VERSION` holds the initial value, and the task at position `p` reads each declared object at its version after the first `p` tasks.
 
 Each worker proves `committed` before it completes, and a successful join delivers that proof:
@@ -99,7 +99,7 @@ Its inputs therefore agree with the values the earlier outputs leave on its decl
 The other premises follow from each worker's proof, and the theorem gives the sequential outputs.
 Untouched objects keep their initial values at `INITIAL_VERSION`.
 Empty-footprint tasks leave the store unchanged but still require a successful join.
-`Runtime::finish` requires `spawned` for each handle, which checks its registered successor cells, store, and authorities; beyond that, the origin of empty-access handles is assumed.
+The runtime creates and keeps every task's handle, so no handle comes from another run.
 
 Physical writes are not an atomic batch.
 Compliant tasks cannot observe partial application because the worker holds all permits until after application.
@@ -116,8 +116,9 @@ Mutation checks reject omitted, substituted, or late application, and a rejectio
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
 
-`Runtime::finish` composes producer-first joins and terminal collection with `VdcState::finish` and `lemma_serial_values` under the no-panic pool hypothesis.
-Its returning result certifies all registered task IDs, serial object versions, and serial results and stored values.
+`Runtime::finish` composes producer-first joins with `lemma_serial_values`; a failed join re-raises its panic.
+Its returning result certifies all registered task IDs, and serial results and stored values.
+It implements `DeterministicRuntime`, the top-level statement in `framework/spec/runtime.rs`, which `theorems.rs` names for both runtimes.
 The [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions) supply the separate eventual-return argument.
 
 ## Optimistic epochs
@@ -138,13 +139,13 @@ After an error, the epoch-local committed store keeps the committed prefix, and 
 The validator joins speculations in input order and commits each one while later speculations still run.
 Commits go to the epoch-local committed store, so speculation keeps reading the unchanged epoch-start store.
 A retry runs on the validator, reads the epoch-local committed store before the store, and finishes before its commit.
-After the last join, the validator recovers exclusive storage ownership through `Arc::try_unwrap` and merges the epoch-local committed store; `reclaim_store` panics if another owner remains.
+After the last join, the validator gets exclusive storage access through `Arc::get_mut` and merges the epoch-local committed store; `merge_exclusive` panics if another owner remains.
 A read is stale exactly when an earlier commit in this epoch wrote its object, that is, when the epoch-local committed store holds that object.
 Validation requires that no read is stale.
 A stale read discards the execution before any of its writes are applied; the retry reads the committed prefix, so it needs no second validation.
 Only writes enter the epoch-local committed store, so read-only transactions never cause a retry.
 Commit applies each write to the epoch-local committed store in the task's write order, so the last write to an object wins.
-A successful `EpochOutput` exposes task completion and final storage values.
+On success, `run_epoch` ensures `completed` and leaves the store at the replay of the committed history.
 It also states that each committed read observed the value left by the preceding commits.
 These guarantees include empty-access tasks.
 
@@ -154,18 +155,19 @@ Its recorded read set must cover every input dependency, including branch-depend
 Verus checks this contract for verified tasks; for unverified tasks, it is the deterministic-task assumption.
 Results and values are compared with spec equality, so their types need structural equality; `Vec` and `String` results cannot discharge it.
 
-Under that contract, `EpochOutput::lemma_serial_results` proves that results and final storage values equal `sequential_outputs` for `task_semantics(tasks)`, the tasks' specifications.
+Under that contract, `EpochOutput::lemma_serial_results` proves that the results and the replayed history's values equal those of `sequential_outputs` for `task_semantics(tasks)`, the tasks' specifications.
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
 A verified caller invokes `output.lemma_serial_results(tasks, initial)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
-Alternatively, `run_epoch_to_completion` composes the success and serial-result contracts in the runtime API.
-It requires the no-panic hypotheses, calls `run_epoch`, and applies `lemma_serial_results` to its successful output.
-Its returning output completes every input task, has serial results and storage values, and leaves the epoch-local committed store empty.
+Alternatively, `Runtime::finish`, the optimistic `DeterministicRuntime` implementation, composes the success and serial-result contracts in the runtime API.
+Its `submit` queues tasks in the in-flight epoch; once the epoch reaches its size, `submit` seals it and returns its results, and `finish` seals a partial one.
+Sealing runs `run_epoch` on the shared store, re-raises a failed epoch's panic, and applies `lemma_serial_results` to its successful output.
+The store changes only when an epoch seals, so the in-flight epoch starts from the store's values and leaves the serial values there.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and the `Task::run` postcondition supply the contract and read-coverage premises.
 The committed history is `sequential` for any tasks (`EpochOutput::lemma_history_sequential`), so each committed read observed the value left by the preceding commits; this supplies input agreement.
 Commits do not change the store before the epoch ends, so initial speculative reads observe epoch-start values under the no-bypass assumption.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
-`EpochOutput::results` and `into_store` expose the values the theorem describes, so verified callers can chain epochs.
+`EpochOutput::results` and the caller's store expose the values the theorem describes, so verified callers can chain epochs.
 `serial_results` in `tests/verus/optimistic_contract.rs` invokes a verified task that reads and overwrites one object.
 It derives that the second task reads the first task's write and that storage holds the last write.
 
@@ -177,8 +179,8 @@ Join completion follows from runnable-job execution and result delivery.
 With the deterministic-task, no-bypass, and faithful-storage assumptions, it commits each task once in input order and returns serial results and storage values.
 It makes at most two executions per task: one speculation and, only when stale, one retry against the stable committed prefix.
 The finite eventuality argument and execution bound are written arguments; Verus checks the prefix steps and their composition with serial results on return.
-The executable theorem `run_epoch_to_completion` exposes that composition; it does not prove eventual return.
-Reclaiming the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.
+The executable theorem `Runtime::finish` exposes that composition; it does not prove eventual return.
+Merging into the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.
 The [optimistic liveness section](verus-tcb.md#optimistic-liveness) states the conditional theorem and separates these assumptions from the checked contracts.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

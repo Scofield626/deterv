@@ -20,8 +20,8 @@ pub(super) fn commit_writes<S: OptimisticCommitStore>(
     writes: Vec<(ObjId, S::Value)>,
 )
     ensures
-        store.layered_values(*epoch_local_committed) == apply_writes(
-            store.layered_values(*old(epoch_local_committed)),
+        store.layered_values(epoch_local_committed) == apply_writes(
+            store.layered_values(old(epoch_local_committed)),
             writes@,
         ),
 {
@@ -31,8 +31,8 @@ pub(super) fn commit_writes<S: OptimisticCommitStore>(
     for write in iter: writes.into_iter()
         invariant
             iter.seq() == write_seq,
-            store.layered_values(*epoch_local_committed) == apply_writes(
-                store.layered_values(before),
+            store.layered_values(epoch_local_committed) == apply_writes(
+                store.layered_values(&before),
                 write_seq.take(iter.index() as int),
             ),
     {

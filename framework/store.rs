@@ -247,7 +247,7 @@ impl<S: OptimisticCommitStore> StoreHandle<S, Optimistic> {
     }
 
     /// Values seen through `epoch_local_committed`: its objects, then this store.
-    pub open spec fn layered_values(&self, epoch_local_committed: Self) -> IMap<ObjId, S::Value> {
+    pub open spec fn layered_values(&self, epoch_local_committed: &Self) -> IMap<ObjId, S::Value> {
         self.values().union_prefer_right(epoch_local_committed.values())
     }
 
@@ -255,7 +255,7 @@ impl<S: OptimisticCommitStore> StoreHandle<S, Optimistic> {
     #[verifier::external_body]
     pub(crate) fn merge(&mut self, epoch_local_committed: &mut Self)
         ensures
-            self.values() == old(self).layered_values(*old(epoch_local_committed)),
+            self.values() == old(self).layered_values(old(epoch_local_committed)),
             epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
     {
         self.inner.store_merge(&mut epoch_local_committed.inner)

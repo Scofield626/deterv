@@ -35,6 +35,7 @@ pool_preconditions reject_detached $pre
 access_contract
 access_contract reject_unpermitted_write $pre
 completion
+completion reject_detached_finish $pre
 predecessor
 task_semantics
 task_semantics reject_wrong_body_task $post

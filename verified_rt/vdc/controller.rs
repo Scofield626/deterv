@@ -70,7 +70,7 @@ impl Vdc {
     {
         let ghost before = self.pending();
         proof {
-            // Trust ObjId's derived Hash, Eq, and Clone implementations; see docs/verus-tcb.md.
+            // Trust ObjId's derived Hash, Eq, and Clone, and FxBuildHasher's hashers.
             assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
             assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
         }
@@ -98,7 +98,7 @@ impl Vdc {
         let (cell, publish_cap, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
         let cell = Arc::new(cell);
         proof {
-            // Trust ObjId's derived Hash, Eq, and Clone implementations; see docs/verus-tcb.md.
+            // Trust ObjId's derived Hash, Eq, and Clone, and FxBuildHasher's hashers.
             assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
             assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
         }

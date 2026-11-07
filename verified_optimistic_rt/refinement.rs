@@ -19,8 +19,8 @@ use vstd::prelude::*;
 verus! {
 
 impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value, Output = R> {
-    /// For any tasks, the history is sequential, entry `j` invoked `tasks[j]` and returned
-    /// result `j`, and storage holds the replayed history.
+    /// For any tasks, the history is sequential, and entry `j` invoked `tasks[j]` and returned
+    /// result `j`.
     pub proof fn lemma_history_sequential(&self, tasks: Seq<T>, initial: IMap<ObjId, S::Value>)
         requires
             self.completed(tasks, initial),
@@ -33,11 +33,10 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
                     #[trigger] self.history()[j],
                     self.result_values()[j],
                 ),
-            self.storage_values() == replay(initial, self.history(), tasks.len() as int),
     {
     }
 
-    /// Results and storage values equal the sequential outputs of the tasks' specifications.
+    /// Results equal the tasks' sequential outputs, and replaying the history leaves their values.
     pub proof fn lemma_serial_results(&self, tasks: Seq<T>, initial: IMap<ObjId, S::Value>)
         requires
             self.completed(tasks, initial),
@@ -47,7 +46,10 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
                 &&& self.result_values() == outputs.map_values(
                     |o: TaskOutput<S::Value, R>| o.result,
                 )
-                &&& self.storage_values() == values_after(initial, outputs)
+                &&& replay(initial, self.history(), tasks.len() as int) == values_after(
+                    initial,
+                    outputs,
+                )
             }),
     {
         let (committed, history, semantics) = (

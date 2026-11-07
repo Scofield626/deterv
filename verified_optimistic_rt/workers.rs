@@ -1,10 +1,11 @@
 //! Worker submission and storage ownership for optimistic epochs.
 //!
 //! Initial tasks share the epoch-start store, which no commit changes before the epoch ends.
-//! `reclaim_store` is the trusted adapter that returns exclusive ownership after workers join.
+//! `merge_exclusive` is the trusted adapter that writes the store once every worker has joined.
 use super::speculation::{speculate, speculated, Speculation};
 use crate::framework::spec::task::Task;
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
+use crate::framework::types::ObjId;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
 use std::sync::Arc;
 use vstd::prelude::*;
@@ -26,7 +27,7 @@ pub(super) fn submit_epoch<
                 out,
                 tasks@[j],
                 j as nat,
-                (**store).values(),
+                store.values(),
             ),
 {
     let ghost input = tasks@;
@@ -40,7 +41,7 @@ pub(super) fn submit_epoch<
                     out,
                     input[j],
                     j as nat,
-                    (**store).values(),
+                    store.values(),
                 ),
     {
         jobs.push(submit_speculation(store, pool, task, Ghost(jobs.len() as nat)));
@@ -61,7 +62,7 @@ fn submit_speculation<
 ) -> (job: PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>) where S::Value: 'static
     ensures
         forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
-            job.predicate(out) ==> speculated::<S, T, R>(out, task, task_id, (**store).values()),
+            job.predicate(out) ==> speculated::<S, T, R>(out, task, task_id, store.values()),
 {
     let shared = store.clone();
     pool.submit(
@@ -72,7 +73,7 @@ fn submit_speculation<
                         out,
                         task,
                         task_id,
-                        (**store).values(),
+                        store.values(),
                     ),
             { LocalFuture::new(speculate_shared(shared, task, Ghost(task_id))) },
     )
@@ -80,31 +81,34 @@ fn submit_speculation<
 
 /// Adapt `speculate` for pool jobs, which need an owned future over the epoch-start store.
 /// The pinned Verus rejects async blocks, so this async fn owns the `Arc` instead.
-async fn speculate_shared<
-    S: OptimisticCommitStore,
-    R,
-    T: Task<S::Value, Output = R>,
->(store: Arc<StoreHandle<S, Optimistic>>, task: T, task_id: Ghost<nat>) -> (out: (
-    T,
-    Option<Speculation<T, S::Value, R>>,
-))
+async fn speculate_shared<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
+    store: Arc<StoreHandle<S, Optimistic>>,
+    task: T,
+    task_id: Ghost<nat>,
+) -> (out: (T, Option<Speculation<T, S::Value, R>>))
     ensures
-        speculated::<S, T, R>(out, task, task_id@, (*store).values()),
+        speculated::<S, T, R>(out, task, task_id@, store.values()),
 {
     speculate(&store, None, task, task_id)
 }
 
-/// Recover exclusive ownership after all worker handles have joined.
+/// Move `epoch_local_committed` into the store after all worker handles have joined.
 /// Each job drops its `Arc` clone before its join returns, and the validator keeps no other clone.
 /// Another owner is a runtime bug that Verus does not check, so this panics.
 /// The postcondition describes a normal return; it does not prove the last-owner condition or exclude this panic.
-/// The pinned vstd lacks a specification for `Arc::try_unwrap`.
+/// The pinned vstd lacks a specification for `Arc::get_mut`.
 #[verifier::external_body]
-pub(super) fn reclaim_store<S>(shared: Arc<S>) -> (store: S)
+pub(super) fn merge_exclusive<S: OptimisticCommitStore>(
+    store: &mut Arc<StoreHandle<S, Optimistic>>,
+    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
+)
     ensures
-        store == *shared,
+        store.values() == old(store).layered_values(old(epoch_local_committed)),
+        epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
 {
-    Arc::try_unwrap(shared).ok().expect("storage still shared after joining workers")
+    Arc::get_mut(store).expect("storage still shared after joining workers").merge(
+        epoch_local_committed,
+    )
 }
 
 } // verus!

@@ -44,8 +44,8 @@ pub open spec fn log_versions(auth_ids: IMap<ObjId, AuthorityId>, log: Seq<Trans
     IMap::new(|obj: ObjId| auth_ids.contains_key(obj), |obj: ObjId| version_after(log, p, obj))
 }
 
-/// Each object's value at its version after the first `p` logged tasks.
-pub open spec fn values_after_log<S: CommitStore>(
+/// The state after the first `p` logged tasks: each object's value at the version they leave.
+pub open spec fn state_after<S: CommitStore>(
     store: StoreHandle<S, ReadWrite>,
     auth_ids: IMap<ObjId, AuthorityId>,
     log: Seq<Transaction>,

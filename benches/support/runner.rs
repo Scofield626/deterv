@@ -1,8 +1,9 @@
 //! Benchmark scheduling over the actual verified runtime.
 use super::runtime::{init_runtime, obj_id, seq_num, spawn_task, DirectStore, Reader, Unchecked};
 use super::workload::{calibrated_work, spin_until, CachePadded, Completion};
+use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::types::{ObjId, SeqNum};
-use crate::verified_rt::{InMemoryStore, Runtime, TaskHandle, TaskSpec, TrustedPool};
+use crate::verified_rt::{InMemoryStore, Runtime, TaskSpec, TrustedPool};
 use std::sync::Arc;
 use std::time::Instant;
 use std::vec::Vec;
@@ -22,7 +23,6 @@ pub(crate) fn run_throughput_round(
 {
     let init_objs: Vec<ObjId> = touched_objs.iter().map(|obj| obj_id(*obj)).collect();
     let mut rt = init_runtime(workers, &init_objs);
-    let mut handles: Vec<TaskHandle<InMemoryStore<u64>, ()>> = Vec::with_capacity(requests.len());
 
     let start = Instant::now();
 
@@ -30,7 +30,7 @@ pub(crate) fn run_throughput_round(
         let obj_versions: Vec<(ObjId, SeqNum)> = request.iter().map(
             |(obj, seq)| (obj_id(*obj), seq_num(*seq)),
         ).collect();
-        let handle = spawn_task(
+        spawn_task(
             &mut rt,
             obj_versions,
             move |_store|
@@ -41,12 +41,9 @@ pub(crate) fn run_throughput_round(
                     ((), Vec::new())
                 },
         );
-        handles.push(handle);
     }
 
-    for handle in handles {
-        rt.join(handle).expect("verified throughput task panicked");
-    }
+    rt.finish();
 
     let elapsed = start.elapsed().as_secs_f64();
     rt.into_pool(|pool| pool.shutdown());

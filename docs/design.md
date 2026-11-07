@@ -261,7 +261,7 @@ The worker awaits one-shot notifications from predecessor tasks, executes a pure
 Each worker polls its tasks on a local Tokio executor because Verus cannot check `Send` bounds on these futures.
 Task bodies and joins remain synchronous; dependency waits yield the worker.
 Explicit shutdown drains queued and detached tasks.
-`Runtime` bundles the pool, the store, the controller, its proof state, and the authorities; callers see `wf()`, the history `state()`, the store `store_view()`, and the `inputs`, `same_inputs`, and `spawned` built on them.
+`Runtime` bundles the pool, the store, the controller, its proof state, the authorities, and one handle per spawned task, which holds the task; callers see `wf()`, `tasks()`, the history `state()`, and the store `store_view()`.
 Both spawn methods share registration and worker construction in `spawn_task_impl`.
 Its private `detached` flag selects pool submission with or without a result channel.
 `Authorities` holds shared authority handles; spawning borrows it without mutation.
@@ -272,13 +272,15 @@ Harvest checks each permit against the authority ID and final version recorded i
 
 ```rust
 // Coordinator (sequential, defines the reference order)
-fn Runtime::spawn(&mut self, task_spec, task_id, body: impl Task)
+fn Runtime::spawn(&mut self, task_spec, task_id, task: T)
 {
-    match spawn_task_impl(&self.pool, self.store.clone(), &mut self.vdc, task_spec, task_id,
-        Tracked(self.state.borrow_mut()), Tracked(self.authorities.borrow()), body, false) {
+    let handle = match spawn_task_impl(&self.pool, self.store.clone(), &mut self.vdc,
+        task_spec, task_id, Tracked(self.state.borrow_mut()),
+        Tracked(self.authorities.borrow()), task, false) {
         Spawned::Joinable(handle) => handle,
         Spawned::Detached(_) => unreached(),
-    }
+    };
+    self.handles.push(handle);                             // `finish` joins it in log order
 }
 
 // Worker (concurrent, parallel execution)
@@ -304,7 +306,7 @@ Registration removes each predecessor entry when transferring it to its consumer
 The worker returns `TaskCompletion` only after publishing successors.
 Only `publish_successor_cells` can construct `TaskCompletion`; it consumes matching application evidence and retains the task ID.
 Task handles remain independent of the value type.
-Successful `Runtime::join` calls record this evidence in the controller state.
+Each join in `Runtime::finish` records this evidence in the controller state.
 
 **Ghost state at each phase.**
 At registration, the coordinator computes the prior and next authority slots and returns the matching `AuthorityCell`s plus their one-shot SM tokens.

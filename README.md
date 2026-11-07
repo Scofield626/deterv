@@ -43,6 +43,7 @@ Verus proves task completion and final values from committed writes.
 It also proves that each committed read observed the value left by preceding commits.
 Both runtimes take tasks that implement the `Task` trait, which pairs a specification with code that follows it.
 For both runtimes, Verus proves that results and final values equal sequential execution of those specifications, in registration order for the pessimistic runtime and input order for the optimistic one.
+One trusted trait, `DeterministicRuntime` in `framework/spec/runtime.rs`, states this result; `theorems.rs` names both implementations.
 Both value proofs rest on the stated [task and faithful-storage assumptions](docs/task-semantics.md).
 
 These guarantees apply to successful completed runs; neither proof establishes eventual completion.

@@ -50,7 +50,7 @@ Fields not mentioned are unchanged, so no frame condition is written by hand.
 | L1: name repeated contracts | `spawn_requires` (task/spec.rs) and `registered_task` (vdc/spec.rs) state the spawn contract once | Done |
 | L2: transitions without hand-written frames | `VdcView` struct updates replace the frame lists | Done |
 | L3: one runtime handle with `wf()` | `Runtime` (verified_rt/runtime.rs) owns the pool, store, controller, its state, and authorities; proof-level `VdcState::finish` and `record_completion` probes keep `VdcState` | Done |
-| L4: one trusted statement for both runtimes | `Runtime::finish` and `run_epoch_to_completion` prove different statements | Open |
+| L4: one trusted statement for both runtimes | `DeterministicRuntime` (framework/spec/runtime.rs); both runtimes' `Runtime::finish` implement it, and `theorems.rs` names them | Done |
 | L5: task contract as a trait | `Task` and `TaskView` (framework/spec/task.rs); both runtimes take the same task type | Done |
 
 ## L1: Name the Spawn Contract
@@ -183,6 +183,21 @@ Its finishing operation ensures that results and stored values equal `sequential
 Each runtime implements the trait, and two empty theorems require those implementations.
 This depends on L3 for the pessimistic runtime's interface and on a proved pessimistic value refinement.
 A step-wise refinement can then replace the count argument: a `state_machine!` for the controller history, with `interp(s) = sequential_execution(s.log)` and `refinement_init`/`refinement_next`.
+
+**Result.**
+`DeterministicRuntime<S, T>` in `framework/spec/runtime.rs` (trusted) states the result for tasks of type `T` on a store of type `S`: `finish` requires `wf()` and ensures that its results and `final_state()` are those of `sequential_outputs(init_state(), task_semantics(tasks()))`.
+Both runtimes stream, so `finish` takes no arguments.
+The pessimistic `spawn` keeps one handle per task, and the handle holds the task, so `tasks()` reads the handles; `finish` joins them and no longer collects final permits, which only the version theorem `VdcState::finish` used.
+The optimistic `submit` queues the in-flight epoch and, once it is full, seals it and returns its results; the store changes only when an epoch seals, so `init_state()` and `final_state()` are its values.
+The store is an `Arc` shared read-only with the workers; `merge_exclusive` writes it after they join.
+A panicking task makes `finish` panic through the trusted `propagate_panic`, so the statement needs no no-panic hypothesis.
+`theorems.rs` (trusted) holds two empty theorems that name both `Runtime` types; `docs/verus-tcb.md` lists what each implementation defines.
+The pessimistic implementation rests on `lemma_serial_values`, the value refinement in `docs/task-semantics.md`.
+The step-wise `state_machine!` refinement was not added: the value proof inducts over log prefixes with `version_after`, and a state machine would duplicate the history that `VdcState` already holds.
+The trusted line count rises from 528 to 567: the 26 lines of `framework/spec/runtime.rs`, the 9 of `propagate_panic`, and 4 more for `merge_exclusive` than for `reclaim_store`.
+
+**Left.**
+`holds_writes` is sound only if each permit version is applied once: outside `framework/`, visibility and linear permits enforce it; inside, it is an audit of one call.
 
 ## L5: The Task Contract as a Trait
 
