@@ -14,7 +14,7 @@ pub(in crate::verified_optimistic_rt) open spec fn view_values<S: OptimisticComm
     epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
 ) -> IMap<ObjId, S::Value> {
     match epoch_local_committed {
-        Some(epoch_local_committed) => store.layered_values(*epoch_local_committed),
+        Some(epoch_local_committed) => store.layered_values(epoch_local_committed),
         None => store.values(),
     }
 }

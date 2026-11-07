@@ -25,9 +25,9 @@ mod task_spec;
 pub use controller::VTaskId;
 pub(crate) use controller::Vdc;
 pub use spec::{
-    first_occurrence_map, obj_versions_access_set, obj_versions_match_registered_view,
-    registered_task, registered_version_from_view, registered_view_after_verified_rt_registration,
-    VdcState, VdcView,
+    first_occurrence_map, input_versions, obj_versions_access_set,
+    obj_versions_match_registered_view, registered_task, registered_version_from_view,
+    registered_view_after_verified_rt_registration, version_after, VdcState, VdcView,
 };
 pub use task_spec::TaskSpec;
 

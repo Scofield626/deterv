@@ -76,6 +76,9 @@ pub fn commit_effects<S: CommitStore>(
         result.matches(store.id(), task_id, writes@),
         // Preserve the exact input permits already recorded by the storage witness.
         result.application().input_permits() == permits,
+        // Each held object's next version holds the task's last write to it,
+        // or its old value if unwritten.
+        store.holds_writes(permits.view(), writes@),
         // The witness describes values for keys written exactly once.
         forall|i: int|
             #![trigger writes@[i]]

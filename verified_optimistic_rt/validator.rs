@@ -17,7 +17,8 @@ use vstd::prelude::*;
 verus! {
 
 /// Speculate one epoch while validating and committing transactions in input order.
-/// Commits stay in `epoch_local_committed` until every speculation joins, then move into the store.
+/// Workers share `store` read-only; commits stay in `epoch_local_committed` until every
+/// speculation joins, then move into the store.
 /// `epoch_local_committed` must start empty and share no state with the store.
 /// After an error, it keeps the committed prefix, and `clear` prepares it for reuse.
 /// A storage panic can unwind before later speculations join; they finish on `pool`.
@@ -27,7 +28,7 @@ pub fn run_epoch<
     R: Send + 'static,
     T: Task<S::Value, Output = R> + Send + 'static,
 >(
-    store: StoreHandle<S, Optimistic>,
+    store: &mut Arc<StoreHandle<S, Optimistic>>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     pool: &TrustedPool,
     tasks: Vec<T>,
@@ -35,26 +36,29 @@ pub fn run_epoch<
     requires
         old(epoch_local_committed).values() == IMap::<ObjId, S::Value>::empty(),
     ensures
-        out is Ok ==> out->Ok_0.completed(tasks@, store.values()),
+        out is Ok ==> out->Ok_0.completed(tasks@, old(store).values()),
+        out is Ok ==> store.values() == replay(
+            old(store).values(),
+            out->Ok_0.history(),
+            tasks.len() as int,
+        ),
         out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
         out is Ok ==> epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
         no_pool_job_panics() && (forall|j: int|
             0 <= j < tasks.len() ==> no_panic(#[trigger] tasks@[j])) ==> out is Ok,
 {
-    let ghost initial = store;
     let ghost input = tasks@;
 
     // Submit all tasks before committing, so workers speculate while the validator commits.
     let n = tasks.len();
-    let shared = Arc::new(store);
-    let jobs = submit_epoch(&shared, pool, tasks);
+    let jobs = submit_epoch(store, pool, tasks);
     let mut failure = None;
 
     let ghost handles = jobs@;
     let tracked committed = Seq::tracked_empty();
     let mut prefix = CommittedPrefix { results: Vec::new(), committed: Tracked(committed) };
     // The empty prefix replays to the epoch-start values.
-    assert(initial.layered_values(*epoch_local_committed) == initial.values());
+    assert(store.layered_values(epoch_local_committed) == store.values());
 
     // Join, validate, retry if needed, and commit each task in input order.
     // Join every speculation even after a failure, so no worker still reads storage.
@@ -63,21 +67,20 @@ pub fn run_epoch<
             commit.seq() == handles,
             failure is None ==> prefix.results.len() == commit.index(),
             n == input.len() == handles.len(),
-            *shared == initial,
             forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
                 0 <= j < n && #[trigger] handles[j].predicate(out) ==> speculated::<S, T, R>(
                     out,
                     input[j],
                     j as nat,
-                    initial.values(),
+                    store.values(),
                 ),
             // Only a panic records a failure.
             no_pool_job_panics() && (forall|j: int| 0 <= j < n ==> no_panic(#[trigger] input[j]))
                 ==> failure is None,
-            prefix.wf(input, initial, *epoch_local_committed),
+            prefix.wf(input, store, epoch_local_committed),
     {
         if failure.is_none() {
-            failure = prefix.commit_next(job, &shared, epoch_local_committed, Ghost(input)).err();
+            failure = prefix.commit_next(job, store, epoch_local_committed, Ghost(input)).err();
         } else {
             let _ = job.join();
         }
@@ -85,7 +88,7 @@ pub fn run_epoch<
     if let Some(error) = failure {
         return Err(error);
     }
-    Ok(finish_epoch(shared, epoch_local_committed, prefix, Ghost(input)))
+    Ok(finish_epoch(store, epoch_local_committed, prefix, Ghost(input)))
 }
 
 /// One result and one execution per committed task, in input order.
@@ -101,8 +104,8 @@ impl<S: OptimisticCommitStore, R, T> CommittedPrefix<S, R, T> where T: Task<S::V
     pub(super) open spec fn wf(
         &self,
         tasks: Seq<T>,
-        store: StoreHandle<S, Optimistic>,
-        epoch_local_committed: StoreHandle<S, Optimistic>,
+        store: &StoreHandle<S, Optimistic>,
+        epoch_local_committed: &StoreHandle<S, Optimistic>,
     ) -> bool {
         let committed = self.committed@;
         &&& store.layered_values(epoch_local_committed) == replay(
@@ -123,7 +126,7 @@ impl<S: OptimisticCommitStore, R, T> CommittedPrefix<S, R, T> where T: Task<S::V
     ) -> (out: Result<(), String>)
         requires
             old(self).results.len() < tasks.len(),
-            old(self).wf(tasks, *store, *old(epoch_local_committed)),
+            old(self).wf(tasks, store, old(epoch_local_committed)),
             // The next job belongs to the next input task, which is invoked again on retry.
             forall|joined: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
                 job.predicate(joined) ==> speculated::<S, T, R>(
@@ -136,7 +139,7 @@ impl<S: OptimisticCommitStore, R, T> CommittedPrefix<S, R, T> where T: Task<S::V
             no_pool_job_panics() && no_panic(tasks[old(self).results.len() as int]) ==> out is Ok,
             // A successful step commits one more task.
             out is Ok ==> self.results.len() == old(self).results.len() + 1,
-            self.wf(tasks, *store, *epoch_local_committed),
+            self.wf(tasks, store, epoch_local_committed),
     {
         // Join and validate the next speculation, retrying once if its reads are stale.
         // Failure returns before storage, results, or execution evidence change.
@@ -189,7 +192,7 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
             &&& e.invoked::<S>()
             &&& e.task() == task
             &&& e.task_id() == task_id
-            &&& traced_task_ok(store.layered_values(*epoch_local_committed), traced_task_of(e))
+            &&& traced_task_ok(store.layered_values(epoch_local_committed), traced_task_of(e))
         },
 {
     let (callback, speculation) = match joined {
@@ -200,7 +203,7 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
     if validate_reads(epoch_local_committed, &speculation.reads) {
         return Ok(speculation);
     }
-    match speculate(store, Some(&*epoch_local_committed), callback, Ghost(task_id)) {
+    match speculate(store, Some(epoch_local_committed), callback, Ghost(task_id)) {
         (_, Some(replacement)) => Ok(replacement),
         (_, None) => Err("retry callback panicked".to_string()),
     }

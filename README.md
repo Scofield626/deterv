@@ -36,14 +36,15 @@ See [repository organization](docs/architecture.md) for the detailed file map.
 The pessimistic runtime uses exclusive permits to order access to each object.
 Every declared access advances the object's version, including read-only accesses.
 For completed runs, Verus proves that final versions and completed-task IDs match sequential execution of the registration log.
-Stored-value equality remains a [written argument](docs/task-semantics.md#conditional-value-determinism).
 
 The optimistic runtime validates recorded reads and commits transactions in input order.
 A read is stale when an earlier commit in the same batch wrote its object; the runtime retries a transaction with a stale read.
 Verus proves task completion and final values from committed writes.
 It also proves that each committed read observed the value left by preceding commits.
 Both runtimes take tasks that implement the `Task` trait, which pairs a specification with code that follows it.
-For the optimistic runtime, Verus proves that results and final values equal sequential execution of those specifications.
+For both runtimes, Verus proves that results and final values equal sequential execution of those specifications, in registration order for the pessimistic runtime and input order for the optimistic one.
+One trusted trait, `DeterministicRuntime` in `framework/spec/runtime.rs`, states this result; `theorems.rs` names both implementations.
+Both value proofs rest on the stated [task and faithful-storage assumptions](docs/task-semantics.md).
 
 These guarantees apply to successful completed runs; neither proof establishes eventual completion.
 

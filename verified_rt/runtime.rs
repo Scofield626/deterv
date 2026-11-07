@@ -1,18 +1,17 @@
-//! One handle for a pessimistic run: the pool, the store, the controller, and its proof state.
+//! One handle for a pessimistic run: the pool, the store, the controller, its proof state, and a
+//! handle for each spawned task.
 //!
-//! Callers see `wf()`, the history `state()`, and the store `store_view()`; the controller and
-//! authorities stay inside.
-//! `finish` is in `liveness.rs`, so the fields and the `state`, `store_view`, and `agrees` views
-//! are `pub(super)`.
+//! `finish` and the other `DeterministicRuntime` items are in `liveness.rs`, so the fields and the
+//! views they read are `pub(super)`.
 use std::sync::Arc;
 use std::vec::Vec;
 
-use super::pool::{no_pool_job_panics, Submitted, TrustedPool};
+use super::pool::{Submitted, TrustedPool};
+use super::refinement::tasks_of;
 use super::spec::{agrees, Authorities};
 use super::task::{spawn_requires, spawn_task_impl, Spawned, TaskCompletion, TaskHandle};
-use super::vdc::{
-    first_occurrence_map, registered_task, TaskSpec, VTaskId, Vdc, VdcState, VdcView,
-};
+use super::vdc::{registered_task, TaskSpec, VTaskId, Vdc, VdcState, VdcView};
+use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::Transaction;
 use crate::framework::spec::task::Task;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
@@ -22,19 +21,20 @@ use vstd::prelude::*;
 
 verus! {
 
-/// One execution run.
-/// Handles passed to `join` and `finish` must come from this runtime; the contracts do not check
-/// the origin of empty-access handles.
+/// One execution run of tasks of type `T`.
 #[verifier::reject_recursive_types(S)]
-pub struct Runtime<S> {
+#[verifier::reject_recursive_types(T)]
+pub struct Runtime<S: CommitStore, T: Task<S::Value>> {
     pub(super) pool: TrustedPool,
     pub(super) store: Arc<StoreHandle<S, ReadWrite>>,
     pub(super) vdc: Vdc,
     pub(super) state: Tracked<VdcState>,
     pub(super) authorities: Tracked<Authorities>,
+    /// One handle per logged task, in log order; each holds its task.
+    pub(super) handles: Vec<TaskHandle<S, T>>,
 }
 
-impl<S: CommitStore> Runtime<S> {
+impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
     /// Registration history, completions, and publication receipts.
     pub open(super) spec fn state(&self) -> VdcState {
         self.state@
@@ -45,39 +45,47 @@ impl<S: CommitStore> Runtime<S> {
         *self.store
     }
 
-    /// Each declared object's value at its input version, under the object's recorded authority.
-    pub open spec fn inputs(&self, obj_versions: Seq<(ObjId, SeqNum)>) -> IMap<ObjId, S::Value> {
-        self.store_view().values_at(self.state().auth_ids(), first_occurrence_map(obj_versions))
+    /// The spawned tasks, in log order.
+    pub open(super) spec fn spawned_tasks(&self) -> Seq<T> {
+        tasks_of(self.handles@)
     }
 
-    /// `self` and `other` share the store and authorities, so each task gets the same inputs.
-    pub open spec fn same_inputs(&self, other: &Self) -> bool {
-        &&& self.store_view() == other.store_view()
-        &&& self.state().auth_ids() == other.state().auth_ids()
-    }
-
-    /// The history is well formed, and the controller and setup authorities agree with it.
-    pub open spec fn wf(&self) -> bool {
-        self.state().wf() && self.agrees()
+    /// Registration is open, the history is well formed, and the controller and authorities agree.
+    pub open spec fn is_open(&self) -> bool {
+        &&& self.state().wf()
+        &&& !self.state().is_closed()
+        &&& self.agrees()
     }
 
     pub open(super) spec fn agrees(&self) -> bool {
         agrees(self.vdc, self.state@, self.authorities@)
     }
 
+    /// Handle `i` joins log entry `i`, whose worker reads this store under this run's authorities.
+    pub open(super) spec fn handles_match_log(&self) -> bool {
+        let log = self.state().log();
+        &&& self.handles.len() == log.len()
+        &&& forall|i: int|
+            0 <= i < log.len() ==> {
+                let h = #[trigger] self.handles@[i];
+                &&& h.wf()
+                &&& h.task_id() == log[i].task_id
+                &&& self.state().registered_outputs(h.task_id(), h.outputs())
+                &&& h.store() == self.store_view()
+                &&& h.auth_ids() == self.state().auth_ids()
+            }
+    }
+
     /// Start a run whose objects begin at the initial version, each with a fresh authority.
-    pub fn new(
-        pool: TrustedPool,
-        store: Arc<StoreHandle<S, ReadWrite>>,
-        objects: &Vec<ObjId>,
-    ) -> (rt: Self)
+    pub fn new(pool: TrustedPool, store: Arc<StoreHandle<S, ReadWrite>>, objects: &Vec<ObjId>) -> (rt:
+        Self)
         requires
             forall|i: int, j: int|
                 0 <= i < j < objects.len() ==> (#[trigger] objects@[i]) != (#[trigger] objects@[j]),
         ensures
             rt.wf(),
+            rt.tasks() == Seq::<T>::empty(),
             rt.store_view() == *store,
-            !rt.state().is_closed(),
             rt.state().log() == Seq::<Transaction>::empty(),
             rt.state().registered() == IMap::<ObjId, SeqNum>::empty(),
             rt.state().completed() == ISet::<TaskId>::empty(),
@@ -99,17 +107,25 @@ impl<S: CommitStore> Runtime<S> {
             assert(objects@.contains(objects@[i]));
         }
         vdc.register_initial_permissions(objects, Tracked(permits), Tracked(&mut state));
-        Runtime { pool, store, vdc, state: Tracked(state), authorities: Tracked(authorities) }
+        Runtime {
+            pool,
+            store,
+            vdc,
+            state: Tracked(state),
+            authorities: Tracked(authorities),
+            handles: Vec::new(),
+        }
     }
 
     /// Allocate a task ID without wraparound. Exhaustion leaves the history unchanged.
     pub fn next_task_id(&mut self) -> (task: Option<VTaskId>)
         requires
-            old(self).wf(),
-            !old(self).state().is_closed(),
+            old(self).is_open(),
         ensures
-            self.wf(),
-            self.same_inputs(old(self)),
+            self.is_open(),
+            old(self).wf() ==> self.wf(),
+            self.tasks() == old(self).tasks(),
+            self.store_view() == old(self).store_view(),
             self.state()@ == (VdcView {
                 allocated_task_ids: self.state()@.allocated_task_ids,
                 ..old(self).state()@
@@ -123,29 +139,6 @@ impl<S: CommitStore> Runtime<S> {
             },
     {
         self.vdc.next_task_id_with_state(Tracked(self.state.borrow_mut()))
-    }
-
-    /// Join a task and record its completion.
-    /// Receipts for its inputs show that each producer published first.
-    /// The handle must come from this runtime; see `Runtime`.
-    pub fn join<T>(&mut self, handle: TaskHandle<T>) -> (result: Result<T, String>)
-        requires
-            old(self).wf(),
-            handle.wf(),
-            old(self).state().registered_outputs(handle.task_id(), handle.outputs()),
-            old(self).state().inputs_published(handle.task_id()),
-        ensures
-            self.wf(),
-            self.same_inputs(old(self)),
-            no_pool_job_panics() ==> result is Ok,
-            self.state()@ == (VdcView { completed: self.state()@.completed, ..old(self).state()@ }),
-            self.state().completed() == match result {
-                Ok(_) => old(self).state().completed().insert(handle.task_id()),
-                Err(_) => old(self).state().completed(),
-            },
-            result is Ok ==> result->Ok_0 == handle.result(),
-    {
-        handle.join_with_state(Tracked(self.state.borrow_mut()))
     }
 
     /// The run's store, for reads outside tasks.
@@ -166,73 +159,65 @@ impl<S: CommitStore> Runtime<S> {
     }
 }
 
-impl<S: CommitStore + 'static> Runtime<S> {
+impl<S: CommitStore + 'static, T: Task<S::Value> + Send + 'static> Runtime<S, T> where
+    T::Output: Send + 'static,
+ {
     /// Register a task and enqueue its async lifecycle on a worker-local executor.
-    pub fn spawn<R: Send + 'static, T: Task<S::Value, Output = R> + Send + 'static>(
-        &mut self,
-        task_spec: TaskSpec,
-        task: VTaskId,
-        body: T,
-    ) -> (handle: TaskHandle<R>)
+    pub fn spawn(&mut self, task_spec: TaskSpec, id: VTaskId, task: T)
         requires
             old(self).wf(),
-            spawn_requires(old(self).state(), task.id(), task_spec.view()),
+            spawn_requires(old(self).state(), id.id(), task_spec.view()),
         ensures
             self.wf(),
-            self.same_inputs(old(self)),
-            registered_task(old(self).state(), self.state(), task.id(), task_spec.view()),
-            handle.wf(),
-            handle.task_id() == task.id(),
-            handle.result() == body.semantics(old(self).inputs(task_spec.view())).result,
-            self.state().registered_outputs(task.id(), handle.outputs()),
+            self.tasks() == old(self).tasks().push(task),
+            self.init_state() == old(self).init_state(),
+            self.store_view() == old(self).store_view(),
+            registered_task(old(self).state(), self.state(), id.id(), task_spec.view()),
     {
-        match spawn_task_impl(
+        let handle = match spawn_task_impl(
             &self.pool,
             self.store.clone(),
             &mut self.vdc,
             task_spec,
-            task,
+            id,
             Tracked(self.state.borrow_mut()),
             Tracked(self.authorities.borrow()),
-            body,
+            task,
             false,
         ) {
             Spawned::Joinable(handle) => handle,
             Spawned::Detached(_) => vstd::pervasive::unreached(),
-        }
+        };
+        self.handles.push(handle);
     }
 
-    /// Detached variant of [`Runtime::spawn`].
+    /// Detached variant of [`Runtime::spawn`]; afterwards `finish` is unavailable.
     ///
     /// Uses the same registration and worker lifecycle without allocating a result channel.
     /// Callers provide any completion accounting they need.
     /// Pool shutdown drains these tasks through commit and successor publication.
-    pub fn spawn_detached<R: Send + 'static, T: Task<S::Value, Output = R> + Send + 'static>(
-        &mut self,
-        task_spec: TaskSpec,
-        task: VTaskId,
-        body: T,
-    ) -> (submitted: Submitted<(R, Tracked<TaskCompletion>)>)
+    pub fn spawn_detached(&mut self, task_spec: TaskSpec, id: VTaskId, task: T) -> (submitted:
+        Submitted<(T::Output, Tracked<TaskCompletion>)>)
         requires
-            old(self).wf(),
-            spawn_requires(old(self).state(), task.id(), task_spec.view()),
+            old(self).is_open(),
+            spawn_requires(old(self).state(), id.id(), task_spec.view()),
         ensures
-            self.wf(),
-            self.same_inputs(old(self)),
-            registered_task(old(self).state(), self.state(), task.id(), task_spec.view()),
+            self.is_open(),
+            self.store_view() == old(self).store_view(),
+            registered_task(old(self).state(), self.state(), id.id(), task_spec.view()),
             // The pool accepted this task's worker.
-            forall|out: (R, Tracked<TaskCompletion>)| #[trigger]
-                submitted.predicate(out) ==> out.1@.task_id() == task.id(),
+            forall|out: (T::Output, Tracked<TaskCompletion>)| #[trigger]
+                submitted.predicate(out) ==> out.1@.task_id() == id.id(),
     {
         match spawn_task_impl(
             &self.pool,
             self.store.clone(),
             &mut self.vdc,
             task_spec,
-            task,
+            id,
             Tracked(self.state.borrow_mut()),
             Tracked(self.authorities.borrow()),
-            body,
+            task,
             true,
         ) {
             Spawned::Detached(submitted) => submitted,

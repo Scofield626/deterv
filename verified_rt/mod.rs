@@ -15,10 +15,10 @@
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `spec`   | `Authorities`, their controller agreement, `TerminalPermits`, and refinement views |
-//! | `refinement` | `VdcState::finish` connects completion to sequential versions |
-//! | `runtime` | `Runtime`: one handle for the pool, store, controller, and proof state |
+//! | `refinement` | `VdcState::finish` connects completion to sequential versions; `lemma_serial_values` connects committed writes to sequential values |
+//! | `runtime` | `Runtime`: one handle for the pool, store, controller, proof state, and task handles |
 //! | `task`    | Registration and the worker lifecycle behind `Runtime::spawn` |
-//! | `liveness` | `Runtime::finish` composes joins, terminal collection, and completion |
+//! | `liveness` | `Runtime::finish` composes joins, completion, and serial values |
 //!
 //! # Trust surface
 //!
@@ -32,7 +32,6 @@
 //! | User `Task` impls              | `Task::run`'s postcondition is checked for verified tasks and assumed for unverified ones (`framework/spec/task.rs`) |
 //!
 //! `framework/store.rs` holds the trusted store operations, including `StoreWitness` and `reject_access`.
-//! `docs/verus-tcb.md` lists every trusted item.
 //!
 //! Workers call `commit_effects` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
@@ -52,19 +51,21 @@
 //! receipts of joined tasks. Closing freezes registration; collection takes each
 //! terminal permit with its recorded receipt, without waiting. Its `finish`
 //! theorem derives version/count and completion correspondence for arbitrary
-//! logs. Final store-value equality additionally needs the workload assumptions
-//! and semantic induction in `docs/task-semantics.md`.
+//! logs. Each joined task also delivers its worker's proof that its writes reached
+//! the store at its successor versions; `lemma_serial_values` turns these proofs into
+//! sequential results and stored values in log order.
 //!
 //! # Liveness
 //!
-//! Consider a coordinator that joins each task after its producers. Under
-//! assumptions A1–A6 in `docs/verus-tcb.md`, including no pool-job panics, every
-//! registered task completes and every coordinator call returns. Verus checks
-//! publication receipts, the ticketed wait, submission evidence, and
-//! producer-first joins. `Runtime::finish` composes them with `VdcState::finish` for
-//! arbitrary finite registered runs; its returning output certifies task completion
-//! and serial object versions. `docs/verus-tcb.md` states the remaining written
-//! eventual-return argument.
+//! Consider a coordinator that joins each task after its producers. Assume that the pool
+//! runs every job and delivers its result, that no job panics, that each wait completes
+//! after its signal, that task bodies and storage return, and that the coordinator never
+//! runs on a pool worker. Then every registered task completes and every coordinator call
+//! returns. Verus checks publication receipts, the ticketed wait, submission evidence, and
+//! producer-first joins. `Runtime::finish` composes them with `lemma_serial_values` for
+//! arbitrary finite registered runs; its returning output certifies task completion and
+//! serial results and stored values. Eventual return itself is a written argument, not a
+//! Verus proof.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;

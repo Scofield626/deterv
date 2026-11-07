@@ -3,6 +3,9 @@ use std::sync::Arc;
 
 use crate::framework::permissions::ObjInvariant;
 use crate::framework::spec::sequential::log_task_ids;
+use crate::framework::spec::task::{apply_writes, reads_determine_output, TaskSemantics};
+use crate::framework::spec::versions::advance_head;
+use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{AuthorityCell, PriorCell};
 use crate::verified_rt::vdc::{
@@ -76,6 +79,22 @@ pub open spec fn spawn_requires(
     &&& forall|obj: ObjId|
         #![auto]
         obj_versions_access_set(obj_versions).contains(obj) ==> st.auth_ids().contains_key(obj)
+}
+
+/// What a worker proves before it completes: the task's output depends only on its declared
+/// objects, and at each one's next version the store holds the task's writes applied to its inputs.
+pub open spec fn committed<S: CommitStore, R>(
+    store: StoreHandle<S, ReadWrite>,
+    auth_ids: IMap<ObjId, AuthorityId>,
+    versions: IMap<ObjId, SeqNum>,
+    task: TaskSemantics<S::Value, R>,
+) -> bool {
+    let inputs = store.values_at(auth_ids, versions);
+    &&& reads_determine_output(task, inputs, versions.dom())
+    &&& store.values_at(auth_ids, advance_head(versions, versions.dom())) == apply_writes(
+        inputs,
+        task(inputs).writes,
+    )
 }
 
 pub open spec fn task_authority_handles(

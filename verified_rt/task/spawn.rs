@@ -3,11 +3,13 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::completion::{publish_successor_cells, TaskCompletion};
-use super::spec::{spawn_requires, task_authority_handles, TaskRegistration};
+use super::spec::{committed, spawn_requires, task_authority_handles, TaskRegistration};
 use super::TaskHandle;
 use crate::framework::commit::commit_effects;
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
-use crate::framework::spec::task::Task;
+use crate::framework::proof::task::lemma_apply_writes_get;
+use crate::framework::spec::task::{apply_writes, reads_determine_output, Task};
+use crate::framework::spec::versions::advance_head;
 use crate::framework::store::{
     reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
     TaskStore,
@@ -61,10 +63,11 @@ proof fn collect_authority_handles(
 }
 
 /// Submission evidence for one registered task.
-#[verifier::reject_recursive_types(R)]
-pub(in crate::verified_rt) enum Spawned<R> {
-    Joinable(TaskHandle<R>),
-    Detached(Submitted<(R, Tracked<TaskCompletion>)>),
+#[verifier::reject_recursive_types(S)]
+#[verifier::reject_recursive_types(T)]
+pub(in crate::verified_rt) enum Spawned<S: CommitStore, T: Task<S::Value>> {
+    Joinable(TaskHandle<S, T>),
+    Detached(Submitted<(T::Output, Tracked<TaskCompletion>)>),
 }
 
 /// Share registration and worker construction; only result delivery differs.
@@ -82,7 +85,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     Tracked(authorities): Tracked<&Authorities>,
     body: T,
     detached: bool,
-) -> (result: Spawned<R>)
+) -> (result: Spawned<S, T>)
     requires
         old(vdc_state).wf(),
         agrees(*old(vdc), *old(vdc_state), *authorities),
@@ -93,10 +96,9 @@ pub(in crate::verified_rt) fn spawn_task_impl<
         // Both branches submit the worker, so the registered task can run.
         match result {
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
-                && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.result()
-                == body.semantics(
-                store.values_at(old(vdc_state).auth_ids(), first_occurrence_map(task_spec.view())),
-            ).result,
+                && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.task()
+                == body && handle.store() == *store && handle.auth_ids() == old(vdc_state).auth_ids()
+                && handle.versions() == first_occurrence_map(task_spec.view()),
             Spawned::Detached(submitted) => detached && forall|out: (R, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
@@ -130,7 +132,10 @@ pub(in crate::verified_rt) fn spawn_task_impl<
             )[i]
             &&& registration.exec_bundle.prior_cells[i].auth_id()
                 == registration.authority_handles@[i].constant().1
-            &&& registration.exec_bundle.next_cells[i].slot() == next_slot_seq(task_spec.view())[i]
+            &&& registration.exec_bundle.next_cells[i].slot() == (
+                task_spec.view()[i].0,
+                task_spec.view()[i].1.next_spec(),
+            )
             &&& registration.exec_bundle.next_cells[i].auth_id()
                 == registration.authority_handles@[i].constant().1
         } by {
@@ -145,14 +150,21 @@ pub(in crate::verified_rt) fn spawn_task_impl<
         }
     }
     let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
-    let ghost inputs = store.values_at(auth_ids, first_occurrence_map(task_spec.view()));
-    let ghost result = body.semantics(inputs).result;
+    let ghost shared = store;
+    let ghost versions = first_occurrence_map(task_spec.view());
+    let ghost spawned = body;
+    let ghost result = spawned.semantics(store.values_at(auth_ids, versions)).result;
     let obj_versions = task_spec.into_vec();
     let worker = move || -> (future: LocalFuture<(R, Tracked<TaskCompletion>)>)
         ensures
             forall|out: (R, Tracked<TaskCompletion>)| #[trigger]
-                future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.outputs()
-                    == outputs && out.0 == result,
+                future.predicate(out) ==> out.1@.task_id() == task_id && out.1@.outputs() == outputs
+                    && out.0 == result && committed(
+                    *shared,
+                    auth_ids,
+                    versions,
+                    |state| spawned.semantics(state),
+                ),
         {
             LocalFuture::new(
                 run_registered_task(
@@ -174,7 +186,10 @@ pub(in crate::verified_rt) fn spawn_task_impl<
                 handle,
                 task_id: Ghost(task_id),
                 outputs: Ghost(outputs),
-                result: Ghost(result),
+                task: Ghost(spawned),
+                store: Ghost(shared),
+                auth_ids: Ghost(auth_ids),
+                versions: Ghost(versions),
             },
         )
     }
@@ -204,6 +219,12 @@ async fn run_registered_task<
         result.0 == body.semantics(
             store.values_at(auth_ids@, first_occurrence_map(obj_versions@)),
         ).result,
+        committed(
+            *store,
+            auth_ids@,
+            first_occurrence_map(obj_versions@),
+            |state| body.semantics(state),
+        ),
 {
     let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
         registration;
@@ -295,6 +316,10 @@ async fn run_registered_task<
         Ghost(versions),
     );
     let (value, write_data) = body.run(&mut view);
+    // `run` borrows the view mutably, so check again that it reads only declared objects.
+    if !writes_within_access(view.access(), &obj_versions) {
+        reject_access();
+    }
     if !writes_within_access(&write_data, &obj_versions) {
         reject_access();
     }
@@ -314,6 +339,19 @@ async fn run_registered_task<
         permits,
     );
 
+    proof {
+        let inputs = store.values_at(auth_ids@, versions);
+        // Reads stay within the declared objects, so those objects determine the output.
+        assert(reads_determine_output(|state| body.semantics(state), inputs, versions.dom()));
+        // At each declared object's next version, the store holds the writes applied to the inputs.
+        let after = store.values_at(auth_ids@, advance_head(versions, versions.dom()));
+        assert forall|obj: ObjId|
+            #![trigger after.contains_key(obj)]
+            after.get(obj) == apply_writes(inputs, write_data@).get(obj) by {
+            lemma_apply_writes_get(inputs, write_data@, obj);
+        }
+        assert(after == apply_writes(inputs, write_data@));
+    }
     let ghost advanced = committed.permits();
     proof {
         lemma_next_slot_seq_len(obj_versions@);
