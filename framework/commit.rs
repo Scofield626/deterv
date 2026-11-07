@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::vec::Vec;
 use vstd::invariant::{create_open_invariant_credit, open_atomic_invariant_in_proof};
 use vstd::prelude::*;
-use vstd::seq::{group_seq_lemmas, Seq};
 
 verus! {
 
@@ -155,8 +154,6 @@ pub fn commit_effects_ghost(
     ensures
         result.advanced_from(permits),
 {
-    broadcast use group_seq_lemmas;
-
     let ghost prior = permits;
     let PermitList { len, permits: Tracked(mut tokens) } = permits;
     let mut i = 0;
@@ -189,11 +186,7 @@ pub fn commit_effects_ghost(
         i += 1;
     }
 
-    let advanced = PermitList { len, permits: Tracked(tokens) };
-    proof {
-        lemma_advanced_versions_correspondence(prior.view(), advanced.view());
-    }
-    advanced
+    PermitList { len, permits: Tracked(tokens) }
 }
 
 } // verus!
