@@ -110,7 +110,8 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// `store_map[x] == 1 && store_map[x] == 2` — and `writes` comes from an
     /// arbitrary user task body, so uniqueness cannot be a `requires` here.
     /// Duplicated keys have no stored-value guarantee in the witness.
-    /// At each permit's next version, the store holds the writes in order; see `holds_writes`.
+    /// Each held object's next version holds the task's last write to it,
+    /// or its old value if unwritten; see `holds_writes`.
     /// Two applications at one permit version would contradict that claim, so `apply` is visible
     /// only in `framework`, whose one call, in `commit_effects`, consumes the permits.
     #[verifier::external_body]
