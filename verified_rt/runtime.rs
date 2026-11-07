@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::pool::{Submitted, TrustedPool};
-use super::refinement::handle_tasks;
+use super::refinement::tasks_of;
 use super::spec::{agrees, Authorities};
 use super::task::{spawn_requires, spawn_task_impl, Spawned, TaskCompletion, TaskHandle};
 use super::vdc::{registered_task, TaskSpec, VTaskId, Vdc, VdcState, VdcView};
@@ -47,7 +47,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
 
     /// The spawned tasks, in log order.
     pub open(super) spec fn spawned_tasks(&self) -> Seq<T> {
-        handle_tasks(self.handles@)
+        tasks_of(self.handles@)
     }
 
     /// Registration is open, the history is well formed, and the controller and authorities agree.

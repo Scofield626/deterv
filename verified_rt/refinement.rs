@@ -118,13 +118,14 @@ pub(crate) proof fn lemma_terminal_permits_refine_sequential(
     lemma_runtime_refines_sequential(final_state, log);
 }
 
-/// Each handle's task, in handle order.
-pub open spec fn handle_tasks<S: CommitStore, T: Task<S::Value>>(handles: Seq<TaskHandle<S, T>>) -> Seq<T> {
+/// The tasks the handles hold, in order.
+pub open spec fn tasks_of<S: CommitStore, T: Task<S::Value>>(handles: Seq<TaskHandle<S, T>>) -> Seq<T> {
     handles.map_values(|h: TaskHandle<S, T>| h.task())
 }
 
-/// Each joined task's record: its inputs, its declared objects, and its specification's output.
-pub open spec fn handle_executions<S: CommitStore, T: Task<S::Value>>(
+/// The execution each handle certifies: its inputs, its declared objects as its reads, and its
+/// task's output on those inputs.
+pub open spec fn executions_of<S: CommitStore, T: Task<S::Value>>(
     handles: Seq<TaskHandle<S, T>>,
 ) -> Seq<TaskExecution<S::Value, T::Output>> {
     handles.map_values(
@@ -172,11 +173,11 @@ proof fn lemma_log_values<S: CommitStore, T: Task<S::Value>>(
     ensures
         state_after(store, auth_ids, log, p) == values_after(
             state_after(store, auth_ids, log, 0),
-            execution_outputs(handle_executions(handles).take(p)),
+            execution_outputs(executions_of(handles).take(p)),
         ),
     decreases p,
 {
-    let records = handle_executions(handles);
+    let records = executions_of(handles);
     if p > 0 {
         let q = p - 1;
         lemma_log_values(store, auth_ids, log, handles, q);
@@ -211,8 +212,8 @@ pub proof fn lemma_serial_values<S: CommitStore, T: Task<S::Value>>(
     ensures
         ({
             let initial = state_after(store, auth_ids, log, 0);
-            let outputs = execution_outputs(handle_executions(handles));
-            &&& outputs == sequential_outputs(initial, task_semantics(handle_tasks(handles)))
+            let outputs = execution_outputs(executions_of(handles));
+            &&& outputs == sequential_outputs(initial, task_semantics(tasks_of(handles)))
             &&& state_after(store, auth_ids, log, log.len() as int) == values_after(
                 initial,
                 outputs,
@@ -220,7 +221,7 @@ pub proof fn lemma_serial_values<S: CommitStore, T: Task<S::Value>>(
         }),
 {
     let initial = state_after(store, auth_ids, log, 0);
-    let records = handle_executions(handles);
+    let records = executions_of(handles);
     // After each log prefix, the store holds the values its outputs leave.
     assert forall|i: int| 0 <= i <= records.len() implies values_after(
         initial,
@@ -228,7 +229,7 @@ pub proof fn lemma_serial_values<S: CommitStore, T: Task<S::Value>>(
     ) == state_after(store, auth_ids, log, i) by {
         lemma_log_values(store, auth_ids, log, handles, i);
     }
-    lemma_task_value_refinement(initial, task_semantics(handle_tasks(handles)), records);
+    lemma_task_value_refinement(initial, task_semantics(tasks_of(handles)), records);
     assert(records.take(log.len() as int) =~= records);
 }
 
