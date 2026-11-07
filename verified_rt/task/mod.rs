@@ -22,6 +22,7 @@ mod spec;
 
 pub use completion::TaskCompletion;
 pub(super) use spawn::{spawn_task_impl, Spawned};
+use spec::successor_slots;
 pub use spec::{committed, spawn_requires};
 
 verus! {
@@ -81,17 +82,11 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
     }
 
     /// A successful join delivers the task's identity, result, and worker's proof.
-    /// Successor slots are the declared objects at their next versions.
     pub closed spec fn wf(&self) -> bool {
         &&& forall|out: (T::Output, Tracked<TaskCompletion>)| #[trigger]
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.outputs()
                 == self.outputs() && out.0 == self.result() && self.committed()
-        &&& forall|slot: ObjKey| #[trigger]
-            self.outputs().contains_key(slot) <==> self.versions().contains_key(slot.0) && slot.1
-                == self.versions()[slot.0].next_spec()
-        &&& forall|obj: ObjId| #[trigger]
-            self.versions().contains_key(obj) ==> self.versions()[obj].can_advance()
-                && self.auth_ids().contains_key(obj)
+        &&& successor_slots(self.outputs(), self.versions(), self.auth_ids())
     }
 
     /// A registered task's versions are its objects' versions before it in the log.

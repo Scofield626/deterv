@@ -100,13 +100,12 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
         // A finite domain, as authority creation requires.
         assert(head.dom() == objects@.to_set().to_iset());
         let tracked (authorities, permits) = Authorities::new(head);
-        // Instantiate the authority postcondition, which triggers on `head[obj]`, at each object.
-        assert forall|i: int| 0 <= i < objects.len() implies head.contains_key(
-            #[trigger] objects@[i],
-        ) && head[objects@[i]].value == INITIAL_VERSION by {
-            assert(objects@.contains(objects@[i]));
+        proof {
+            // The authority postcondition triggers on `head[obj]`.
+            assert forall|obj: ObjId| #[trigger] permits.contains_key(obj) implies head[obj].value
+                == INITIAL_VERSION by {}
+            state.record_initial_permits(permits);
         }
-        vdc.register_initial_permissions(objects, Tracked(permits), Tracked(&mut state));
         Runtime {
             pool,
             store,

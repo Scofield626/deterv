@@ -47,7 +47,7 @@ pub(crate) struct VerifiedRtExecHandleBundle {
 impl VerifiedRtExecHandleBundle {
     /// Positional agreement between task inputs, cells, and their owned capabilities.
     /// `ids` holds the recorded cell of each slot.
-    pub(super) open spec fn matches(
+    pub(crate) open spec fn matches(
         &self,
         inputs: Seq<ObjKey>,
         auth_ids: IMap<ObjId, AuthorityId>,
