@@ -20,7 +20,6 @@ verus! {
 /// Runs submitted tasks in epochs of `epoch_size`, committing each epoch through an epoch-local
 /// committed store that it empties.
 #[verifier::reject_recursive_types(S)]
-#[verifier::reject_recursive_types(T)]
 pub struct Runtime<'a, S: OptimisticCommitStore, T: Task<S::Value>> {
     /// Workers that run speculative executions.
     pool: &'a TrustedPool,

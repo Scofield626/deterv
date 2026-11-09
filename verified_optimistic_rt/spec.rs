@@ -41,7 +41,6 @@ pub(super) open spec fn committed_executions<
     initial: IMap<ObjId, S::Value>,
 ) -> bool {
     &&& committed.len() == results.len()
-    &&& committed.len() <= tasks.len()
     &&& forall|j: int|
         0 <= j < committed.len() ==> {
             let e = #[trigger] committed[j];

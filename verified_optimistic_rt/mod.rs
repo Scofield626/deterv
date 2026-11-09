@@ -10,11 +10,10 @@
 //! `spec.rs` projects committed executions to a history.
 //! `refinement.rs` states the history and serial-result theorems.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
-use crate::framework::spec::history::{replay, TracedTask};
+use crate::framework::spec::history::TracedTask;
 use crate::framework::spec::task::Task;
-use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
+use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::ObjId;
-mod commit;
 mod refinement;
 mod runtime;
 mod spec;
@@ -27,17 +26,13 @@ pub use runtime::Runtime;
 use spec::{committed_executions, history_of};
 use speculation::Execution;
 pub use speculation::{invoked_as, no_panic, ReadView};
-use std::sync::Arc;
 pub use store::InMemoryOptimisticStore;
 pub use validator::run_epoch;
-use validator::CommittedPrefix;
 use vstd::prelude::*;
-use workers::merge_exclusive;
 
 verus! {
 
 /// Successful epoch output, with private evidence for committed executions.
-#[verifier::reject_recursive_types(S)]
 pub struct EpochOutput<S: OptimisticCommitStore, R, T> {
     pub results: Vec<R>,
     committed: Tracked<Seq<Execution<T, S::Value, R>>>,
@@ -66,27 +61,6 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
     {
         &self.results
     }
-}
-
-/// Merge this epoch's commits into the store and package the epoch output.
-fn finish_epoch<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
-    store: &mut Arc<StoreHandle<S, Optimistic>>,
-    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
-    prefix: CommittedPrefix<S, R, T>,
-    Ghost(tasks): Ghost<Seq<T>>,
-) -> (out: EpochOutput<S, R, T>)
-    requires
-        prefix.results.len() == tasks.len(),
-        prefix.wf(tasks, old(store), old(epoch_local_committed)),
-    ensures
-        out.completed(tasks, old(store).values()),
-        store.values() == replay(old(store).values(), out.history(), tasks.len() as int),
-        out.result_values().len() == tasks.len(),
-        epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
-{
-    // Verus does not check that the validator holds the last `Arc`; `merge_exclusive` panics if not.
-    merge_exclusive(store, epoch_local_committed);
-    EpochOutput { results: prefix.results, committed: prefix.committed }
 }
 
 } // verus!

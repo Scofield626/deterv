@@ -501,7 +501,7 @@ The runtime completion theorem, the optimistic `Runtime::finish` in `verified_op
 `submit` queues each task in the in-flight epoch; once it holds `epoch_size` tasks, `submit` seals it and returns its results, and `finish` seals a partial one.
 Sealing runs `run_epoch` on the runtime's shared store, re-raises an `Err` through `propagate_panic`, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
 Its contract exposes exact serial results and storage values for the in-flight epoch, and the next epoch starts from the final state.
-The proof follows the runtime calls: `commit_next` advances each prefix, `run_epoch` composes those steps, and `finish_epoch` establishes completion.
+The proof follows the runtime calls: `commit_next` advances each prefix, and `run_epoch` composes those steps and merges the commits to establish completion.
 `lemma_serial_results` then establishes equality with serial execution, and `finish` exposes the combined contract to callers.
 This proves what a returning call produces; it does not prove eventual return or scheduling fairness.
 
@@ -547,7 +547,7 @@ Validation either accepts its initial execution or runs one terminating retry ag
 No commit races with that retry, so it needs no further validation.
 The verified `commit_next` contract then advances the prefix to `i + 1` without changing earlier commits.
 After `n` steps, all handles have joined; the last-owner argument and B6 permit reclamation and merging to finish normally.
-The verified `finish_epoch` contract establishes `completed` and leaves the store at the replayed history, and `EpochOutput::lemma_serial_results` gives the serial results and values.
+The verified `run_epoch` contract establishes `completed` and leaves the store at the replayed history, and `EpochOutput::lemma_serial_results` gives the serial results and values.
 For `n = 0`, the empty epoch-local committed store makes finalization preserve the initial values.
 `sealed_epochs` in `tests/verus/optimistic_contract.rs` seals two epochs through one `Runtime`; the second reads the first one's write.
 The eventuality induction, fairness, and last-owner argument remain outside Verus; no temporal logic or additional trusted annotation is introduced.

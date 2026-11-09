@@ -39,16 +39,15 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/proof.rs` | Lemmas over the task-input and registered-view specifications |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
-| `verified_optimistic_rt/mod.rs` | Public epoch output, its private completion evidence, and the final merge that constructs it |
+| `verified_optimistic_rt/mod.rs` | Public epoch output and the closed views over its private completion evidence |
 | `verified_optimistic_rt/spec.rs` | Committed-execution predicates and their history projection, shared by the validator and serial refinement |
-| `verified_optimistic_rt/validator.rs` | Join speculation in input order and drive validation, retries, and epoch-local commits |
+| `verified_optimistic_rt/validator.rs` | Join speculation in input order, drive validation and retries, apply ordered writes to the epoch-local committed store, and build the epoch output |
 | `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation/mod.rs` | The `ReadView` view; speculate through the trusted `invoke_task`, track reads, and preserve task outputs as execution evidence |
 | `verified_optimistic_rt/speculation/spec.rs` | The no-panic assumption, the view definition, and `invoked_as` |
 | `verified_optimistic_rt/refinement.rs` | State the sequential-history and serial-result theorems |
 | `verified_optimistic_rt/runtime.rs` | One run handle: pool, shared store, epoch-local committed store, and the in-flight epoch; `submit` queues a task and, once the epoch reaches its size, seals it and returns its results; the `DeterministicRuntime` implementation, whose `finish` seals a partial epoch |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
-| `verified_optimistic_rt/commit.rs` | Apply ordered writes to the epoch-local committed store |
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value entry per object |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/commit_store.rs` | `CommitStore` and `OptimisticCommitStore` traits shared by the runtimes |
@@ -64,7 +63,6 @@ The [refinement implementation plan](refinement-plan.md) records the GSM design,
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.
 Each runtime's `refinement.rs` connects its execution evidence to the shared reference model.
-The optimistic epoch output stays with its constructor and closed views in `mod.rs`; `run_epoch` gets completion from the `finish_epoch` contract.
 
 This layout separates responsibilities; it does not classify whole directories as trusted or verified.
 For example, `framework/store.rs` contains both trusted storage operations and verified access checks.

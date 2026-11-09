@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
 --- a/verified_optimistic_rt/validator.rs
 +++ b/verified_optimistic_rt/validator.rs
-@@ -215,10 +215,7 @@
+@@ -197,10 +197,7 @@
      if validate_reads(epoch_local_committed, &speculation.reads) {
          return Ok(speculation);
      }
@@ -13,4 +13,4 @@ diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/valida
 +    Err("stale".to_string())
  }
  
- } // verus!
+ /// Apply writes in order to `epoch_local_committed`, so the last write to an object wins.

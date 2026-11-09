@@ -1,13 +1,12 @@
 //! Join, validate, retry, and commit speculative executions in input order.
-use super::commit::commit_writes;
 use super::spec::{committed_executions, history_of, traced_task_of};
-use super::speculation::{no_panic, speculate, speculated, Execution, Speculation};
+use super::speculation::{no_panic, speculate, speculated, Speculation};
 use super::validation::validate_reads;
-use super::workers::submit_epoch;
-use super::{finish_epoch, EpochOutput};
+use super::workers::{merge_exclusive, submit_epoch};
+use super::EpochOutput;
 use crate::framework::proof::history::lemma_append;
 use crate::framework::spec::history::{replay, traced_task_ok};
-use crate::framework::spec::task::Task;
+use crate::framework::spec::task::{apply_writes, Task};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{no_pool_job_panics, PoolHandle, TrustedPool};
@@ -56,7 +55,7 @@ pub fn run_epoch<
 
     let ghost handles = jobs@;
     let tracked committed = Seq::tracked_empty();
-    let mut prefix = CommittedPrefix { results: Vec::new(), committed: Tracked(committed) };
+    let mut prefix = EpochOutput { results: Vec::new(), committed: Tracked(committed) };
     // The empty prefix replays to the epoch-start values.
     assert(store.layered_values(epoch_local_committed) == store.values());
 
@@ -88,20 +87,15 @@ pub fn run_epoch<
     if let Some(error) = failure {
         return Err(error);
     }
-    Ok(finish_epoch(store, epoch_local_committed, prefix, Ghost(input)))
+    merge_exclusive(store, epoch_local_committed);
+    Ok(prefix)
 }
 
-/// One result and one execution per committed task, in input order.
-pub(super) struct CommittedPrefix<S: OptimisticCommitStore, R, T> {
-    pub(super) results: Vec<R>,
-    pub(super) committed: Tracked<Seq<Execution<T, S::Value, R>>>,
-}
-
-impl<S: OptimisticCommitStore, R, T> CommittedPrefix<S, R, T> where T: Task<S::Value, Output = R> {
+impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value, Output = R> {
     /// (I1) Abstraction relation: the epoch-local commits over `store` equal the replayed history.
     /// (I2) Prefix property: the commits invoked `tasks[0..len]` in order, and their history is sequential.
     #[verifier::prophetic]
-    pub(super) open spec fn wf(
+    spec fn wf(
         &self,
         tasks: Seq<T>,
         store: &StoreHandle<S, Optimistic>,
@@ -206,6 +200,44 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
     match speculate(store, Some(epoch_local_committed), callback, Ghost(task_id)) {
         (_, Some(replacement)) => Ok(replacement),
         (_, None) => Err("retry callback panicked".to_string()),
+    }
+}
+
+/// Apply writes in order to `epoch_local_committed`, so the last write to an object wins.
+/// Values read through the epoch-local committed store over `store` then reflect the writes.
+fn commit_writes<S: OptimisticCommitStore>(
+    Ghost(store): Ghost<StoreHandle<S, Optimistic>>,
+    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
+    task_id: TaskId,
+    writes: Vec<(ObjId, S::Value)>,
+)
+    ensures
+        store.layered_values(epoch_local_committed) == apply_writes(
+            store.layered_values(old(epoch_local_committed)),
+            writes@,
+        ),
+{
+    broadcast use {vstd::seq::group_seq_lemmas, vstd::seq_lib::group_seq_properties};
+
+    let ghost before = *epoch_local_committed;
+    let ghost write_seq = writes@;
+
+    for write in iter: writes.into_iter()
+        invariant
+            iter.seq() == write_seq,
+            store.layered_values(epoch_local_committed) == apply_writes(
+                store.layered_values(&before),
+                write_seq.take(iter.index() as int),
+            ),
+    {
+        let (object, value) = write;
+        epoch_local_committed.write(task_id, object, value);
+
+        proof {
+            // Relate the new write to the recursive definition of `apply_writes`.
+            let k = iter.index() as int;
+            assert(write_seq.take(k + 1).drop_last() =~= write_seq.take(k));
+        }
     }
 }
 

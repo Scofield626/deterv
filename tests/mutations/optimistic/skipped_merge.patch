@@ -1,12 +1,12 @@
-# expect: verified_optimistic_rt/mod.rs: postcondition not satisfied
-diff --git a/verified_optimistic_rt/mod.rs b/verified_optimistic_rt/mod.rs
---- a/verified_optimistic_rt/mod.rs
-+++ b/verified_optimistic_rt/mod.rs
-@@ -85,7 +85,6 @@
-         epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
- {
-     // Verus does not check that the validator holds the last `Arc`; `merge_exclusive` panics if not.
+# expect: verified_optimistic_rt/validator.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
+--- a/verified_optimistic_rt/validator.rs
++++ b/verified_optimistic_rt/validator.rs
+@@ -87,7 +87,6 @@
+     if let Some(error) = failure {
+         return Err(error);
+     }
 -    merge_exclusive(store, epoch_local_committed);
-     EpochOutput { results: prefix.results, committed: prefix.committed }
+     Ok(prefix)
  }
  
