@@ -18,7 +18,7 @@
 //! | Taken   | None        | true      | None     | None      |
 //!
 //! `begin_wait` clears the take flag and issues the cell's one wait ticket.
-//! The transitions, their wrappers, and the cell's atomic ready bit are verified.
+//! The transitions and the cell's atomic ready bit are verified.
 //! Tokio notification remains a trusted wakeup mechanism, with no authority to
 //! create permits. Scheduling and notification delivery are separate progress assumptions.
 use verus_state_machines_macros::tokenized_state_machine;
@@ -29,11 +29,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Lifecycle phase of a single `AuthorityProtocol` instance.
-///
-/// The SM guarantees the progression `Pending → Ready → Taken`; no other
-/// transitions exist, so `wf_phase_bounds` (previously needed when `phase`
-/// was `int`) is now enforced by the type.
+/// Lifecycle phase of a single `AuthorityProtocol` instance: `Pending → Ready → Taken`.
 pub enum AuthorityPhase {
     Pending,
     Ready,
@@ -107,9 +103,7 @@ tokenized_state_machine! { AuthorityProtocol {
     /// Publisher deposits the permit.  Consumes the `publish_cap` token.
     transition! {
         publish(p: Permit) {
-            // The publish capability proves the slot is still pending.
             remove publish_cap -= Some(());
-            assert pre.phase is Pending;
             // Permit must be well-formed and match this slot.
             require p.wf();
             require p.obj    == pre.slot.0;
@@ -132,19 +126,13 @@ tokenized_state_machine! { AuthorityProtocol {
     }
 
     /// Taker withdraws the permit.  Consumes the `take_cap` token.
-    ///
-    /// The `wf_phase_storage` invariant proves `authority is Some` given that
-    /// `phase == Ready` (enforced directly by the transition precondition).
     transition! {
         take() {
             require pre.phase is Ready;
             remove take_cap -= Some(let _);
             update phase     = AuthorityPhase::Taken;
             withdraw authority -= Some(let p);
-            // Expose the withdrawn permit's content to callers of the generated
-            // exchange method.  `pre.phase is Ready` gives `authority is Some`
-            // (wf_phase_storage), and `wf_authority_content` then pins the shape;
-            // these asserts propagate as postconditions on the returned permit.
+            // `wf_authority_content` proves this, and the generated `take` ensures it.
             assert(p.wf());
             assert(p.obj == pre.slot.0);
             assert(p.version() == pre.slot.1);
@@ -211,20 +199,10 @@ tokenized_state_machine! { AuthorityProtocol {
 
     #[inductive(new)]
     fn new_inductive(post: Self, slot: (ObjId, SeqNum), auth_id: AuthorityId) {
-        // post: phase=Pending, published=false, publish_cap=Some, take_cap=Some(true), wait_ticket=None, authority=None
-        // The phase-shape invariants hold by direct evaluation.
-        // wf_authority_content: None is Some ==> ...  (vacuously true) ✓
     }
 
     #[inductive(publish)]
     fn publish_inductive(pre: Self, post: Self, p: Permit) {
-        // pre.phase=Pending, so pre.publish_cap is Some and pre.take_cap is Some.
-        assert(pre.publish_cap is Some);
-        assert(pre.take_cap is Some);
-        // post: phase=Ready, publish_cap=None, take_cap=Some, authority=Some(p)
-        // The phase-shape invariants follow by direct evaluation.
-        // wf_authority_content: Some(p) is Some ==> p.wf() && p.obj==slot.0 && ...
-        //   follows from transition requires ✓
     }
 
     #[inductive(begin_wait)]
@@ -233,102 +211,5 @@ tokenized_state_machine! { AuthorityProtocol {
 
     #[inductive(take)]
     fn take_inductive(pre: Self, post: Self) {
-        // pre.phase=Ready, so pre.publish_cap is None, pre.take_cap is Some,
-        // and pre.authority is Some.
-        assert(pre.publish_cap is None);
-        assert(pre.take_cap is Some);
-        // post: phase=Taken, take_cap=None, publish_cap=None, authority=None
-        // The phase-shape invariants follow by direct evaluation.
-        // wf_authority_content: None is Some ==> ...  (vacuously true) ✓
     }
 }}
-
-verus! {
-
-// The `Instance` handle is duplicable and constant; it stays in the cell.
-// The linear `phase` token stays in the cell's atomic invariant.
-// `do_publish` / `do_take` take `phase` as an argument, so the cell can run
-// them from `&self` inside its atomic steps.
-/// Create a fresh protocol instance with the `phase` token returned separately,
-/// so the cell can store it in its atomic invariant.
-pub proof fn new_authority_split(slot: (ObjId, SeqNum), auth_id: AuthorityId) -> (tracked result: (
-    AuthorityProtocol::Instance,
-    AuthorityProtocol::phase,
-    AuthorityProtocol::publish_cap,
-    AuthorityProtocol::take_cap,
-    AuthorityProtocol::wakeup_cap,
-))
-    ensures
-        result.0.slot() == slot,
-        result.0.auth_id() == auth_id,
-        result.1.instance_id() == result.0.id(),
-        result.1.value() is Pending,
-        result.2.instance_id() == result.0.id(),
-        result.3.instance_id() == result.0.id(),
-        result.3.value(),
-        result.4.instance_id() == result.0.id(),
-{
-    let tracked (
-        Tracked(inst),
-        Tracked(phase),
-        Tracked(_published),
-        Tracked(pub_cap_opt),
-        Tracked(take_cap_opt),
-        Tracked(_wait_ticket),
-        Tracked(wakeup_cap_opt),
-    ) = AuthorityProtocol::Instance::new(slot, auth_id, Option::None);
-    let tracked pub_cap = pub_cap_opt.tracked_unwrap();
-    let tracked take_cap = take_cap_opt.tracked_unwrap();
-    let tracked wakeup_cap = wakeup_cap_opt.tracked_unwrap();
-    (inst, phase, pub_cap, take_cap, wakeup_cap)
-}
-
-/// Publisher deposit, driven from a shared `&Instance`.  Flips `phase`
-/// `Pending → Ready`, deposits `permit` into the SM's authority storage,
-/// consumes the one-shot `publish_cap`, and returns the `published` token.
-pub proof fn do_publish(
-    tracked inst: &AuthorityProtocol::Instance,
-    tracked phase: &mut AuthorityProtocol::phase,
-    tracked publish_cap: AuthorityProtocol::publish_cap,
-    tracked permit: Permit,
-) -> (tracked published: AuthorityProtocol::published)
-    requires
-        old(phase).instance_id() == inst.id(),
-        publish_cap.instance_id() == inst.id(),
-        permit.wf(),
-        permit.obj == inst.slot().0,
-        permit.version() == inst.slot().1,
-        permit.auth_id == inst.auth_id(),
-    ensures
-        phase.instance_id() == inst.id(),
-        phase.value() is Ready,
-        published.instance_id() == inst.id(),
-{
-    inst.publish(permit, phase, permit, publish_cap)
-}
-
-/// Taker withdraw, driven from a shared `&Instance`.  Moves the `phase` token
-/// from `Ready` to `Taken`, consumes the one-shot `take_cap`, and withdraws the deposited
-/// `Permit`.  The returned permit's well-formedness, slot, version, and
-/// authority id are *proven* from the SM `wf_authority_content` invariant.
-pub proof fn do_take(
-    tracked inst: &AuthorityProtocol::Instance,
-    tracked phase: &mut AuthorityProtocol::phase,
-    tracked take_cap: AuthorityProtocol::take_cap,
-) -> (tracked permit: Permit)
-    requires
-        old(phase).instance_id() == inst.id(),
-        old(phase).value() is Ready,
-        take_cap.instance_id() == inst.id(),
-    ensures
-        phase.instance_id() == inst.id(),
-        phase.value() is Taken,
-        permit.wf(),
-        permit.obj == inst.slot().0,
-        permit.version() == inst.slot().1,
-        permit.auth_id == inst.auth_id(),
-{
-    inst.take(phase, take_cap)
-}
-
-} // verus!

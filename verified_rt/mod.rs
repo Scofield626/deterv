@@ -24,8 +24,8 @@
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `Wakeup::{new,signal,wait}`, `Receipt` | Tokio notification; `new` binds the wakeup to its cell's instance; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token (A2) |
-//! | `lost_wakeup`                  | Panics if a wake arrives without publication; proving this panic cannot occur uses A2; the real bit guards permit withdrawal |
+//! | `Wakeup::{new,signal,wait}`, `Receipt` | Tokio notification; `new` binds the wakeup to its cell's instance; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token, assuming it completes only after `signal` |
+//! | `lost_wakeup`                  | Panics if a wake arrives without publication; proving this panic cannot occur uses `wait`'s assumed ordering; the real bit guards permit withdrawal |
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` and the assumed `ObjId` key model |
 //! | `TrustedPool`, `PoolHandle`, `LocalFuture`, `block_on` | Tokio local executors + `std::thread` |
 //! | `InMemoryStore`                | Sample `CommitStore` implementation   |
@@ -38,8 +38,8 @@
 //! per-object ghost permits via `AtomicInvariant`/`GhostVar` (verified).
 //! Setup retains initial permissions in the coordinator's tracked state.
 //! First registration transfers them directly; each worker's `publish_permit` runs the
-//! verified `do_publish` in the atomic store that sets the cell's ready bit, and
-//! `wait_and_take` runs the verified `do_take` in the atomic swap that clears it
+//! verified `publish` transition in the atomic store that sets the cell's ready bit, and
+//! `wait_and_take` runs the verified `take` transition in the atomic swap that clears it
 //! (its permit content proven from `wf_authority_content`, not from the wakeup).
 //! `publish_cap` / `take_cap` tokens come from the verified `AuthorityProtocol`
 //! state machine, which enforces the full `Pending -> Ready(Permit) -> Taken`

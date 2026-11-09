@@ -6,7 +6,7 @@
 //! Publication is one atomic store that runs the publish transition and deposits the permit.
 //! Consumption is one atomic swap; only a set bit lets it run the take transition.
 //! Tokio wakeups grant no authority.
-use super::authority_protocol::{do_publish, do_take, new_authority_split, AuthorityProtocol};
+use super::authority_protocol::AuthorityProtocol;
 pub(crate) use super::signal::Receipt;
 use super::signal::{lost_wakeup, Wakeup};
 use crate::framework::permissions::Permit;
@@ -120,17 +120,22 @@ impl AuthorityCell {
             result.2@.instance_id() == result.0.inst_id(),
             result.2@.value(),
     {
-        let tracked (inst, phase, pub_cap, take_cap, wakeup_cap) = new_authority_split(
-            (obj, seq_num),
-            auth_id,
-        );
+        let tracked (
+            Tracked(inst),
+            Tracked(phase),
+            Tracked(_published),
+            Tracked(publish_cap),
+            Tracked(take_cap),
+            Tracked(_wait_ticket),
+            Tracked(wakeup_cap),
+        ) = AuthorityProtocol::Instance::new((obj, seq_num), auth_id, None);
         let ready = AtomicBool::new(Ghost(inst.id()), false, Tracked(phase));
         let cell = AuthorityCell {
             ready,
-            wakeup: Wakeup::new(Tracked(wakeup_cap)),
+            wakeup: Wakeup::new(Tracked(wakeup_cap.tracked_unwrap())),
             inst: Tracked(inst),
         };
-        (cell, Tracked(pub_cap), Tracked(take_cap))
+        (cell, Tracked(publish_cap.tracked_unwrap()), Tracked(take_cap.tracked_unwrap()))
     }
 
     /// Deposit the permit and set the ready bit in one atomic step, then wake the taker.
@@ -154,7 +159,7 @@ impl AuthorityCell {
         }
         let tracked published;
         atomic_with_ghost!(self.ready => store(true); ghost phase => {
-            published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
+            published = self.inst.borrow().publish(permit, &mut phase, permit, publish_cap);
         });
         self.wakeup.signal(Tracked(published))
     }
@@ -206,7 +211,7 @@ impl AuthorityCell {
             atomic_with_ghost!(self.ready => swap(false); update prev -> next; ghost phase => {
             self.inst.borrow().published_is_ready(&phase, published, &cap);
             if prev {
-                permit = Some(do_take(self.inst.borrow(), &mut phase, cap));
+                permit = Some(self.inst.borrow().take(&mut phase, cap));
             }
         });
         // Safety rests on the real bit; the `published` token makes this branch unreachable.

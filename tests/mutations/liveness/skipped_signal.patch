@@ -4,7 +4,7 @@ diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 +++ b/verified_rt/authority_cell.rs
 @@ -156,7 +156,7 @@
          atomic_with_ghost!(self.ready => store(true); ghost phase => {
-             published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
+             published = self.inst.borrow().publish(permit, &mut phase, permit, publish_cap);
          });
 -        self.wakeup.signal(Tracked(published))
 +        Tracked(Receipt { published })

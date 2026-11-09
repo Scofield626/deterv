@@ -10,4 +10,4 @@ diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 +            atomic_with_ghost!(self.ready => swap(true); update prev -> next; ghost phase => {
              self.inst.borrow().published_is_ready(&phase, published, &cap);
              if prev {
-                 permit = Some(do_take(self.inst.borrow(), &mut phase, cap));
+                 permit = Some(self.inst.borrow().take(&mut phase, cap));
