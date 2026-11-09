@@ -1,5 +1,7 @@
+use serde::{Deserialize, Serialize};
+
 /// Object identifier — plain Rust mirror of `framework::types::ObjId`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ObjId {
     pub id: u64,
 }
@@ -11,7 +13,7 @@ impl ObjId {
 }
 
 /// Sequence number — plain Rust mirror of `framework::types::SeqNum`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SeqNum {
     pub value: u64,
 }
