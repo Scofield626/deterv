@@ -24,8 +24,8 @@
 //!
 //! | Trusted component              | Reason                                |
 //! |--------------------------------|---------------------------------------|
-//! | `Wakeup::{new,signal,wait}`, `Receipt` | Tokio notification; `new` binds the wakeup to its cell's instance; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token (A2) |
-//! | `lost_wakeup`                  | Panics if a wake arrives without publication; proving this panic cannot occur uses A2; the real bit guards permit withdrawal |
+//! | `Wakeup::{new,signal,wait}`, `Receipt` | Tokio notification; `new` binds the wakeup to its cell's instance; `signal` returns evidence for receipts, never authority; `wait` returns the `published` token, assuming it completes only after `signal` |
+//! | `lost_wakeup`                  | Panics if a wake arrives without publication; proving this panic cannot occur uses `wait`'s assumed ordering; the real bit guards permit withdrawal |
 //! | `Vdc` map operations    | `HashMap` with `FxBuildHasher` and the assumed `ObjId` key model |
 //! | `TrustedPool`, `PoolHandle`, `LocalFuture`, `block_on` | Tokio local executors + `std::thread` |
 //! | `InMemoryStore`                | Sample `CommitStore` implementation   |

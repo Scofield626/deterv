@@ -58,7 +58,7 @@ impl Wakeup {
         Tracked(Receipt { published })
     }
 
-    /// Consumes the cell's one ticket and completes only after `signal` (assumption A2).
+    /// Consumes the cell's one ticket and completes only after `signal`; this ordering is assumed.
     /// The returned token is a copy of the one passed to `signal`.
     #[verifier::external_body]
     pub(super) async fn wait(&self, ticket: Tracked<AuthorityProtocol::wait_ticket>) -> (published:
@@ -73,7 +73,7 @@ impl Wakeup {
     }
 }
 
-/// Reached only if a wakeup completes without publication, which A2 excludes.
+/// Reached only if a wakeup completes without publication; `wait`'s assumed ordering excludes it.
 /// Panicking keeps such a wakeup from producing a permit.
 #[verifier::external_body]
 pub(super) fn lost_wakeup() -> !

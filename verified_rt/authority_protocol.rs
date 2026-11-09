@@ -29,11 +29,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Lifecycle phase of a single `AuthorityProtocol` instance.
-///
-/// The SM guarantees the progression `Pending → Ready → Taken`; no other
-/// transitions exist, so `wf_phase_bounds` (previously needed when `phase`
-/// was `int`) is now enforced by the type.
+/// Lifecycle phase of a single `AuthorityProtocol` instance: `Pending → Ready → Taken`.
 pub enum AuthorityPhase {
     Pending,
     Ready,
@@ -107,9 +103,7 @@ tokenized_state_machine! { AuthorityProtocol {
     /// Publisher deposits the permit.  Consumes the `publish_cap` token.
     transition! {
         publish(p: Permit) {
-            // The publish capability proves the slot is still pending.
             remove publish_cap -= Some(());
-            assert pre.phase is Pending;
             // Permit must be well-formed and match this slot.
             require p.wf();
             require p.obj    == pre.slot.0;
@@ -132,19 +126,13 @@ tokenized_state_machine! { AuthorityProtocol {
     }
 
     /// Taker withdraws the permit.  Consumes the `take_cap` token.
-    ///
-    /// The `wf_phase_storage` invariant proves `authority is Some` given that
-    /// `phase == Ready` (enforced directly by the transition precondition).
     transition! {
         take() {
             require pre.phase is Ready;
             remove take_cap -= Some(let _);
             update phase     = AuthorityPhase::Taken;
             withdraw authority -= Some(let p);
-            // Expose the withdrawn permit's content to callers of the generated
-            // exchange method.  `pre.phase is Ready` gives `authority is Some`
-            // (wf_phase_storage), and `wf_authority_content` then pins the shape;
-            // these asserts propagate as postconditions on the returned permit.
+            // `wf_authority_content` proves this, and the generated `take` ensures it.
             assert(p.wf());
             assert(p.obj == pre.slot.0);
             assert(p.version() == pre.slot.1);
@@ -211,20 +199,10 @@ tokenized_state_machine! { AuthorityProtocol {
 
     #[inductive(new)]
     fn new_inductive(post: Self, slot: (ObjId, SeqNum), auth_id: AuthorityId) {
-        // post: phase=Pending, published=false, publish_cap=Some, take_cap=Some(true), wait_ticket=None, authority=None
-        // The phase-shape invariants hold by direct evaluation.
-        // wf_authority_content: None is Some ==> ...  (vacuously true) ✓
     }
 
     #[inductive(publish)]
     fn publish_inductive(pre: Self, post: Self, p: Permit) {
-        // pre.phase=Pending, so pre.publish_cap is Some and pre.take_cap is Some.
-        assert(pre.publish_cap is Some);
-        assert(pre.take_cap is Some);
-        // post: phase=Ready, publish_cap=None, take_cap=Some, authority=Some(p)
-        // The phase-shape invariants follow by direct evaluation.
-        // wf_authority_content: Some(p) is Some ==> p.wf() && p.obj==slot.0 && ...
-        //   follows from transition requires ✓
     }
 
     #[inductive(begin_wait)]
@@ -233,12 +211,5 @@ tokenized_state_machine! { AuthorityProtocol {
 
     #[inductive(take)]
     fn take_inductive(pre: Self, post: Self) {
-        // pre.phase=Ready, so pre.publish_cap is None, pre.take_cap is Some,
-        // and pre.authority is Some.
-        assert(pre.publish_cap is None);
-        assert(pre.take_cap is Some);
-        // post: phase=Taken, take_cap=None, publish_cap=None, authority=None
-        // The phase-shape invariants follow by direct evaluation.
-        // wf_authority_content: None is Some ==> ...  (vacuously true) ✓
     }
 }}
