@@ -8,14 +8,13 @@ pub mod verified_rt;
 
 use framework::proof::history::lemma_append;
 use framework::spec::history::*;
-use framework::spec::runtime::DeterministicRuntime;
+use framework::spec::runtime::{pool_ok, DeterministicRuntime};
 use framework::spec::task::*;
 use framework::store::{CommitStore, StoreHandle};
 use framework::types::*;
 use verified_optimistic_rt::{
-    invoked_as, task_ok, run_epoch, InMemoryOptimisticStore, ReadView,
+    invoked_as, run_epoch, InMemoryOptimisticStore, ReadView,
 };
-use verified_rt::pool::pool_ok;
 use verified_rt::vdc::spawn_requires;
 use std::sync::Arc;
 use verified_rt::{Runtime, TaskSpec, TrustedPool, VTaskId};

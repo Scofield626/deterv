@@ -124,8 +124,8 @@ impl<'a, S, T> DeterministicRuntime<S, T> for Runtime<'a, S, T> where
 
     /// Job `j` is the speculation of in-flight task `j`, which `run_epoch` joins `j`-th; a
     /// speculation awaits no other job.
-    closed spec fn jobs(&self) -> Jobs {
-        Jobs { count: self.inflight@.len(), awaits: |p: int, q: int| false }
+    open spec fn jobs(&self) -> Jobs {
+        Jobs { count: self.tasks().len(), awaits: |p: int, q: int| false }
     }
 
     proof fn lemma_live(&self) {

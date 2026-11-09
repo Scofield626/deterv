@@ -22,36 +22,31 @@ pub(super) fn submit_epoch<
 >) where S::Value: 'static
     ensures
         jobs.len() == tasks.len(),
-        forall|j: int| 0 <= j < jobs.len() ==> (#[trigger] jobs@[j]).index() == j,
         forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
             0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                 out,
                 tasks@[j],
                 store.values(),
-                false,
             ),
 {
     let mut jobs: Vec<PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>> = Vec::new();
     for task in submit: tasks.into_iter()
         invariant
             jobs.len() == submit.index(),
-            forall|j: int| 0 <= j < jobs.len() ==> (#[trigger] jobs@[j]).index() == j,
             forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                     out,
                     tasks@[j],
                     store.values(),
-                    false,
                 ),
     {
         let shared = store.clone();
-        let job = pool.submit_job(
+        let job = pool.submit(
             move || -> (future: LocalFuture<(T, Option<Speculation<T, S::Value, R>>)>)
                 ensures
                     forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
-                        future.predicate(out) ==> speculated::<S, T, R>(out, task, store.values(), false),
+                        future.predicate(out) ==> speculated::<S, T, R>(out, task, store.values()),
                 { LocalFuture::new(speculate_shared(shared, task)) },
-            Ghost(jobs@.len()),
         );
         jobs.push(job);
     }
@@ -65,9 +60,9 @@ async fn speculate_shared<S: OptimisticCommitStore, R, T: Task<S::Value, Output 
     task: T,
 ) -> (out: (T, Option<Speculation<T, S::Value, R>>))
     ensures
-        speculated::<S, T, R>(out, task, store.values(), false),
+        speculated::<S, T, R>(out, task, store.values()),
 {
-    speculate(&store, None, task, Tracked(None))
+    speculate(&store, None, task)
 }
 
 /// Move `epoch_local_committed` into the store after all worker handles have joined.

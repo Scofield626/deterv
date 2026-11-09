@@ -71,7 +71,7 @@ pub mod store;
 pub mod task;
 pub mod vdc;
 
-pub use liveness::{awaits, frontier};
+pub use liveness::frontier;
 pub use pool::{PoolHandle, TrustedPool};
 pub use runtime::Runtime;
 pub use store::InMemoryStore;

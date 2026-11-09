@@ -3,7 +3,7 @@ pub mod framework;
 #[path = "../../verified_rt/pool.rs"]
 mod pool;
 
-use pool::{Joins, LocalFuture, TrustedPool};
+use pool::{LocalFuture, TrustedPool};
 use vstd::prelude::*;
 
 verus! {
@@ -16,7 +16,7 @@ async fn answer() -> (value: u64)
 }
 
 pub fn normal_workers(pool: &TrustedPool) {
-    let _ = pool.submit_job(|| LocalFuture::new(answer()), Ghost(0));
+    let _ = pool.submit(|| LocalFuture::new(answer()));
     pool.submit_detached(|| LocalFuture::new(answer()));
 }
 
@@ -27,7 +27,7 @@ pub fn impossible_factory(pool: &TrustedPool) {
             false,
         { LocalFuture::new(answer()) };
     #[cfg(reject_submit)]
-    let _ = pool.submit_job(worker, Ghost(0));
+    let _ = pool.submit(worker);
     #[cfg(reject_detached)]
     pool.submit_detached(worker);
 }
@@ -37,8 +37,7 @@ pub fn successful_join(pool: &TrustedPool) {
         ensures
             forall|value: u64| #[trigger] future.predicate(value) ==> value == 42,
         { LocalFuture::new(answer()) };
-    let tracked mut joins = Joins::new();
-    if let Ok(value) = pool.submit_job(worker, Ghost(0)).join_next(Tracked(&mut joins)) {
+    if let Ok(value) = pool.submit(worker).join() {
         assert(value == 42);
     }
 }

@@ -1,16 +1,16 @@
 //! Join, validate, retry, and commit speculative executions in input order.
 use super::spec::{committed_executions, history_of, traced_task_of};
-use super::speculation::{speculate, speculated, task_ok, Speculation};
+use super::speculation::{speculate, speculated, Speculation};
 use super::validation::validate_reads;
 use super::workers::{merge_exclusive, submit_epoch};
 use super::EpochOutput;
 use crate::framework::proof::history::lemma_append;
 use crate::framework::spec::history::{replay, traced_task_ok};
 use crate::framework::spec::runtime::all_ok;
-use crate::framework::spec::task::{apply_writes, Task};
+use crate::framework::spec::task::{apply_writes, task_ok, Task};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
-use crate::verified_rt::pool::{Joins, TrustedPool};
+use crate::verified_rt::pool::TrustedPool;
 use std::sync::Arc;
 use vstd::prelude::*;
 
@@ -50,12 +50,8 @@ pub fn run_epoch<
     let jobs = submit_epoch(store, pool, tasks);
     let mut failure = None;
 
-    let tracked mut joins = Joins::new();
     let tracked committed = Seq::tracked_empty();
-    let mut prefix = EpochOutput {
-        results: Vec::new(),
-        committed: Tracked(committed),
-    };
+    let mut prefix = EpochOutput { results: Vec::new(), committed: Tracked(committed) };
     // The empty prefix replays to the epoch-start values.
     assert(store.layered_values(epoch_local_committed) == store.values());
 
@@ -63,22 +59,19 @@ pub fn run_epoch<
     // Join every speculation even after a failure, so no worker still reads storage.
     for job in commit: jobs.into_iter()
         invariant
-            joins.count() == commit.index(),
             failure is None ==> prefix.results.len() == commit.index(),
             jobs.len() == tasks.len(),
-            forall|j: int| 0 <= j < jobs.len() ==> (#[trigger] jobs@[j]).index() == j,
             forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                     out,
                     tasks@[j],
                     store.values(),
-                    false,
                 ),
             // Only a panic records a failure.
             all_ok(tasks@) ==> failure is None,
             prefix.wf(tasks@, store, epoch_local_committed),
     {
-        let joined = job.join_next(Tracked(&mut joins));
+        let joined = job.join();
         if failure.is_none() {
             failure = prefix.commit_next(joined, store, epoch_local_committed, Ghost(tasks@)).err();
         }
@@ -125,7 +118,6 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
                 joined,
                 tasks[old(self).results.len() as int],
                 store.values(),
-                false,
             ),
         ensures
             joined is Ok && task_ok(tasks[old(self).results.len() as int]) ==> out is Ok,
@@ -172,7 +164,7 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
     Ghost(task): Ghost<T>,
 ) -> (out: Result<Speculation<T, S::Value, R>, String>)
     requires
-        joined matches Ok(joined) ==> speculated::<S, T, R>(joined, task, store.values(), false),
+        joined matches Ok(joined) ==> speculated::<S, T, R>(joined, task, store.values()),
     ensures
         epoch_local_committed.values() == old(epoch_local_committed).values(),
         joined is Ok && task_ok(task) ==> out is Ok,
@@ -192,8 +184,7 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
     if validate_reads(epoch_local_committed, &speculation.reads) {
         return Ok(speculation);
     }
-    let tracked stale = Some(speculation.execution.get());
-    match speculate(store, Some(epoch_local_committed), callback, Tracked(stale)) {
+    match speculate(store, Some(epoch_local_committed), callback) {
         (_, Some(replacement)) => Ok(replacement),
         (_, None) => Err("retry callback panicked".to_string()),
     }

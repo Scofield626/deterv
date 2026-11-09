@@ -3,15 +3,14 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use framework::spec::liveness::{env, eventually_complete, ready, Jobs, Step};
-use framework::spec::runtime::DeterministicRuntime;
+use framework::spec::liveness::{env, eventually_complete, ready, Jobs, Progress};
+use framework::spec::runtime::{pool_ok, DeterministicRuntime};
 use framework::spec::sequential::{log_task_ids, Transaction};
 use framework::spec::task::Task;
 use framework::store::CommitStore;
 use framework::types::{ObjId, TaskId};
-use verified_rt::pool::pool_ok;
-use verified_rt::vdc::spawn_requires;
-use verified_rt::{awaits, frontier, Runtime, TaskSpec, VTaskId};
+use verified_rt::vdc::{awaits, spawn_requires};
+use verified_rt::{frontier, Runtime, TaskSpec, VTaskId};
 use vstd::prelude::*;
 
 verus! {
@@ -58,15 +57,15 @@ pub proof fn worker_awaits_producer() {
 /// Some run in the environment starts with no job done and an empty prefix.
 pub proof fn env_run(jobs: Jobs)
     ensures
-        exists|run: spec_fn(nat) -> Step|
+        exists|run: spec_fn(nat) -> Progress|
             env(jobs, run) && #[trigger] run(0).prefix == 0 && run(0).done
                 == ISet::<int>::empty(),
 {
     let run = |i: nat|
         if i == 0 {
-            Step { done: ISet::empty(), prefix: 0 }
+            Progress { done: ISet::empty(), prefix: 0 }
         } else {
-            Step { done: ISet::full(), prefix: jobs.count }
+            Progress { done: ISet::full(), prefix: jobs.count }
         };
     assert forall|p: int, i: nat| 0 <= p < jobs.count && #[trigger] ready(jobs, p, run(i).done)
         implies exists|j: nat| #[trigger] run(j).done.contains(p) by {
@@ -81,7 +80,7 @@ pub proof fn self_wait()
         !eventually_complete(Jobs { count: 1, awaits: |p: int, q: int| p == q }),
 {
     let jobs = Jobs { count: 1, awaits: |p: int, q: int| p == q };
-    let run = |i: nat| Step { done: ISet::empty(), prefix: 0 };
+    let run = |i: nat| Progress { done: ISet::empty(), prefix: 0 };
     assert((jobs.awaits)(0, 0));
     assert(env(jobs, run));
 }

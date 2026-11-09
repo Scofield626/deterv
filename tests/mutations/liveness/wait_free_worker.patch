@@ -1,7 +1,7 @@
 # expect: verified_rt/vdc/spec.rs: assertion failed
---- a/verified_rt/liveness.rs
-+++ b/verified_rt/liveness.rs
-@@ -57,8 +57,7 @@
+--- a/verified_rt/vdc/spec.rs
++++ b/verified_rt/vdc/spec.rs
+@@ -111,8 +111,7 @@
  
  /// Worker `p` awaits worker `q` if `q` is the last task before `p` to access an object of `p`.
  pub open spec fn awaits(log: Seq<Transaction>, p: int, q: int) -> bool {
@@ -10,4 +10,4 @@
 +    false
  }
  
- impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
+ impl VdcState {

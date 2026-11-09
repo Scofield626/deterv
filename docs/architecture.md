@@ -38,7 +38,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/spec.rs` | Task-input and registered-view specifications; `VdcState` and its transitions |
 | `verified_rt/vdc/proof.rs` | Lemmas over task input, the registered view, and the registration log |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
-| `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, in-order joins, async signals, and shared store state |
+| `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Public epoch output and the closed views over its private completion evidence |
 | `verified_optimistic_rt/spec.rs` | Committed-execution predicates and their history projection, shared by the validator and serial refinement |
 | `verified_optimistic_rt/validator.rs` | Join speculation in input order, drive validation and retries, apply ordered writes to the epoch-local committed store, and build the epoch output |

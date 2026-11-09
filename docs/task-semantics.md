@@ -173,7 +173,7 @@ Verus also proves that, when no pool job panics and no input task panics, `run_e
 These claims require all `run_epoch` preconditions, including an initially empty epoch-local committed store.
 The private `commit_next` contract proves that each successful step extends the committed prefix by exactly one and preserves its earlier executions and results.
 With the deterministic-task, no-bypass, and faithful-storage assumptions, an `Ok` epoch commits each task once in input order and returns serial results and storage values.
-It makes at most two executions per task: one speculation and, only when stale, one retry against the stable committed prefix; `speculate` requires that a retry consumes the evidence of an execution that is not itself a retry.
+It makes at most two executions per task: one speculation and, only when stale, one retry against the stable committed prefix.
 Merging into the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.
 Under the [optimistic liveness assumptions](verus-tcb.md#optimistic-liveness), the trait's [liveness theorem](verus-tcb.md#liveness) states that `finish` joins every speculation.
 

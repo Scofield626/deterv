@@ -89,7 +89,6 @@ pub(in crate::verified_rt) fn spawn_task_impl<
         // Both branches submit the worker, so the registered task can run.
         match result {
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
-                && handle.index() == old(vdc_state).log().len()
                 && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.task()
                 == body && handle.store() == *store && handle.auth_ids() == old(vdc_state).auth_ids()
                 && handle.versions() == declared_versions(task_spec.view()),
@@ -155,7 +154,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     if detached {
         Spawned::Detached(pool.submit_detached(worker))
     } else {
-        let handle = pool.submit_job(worker, Ghost(old(vdc_state).log().len()));
+        let handle = pool.submit(worker);
         Spawned::Joinable(
             TaskHandle {
                 handle,

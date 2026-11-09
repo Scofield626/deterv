@@ -6,8 +6,6 @@ use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
-pub use crate::framework::spec::task::task_ok;
-
 verus! {
 
 /// Values a view reads; a retry also sees objects this epoch committed in `epoch_local_committed`.

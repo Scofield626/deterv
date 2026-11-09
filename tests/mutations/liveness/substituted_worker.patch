@@ -9,5 +9,5 @@ diff --git a/verified_rt/task/spawn.rs b/verified_rt/task/spawn.rs
 -        Spawned::Detached(pool.submit_detached(worker))
 +        Spawned::Detached(pool.submit_detached(|| panic!()))
      } else {
-         let handle = pool.submit_job(worker, Ghost(old(vdc_state).log().len()));
+         let handle = pool.submit(worker);
          Spawned::Joinable(

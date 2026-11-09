@@ -5,12 +5,11 @@ use std::sync::Arc;
 use super::proof::{lemma_producer, lemma_registered_entry};
 use crate::framework::permissions::Permit;
 use crate::framework::spec::sequential::{
-    access_count, log_has_unique_task_ids, log_task_ids, Transaction,
+    access_count, last_accessor, log_has_unique_task_ids, log_task_ids, Transaction,
 };
 use crate::framework::store::objs_of;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, AuthorityCell, Receipt};
-use crate::verified_rt::liveness::awaits;
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
@@ -108,6 +107,12 @@ pub open spec fn version_after(log: Seq<Transaction>, p: int, obj: ObjId) -> Seq
 /// The versions of the objects that the task at `p` accesses, before it runs.
 pub open spec fn input_versions(log: Seq<Transaction>, p: int) -> IMap<ObjId, SeqNum> {
     IMap::new(|obj: ObjId| log[p].access_set.contains(obj), |obj: ObjId| version_after(log, p, obj))
+}
+
+/// Worker `p` awaits worker `q` if `q` is the last task before `p` to access an object of `p`.
+pub open spec fn awaits(log: Seq<Transaction>, p: int, q: int) -> bool {
+    exists|obj: ObjId|
+        #[trigger] log[p].access_set.contains(obj) && last_accessor(log.take(p), obj) == Some(q)
 }
 
 impl VdcState {
