@@ -38,8 +38,8 @@
 //! per-object ghost permits via `AtomicInvariant`/`GhostVar` (verified).
 //! Setup retains initial permissions in the coordinator's tracked state.
 //! First registration transfers them directly; each worker's `publish_permit` runs the
-//! verified `do_publish` in the atomic store that sets the cell's ready bit, and
-//! `wait_and_take` runs the verified `do_take` in the atomic swap that clears it
+//! verified `publish` transition in the atomic store that sets the cell's ready bit, and
+//! `wait_and_take` runs the verified `take` transition in the atomic swap that clears it
 //! (its permit content proven from `wf_authority_content`, not from the wakeup).
 //! `publish_cap` / `take_cap` tokens come from the verified `AuthorityProtocol`
 //! state machine, which enforces the full `Pending -> Ready(Permit) -> Taken`

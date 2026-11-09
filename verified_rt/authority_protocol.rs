@@ -18,7 +18,7 @@
 //! | Taken   | None        | true      | None     | None      |
 //!
 //! `begin_wait` clears the take flag and issues the cell's one wait ticket.
-//! The transitions, their wrappers, and the cell's atomic ready bit are verified.
+//! The transitions and the cell's atomic ready bit are verified.
 //! Tokio notification remains a trusted wakeup mechanism, with no authority to
 //! create permits. Scheduling and notification delivery are separate progress assumptions.
 use verus_state_machines_macros::tokenized_state_machine;
@@ -242,93 +242,3 @@ tokenized_state_machine! { AuthorityProtocol {
         // wf_authority_content: None is Some ==> ...  (vacuously true) ✓
     }
 }}
-
-verus! {
-
-// The `Instance` handle is duplicable and constant; it stays in the cell.
-// The linear `phase` token stays in the cell's atomic invariant.
-// `do_publish` / `do_take` take `phase` as an argument, so the cell can run
-// them from `&self` inside its atomic steps.
-/// Create a fresh protocol instance with the `phase` token returned separately,
-/// so the cell can store it in its atomic invariant.
-pub proof fn new_authority_split(slot: (ObjId, SeqNum), auth_id: AuthorityId) -> (tracked result: (
-    AuthorityProtocol::Instance,
-    AuthorityProtocol::phase,
-    AuthorityProtocol::publish_cap,
-    AuthorityProtocol::take_cap,
-    AuthorityProtocol::wakeup_cap,
-))
-    ensures
-        result.0.slot() == slot,
-        result.0.auth_id() == auth_id,
-        result.1.instance_id() == result.0.id(),
-        result.1.value() is Pending,
-        result.2.instance_id() == result.0.id(),
-        result.3.instance_id() == result.0.id(),
-        result.3.value(),
-        result.4.instance_id() == result.0.id(),
-{
-    let tracked (
-        Tracked(inst),
-        Tracked(phase),
-        Tracked(_published),
-        Tracked(pub_cap_opt),
-        Tracked(take_cap_opt),
-        Tracked(_wait_ticket),
-        Tracked(wakeup_cap_opt),
-    ) = AuthorityProtocol::Instance::new(slot, auth_id, Option::None);
-    let tracked pub_cap = pub_cap_opt.tracked_unwrap();
-    let tracked take_cap = take_cap_opt.tracked_unwrap();
-    let tracked wakeup_cap = wakeup_cap_opt.tracked_unwrap();
-    (inst, phase, pub_cap, take_cap, wakeup_cap)
-}
-
-/// Publisher deposit, driven from a shared `&Instance`.  Flips `phase`
-/// `Pending → Ready`, deposits `permit` into the SM's authority storage,
-/// consumes the one-shot `publish_cap`, and returns the `published` token.
-pub proof fn do_publish(
-    tracked inst: &AuthorityProtocol::Instance,
-    tracked phase: &mut AuthorityProtocol::phase,
-    tracked publish_cap: AuthorityProtocol::publish_cap,
-    tracked permit: Permit,
-) -> (tracked published: AuthorityProtocol::published)
-    requires
-        old(phase).instance_id() == inst.id(),
-        publish_cap.instance_id() == inst.id(),
-        permit.wf(),
-        permit.obj == inst.slot().0,
-        permit.version() == inst.slot().1,
-        permit.auth_id == inst.auth_id(),
-    ensures
-        phase.instance_id() == inst.id(),
-        phase.value() is Ready,
-        published.instance_id() == inst.id(),
-{
-    inst.publish(permit, phase, permit, publish_cap)
-}
-
-/// Taker withdraw, driven from a shared `&Instance`.  Moves the `phase` token
-/// from `Ready` to `Taken`, consumes the one-shot `take_cap`, and withdraws the deposited
-/// `Permit`.  The returned permit's well-formedness, slot, version, and
-/// authority id are *proven* from the SM `wf_authority_content` invariant.
-pub proof fn do_take(
-    tracked inst: &AuthorityProtocol::Instance,
-    tracked phase: &mut AuthorityProtocol::phase,
-    tracked take_cap: AuthorityProtocol::take_cap,
-) -> (tracked permit: Permit)
-    requires
-        old(phase).instance_id() == inst.id(),
-        old(phase).value() is Ready,
-        take_cap.instance_id() == inst.id(),
-    ensures
-        phase.instance_id() == inst.id(),
-        phase.value() is Taken,
-        permit.wf(),
-        permit.obj == inst.slot().0,
-        permit.version() == inst.slot().1,
-        permit.auth_id == inst.auth_id(),
-{
-    inst.take(phase, take_cap)
-}
-
-} // verus!

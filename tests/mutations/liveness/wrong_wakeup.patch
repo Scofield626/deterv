@@ -2,9 +2,9 @@
 diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 --- a/verified_rt/authority_cell.rs
 +++ b/verified_rt/authority_cell.rs
-@@ -156,7 +156,19 @@
+@@ -161,7 +161,23 @@
          atomic_with_ghost!(self.ready => store(true); ghost phase => {
-             published = do_publish(self.inst.borrow(), &mut phase, publish_cap, permit);
+             published = self.inst.borrow().publish(permit, &mut phase, permit, publish_cap);
          });
 -        self.wakeup.signal(Tracked(published))
 +        let tracked (_inv, decoy_permit) = crate::framework::permissions::init_obj_invariant(
@@ -12,13 +12,17 @@ diff --git a/verified_rt/authority_cell.rs b/verified_rt/authority_cell.rs
 +            SeqNum { value: INITIAL_VERSION },
 +            0,
 +        );
-+        let tracked (decoy_inst, mut decoy_phase, decoy_cap, _, decoy_wakeup_cap) =
-+            new_authority_split(
-+            (self.slot().0, SeqNum { value: INITIAL_VERSION }),
-+            decoy_permit.auth_id,
-+        );
-+        let tracked decoy_published = do_publish(&decoy_inst, &mut decoy_phase, decoy_cap, decoy_permit);
-+        let decoy = Wakeup::new(Tracked(decoy_wakeup_cap));
++        let tracked (
++            Tracked(decoy_inst),
++            Tracked(mut decoy_phase),
++            _,
++            Tracked(decoy_cap),
++            _,
++            _,
++            Tracked(decoy_wakeup_cap),
++        ) = AuthorityProtocol::Instance::new((self.slot().0, SeqNum { value: INITIAL_VERSION }), decoy_permit.auth_id, None);
++        let tracked decoy_published = decoy_inst.publish(decoy_permit, &mut decoy_phase, decoy_permit, decoy_cap.tracked_unwrap());
++        let decoy = Wakeup::new(Tracked(decoy_wakeup_cap.tracked_unwrap()));
 +        decoy.signal(Tracked(decoy_published))
      }
  
