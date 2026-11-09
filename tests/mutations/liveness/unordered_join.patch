@@ -3,7 +3,7 @@
 +++ b/verified_rt/liveness.rs
 @@ -159,6 +159,7 @@
                  assert(forall|q: int| #[trigger]
-                     awaits(log, k, q) ==> (old(self).jobs().waits)(k, q));
+                     awaits(log, k, q) ==> (old(self).jobs().awaits)(k, q));
                  state.lemma_inputs_published(k);
 +                joins = Joins::new();
              }

@@ -9,7 +9,7 @@ use framework::spec::sequential::{log_task_ids, Transaction};
 use framework::spec::task::Task;
 use framework::store::CommitStore;
 use framework::types::{ObjId, TaskId};
-use verified_rt::pool::no_pool_job_panics;
+use verified_rt::pool::pool_never_panics;
 use verified_rt::vdc::spawn_requires;
 use verified_rt::{awaits, frontier, Runtime, TaskSpec, VTaskId};
 use vstd::prelude::*;
@@ -24,7 +24,7 @@ pub fn completed_run<S: CommitStore, T: Task<S::Value>>(rt: &mut Runtime<S, T>) 
     requires
         old(rt).wf(),
     ensures
-        no_pool_job_panics() ==> out is Ok,
+        pool_never_panics() ==> out is Ok,
         out is Ok ==> final(rt).state().completed() == log_task_ids(old(rt).state().log()),
 {
     rt.finish()
@@ -55,34 +55,34 @@ pub proof fn worker_awaits_producer() {
     assert(awaits(log, 1, 0));
 }
 
-/// Some run in the environment starts with no job finished and none joined.
+/// Some run in the environment starts with no job done and no join made.
 pub proof fn env_run(jobs: Jobs)
     ensures
         exists|run: spec_fn(nat) -> Step|
-            env(jobs, run) && #[trigger] run(0).joined == 0 && run(0).finished
+            env(jobs, run) && #[trigger] run(0).joins == 0 && run(0).done
                 == ISet::<int>::empty(),
 {
     let run = |i: nat|
         if i == 0 {
-            Step { finished: ISet::empty(), joined: 0 }
+            Step { done: ISet::empty(), joins: 0 }
         } else {
-            Step { finished: ISet::full(), joined: jobs.count }
+            Step { done: ISet::full(), joins: jobs.count }
         };
-    assert forall|p: int, i: nat| 0 <= p < jobs.count && #[trigger] ready(jobs, p, run(i).finished)
-        implies exists|j: nat| #[trigger] run(j).finished.contains(p) by {
-        assert(run(1).finished.contains(p));
+    assert forall|p: int, i: nat| 0 <= p < jobs.count && #[trigger] ready(jobs, p, run(i).done)
+        implies exists|j: nat| #[trigger] run(j).done.contains(p) by {
+        assert(run(1).done.contains(p));
     }
-    assert(env(jobs, run) && run(0).joined == 0 && run(0).finished == ISet::<int>::empty());
+    assert(env(jobs, run) && run(0).joins == 0 && run(0).done == ISet::<int>::empty());
 }
 
-/// A job that awaits itself never finishes, so `finish` never joins it.
+/// A job that awaits itself is never done, so `finish` never joins it.
 pub proof fn self_wait()
     ensures
-        !eventually_complete(Jobs { count: 1, waits: |p: int, q: int| p == q }),
+        !eventually_complete(Jobs { count: 1, awaits: |p: int, q: int| p == q }),
 {
-    let jobs = Jobs { count: 1, waits: |p: int, q: int| p == q };
-    let run = |i: nat| Step { finished: ISet::empty(), joined: 0 };
-    assert((jobs.waits)(0, 0));
+    let jobs = Jobs { count: 1, awaits: |p: int, q: int| p == q };
+    let run = |i: nat| Step { done: ISet::empty(), joins: 0 };
+    assert((jobs.awaits)(0, 0));
     assert(env(jobs, run));
 }
 

@@ -13,9 +13,9 @@ use framework::spec::task::*;
 use framework::store::{CommitStore, StoreHandle};
 use framework::types::*;
 use verified_optimistic_rt::{
-    invoked_as, no_panic, run_epoch, InMemoryOptimisticStore, ReadView,
+    invoked_as, task_never_panics, run_epoch, InMemoryOptimisticStore, ReadView,
 };
-use verified_rt::pool::no_pool_job_panics;
+use verified_rt::pool::pool_never_panics;
 use verified_rt::vdc::spawn_requires;
 use std::sync::Arc;
 use verified_rt::{Runtime, TaskSpec, TrustedPool, VTaskId};
@@ -106,7 +106,7 @@ pub fn completion_contract(
         },
         Err(_) => {
             // Only a panic in a pool job or in the task can fail the epoch.
-            assert(!no_pool_job_panics() || !no_panic(task));
+            assert(!pool_never_panics() || !task_never_panics(task));
         },
     }
 }

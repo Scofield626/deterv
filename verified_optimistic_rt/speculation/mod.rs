@@ -15,7 +15,7 @@ use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use crate::verified_optimistic_rt::spec::read_set;
 use spec::view_values;
-pub use spec::{invoked_as, no_panic};
+pub use spec::{invoked_as, task_never_panics};
 use vstd::prelude::*;
 
 verus! {
@@ -149,7 +149,7 @@ fn invoke_task<S: OptimisticCommitStore, T: Task<S::Value>>(
         out matches Some(output) ==> exists|r: &mut ReadView<S>| #[trigger]
             call_ensures(T::run::<ReadView<S>>, (task, r), output) && *r == *old(view) && *final(r)
                 == *final(view),
-        no_panic(*task) ==> out is Some,
+        task_never_panics(*task) ==> out is Some,
 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task.run(view))).ok()
 }
@@ -170,7 +170,7 @@ pub(super) open spec fn speculated<S: OptimisticCommitStore, T, R>(
             &&& e.task() == task
             &&& e.input_state() == values
         },
-        None => !no_panic(task),
+        None => !task_never_panics(task),
     }
 }
 

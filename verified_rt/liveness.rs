@@ -1,6 +1,6 @@
 //! Join tasks in log order under a frontier invariant.
 //! `finish` implements the top-level `DeterministicRuntime` statement for the registration log.
-use super::pool::{no_pool_job_panics, Joins};
+use super::pool::{pool_never_panics, Joins};
 use super::refinement::lemma_serial_values;
 use super::runtime::Runtime;
 use super::spec::state_after;
@@ -96,7 +96,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
     /// Job `p` is the worker for log position `p`, whose handle has join index `p`.
     open spec fn jobs(&self) -> Jobs {
         let log = self.state().log();
-        Jobs { count: log.len(), waits: |p: int, q: int| awaits(log, p, q) }
+        Jobs { count: log.len(), awaits: |p: int, q: int| awaits(log, p, q) }
     }
 
     proof fn lemma_live(&self) {
@@ -108,7 +108,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
     /// Its `Ok` result also certifies that every logged task completed.
     fn finish(&mut self) -> (out: Result<Vec<T::Output>, String>)
         ensures
-            no_pool_job_panics() ==> out is Ok,
+            pool_never_panics() ==> out is Ok,
             out is Ok ==> self.state().is_closed() && self.state().log() == old(self).state().log()
                 && self.state().completed() == log_task_ids(old(self).state().log()),
     {
@@ -118,7 +118,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         let tracked state = self.state.borrow_mut();
         let ghost log = state.log();
         let ghost auth_ids = state.auth_ids();
-        let ghost jobs = handles@;
+        let ghost workers = handles@;
         proof {
             state.close();
             lemma_frontier(log, state.completed());
@@ -129,8 +129,8 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         let mut results = Vec::new();
         for handle in join: handles.into_iter()
             invariant
-                join.seq() == jobs,
-                jobs.len() == log.len(),
+                join.seq() == workers,
+                workers.len() == log.len(),
                 old(self).state().log() == log,
                 results.len() == join.index(),
                 joins.count() == join.index(),
@@ -139,16 +139,16 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
                 state.log() == log,
                 state.auth_ids() == auth_ids,
                 forall|i: int|
-                    0 <= i < jobs.len() ==> (#[trigger] jobs[i]).wf() && jobs[i].task_id()
-                        == log[i].task_id && jobs[i].index() == i && state.registered_outputs(
-                        jobs[i].task_id(),
-                        jobs[i].outputs(),
+                    0 <= i < workers.len() ==> (#[trigger] workers[i]).wf() && workers[i].task_id()
+                        == log[i].task_id && workers[i].index() == i && state.registered_outputs(
+                        workers[i].task_id(),
+                        workers[i].outputs(),
                     ),
                 join.index() <= frontier(log, state.completed()),
                 // Each joined task returned its result and its worker's proof of committed writes.
                 forall|i: int|
-                    0 <= i < join.index() ==> results@[i] == (#[trigger] jobs[i]).result()
-                        && jobs[i].committed(),
+                    0 <= i < join.index() ==> results@[i] == (#[trigger] workers[i]).result()
+                        && workers[i].committed(),
         {
             let ghost before = state.completed();
             proof {
@@ -157,7 +157,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
                 lemma_frontier(log, state.completed());
                 old(self).lemma_acyclic();
                 assert(forall|q: int| #[trigger]
-                    awaits(log, k, q) ==> (old(self).jobs().waits)(k, q));
+                    awaits(log, k, q) ==> (old(self).jobs().awaits)(k, q));
                 state.lemma_inputs_published(k);
             }
             results.push(handle.join_with_state(Tracked(state), Tracked(&mut joins))?);
@@ -169,11 +169,12 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         proof {
             lemma_frontier(log, state.completed());
             // Joined tasks, in log order, give the sequential results and stored values.
-            assert forall|i: int| 0 <= i < jobs.len() implies (#[trigger] jobs[i]).versions()
-                == input_versions(log, i) && jobs[i].versions().dom().subset_of(auth_ids.dom()) by {
-                jobs[i].lemma_input_versions(*state, i);
+            assert forall|i: int| 0 <= i < workers.len() implies (#[trigger] workers[i]).versions()
+                == input_versions(log, i)
+                && workers[i].versions().dom().subset_of(auth_ids.dom()) by {
+                workers[i].lemma_input_versions(*state, i);
             }
-            lemma_serial_values(store, auth_ids, log, jobs);
+            lemma_serial_values(store, auth_ids, log, workers);
         }
         Ok(results)
     }

@@ -16,7 +16,7 @@ use std::pin::Pin;
 use vstd::future::*;
 use vstd::prelude::*;
 
-pub use crate::framework::spec::runtime::no_pool_job_panics;
+pub use crate::framework::spec::runtime::pool_never_panics;
 
 #[verifier::external]
 #[path = "../shared/worker_pool.rs"]
@@ -72,7 +72,7 @@ impl<T> PoolHandle<T> {
         ensures
             final(joins).count() == old(joins).count() + 1,
             result matches Ok(value) ==> self.predicate(value),
-            no_pool_job_panics() ==> result is Ok,
+            pool_never_panics() ==> result is Ok,
     {
         self.join()
     }

@@ -6,7 +6,7 @@
 use super::{run_epoch, EpochOutput};
 use crate::framework::proof::liveness::lemma_eventually_complete;
 use crate::framework::spec::liveness::Jobs;
-use crate::framework::spec::runtime::{no_panics, DeterministicRuntime};
+use crate::framework::spec::runtime::{nothing_panics, DeterministicRuntime};
 use crate::framework::spec::task::{
     sequential_outputs, task_semantics, values_after, Task, TaskOutput,
 };
@@ -75,7 +75,7 @@ impl<'a, S, T> Runtime<'a, S, T> where
                 None => self.tasks() == old(self).tasks().push(task) && self.init_state() == old(
                     self,
                 ).init_state(),
-                Some(Err(_)) => !no_panics(old(self).tasks().push(task)),
+                Some(Err(_)) => !nothing_panics(old(self).tasks().push(task)),
                 Some(Ok(results)) => {
                     let serial = sequential_outputs(
                         old(self).init_state(),
@@ -125,7 +125,7 @@ impl<'a, S, T> DeterministicRuntime<S, T> for Runtime<'a, S, T> where
     /// Job `j` is the speculation of in-flight task `j`, which `run_epoch` joins `j`-th; a
     /// speculation awaits no other job.
     closed spec fn jobs(&self) -> Jobs {
-        Jobs { count: self.inflight@.len(), waits: |p: int, q: int| false }
+        Jobs { count: self.inflight@.len(), awaits: |p: int, q: int| false }
     }
 
     proof fn lemma_live(&self) {
