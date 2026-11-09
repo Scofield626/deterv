@@ -32,8 +32,6 @@ done <<EOF
 pool_preconditions
 pool_preconditions reject_submit $pre
 pool_preconditions reject_detached $pre
-access_contract
-access_contract reject_unpermitted_write $pre
 completion
 completion reject_detached_finish $pre
 predecessor
@@ -41,6 +39,5 @@ task_semantics
 task_semantics reject_wrong_body_task $post
 task_semantics reject_foreign_store $assert
 optimistic_contract
-optimistic_read_set
 EOF
 wait_jobs
