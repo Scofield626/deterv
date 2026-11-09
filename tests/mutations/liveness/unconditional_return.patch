@@ -6,10 +6,10 @@
  /// Every run in the environment reaches a step where `finish` has joined every job.
  pub open spec fn eventually_complete(jobs: Jobs) -> bool {
 -    forall|run: spec_fn(nat) -> Step| #[trigger]
--        env(jobs, run) ==> exists|i: nat| #[trigger] run(i).joins >= jobs.count
+-        env(jobs, run) ==> exists|i: nat| #[trigger] run(i).prefix >= jobs.count
 +    forall|run: spec_fn(nat) -> Step|
 +        #![trigger run(0)]
-+        exists|i: nat| #[trigger] run(i).joins >= jobs.count
++        exists|i: nat| #[trigger] run(i).prefix >= jobs.count
  }
  
  } // verus!

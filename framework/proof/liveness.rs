@@ -9,14 +9,14 @@ pub open spec fn acyclic(jobs: Jobs) -> bool {
     forall|p: int, q: int| 0 <= p < jobs.count && #[trigger] (jobs.awaits)(p, q) ==> 0 <= q < p
 }
 
-/// Some step of a run in the environment has done jobs `0..n` and made `n` joins.
+/// Some step of a run in the environment has done and joined jobs `0..n`.
 proof fn lemma_progress(jobs: Jobs, run: spec_fn(nat) -> Step, n: nat) -> (i: nat)
     requires
         acyclic(jobs),
         env(jobs, run),
         n <= jobs.count,
     ensures
-        run(i).joins >= n,
+        run(i).prefix >= n,
         forall|p: int| 0 <= p < n ==> #[trigger] run(i).done.contains(p),
     decreases n,
 {
@@ -28,11 +28,11 @@ proof fn lemma_progress(jobs: Jobs, run: spec_fn(nat) -> Step, n: nat) -> (i: na
         assert(ready(jobs, n - 1, run(i).done));
         let j = choose|j: nat| #[trigger] run(j).done.contains(n - 1);
         let k = if i <= j { j } else { i };
-        if run(k).joins >= n {
+        if run(k).prefix >= n {
             k
         } else {
             // `finish` is joining job `n - 1`, which is done by step `k`.
-            choose|l: nat| #[trigger] run(l).joins > run(k).joins
+            choose|l: nat| #[trigger] run(l).prefix > run(k).prefix
         }
     }
 }
@@ -45,7 +45,7 @@ pub proof fn lemma_eventually_complete(jobs: Jobs)
         eventually_complete(jobs),
 {
     assert forall|run: spec_fn(nat) -> Step| #[trigger] env(jobs, run) implies exists|i: nat|
-        #[trigger] run(i).joins >= jobs.count by {
+        #[trigger] run(i).prefix >= jobs.count by {
         lemma_progress(jobs, run, jobs.count);
     }
 }

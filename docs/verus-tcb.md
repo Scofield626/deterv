@@ -534,9 +534,9 @@ The `cross_worker_wakes` smoke case exercises that wakeup.
 `DeterministicRuntime::lemma_live` requires `wf()` and ensures `jobs().count == tasks().len()` and `eventually_complete(jobs())`, which the trusted `framework/spec/liveness.rs` defines:
 
 - `Jobs { count, awaits }`: jobs `0..count` in the order that `finish` joins them; job `p` awaits job `q` only if `awaits(p, q)`.
-- A run maps each step to a `Step { done, joins }`: `done` is the pool's view, the jobs that have run to the end in any order; `joins` is `finish`'s view, how many jobs it has joined in task order.
-- `env(jobs, run)`: `done` and `joins` only grow; a job whose awaited jobs are all done (`ready`) is done at some step; once the job that `finish` is joining is done, `joins` grows at some step.
-- `eventually_complete(jobs)`: every run in `env` reaches a step where `joins >= count`.
+- A run maps each step to a `Step { done, prefix }`: `done` is the pool's view, the jobs that have run to the end in any order; `prefix` is `finish`'s view, the prefix of jobs it has joined in task order.
+- `env(jobs, run)`: `done` and `prefix` only grow; a job whose awaited jobs are all done (`ready`) is done at some step; once the job that `finish` is joining is done, `prefix` grows at some step.
+- `eventually_complete(jobs)`: every run in `env` reaches a step where `prefix >= count`.
 
 Both runtimes prove `lemma_live` with `lemma_eventually_complete` in `framework/proof/liveness.rs`, which requires `acyclic(jobs)`: each job awaits only earlier jobs.
 Between joins and after the last join, `finish` runs verified code, whose loops terminate, and trusted calls, which T assumes return, so it returns once it has joined every job.
@@ -545,7 +545,7 @@ No assumption bounds step counts, so neither does the theorem.
 | ID | Assumption | Source | Checked by Verus |
 |---|---|---|---|
 | R | `env`'s first two clauses: done jobs stay done, and a ready job is done at some step | A1–A4, A6; B1–B3, B6 | PES: a job whose awaited jobs have completed holds a receipt for each cell it takes, and a worker returns only after it publishes and signals every successor cell |
-| J | `env`'s first and third clauses: `joins` only grows, and grows once the job being joined is done | A1, A5; B1, B5 | the `k`-th join takes the handle with index `k`: joins go through `join_next` with one `Joins` count |
+| J | `env`'s first and third clauses: `prefix` only grows, and grows once the job being joined is done | A1, A5; B1, B5 | the `k`-th join takes the handle with index `k`: joins go through `join_next` with one `Joins` count |
 | D | job `p` awaits job `q` only if `jobs().awaits(p, q)` | PES: a worker awaits only its predecessor cells. OPT: a speculation has no `.await` | PES: `finish` derives each join's receipts through `jobs().awaits`, so it names every producer |
 | P | `pool_ok()` | A1, B1 | hypothesis of `finish`'s `Ok` clause |
 | N | `task_ok(task)` for every task | B4 | hypothesis of `finish`'s `Ok` clause |

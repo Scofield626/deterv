@@ -55,24 +55,24 @@ pub proof fn worker_awaits_producer() {
     assert(awaits(log, 1, 0));
 }
 
-/// Some run in the environment starts with no job done and no join made.
+/// Some run in the environment starts with no job done and an empty prefix.
 pub proof fn env_run(jobs: Jobs)
     ensures
         exists|run: spec_fn(nat) -> Step|
-            env(jobs, run) && #[trigger] run(0).joins == 0 && run(0).done
+            env(jobs, run) && #[trigger] run(0).prefix == 0 && run(0).done
                 == ISet::<int>::empty(),
 {
     let run = |i: nat|
         if i == 0 {
-            Step { done: ISet::empty(), joins: 0 }
+            Step { done: ISet::empty(), prefix: 0 }
         } else {
-            Step { done: ISet::full(), joins: jobs.count }
+            Step { done: ISet::full(), prefix: jobs.count }
         };
     assert forall|p: int, i: nat| 0 <= p < jobs.count && #[trigger] ready(jobs, p, run(i).done)
         implies exists|j: nat| #[trigger] run(j).done.contains(p) by {
         assert(run(1).done.contains(p));
     }
-    assert(env(jobs, run) && run(0).joins == 0 && run(0).done == ISet::<int>::empty());
+    assert(env(jobs, run) && run(0).prefix == 0 && run(0).done == ISet::<int>::empty());
 }
 
 /// A job that awaits itself is never done, so `finish` never joins it.
@@ -81,7 +81,7 @@ pub proof fn self_wait()
         !eventually_complete(Jobs { count: 1, awaits: |p: int, q: int| p == q }),
 {
     let jobs = Jobs { count: 1, awaits: |p: int, q: int| p == q };
-    let run = |i: nat| Step { done: ISet::empty(), joins: 0 };
+    let run = |i: nat| Step { done: ISet::empty(), prefix: 0 };
     assert((jobs.awaits)(0, 0));
     assert(env(jobs, run));
 }
