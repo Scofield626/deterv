@@ -354,11 +354,9 @@ Construction establishes this invariant; registration preserves it.
 
 ### `verified_rt/refinement.rs`
 
-`lemma_serial_values` has no trusted body. It reads each task's input versions
-from access counts over the controller's private registration history. Successful
-joins record completion tokens in the same state, including for tasks with no
-access slots.
+`lemma_serial_values` reads each task's input versions from access counts over the controller's private registration history.
 
+Successful joins record completion tokens in `VdcState`, including for tasks with no access slots.
 `VdcState` also records each created cell's instance id and the receipts that joined tasks return.
 A completion enters `VdcState` only through `record_completion`, which requires receipts for the task's input slots above the initial version.
 Registration hands out the recorded cell of each such slot, so these receipts belong to the same cells.

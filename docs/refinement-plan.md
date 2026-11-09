@@ -77,7 +77,7 @@ Split a step further when necessary, but keep each PR independently verifiable.
 |---|---|---|
 | 1 | This plan, predecessor lemmas, and registration's connection to reference input versions | Initial and last-accessor cases verify; returned prior cells match reference versions |
 | 2 | Minimal GSM transition design and its connection to the existing authorities or replacement tokens | Initialization and transition invariants verify; document the commit-granularity decision |
-| 3 | Runtime integration through handoff, commit, completion, and final collection | The actual worker path uses the GSM resources; wrong object/run and duplicate use are rejected |
+| 3 | Runtime integration through handoff, commit, and completion | The actual worker path uses the GSM resources; wrong object/run and duplicate use are rejected |
 | 4 | Explicit deterministic-task assumption and written value argument | Keep determinism, no-bypass, and faithful storage separate; preserve the task API |
 | 5 | Document the theorem boundaries and required paper corrections | Separate the checked runtime theorem from the written value argument |
 

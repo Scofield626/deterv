@@ -159,7 +159,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
         i += 1;
     }
 
-    // This task has no terminal slot; its join token is still required.
+    // A task with no accesses must still be joined.
     let empty = match TaskSpec::try_new(Vec::new()) {
         Some(spec) => spec,
         None => return false,
