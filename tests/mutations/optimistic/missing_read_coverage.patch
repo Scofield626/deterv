@@ -2,7 +2,7 @@
 diff --git a/framework/spec/task.rs b/framework/spec/task.rs
 --- a/framework/spec/task.rs
 +++ b/framework/spec/task.rs
-@@ -50,9 +50,6 @@
+@@ -54,9 +54,6 @@
          ensures
              self.semantics(old(view).state()).result == out.0,
              self.semantics(old(view).state()).writes == out.1@,

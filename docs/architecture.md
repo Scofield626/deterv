@@ -13,18 +13,20 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/spec/sequential.rs` | Reference-log accesses and per-object access counts |
 | `framework/spec/task.rs` | The `Task` and `TaskView` traits, ordered write application, task value contracts, and sequential outputs |
 | `framework/spec/history.rs` | Transactions, length-indexed replay, and sequential histories |
-| `framework/spec/runtime.rs` | `DeterministicRuntime`, the top-level result: finishing gives sequential results and stored values |
+| `framework/spec/liveness.rs` | Jobs, runs, their environment, and `joins_all`, the liveness statement |
+| `framework/spec/runtime.rs` | `DeterministicRuntime`, the top-level result: finishing gives sequential results and stored values, and every run in the environment reaches a step where `finish` has joined all tasks |
 | `theorems.rs` | The two theorems that name each runtime's `DeterministicRuntime` implementation |
 | `framework/proof/sequential.rs` | Lemmas about access counts and predecessor accesses |
 | `framework/proof/task.rs` | Conditional value refinement from execution contracts and read agreement, and lemmas on written and stored values |
 | `framework/proof/history.rs` | The append lemma and the bridge from `replay` to `values_after` |
+| `framework/proof/liveness.rs` | `lemma_joins_all`: if each job awaits only earlier jobs, `joins_all` holds |
 | `framework/gsm.rs` | Object-version protocol |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, the access-checked `TaskStore` view, and local application witness |
 | `verified_rt/spec.rs` | Shared authority handles, their agreement with the controller, and the views used by refinement |
 | `verified_rt/refinement.rs` | Derive sequential results and stored values from joined workers' proofs |
-| `verified_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` joins tasks under a frontier invariant, then applies `lemma_serial_values` |
+| `verified_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` joins tasks in log order, then applies `lemma_serial_values`; `jobs` and `lemma_live` state its liveness |
 | `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, authorities, and one handle per spawned task behind `wf`; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts |
 | `verified_rt/task/mod.rs` | Task handles and their crate-internal join |
 | `verified_rt/task/spec.rs` | Successor slots and the worker's committed-writes contract |
@@ -36,13 +38,13 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/spec.rs` | Task-input and registered-view specifications; `VdcState` and its transitions |
 | `verified_rt/vdc/proof.rs` | Lemmas over task input, the registered view, and the registration log |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
-| `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
+| `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, in-order joins, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Public epoch output and the closed views over its private completion evidence |
 | `verified_optimistic_rt/spec.rs` | Committed-execution predicates and their history projection, shared by the validator and serial refinement |
 | `verified_optimistic_rt/validator.rs` | Join speculation in input order, drive validation and retries, apply ordered writes to the epoch-local committed store, and build the epoch output |
 | `verified_optimistic_rt/workers.rs` | Submit speculation and recover exclusive storage ownership |
 | `verified_optimistic_rt/speculation/mod.rs` | The `ReadView` view; speculate through the trusted `invoke_task`, track reads, and preserve task outputs as execution evidence |
-| `verified_optimistic_rt/speculation/spec.rs` | The no-panic assumption, the view definition, and `invoked_as` |
+| `verified_optimistic_rt/speculation/spec.rs` | The view definition and `invoked_as` |
 | `verified_optimistic_rt/refinement.rs` | State the sequential-history and serial-result theorems |
 | `verified_optimistic_rt/runtime.rs` | One run handle: pool, shared store, epoch-local committed store, and the in-flight epoch; `submit` queues a task and, once the epoch reaches its size, seals it and returns its results; the `DeterministicRuntime` implementation, whose `finish` seals a partial epoch |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |

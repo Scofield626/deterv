@@ -60,7 +60,8 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
         agrees(self.vdc, self.state@, self.authorities@)
     }
 
-    /// Handle `i` joins log entry `i`, whose worker reads this store under this run's authorities.
+    /// Handle `i` joins log entry `i`, after `i` other joins, and its worker reads this store under
+    /// this run's authorities.
     pub open(super) spec fn handles_match_log(&self) -> bool {
         let log = self.state().log();
         &&& self.handles.len() == log.len()
@@ -69,6 +70,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
                 let h = #[trigger] self.handles@[i];
                 &&& h.wf()
                 &&& h.task_id() == log[i].task_id
+                &&& h.index() == i
                 &&& self.state().registered_outputs(h.task_id(), h.outputs())
                 &&& h.store() == self.store_view()
                 &&& h.auth_ids() == self.state().auth_ids()

@@ -1,10 +1,12 @@
-//! The no-panic assumption, the view definition, and the invocation a trace records.
+//! The view definition and the invocation a trace records.
 use super::ReadView;
 use crate::framework::spec::history::TracedTask;
 use crate::framework::spec::task::{Task, TaskView};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
+
+pub use crate::framework::spec::task::no_panic;
 
 verus! {
 
@@ -37,10 +39,5 @@ pub open spec fn invoked_as<S: OptimisticCommitStore, T, R>(
             &&& out.0 == result
         }
 }
-
-/// No execution of `task` panics, including its storage reads through `ReadView::get`.
-/// Task termination is a separate liveness assumption.
-/// Verified view code can still panic; Verus never proves this no-panic assumption for a successful epoch.
-pub uninterp spec fn no_panic<T>(task: T) -> bool;
 
 } // verus!

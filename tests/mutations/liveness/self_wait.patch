@@ -1,0 +1,12 @@
+# expect: verified_rt/liveness.rs: assertion failed
+--- a/verified_rt/liveness.rs
++++ b/verified_rt/liveness.rs
+@@ -21,7 +21,7 @@
+ /// to access an object that `p` accesses: that worker publishes the cell `p` takes.
+ pub open spec fn awaits(log: Seq<Transaction>, p: int, q: int) -> bool {
+     exists|obj: ObjId|
+-        #[trigger] log[p].access_set.contains(obj) && last_accessor(log.take(p), obj) == Some(q)
++        #[trigger] log[p].access_set.contains(obj) && last_accessor(log.take(p + 1), obj) == Some(q)
+ }
+ 
+ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {

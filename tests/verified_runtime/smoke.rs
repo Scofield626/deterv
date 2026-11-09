@@ -75,7 +75,7 @@ pub fn smoke_mixed_initial_dependencies() -> (ok: bool) {
                 (value, vec![(b, value + 1)])
             },
     );
-    let passed = rt.finish() == vec![0, 7] && rt.store().read(&b) == Some(8);
+    let passed = rt.finish().unwrap() == vec![0, 7] && rt.store().read(&b) == Some(8);
     rt.into_pool(|pool| pool.shutdown());
     passed
 }
@@ -102,7 +102,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
     // Register the whole chain before the first publication.
     release.send(()).expect("first publisher is waiting");
     // `finish` closes registration and joins in log order.
-    let store_ok = rt.finish().len() == 3 && rt.store().read(&obj) == Some(3);
+    let store_ok = rt.finish().unwrap().len() == 3 && rt.store().read(&obj) == Some(3);
     rt.into_pool(|pool| pool.shutdown());
     store_ok
 }
@@ -127,7 +127,7 @@ pub fn smoke_diamond_dag() -> (ok: bool) {
         move |_store| ((), vec![(obj_a, 12), (obj_b, 22)]),
     );
 
-    let joined = rt.finish().len() == 4;
+    let joined = rt.finish().unwrap().len() == 4;
     let store_ok = rt.store().read(&obj_a) == Some(12) && rt.store().read(&obj_b) == Some(22);
     rt.into_pool(|pool| pool.shutdown());
     joined && store_ok
@@ -150,7 +150,7 @@ pub fn smoke_store_visibility() -> (ok: bool) {
         vec![(obj, seq_num(4))],
         move |read_store| (read_store.get(obj) == Some(55), vec![(obj, 99)]),
     );
-    let joined = rt.finish() == vec![true, true, true];
+    let joined = rt.finish().unwrap() == vec![true, true, true];
     let store_ok = rt.store().read(&obj) == Some(99);
     rt.into_pool(|pool| pool.shutdown());
     joined && store_ok
@@ -163,8 +163,8 @@ pub fn smoke_access_rejection() -> (ok: bool) {
     let mut rt = init_runtime(2, &vec![x, y]);
     spawn(&mut rt, vec![(x, seq_num(2))], move |_| (None, vec![(y, 1)]));
     spawn(&mut rt, vec![(y, seq_num(2))], move |view| (view.get(x), vec![]));
-    // The first rejected task panics its worker, and `finish` propagates the panic.
-    let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.finish())).is_err();
+    // The first rejected task panics its worker, and `finish` returns the panic's message.
+    let rejected = rt.finish().is_err();
     let untouched = rt.store().read(&x).is_none() && rt.store().read(&y).is_none();
     rt.into_pool(|pool| pool.shutdown());
     rejected && untouched

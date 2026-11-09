@@ -67,6 +67,7 @@ pub(super) proof fn lemma_producer(log: Seq<Transaction>, p: int, obj: ObjId) ->
         access_count(log.take(p), obj) > 0,
     ensures
         0 <= q < p,
+        last_accessor(log.take(p), obj) == Some(q),
         log[q].access_set.contains(obj),
         version_after(log, q + 1, obj) == version_after(log, p, obj),
 {

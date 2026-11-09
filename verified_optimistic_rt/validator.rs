@@ -9,7 +9,7 @@ use crate::framework::spec::history::{replay, traced_task_ok};
 use crate::framework::spec::task::{apply_writes, Task};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
-use crate::verified_rt::pool::{no_pool_job_panics, PoolHandle, TrustedPool};
+use crate::verified_rt::pool::{no_pool_job_panics, Joins, PoolHandle, TrustedPool};
 use std::sync::Arc;
 use vstd::prelude::*;
 
@@ -50,6 +50,7 @@ pub fn run_epoch<
     let jobs = submit_epoch(store, pool, tasks);
     let mut failure = None;
 
+    let tracked mut joins = Joins::new();
     let tracked committed = Seq::tracked_empty();
     let mut prefix = EpochOutput { results: Vec::new(), committed: Tracked(committed) };
     // The empty prefix replays to the epoch-start values.
@@ -59,8 +60,10 @@ pub fn run_epoch<
     // Join every speculation even after a failure, so no worker still reads storage.
     for job in commit: jobs.into_iter()
         invariant
+            joins.count() == commit.index(),
             failure is None ==> prefix.results.len() == commit.index(),
             jobs.len() == tasks.len(),
+            forall|j: int| 0 <= j < jobs.len() ==> (#[trigger] jobs@[j]).index() == j,
             forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                     out,
@@ -73,9 +76,15 @@ pub fn run_epoch<
             prefix.wf(tasks@, store, epoch_local_committed),
     {
         if failure.is_none() {
-            failure = prefix.commit_next(job, store, epoch_local_committed, Ghost(tasks@)).err();
+            failure = prefix.commit_next(
+                job,
+                Tracked(&mut joins),
+                store,
+                epoch_local_committed,
+                Ghost(tasks@),
+            ).err();
         } else {
-            let _ = job.join();
+            let _ = job.join_next(Tracked(&mut joins));
         }
     }
     if let Some(error) = failure {
@@ -108,11 +117,13 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
     fn commit_next(
         &mut self,
         job: PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>,
+        Tracked(joins): Tracked<&mut Joins>,
         store: &StoreHandle<S, Optimistic>,
         epoch_local_committed: &mut StoreHandle<S, Optimistic>,
         Ghost(tasks): Ghost<Seq<T>>,
     ) -> (out: Result<(), String>)
         requires
+            job.index() == old(joins).count(),
             old(self).results.len() < tasks.len(),
             old(self).wf(tasks, store, old(epoch_local_committed)),
             // The next job belongs to the next input task, which is invoked again on retry.
@@ -123,6 +134,7 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
                     store.values(),
                 ),
         ensures
+            joins.count() == old(joins).count() + 1,
             no_pool_job_panics() && no_panic(tasks[old(self).results.len() as int]) ==> out is Ok,
             // A successful step commits one more task.
             out is Ok ==> self.results.len() == old(self).results.len() + 1,
@@ -132,7 +144,7 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
         // Failure returns before storage, results, or execution evidence change.
         let i = self.results.len();
         let speculation = match accept_speculation(
-            job.join(),
+            job.join_next(Tracked(joins)),
             store,
             epoch_local_committed,
             Ghost(tasks[i as int]),

@@ -46,7 +46,8 @@ For both runtimes, Verus proves that results and final values equal sequential e
 One trusted trait, `DeterministicRuntime` in `framework/spec/runtime.rs`, states this result; `theorems.rs` names both implementations.
 Both value proofs rest on the stated [task and faithful-storage assumptions](docs/task-semantics.md).
 
-These guarantees apply to successful completed runs; neither proof establishes eventual completion.
+These guarantees apply to successful completed runs.
+The trait also states liveness: under the [stated environment](docs/verus-tcb.md#liveness), every run reaches a step where `finish` has joined all tasks.
 
 ## Trust Boundary
 

@@ -158,14 +158,18 @@ pub fn sealed_epochs(
         reveal_with_fuel(values_after, 2);
         reveal_with_fuel(apply_writes, 2);
     }
-    let _ = rt.submit(task);
-    let _ = rt.finish();
-    let results = match rt.submit(task) {
-        Some(results) => results,
-        None => rt.finish(),
-    };
-    // The second epoch's task reads the first one's write.
-    assert(results@[0] == Some(7u64));
+    if let Some(Ok(_)) = rt.submit(task) {
+        if let Ok(_) = rt.finish() {
+            let results = match rt.submit(task) {
+                Some(results) => results,
+                None => rt.finish(),
+            };
+            // The second epoch's task reads the first one's write.
+            if let Ok(results) = results {
+                assert(results@[0] == Some(7u64));
+            }
+        }
+    }
 }
 
 /// A task that follows its specification gets the sequential results and stored values.
@@ -296,15 +300,18 @@ pub fn shared_task<S: CommitStore<Value = u64> + 'static>(
     let ghost initial = rt.init_state();
     rt.spawn(spec, id, task);
     assert(rt.tasks() =~= seq![task]);
-    let results = rt.finish();
-    assert(results@[0] == task.semantics(initial).result);
+    if let Ok(results) = rt.finish() {
+        assert(results@[0] == task.semantics(initial).result);
+    }
     let ghost initial = opt.init_state();
     assert(opt.tasks().push(task) =~= seq![task]);
     let results = match opt.submit(task) {
         Some(results) => results,
         None => opt.finish(),
     };
-    assert(results@[0] == task.semantics(initial).result);
+    if let Ok(results) = results {
+        assert(results@[0] == task.semantics(initial).result);
+    }
 }
 
 } // verus!

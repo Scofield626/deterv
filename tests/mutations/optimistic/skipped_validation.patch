@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
 --- a/verified_optimistic_rt/validator.rs
 +++ b/verified_optimistic_rt/validator.rs
-@@ -184,7 +184,7 @@
+@@ -196,7 +196,7 @@
          Ok((_, None)) => return Err("speculation callback panicked".to_string()),
          Err(error) => return Err(error),
      };

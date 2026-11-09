@@ -22,6 +22,7 @@ pub(super) fn submit_epoch<
 >) where S::Value: 'static
     ensures
         jobs.len() == tasks.len(),
+        forall|j: int| 0 <= j < jobs.len() ==> (#[trigger] jobs@[j]).index() == j,
         forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
             0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                 out,
@@ -33,6 +34,7 @@ pub(super) fn submit_epoch<
     for task in submit: tasks.into_iter()
         invariant
             jobs.len() == submit.index(),
+            forall|j: int| 0 <= j < jobs.len() ==> (#[trigger] jobs@[j]).index() == j,
             forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                     out,
@@ -41,12 +43,13 @@ pub(super) fn submit_epoch<
                 ),
     {
         let shared = store.clone();
-        let job = pool.submit(
+        let job = pool.submit_job(
             move || -> (future: LocalFuture<(T, Option<Speculation<T, S::Value, R>>)>)
                 ensures
                     forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
                         future.predicate(out) ==> speculated::<S, T, R>(out, task, store.values()),
                 { LocalFuture::new(speculate_shared(shared, task)) },
+            Ghost(jobs@.len()),
         );
         jobs.push(job);
     }

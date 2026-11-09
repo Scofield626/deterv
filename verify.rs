@@ -7,6 +7,7 @@
 //!      - spec::sequential   — Transaction, access counts
 //!      - spec::task         — task value semantics and sequential outputs
 //!      - spec::history      — sequential transaction histories
+//!      - spec::liveness     — runs, their environment, and the liveness statement
 //!      - spec::runtime      — DeterministicRuntime, the top-level result
 //!      - gsm                — object-version protocol
 //!      - permissions / commit
@@ -20,7 +21,7 @@
 //!      - runtime        — Runtime (pool, store, controller, and proof state behind wf)
 //!      - task           — registration and the pool-based worker lifecycle
 //!      - spec / refinement — authorities, state views, and serial values
-//!      - liveness       — Runtime::finish (run completion and serial values)
+//!      - liveness       — Runtime::finish (run completion and serial values) and its jobs
 //!
 //!   3. Optimistic runtime (verified_optimistic_rt/)
 //!      - run_epoch      — speculate, validate, retry, and commit in input order

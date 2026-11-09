@@ -10,6 +10,7 @@ use crate::framework::spec::sequential::{
 use crate::framework::store::objs_of;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, AuthorityCell, Receipt};
+use crate::verified_rt::liveness::awaits;
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
@@ -403,22 +404,24 @@ impl VdcState {
             ) > 0 ==> self.receipt_slots().contains((obj, version_after(self.log(), p, obj)))
     }
 
-    /// Registration lemma: once the first `p` tasks complete, the inputs of the task at `p` are published.
-    pub proof fn lemma_prefix_published(self, p: int)
+    /// Registration lemma: once the tasks that the task at `p` awaits complete, each of its inputs
+    /// has a receipt.
+    pub proof fn lemma_inputs_published(self, p: int)
         requires
             self.wf(),
             0 <= p < self.log().len(),
             forall|q: int|
-                0 <= q < p ==> self.completed().contains(#[trigger] self.log()[q].task_id),
+                awaits(self.log(), p, q) ==> self.completed().contains(
+                    #[trigger] self.log()[q].task_id,
+                ),
         ensures
             self.inputs_published(self.log()[p].task_id),
     {
         let log = self.log();
-        // Each input's producer lies below `p`, so it completed and published that version.
-        assert forall|obj: ObjId| #[trigger]
-            access_count(log.take(p), obj) > 0 implies self.receipts.contains_key(
-            (obj, version_after(log, p, obj)),
-        ) by {
+        // Each input's producer is the last earlier accessor of its object, which `p` awaits.
+        assert forall|obj: ObjId|
+            #[trigger] log[p].access_set.contains(obj) && access_count(log.take(p), obj)
+                > 0 implies self.receipts.contains_key((obj, version_after(log, p, obj))) by {
             lemma_producer(log, p, obj);
         }
     }

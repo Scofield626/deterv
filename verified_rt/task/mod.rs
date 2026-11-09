@@ -6,7 +6,7 @@
 #![warn(unsafe_code)]
 use std::sync::Arc;
 
-use super::pool::{no_pool_job_panics, PoolHandle};
+use super::pool::{no_pool_job_panics, Joins, PoolHandle};
 use super::vdc::{input_versions, version_after, VdcState, VdcView};
 use crate::framework::proof::sequential::lemma_access_count_take;
 use crate::framework::spec::task::Task;
@@ -43,6 +43,11 @@ pub struct TaskHandle<S: CommitStore, T: Task<S::Value>> {
 impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
     pub closed spec fn task_id(&self) -> TaskId {
         self.task_id@
+    }
+
+    /// The number of joins its caller makes before joining this task.
+    pub closed spec fn index(&self) -> nat {
+        self.handle.index()
     }
 
     pub closed spec fn outputs(&self) -> IMap<ObjKey, InstanceId> {
@@ -118,14 +123,19 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
 
     /// Retain successful completion in the controller's existing proof state.
     /// Receipts for the inputs show that each producer published first.
-    pub(crate) fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result:
-        Result<T::Output, String>)
+    pub(crate) fn join_with_state(
+        self,
+        Tracked(state): Tracked<&mut VdcState>,
+        Tracked(joins): Tracked<&mut Joins>,
+    ) -> (result: Result<T::Output, String>)
         requires
             self.wf(),
+            self.index() == old(joins).count(),
             old(state).wf(),
             old(state).registered_outputs(self.task_id(), self.outputs()),
             old(state).inputs_published(self.task_id()),
         ensures
+            joins.count() == old(joins).count() + 1,
             no_pool_job_panics() ==> result is Ok,
             result is Ok ==> self.committed(),
             state.wf(),
@@ -136,7 +146,7 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             },
             result is Ok ==> result->Ok_0 == self.result(),
     {
-        match self.handle.join() {
+        match self.handle.join_next(Tracked(joins)) {
             Ok((value, completion)) => {
                 let Tracked(done) = completion;
                 proof {

@@ -43,7 +43,7 @@ pub(crate) fn run_throughput_round(
         );
     }
 
-    rt.finish();
+    rt.finish().unwrap();
 
     let elapsed = start.elapsed().as_secs_f64();
     rt.into_pool(|pool| pool.shutdown());

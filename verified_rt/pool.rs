@@ -16,6 +16,8 @@ use std::pin::Pin;
 use vstd::future::*;
 use vstd::prelude::*;
 
+pub use crate::framework::spec::runtime::no_pool_job_panics;
+
 #[verifier::external]
 #[path = "../shared/worker_pool.rs"]
 mod worker_pool;
@@ -57,12 +59,60 @@ pub struct PoolHandle<T> {
 
 impl<T> PoolHandle<T> {
     pub uninterp spec fn predicate(&self, value: T) -> bool;
+
+    /// The number of joins its caller makes before joining this handle.
+    pub uninterp spec fn index(&self) -> nat;
+
+    /// Join this handle as its caller's next join, which `joins` counts.
+    #[verifier::external_body]
+    #[verifier::deprecated_postcondition_mut_ref_style(false)]
+    pub fn join_next(self, Tracked(joins): Tracked<&mut Joins>) -> (result: Result<T, String>)
+        requires
+            self.index() == old(joins).count(),
+        ensures
+            final(joins).count() == old(joins).count() + 1,
+            result matches Ok(value) ==> self.predicate(value),
+            no_pool_job_panics() ==> result is Ok,
+    {
+        self.join()
+    }
 }
 
-/// No job submitted to any pool panics, including its factory, its future, and the pool code that runs them.
-/// This assumption does not imply termination.
-/// Verified job code can still panic; Verus never proves this assumption behind a successful join.
-pub uninterp spec fn no_pool_job_panics() -> bool;
+/// How many pool handles its holder has joined.
+pub tracked struct Joins {
+    ghost count: nat,
+}
+
+impl Joins {
+    pub closed spec fn count(self) -> nat {
+        self.count
+    }
+
+    pub proof fn new() -> (tracked joins: Self)
+        ensures
+            joins.count() == 0,
+    {
+        Joins { count: 0 }
+    }
+}
+
+impl TrustedPool {
+    /// Submit the job that its caller joins after `index` other joins.
+    #[verifier::external_body]
+    pub fn submit_job<F, T>(&self, factory: F, Ghost(index): Ghost<nat>) -> (handle: PoolHandle<
+        T,
+    >) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: Send + 'static
+        requires
+            factory.requires(()),
+        ensures
+            handle.index() == index,
+            forall|value: T| #[trigger]
+                handle.predicate(value) ==> exists|future: LocalFuture<T>|
+                    factory.ensures((), future) && #[trigger] future.predicate(value),
+    {
+        self.submit(factory)
+    }
+}
 
 /// Evidence that the pool accepted one detached factory; it carries no result.
 #[verifier::external_body]
@@ -75,16 +125,6 @@ impl<T> Submitted<T> {
     pub uninterp spec fn predicate(&self, value: T) -> bool;
 }
 
-pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, factory: F) -> (handle:
-    PoolHandle<T>) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: Send + 'static
-    requires
-        factory.requires(()),
-    ensures
-        forall|value: T| #[trigger]
-            handle.predicate(value) ==> exists|future: LocalFuture<T>|
-                factory.ensures((), future) && #[trigger] future.predicate(value),
-;
-
 pub assume_specification<F, T>[ TrustedPool::submit_detached ](
     pool: &TrustedPool,
     factory: F,
@@ -96,27 +136,6 @@ pub assume_specification<F, T>[ TrustedPool::submit_detached ](
             submitted.predicate(value) ==> exists|future: LocalFuture<T>|
                 factory.ensures((), future) && #[trigger] future.predicate(value),
 ;
-
-pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (result: Result<
-    T,
-    String,
->)
-    ensures
-        match result {
-            Ok(value) => handle.predicate(value),
-            Err(_) => true,
-        },
-        no_pool_job_panics() ==> result is Ok,
-;
-
-/// Re-raise a failed job's panic on the caller's thread; it never returns.
-#[verifier::external_body]
-pub fn propagate_panic<A>(error: String) -> (never: A)
-    ensures
-        false,
-{
-    panic!("{error}")
-}
 
 } // verus!
 #[verifier::external]
