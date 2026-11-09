@@ -101,7 +101,7 @@ pub fn smoke_linear_chain() -> (ok: bool) {
 
     // Register the whole chain before the first publication.
     release.send(()).expect("first publisher is waiting");
-    // `finish` closes registration, joins in log order, and collects the final permit.
+    // `finish` closes registration and joins in log order.
     let store_ok = rt.finish().len() == 3 && rt.store().read(&obj) == Some(3);
     rt.into_pool(|pool| pool.shutdown());
     store_ok

@@ -1,4 +1,4 @@
-//! Verified handoff registration and terminal consumer claims.
+//! Verified handoff registration.
 use std::sync::Arc;
 use std::vec::Vec;
 
@@ -6,7 +6,7 @@ use super::controller::Vdc;
 use super::proof::{lemma_access_set_push, lemma_registered_match_entry_at_or_after_initial};
 use super::spec::{
     obj_versions_access_set, obj_versions_match_registered_view,
-    registered_view_after_verified_rt_registration_fn, VdcState, VdcView,
+    registered_view_after_verified_rt_registration_fn, VdcState,
 };
 use super::task_spec::TaskSpec;
 use crate::framework::permissions::Permit;
@@ -16,7 +16,6 @@ use crate::verified_rt::authority_cell::{
 };
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
 use vstd::imap::IMap;
-use vstd::iset::ISet;
 use vstd::prelude::*;
 use vstd::seq::Seq;
 
@@ -90,7 +89,6 @@ impl Vdc {
         requires
             old(self).cells_match(*state),
             state.wf(),
-            !state.is_closed(),
             obj_versions_match_registered_view(state.registered(), task_spec.view()),
             forall|obj: ObjId|
                 #![auto]
@@ -103,7 +101,6 @@ impl Vdc {
                     task_spec.view(),
                 ),
                 state.auth_ids(),
-                ISet::empty(),
                 state.cells().union_prefer_right(cell_ids(result.next_cells@)),
             ),
             self.next_id() == old(self).next_id(),
@@ -130,7 +127,6 @@ impl Vdc {
                 inputs@ == task_spec.view(),
                 task_spec.well_formed(),
                 state.wf(),
-                !state.is_closed(),
                 versions == state.registered(),
                 auth_ids == state.auth_ids(),
                 obj_versions_match_registered_view(versions, inputs@),
@@ -145,7 +141,6 @@ impl Vdc {
                         inputs@.take(i as int),
                     ),
                     auth_ids,
-                    ISet::empty(),
                     state.cells().union_prefer_right(cell_ids(bundle.next_cells@)),
                 ),
             decreases inputs.len() - i,
@@ -194,48 +189,6 @@ impl Vdc {
         }
         assert(inputs@.take(inputs.len() as int) == inputs@);
         bundle
-    }
-
-    /// Consume a terminal slot once, after registration is closed.
-    ///
-    /// Registry agreement proves the final slot exists and belongs to this authority.
-    pub(crate) fn take_terminal_cell(
-        &mut self,
-        obj_id: ObjId,
-        seq_num: SeqNum,
-        Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>,
-        Tracked(state): Tracked<&mut VdcState>,
-    ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::take_cap>))
-        requires
-            old(self).cells_match(*old(state)),
-            old(state).wf(),
-            old(state).is_closed(),
-            !old(state).claimed_terminal_objects().contains(obj_id),
-            old(state).registered().contains_key(obj_id),
-            old(state).registered()[obj_id] == seq_num,
-            auth_ids.contains_key(obj_id),
-            old(state).auth_ids().contains_key(obj_id),
-            old(state).auth_ids()[obj_id] == auth_ids[obj_id],
-        ensures
-            self.cells_match(*state),
-            self.next_id() == old(self).next_id(),
-            state.wf(),
-            state@ == (VdcView {
-                claimed_terminal_objects: old(state)@.claimed_terminal_objects.insert(obj_id),
-                ..old(state)@
-            }),
-            result.0.slot() == (obj_id, seq_num),
-            result.0.auth_id() == auth_ids[obj_id],
-            result.0.inst_id() == old(state).cells()[(obj_id, seq_num)],
-            result.1@.instance_id() == result.0.inst_id(),
-            state.receipt_slots() == old(state).receipt_slots(),
-    {
-        assert(self.pending().contains_key(obj_id));
-        let AuthorityCellEntry { cell, take_cap } = self.claim_consumer((obj_id, seq_num));
-        proof {
-            state.claim_terminal(obj_id);
-        }
-        (cell, take_cap)
     }
 }
 

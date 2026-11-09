@@ -14,14 +14,6 @@ impl Receipt {
     pub closed spec fn inst_id(self) -> InstanceId {
         self.published.instance_id()
     }
-
-    /// Borrow the publication token for a take that does not wait.
-    pub proof fn published(tracked &self) -> (tracked published: &AuthorityProtocol::published)
-        ensures
-            published.instance_id() == self.inst_id(),
-    {
-        &self.published
-    }
 }
 
 /// Tokio notification for one authority cell; it grants no authority.

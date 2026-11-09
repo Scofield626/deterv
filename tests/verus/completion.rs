@@ -9,8 +9,7 @@ use framework::spec::task::Task;
 use framework::store::CommitStore;
 use framework::types::{ObjId, TaskId};
 use verified_rt::task::spawn_requires;
-use verified_rt::vdc::VdcState;
-use verified_rt::{frontier, Runtime, TaskSpec, TerminalPermits, VTaskId};
+use verified_rt::{frontier, Runtime, TaskSpec, VTaskId};
 use vstd::prelude::*;
 
 verus! {

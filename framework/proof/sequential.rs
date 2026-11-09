@@ -1,63 +1,9 @@
-//! Lemmas for the sequential version and task-completion model.
+//! Lemmas about the registration log.
 use crate::framework::spec::sequential::*;
-use crate::framework::spec::versions::{advance_head, head_version};
 use crate::framework::types::*;
 use vstd::prelude::*;
 
 verus! {
-
-/// Sequential step updates get_version for accessed objects and preserves otherwise.
-pub proof fn lemma_sequential_step_get_version(state: ExecutionState, txn: Transaction, obj: ObjId)
-    ensures
-        if txn.access_set.contains(obj) {
-            sequential_step(state, txn).get_version(obj) == state.get_version(obj).next_spec()
-        } else {
-            sequential_step(state, txn).get_version(obj) == state.get_version(obj)
-        },
-{
-    let new_versions = advance_head(state.object_versions, txn.access_set);
-    if txn.access_set.contains(obj) {
-        // advance_head domain: accesses.contains(obj) so new_versions.contains_key(obj)
-        // advance_head value: head_version(state.object_versions, obj).next_spec()
-        // head_version == get_version, so result == state.get_version(obj).next_spec()
-        assert(new_versions.contains_key(obj));
-        assert(new_versions[obj] == head_version(state.object_versions, obj).next_spec());
-        assert(head_version(state.object_versions, obj) == state.get_version(obj));
-    } else {
-        if state.object_versions.contains_key(obj) {
-            // advance_head domain: head.contains_key(obj) so preserved
-            // advance_head value: head[obj] unchanged
-            assert(new_versions.contains_key(obj));
-            assert(new_versions[obj] == state.object_versions[obj]);
-        } else {
-            // obj not in domain of advance_head (no accesses, no existing key)
-            // get_version returns INITIAL_VERSION in both cases
-            assert(!new_versions.contains_key(obj));
-        }
-    }
-}
-
-/// Sequential execution's executed_tasks equals the set of log task IDs.
-pub proof fn lemma_sequential_execution_executed_tasks(log: Seq<Transaction>)
-    ensures
-        sequential_execution(log).executed_tasks == log_task_ids(log),
-    decreases log.len(),
-{
-    if log.len() > 0 {
-        let prefix = log.drop_last();
-        lemma_sequential_execution_executed_tasks(prefix);
-        assert(log_task_ids(log) =~= log_task_ids(prefix).insert(log.last().task_id)) by {
-            assert forall|tid: TaskId| #[trigger]
-                log_task_ids(log).contains(tid) implies log_task_ids(prefix).contains(tid) || tid
-                == log.last().task_id by {
-                let i = choose|i: int| 0 <= i < log.len() && #[trigger] log[i].task_id == tid;
-                if i < prefix.len() {
-                    assert(prefix[i] == log[i]);
-                }
-            }
-        }
-    }
-}
 
 /// An input version identifies either genesis or the last earlier access.
 /// The last accessor's output count equals this prefix's input count.
@@ -105,15 +51,6 @@ pub proof fn lemma_last_accessor(log: Seq<Transaction>, obj: ObjId)
     }
 }
 
-/// `access_count` is monotone under `drop_last` (prefix has no more accesses).
-pub proof fn lemma_access_count_drop_last(log: Seq<Transaction>, obj: ObjId)
-    requires
-        log.len() > 0,
-    ensures
-        access_count(log.drop_last(), obj) <= access_count(log, obj),
-{
-}
-
 /// A log prefix has no more accesses than the log.
 pub proof fn lemma_access_count_take(log: Seq<Transaction>, k: int, obj: ObjId)
     requires
@@ -127,45 +64,6 @@ pub proof fn lemma_access_count_take(log: Seq<Transaction>, k: int, obj: ObjId)
         assert(log.take(k + 1).drop_last() =~= log.take(k));
     }
     assert(log.take(log.len() as int) =~= log);
-}
-
-/// The sequential model's closed form: `obj` is present exactly when accessed,
-/// at version `INITIAL_VERSION + access_count(log, obj)`.
-///
-/// This reuses `lemma_sequential_step_get_version` step-wise. The no-overflow
-/// precondition keeps the `+1` advances from wrapping `u64`.
-pub proof fn lemma_seq_exec_version_is_access_count(log: Seq<Transaction>, obj: ObjId)
-    requires
-        INITIAL_VERSION + access_count(log, obj) <= MAX_VERSION,
-    ensures
-        sequential_execution(log).object_versions.contains_key(obj) <==> access_count(log, obj) > 0,
-        sequential_execution(log).get_version(obj).value == INITIAL_VERSION + access_count(
-            log,
-            obj,
-        ),
-    decreases log.len(),
-{
-    if log.len() == 0 {
-        assert(sequential_execution(log) == ExecutionState::init());
-        assert(sequential_execution(log).get_version(obj).value == INITIAL_VERSION);
-    } else {
-        let prefix = log.drop_last();
-        let last = log.last();
-        lemma_access_count_drop_last(log, obj);
-        lemma_seq_exec_version_is_access_count(prefix, obj);
-        let prefix_state = sequential_execution(prefix);
-        lemma_sequential_step_get_version(prefix_state, last, obj);
-        assert(sequential_execution(log) == sequential_step(prefix_state, last));
-        if last.access_set.contains(obj) {
-            assert(access_count(log, obj) == access_count(prefix, obj) + 1);
-            // prefix value == INITIAL + access_count(prefix) and +1 does not overflow.
-            assert(prefix_state.get_version(obj).value + 1 <= MAX_VERSION);
-            assert(sequential_step(prefix_state, last).get_version(obj).value
-                == prefix_state.get_version(obj).value + 1);
-        } else {
-            assert(access_count(log, obj) == access_count(prefix, obj));
-        }
-    }
 }
 
 } // verus!

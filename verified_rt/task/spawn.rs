@@ -9,7 +9,6 @@ use crate::framework::commit::commit_effects;
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
 use crate::framework::proof::task::lemma_apply_writes_get;
 use crate::framework::spec::task::{apply_writes, reads_determine_output, Task};
-use crate::framework::spec::versions::advance_head;
 use crate::framework::store::{
     reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
     TaskStore,
@@ -309,7 +308,7 @@ async fn run_registered_task<
         // Reads stay within the declared objects, so those objects determine the output.
         assert(reads_determine_output(|state| body.semantics(state), inputs, versions.dom()));
         // At each declared object's next version, the store holds the writes applied to the inputs.
-        let after = store.values_at(auth_ids@, advance_head(versions, versions.dom()));
+        let after = store.values_at(auth_ids@, versions.map_values(|v: SeqNum| v.next_spec()));
         assert forall|obj: ObjId|
             #![trigger after.contains_key(obj)]
             after.get(obj) == apply_writes(inputs, write_data@).get(obj) by {

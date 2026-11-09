@@ -132,16 +132,14 @@ pub open spec fn first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>) -> IMa
 /// The ghost fields of `VdcState`. Transitions state their effect as a struct update.
 pub ghost struct VdcView {
     pub closed: bool,
-    /// Objects whose final cell take capability has been claimed, possibly before publication.
-    pub claimed_terminal_objects: ISet<ObjId>,
     /// Expected version after all registered accesses to each object.
     pub registered: IMap<ObjId, SeqNum>,
-    /// Tasks and access sets in registration order, used by the sequential reference execution.
+    /// Tasks and access sets in registration order.
     pub log: Seq<Transaction>,
     /// Tasks whose successful completion evidence has been recorded.
     pub completed: ISet<TaskId>,
     pub allocated_task_ids: ISet<TaskId>,
-    /// Setup authority for each object; registration and collection must use these exact authorities.
+    /// Setup authority for each object; registration must use these exact authorities.
     pub auth_ids: IMap<ObjId, AuthorityId>,
     /// Instance id of each created cell, keyed by its slot.
     pub cells: IMap<ObjKey, InstanceId>,
@@ -189,7 +187,6 @@ impl VdcState {
         ensures
             state.wf(),
             !state.is_closed(),
-            state.claimed_terminal_objects() == ISet::<ObjId>::empty(),
             state.registered() == IMap::<ObjId, SeqNum>::empty(),
             state.log() == Seq::<Transaction>::empty(),
             state.completed() == ISet::<TaskId>::empty(),
@@ -201,7 +198,6 @@ impl VdcState {
         let tracked state = Self {
             view: VdcView {
                 closed: false,
-                claimed_terminal_objects: ISet::empty(),
                 registered: IMap::empty(),
                 log: Seq::empty(),
                 completed: ISet::empty(),
@@ -233,21 +229,6 @@ impl VdcState {
         self.view.allocated_task_ids = self.view.allocated_task_ids.insert(id);
     }
 
-    pub(super) proof fn claim_terminal(tracked &mut self, obj: ObjId)
-        requires
-            old(self).wf(),
-            old(self).is_closed(),
-        ensures
-            self.wf(),
-            self@ == (VdcView {
-                claimed_terminal_objects: old(self)@.claimed_terminal_objects.insert(obj),
-                ..old(self)@
-            }),
-            self.receipt_slots() == old(self).receipt_slots(),
-    {
-        self.view.claimed_terminal_objects = self.view.claimed_terminal_objects.insert(obj);
-    }
-
     /// Record genesis authorities and keep their permits until each object's first registration.
     pub(crate) proof fn record_initial_permits(
         tracked &mut self,
@@ -271,7 +252,6 @@ impl VdcState {
                 ),
                 ..old(self)@
             }),
-            self.receipt_slots() == old(self).receipt_slots(),
     {
         broadcast use vstd::imap::group_imap_lemmas;
         broadcast use vstd::iset::group_iset_lemmas;
@@ -332,7 +312,6 @@ impl VdcState {
                 cells: old(self)@.cells.union_prefer_right(cell_ids(next_cells)),
                 ..old(self)@
             }),
-            self.receipt_slots() == old(self).receipt_slots(),
             self.registered_outputs(task_id, cell_ids(next_cells)),
             self.keeps_outputs(*old(self)),
             forall|obj: ObjId| #[trigger]
@@ -513,19 +492,14 @@ impl VdcState {
         }
     }
 
-    /// End registration permanently; terminal claims may follow.
+    /// End registration permanently.
     pub(super) proof fn close(tracked &mut self)
         requires
             old(self).wf(),
             !old(self).is_closed(),
         ensures
             self.wf(),
-            self@ == (VdcView {
-                closed: true,
-                claimed_terminal_objects: ISet::empty(),
-                ..old(self)@
-            }),
-            self.receipt_slots() == old(self).receipt_slots(),
+            self@ == (VdcView { closed: true, ..old(self)@ }),
     {
         self.view.closed = true;
     }
@@ -602,19 +576,15 @@ impl VdcState {
             ) > 0 ==> self.receipt_slots().contains((obj, version_after(self.log(), p, obj)))
     }
 
-    /// Registration lemma: once the first `p` tasks complete, every version they produced has a receipt.
+    /// Registration lemma: once the first `p` tasks complete, the inputs of the task at `p` are published.
     pub proof fn lemma_prefix_published(self, p: int)
         requires
             self.wf(),
-            0 <= p <= self.log().len(),
+            0 <= p < self.log().len(),
             forall|q: int|
                 0 <= q < p ==> self.completed().contains(#[trigger] self.log()[q].task_id),
         ensures
-            p < self.log().len() ==> self.inputs_published(self.log()[p].task_id),
-            p == self.log().len() ==> forall|obj: ObjId| #[trigger]
-                self.registered().contains_key(obj) ==> self.receipt_slots().contains(
-                    (obj, self.registered()[obj]),
-                ),
+            self.inputs_published(self.log()[p].task_id),
     {
         let log = self.log();
         // Each input's producer lies below `p`, so it completed and published that version.
@@ -624,21 +594,6 @@ impl VdcState {
         ) by {
             lemma_producer_level(log, p, obj);
         }
-        // After the whole log, that version is the registered one.
-        if p == log.len() {
-            assert(log.take(p) =~= log);
-        }
-    }
-
-    /// Borrow the receipt recorded for a published slot.
-    pub(crate) proof fn tracked_receipt(tracked &self, slot: ObjKey) -> (tracked receipt: &Receipt)
-        requires
-            self.wf(),
-            self.receipt_slots().contains(slot),
-        ensures
-            receipt.inst_id() == self.cells()[slot],
-    {
-        self.receipts.tracked_borrow(slot)
     }
 
     pub open spec fn cells(self) -> IMap<ObjKey, InstanceId> {
@@ -675,7 +630,6 @@ impl VdcState {
     pub open spec fn wf(self) -> bool {
         &&& self.initial_permissions_wf()
         &&& self.receipts_wf()
-        &&& (!self.is_closed() ==> self.claimed_terminal_objects() == ISet::<ObjId>::empty())
         &&& self.completed().subset_of(log_task_ids(self.log()))
         &&& log_well_formed(self.log())
         &&& log_task_ids(self.log()).subset_of(self.allocated_task_ids())
@@ -694,10 +648,6 @@ impl VdcState {
 
     pub open spec fn is_closed(self) -> bool {
         self@.closed
-    }
-
-    pub open spec fn claimed_terminal_objects(self) -> ISet<ObjId> {
-        self@.claimed_terminal_objects
     }
 
     pub open spec fn registered(self) -> IMap<ObjId, SeqNum> {

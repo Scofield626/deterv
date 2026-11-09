@@ -9,7 +9,6 @@ use super::task_spec::TaskSpec;
 use crate::framework::spec::sequential::log_task_ids;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::cell_ids;
-use vstd::iset::ISet;
 use vstd::prelude::*;
 
 verus! {
@@ -99,19 +98,14 @@ impl Vdc {
         }
     }
 
-    /// End registration permanently before extracting any terminal capability.
-    /// This does not wait for workers; terminal collection later needs each final receipt.
+    /// End registration permanently. This does not wait for workers.
     pub(crate) proof fn close(&self, tracked state: &mut VdcState)
         requires
             old(state).wf(),
             !old(state).is_closed(),
         ensures
             state.wf(),
-            state@ == (VdcView {
-                closed: true,
-                claimed_terminal_objects: ISet::empty(),
-                ..old(state)@
-            }),
+            state@ == (VdcView { closed: true, ..old(state)@ }),
     {
         state.close();
     }

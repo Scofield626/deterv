@@ -4,15 +4,14 @@
 //!   1. Framework (framework/, shared by both runtimes)
 //!      - types              — ObjId, SeqNum, TaskId
 //!      - store              — trusted runtime store abstraction
-//!      - spec::versions     — advance_head, head_version
-//!      - spec::sequential   — Transaction, ExecutionState
+//!      - spec::sequential   — Transaction, access counts
 //!      - spec::task         — task value semantics and sequential outputs
 //!      - spec::history      — sequential transaction histories
 //!      - spec::runtime      — DeterministicRuntime, the top-level result
 //!      - gsm                — object-version protocol
 //!      - permissions / commit
 //!                           — per-object concurrent commit API
-//!      - proof              — model lemmas and version/value refinement
+//!      - proof              — model lemmas and value refinement
 //!
 //!   2. Pessimistic runtime (verified_rt/)
 //!      - signal         — trusted Tokio wakeup for authority cells
@@ -20,7 +19,7 @@
 //!      - pool           — TrustedPool, PoolHandle (worker-local Tokio executors)
 //!      - runtime        — Runtime (pool, store, controller, and proof state behind wf)
 //!      - task           — registration and the pool-based worker lifecycle
-//!      - spec / refinement — terminal-permit views, final versions, and serial values
+//!      - spec / refinement — authorities, state views, and serial values
 //!      - liveness       — Runtime::finish (run completion and serial values)
 //!
 //!   3. Optimistic runtime (verified_optimistic_rt/)

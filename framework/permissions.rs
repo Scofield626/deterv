@@ -50,12 +50,6 @@ impl Permit {
         &&& self.token.instance_id() == self.auth_id
         &&& self.version().value >= INITIAL_VERSION
     }
-
-    /// Model state represented by this permit and its matching authority.
-    /// The object-version protocol requires their versions to agree.
-    pub open spec fn state(self) -> ObjectVersion::State {
-        ObjectVersion::State { object: self.obj, authority: self.version(), permit: self.version() }
-    }
 }
 
 /// Create an object's shared invariant and its matching permit at the supplied version.
@@ -74,7 +68,6 @@ pub proof fn init_obj_invariant(obj: ObjId, version: SeqNum, namespace: int) -> 
         result.1.obj == obj,
         result.1.version() == version,
         result.1.wf(),
-        ObjectVersion::State::new(result.1.state(), obj, version),
 {
     let tracked (Tracked(instance), Tracked(auth), Tracked(token)) = ObjectVersion::Instance::new(
         obj,
