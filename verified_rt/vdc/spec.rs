@@ -2,12 +2,13 @@
 //! plus `VdcState`, the registration history, and the proof steps that change it.
 use std::sync::Arc;
 
-use super::proof::lemma_registered_match_entry_at_or_after_initial;
+use super::proof::lemma_registered_entry;
 use crate::framework::permissions::Permit;
 use crate::framework::proof::sequential::lemma_last_accessor;
 use crate::framework::spec::sequential::{
     access_count, last_accessor, log_task_ids, log_well_formed, Transaction,
 };
+use crate::framework::store::objs_of;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, AuthorityCell, Receipt};
 use vstd::imap::IMap;
@@ -17,42 +18,12 @@ use vstd::seq::Seq;
 
 verus! {
 
+/// Each object appears once, and each version can advance.
 pub open spec fn task_spec_well_formed(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
-    &&& unique_obj_ids(obj_versions)
-    &&& forall|i: int| #![auto] 0 <= i < obj_versions.len() ==> obj_versions[i].1.can_advance()
-}
-
-/// Internal uniqueness predicate for normalized task input.
-pub open spec fn unique_obj_ids(obj_versions: Seq<(ObjId, SeqNum)>) -> bool {
-    forall|i: int, j: int|
+    &&& forall|i: int, j: int|
         #![auto]
         0 <= i < j < obj_versions.len() ==> obj_versions[i].0.id != obj_versions[j].0.id
-}
-
-/// The set of objects mentioned by one verified-runtime `obj_versions` list.
-///
-/// This intentionally collapses duplicate `(obj, seq)` entries to a pure object
-/// set, matching the access-set view used by the ghost `register_task` model.
-pub open spec fn obj_versions_access_set(obj_versions: Seq<(ObjId, SeqNum)>) -> ISet<ObjId> {
-    ISet::new(
-        |obj: ObjId|
-            exists|i: int| 0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == obj,
-    )
-}
-
-/// The sequence number associated with `obj` in `obj_versions`.
-///
-/// With `TaskSpec` normalization, each object appears at most once, so
-/// "first occurrence" is the only occurrence.
-pub open spec fn first_seq_for_obj(obj_versions: Seq<(ObjId, SeqNum)>, obj: ObjId) -> SeqNum
-    recommends
-        obj_versions_access_set(obj_versions).contains(obj),
-{
-    let i = choose|i: int|
-        0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == obj && forall|j: int|
-            #![auto]
-            0 <= j < i ==> obj_versions[j].0 != obj;
-    obj_versions[i].1
+    &&& forall|i: int| #![auto] 0 <= i < obj_versions.len() ==> obj_versions[i].1.can_advance()
 }
 
 /// The defaulting registered-version view used by `Vdc`.
@@ -74,9 +45,8 @@ pub open spec fn obj_versions_match_registered_view(
 ) -> bool {
     forall|obj: ObjId|
         #![auto]
-        obj_versions_access_set(obj_versions).contains(obj) ==> first_occurrence_map(
-            obj_versions,
-        )[obj] == registered_version_from_view(registered, obj)
+        objs_of(obj_versions).contains(obj) ==> declared_versions(obj_versions)[obj]
+            == registered_version_from_view(registered, obj)
 }
 
 /// Ghost post-state of the registered view after one verified-runtime registration.
@@ -88,19 +58,19 @@ pub open spec fn registered_view_after_verified_rt_registration(
     recommends
         forall|obj: ObjId|
             #![auto]
-            obj_versions_access_set(obj_versions).contains(obj) ==> registered_version_from_view(
+            objs_of(obj_versions).contains(obj) ==> registered_version_from_view(
                 old_registered,
                 obj,
             ).value < MAX_VERSION,
 {
-    &&& new_registered.dom() == old_registered.dom().union(obj_versions_access_set(obj_versions))
+    &&& new_registered.dom() == old_registered.dom().union(objs_of(obj_versions))
     &&& forall|obj: ObjId|
         #![auto]
-        obj_versions_access_set(obj_versions).contains(obj) ==> new_registered.contains_key(obj)
+        objs_of(obj_versions).contains(obj) ==> new_registered.contains_key(obj)
             && new_registered[obj] == registered_version_from_view(old_registered, obj).next_spec()
     &&& forall|obj: ObjId|
         #![auto]
-        !obj_versions_access_set(obj_versions).contains(obj) && old_registered.contains_key(obj)
+        !objs_of(obj_versions).contains(obj) && old_registered.contains_key(obj)
             ==> new_registered.contains_key(obj) && new_registered[obj] == old_registered[obj]
 }
 
@@ -110,10 +80,9 @@ pub open spec fn registered_view_after_verified_rt_registration_fn(
     obj_versions: Seq<(ObjId, SeqNum)>,
 ) -> IMap<ObjId, SeqNum> {
     IMap::new(
+        |obj: ObjId| old_registered.contains_key(obj) || objs_of(obj_versions).contains(obj),
         |obj: ObjId|
-            old_registered.contains_key(obj) || obj_versions_access_set(obj_versions).contains(obj),
-        |obj: ObjId|
-            if obj_versions_access_set(obj_versions).contains(obj) {
+            if objs_of(obj_versions).contains(obj) {
                 registered_version_from_view(old_registered, obj).next_spec()
             } else {
                 old_registered[obj]
@@ -121,11 +90,13 @@ pub open spec fn registered_view_after_verified_rt_registration_fn(
     )
 }
 
-/// The per-object first-occurrence map induced by verified-runtime dedup.
-pub open spec fn first_occurrence_map(obj_versions: Seq<(ObjId, SeqNum)>) -> IMap<ObjId, SeqNum> {
+/// The version declared for each object; `TaskSpec` declares each object once.
+pub open spec fn declared_versions(obj_versions: Seq<(ObjId, SeqNum)>) -> IMap<ObjId, SeqNum> {
     IMap::new(
-        |obj: ObjId| obj_versions_access_set(obj_versions).contains(obj),
-        |obj: ObjId| first_seq_for_obj(obj_versions, obj),
+        |obj: ObjId| objs_of(obj_versions).contains(obj),
+        |obj: ObjId|
+            obj_versions[choose|i: int|
+                0 <= i < obj_versions.len() && #[trigger] obj_versions[i].0 == obj].1,
     )
 }
 
@@ -284,15 +255,11 @@ impl VdcState {
             task_spec_well_formed(obj_versions),
             obj_versions_match_registered_view(old(self).registered(), obj_versions),
             forall|obj: ObjId| #[trigger]
-                obj_versions_access_set(obj_versions).contains(obj) ==> old(
-                    self,
-                ).auth_ids().contains_key(obj),
+                objs_of(obj_versions).contains(obj) ==> old(self).auth_ids().contains_key(obj),
             forall|obj: ObjId|
                 #![auto]
-                obj_versions_access_set(obj_versions).contains(obj) && old(
-                    self,
-                ).registered().contains_key(obj) ==> old(self).registered()[obj].value
-                    < MAX_VERSION,
+                objs_of(obj_versions).contains(obj) && old(self).registered().contains_key(obj)
+                    ==> old(self).registered()[obj].value < MAX_VERSION,
             next_cells.len() == obj_versions.len(),
             forall|i: int|
                 0 <= i < obj_versions.len() ==> #[trigger] next_cells[i].slot() == (
@@ -303,7 +270,7 @@ impl VdcState {
             self.wf(),
             self@ == (VdcView {
                 log: old(self)@.log.push(
-                    Transaction { task_id, access_set: obj_versions_access_set(obj_versions) },
+                    Transaction { task_id, access_set: objs_of(obj_versions) },
                 ),
                 registered: registered_view_after_verified_rt_registration_fn(
                     old(self)@.registered,
@@ -315,7 +282,7 @@ impl VdcState {
             self.registered_outputs(task_id, cell_ids(next_cells)),
             self.keeps_outputs(*old(self)),
             forall|obj: ObjId| #[trigger]
-                initial.contains_key(obj) <==> obj_versions_access_set(obj_versions).contains(obj)
+                initial.contains_key(obj) <==> objs_of(obj_versions).contains(obj)
                     && !old(self).registered().contains_key(obj),
             forall|obj: ObjId| #[trigger]
                 initial.contains_key(obj) ==> initial[obj].wf() && initial[obj].obj == obj
@@ -327,7 +294,7 @@ impl VdcState {
         let ghost old_state = *self;
         let ghost old_log = self.view.log;
         let ghost old_registered = self.view.registered;
-        let ghost access = obj_versions_access_set(obj_versions);
+        let ghost access = objs_of(obj_versions);
         let ghost keys = self.initial_permits.dom().intersect(access);
         let tracked initial = self.initial_permits.tracked_remove_keys(keys);
         // Record the task and advance the versions of every object in its access set.
@@ -408,7 +375,7 @@ impl VdcState {
             task_spec_well_formed(view),
             obj_versions_match_registered_view(old_state.registered(), view),
             new_state.log() == old_state.log().push(
-                Transaction { task_id, access_set: obj_versions_access_set(view) },
+                Transaction { task_id, access_set: objs_of(view) },
             ),
             new_state.registered() == registered_view_after_verified_rt_registration_fn(
                 old_state.registered(),
@@ -432,7 +399,7 @@ impl VdcState {
         let old_log = old_state.log();
         let new_log = new_state.log();
         let n = old_log.len() as int;
-        let access = obj_versions_access_set(view);
+        let access = objs_of(view);
         // The new task is last in the log.
         assert(new_log[n].task_id == task_id);
         // Each new slot is its object's next version, beyond every recorded cell.
@@ -444,7 +411,7 @@ impl VdcState {
             && !old_state.cells().contains_key(slot) by {
             let i = choose|i: int|
                 0 <= i < next_cells.len() && #[trigger] next_cells[i].slot() == slot;
-            lemma_registered_match_entry_at_or_after_initial(old_state.registered(), view, i);
+            lemma_registered_entry(old_state.registered(), view, i);
             assert(access_count(new_log, slot.0) == access_count(old_log, slot.0) + 1) by {
                 assert(new_log.drop_last() == old_log);
             }
@@ -474,7 +441,7 @@ impl VdcState {
                 slot.0,
             ) {
                 let i = choose|i: int| 0 <= i < view.len() && #[trigger] view[i].0 == slot.0;
-                lemma_registered_match_entry_at_or_after_initial(old_state.registered(), view, i);
+                lemma_registered_entry(old_state.registered(), view, i);
                 assert(access_count(new_log, slot.0) == access_count(old_log, slot.0) + 1) by {
                     assert(new_log.drop_last() == old_log);
                 }
@@ -675,9 +642,7 @@ pub open spec fn registered_task(
     &&& st.allocated_task_ids() == old_st.allocated_task_ids()
     &&& st.completed() == old_st.completed()
     &&& st.auth_ids() == old_st.auth_ids()
-    &&& st.log() == old_st.log().push(
-        Transaction { task_id, access_set: obj_versions_access_set(obj_versions) },
-    )
+    &&& st.log() == old_st.log().push(Transaction { task_id, access_set: objs_of(obj_versions) })
     &&& registered_view_after_verified_rt_registration(
         old_st.registered(),
         st.registered(),

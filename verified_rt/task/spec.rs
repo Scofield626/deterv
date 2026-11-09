@@ -4,13 +4,12 @@ use std::sync::Arc;
 use crate::framework::permissions::ObjInvariant;
 use crate::framework::spec::sequential::log_task_ids;
 use crate::framework::spec::task::{apply_writes, reads_determine_output, TaskSemantics};
-use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
+use crate::framework::store::{objs_of, CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::cell_ids;
 use crate::verified_rt::vdc::{
-    first_occurrence_map, lemma_first_occurrence_map, obj_versions_access_set,
-    obj_versions_match_registered_view, task_spec_well_formed, VdcState,
-    VerifiedRtExecHandleBundle,
+    declared_versions, lemma_declared_versions, obj_versions_match_registered_view,
+    task_spec_well_formed, VdcState, VerifiedRtExecHandleBundle,
 };
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -64,13 +63,13 @@ impl TaskRegistration {
         ensures
             successor_slots(
                 cell_ids(self.exec_bundle.next_cells@),
-                first_occurrence_map(obj_versions),
+                declared_versions(obj_versions),
                 auth_ids,
             ),
     {
         let next_cells = self.exec_bundle.next_cells@;
-        let versions = first_occurrence_map(obj_versions);
-        lemma_first_occurrence_map(obj_versions);
+        let versions = declared_versions(obj_versions);
+        lemma_declared_versions(obj_versions);
         assert forall|obj: ObjId| #[trigger] versions.contains_key(obj) implies cell_ids(
             next_cells,
         ).contains_key((obj, versions[obj].next_spec())) by {
@@ -106,12 +105,12 @@ pub open spec fn spawn_requires(
     &&& obj_versions_match_registered_view(st.registered(), obj_versions)
     &&& forall|obj: ObjId|
         #![auto]
-        obj_versions_access_set(obj_versions).contains(obj) && st.registered().contains_key(obj)
+        objs_of(obj_versions).contains(obj) && st.registered().contains_key(obj)
             ==> st.registered()[obj].value < MAX_VERSION
     // Each accessed object has a setup authority.
     &&& forall|obj: ObjId|
         #![auto]
-        obj_versions_access_set(obj_versions).contains(obj) ==> st.auth_ids().contains_key(obj)
+        objs_of(obj_versions).contains(obj) ==> st.auth_ids().contains_key(obj)
 }
 
 /// What a worker proves before it completes: the task's output depends only on its declared
@@ -136,9 +135,7 @@ pub open spec fn task_authority_handles(
 ) -> Seq<Arc<ObjInvariant>>
     recommends
         forall|obj: ObjId|
-            obj_versions_access_set(obj_versions).contains(obj) ==> authority_handles.contains_key(
-                obj,
-            ),
+            objs_of(obj_versions).contains(obj) ==> authority_handles.contains_key(obj),
 {
     Seq::new(obj_versions.len(), |i: int| authority_handles[obj_versions[i].0])
 }

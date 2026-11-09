@@ -181,7 +181,7 @@ The task interface enables a clean task model.
 A task implements `Task<Value>`, whose `run<View: TaskView<Value>>(&self, &mut View) -> (Output, Vec<(ObjId, Value)>)` reads from the view and returns its writes as data.
 Its postcondition states that the output is the `semantics` of the view's state, so one task type serves both runtimes.
 Under the task contract's determinism and no-bypass assumptions, the returned write vector is the only channel for effects.
-`writes_within_access` checks the linking precondition, `write_data_objs(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired permit.
+`writes_within_access` checks the linking precondition, `objs_of(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired permit.
 The write set may be a strict subset of the access set, including empty for a read-only task; all permits still advance.
 
 ### Commit entry point
@@ -197,7 +197,7 @@ fn commit_effects<S: CommitStore>(
     permits: PermitList,
 ) -> (result: CommittedEffects<S::Value>)
     requires permits.wf(), permits.no_overflow(),
-             write_data_objs(writes@).subset_of(permits.objs()),
+             objs_of(writes@).subset_of(permits.objs()),
              permits_match_invariants(*invariants, permits),
     ensures  result.permits().advanced_from(permits),
              result.matches(store.id(), task_id, writes@),

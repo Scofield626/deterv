@@ -10,16 +10,15 @@ use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
 use crate::framework::proof::task::lemma_apply_writes_get;
 use crate::framework::spec::task::{apply_writes, reads_determine_output, Task};
 use crate::framework::store::{
-    reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
-    TaskStore,
+    objs_of, reject_access, writes_within_access, CommitStore, ReadWrite, StoreHandle, TaskStore,
 };
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, PriorCell, PriorToken};
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
 use crate::verified_rt::spec::{agrees, Authorities};
 use crate::verified_rt::vdc::{
-    first_occurrence_map, lemma_first_occurrence_map, obj_versions_access_set, registered_task,
-    task_spec_well_formed, TaskSpec, VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
+    declared_versions, lemma_declared_versions, registered_task, task_spec_well_formed, TaskSpec,
+    VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
 };
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -34,9 +33,7 @@ proof fn collect_authority_handles(
 ) -> (tracked result: Seq<Arc<ObjInvariant>>)
     requires
         forall|obj: ObjId|
-            obj_versions_access_set(obj_versions).contains(obj) ==> authority_handles.contains_key(
-                obj,
-            ),
+            objs_of(obj_versions).contains(obj) ==> authority_handles.contains_key(obj),
     ensures
         result == task_authority_handles(*authority_handles, obj_versions),
     decreases obj_versions.len(),
@@ -95,7 +92,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
                 && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.task()
                 == body && handle.store() == *store && handle.auth_ids() == old(vdc_state).auth_ids()
-                && handle.versions() == first_occurrence_map(task_spec.view()),
+                && handle.versions() == declared_versions(task_spec.view()),
             Spawned::Detached(submitted) => detached && forall|out: (R, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
@@ -118,12 +115,12 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     };
     proof {
         // Declared objects are in the access set, so each has an authority.
-        lemma_first_occurrence_map(task_spec.view());
+        lemma_declared_versions(task_spec.view());
         registration.lemma_successor_slots(task_spec.view(), auth_ids, ids);
     }
     let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
     let ghost shared = store;
-    let ghost versions = first_occurrence_map(task_spec.view());
+    let ghost versions = declared_versions(task_spec.view());
     let ghost spawned = body;
     let ghost result = spawned.semantics(store.values_at(auth_ids, versions)).result;
     let obj_versions = task_spec.into_vec();
@@ -187,12 +184,12 @@ async fn run_registered_task<
         result.1@.task_id() == task_id,
         result.1@.outputs() == cell_ids(registration.exec_bundle.next_cells@),
         result.0 == body.semantics(
-            store.values_at(auth_ids@, first_occurrence_map(obj_versions@)),
+            store.values_at(auth_ids@, declared_versions(obj_versions@)),
         ).result,
         committed(
             *store,
             auth_ids@,
-            first_occurrence_map(obj_versions@),
+            declared_versions(obj_versions@),
             |state| body.semantics(state),
         ),
 {
@@ -268,9 +265,9 @@ async fn run_registered_task<
 
     // Hold all permits while the body reads and returns its writes.
 
-    let ghost versions = first_occurrence_map(obj_versions@);
+    let ghost versions = declared_versions(obj_versions@);
     proof {
-        lemma_first_occurrence_map(obj_versions@);
+        lemma_declared_versions(obj_versions@);
     }
     let mut view = TaskStore::new(
         &*store,
@@ -293,7 +290,7 @@ async fn run_registered_task<
             #![trigger permits.view()[i].obj]
             #![trigger obj_versions@[i].0]
             0 <= i < obj_versions.len() implies permits.view()[i].obj == obj_versions@[i].0 by {}
-        assert(permits.objs() =~= write_data_objs(obj_versions@));
+        assert(permits.objs() =~= objs_of(obj_versions@));
     }
     let committed = commit_effects(
         &*store,

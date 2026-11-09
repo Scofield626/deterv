@@ -1,12 +1,11 @@
 //! Verified registration and closure steps that update `VdcState`.
 use super::cells::VerifiedRtExecHandleBundle;
 use super::controller::{VTaskId, Vdc};
-use super::proof::lemma_registered_match_entry_at_or_after_initial;
-use super::spec::{
-    obj_versions_access_set, obj_versions_match_registered_view, registered_task, VdcState, VdcView,
-};
+use super::proof::lemma_registered_entry;
+use super::spec::{obj_versions_match_registered_view, registered_task, VdcState, VdcView};
 use super::task_spec::TaskSpec;
 use crate::framework::spec::sequential::log_task_ids;
+use crate::framework::store::objs_of;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::cell_ids;
 use vstd::prelude::*;
@@ -30,15 +29,11 @@ impl Vdc {
             obj_versions_match_registered_view(old(state).registered(), task_spec.view()),
             forall|obj: ObjId|
                 #![auto]
-                obj_versions_access_set(task_spec.view()).contains(obj) ==> old(
-                    state,
-                ).auth_ids().contains_key(obj),
+                objs_of(task_spec.view()).contains(obj) ==> old(state).auth_ids().contains_key(obj),
             forall|obj: ObjId|
                 #![auto]
-                obj_versions_access_set(task_spec.view()).contains(obj) && old(
-                    state,
-                ).registered().contains_key(obj) ==> old(state).registered()[obj].value
-                    < MAX_VERSION,
+                objs_of(task_spec.view()).contains(obj) && old(state).registered().contains_key(obj)
+                    ==> old(state).registered()[obj].value < MAX_VERSION,
         ensures
             self.cells_match(*state),
             self.next_id() == old(self).next_id(),
@@ -57,7 +52,7 @@ impl Vdc {
         }
         let ghost task_id = task.id();
         let ghost old_registered = state.registered();
-        let ghost access = obj_versions_access_set(task_spec.view());
+        let ghost access = objs_of(task_spec.view());
         let VerifiedRtExecHandleBundle {
             prior_cells,
             next_cells,
@@ -77,11 +72,7 @@ impl Vdc {
                 initial_permits,
             ) by {
                 assert(access.contains(task_spec.view()[i].0));
-                lemma_registered_match_entry_at_or_after_initial(
-                    old_registered,
-                    task_spec.view(),
-                    i,
-                );
+                lemma_registered_entry(old_registered, task_spec.view(), i);
                 if prior_cells[i] is Initial {
                     let obj = prior_cells[i].slot().0;
                     assert(!old_registered.contains_key(obj));

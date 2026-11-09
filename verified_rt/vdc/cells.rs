@@ -3,13 +3,13 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::controller::Vdc;
-use super::proof::{lemma_access_set_push, lemma_registered_match_entry_at_or_after_initial};
+use super::proof::{lemma_access_set_push, lemma_registered_entry};
 use super::spec::{
-    obj_versions_access_set, obj_versions_match_registered_view,
-    registered_view_after_verified_rt_registration_fn, VdcState,
+    obj_versions_match_registered_view, registered_view_after_verified_rt_registration_fn, VdcState,
 };
 use super::task_spec::TaskSpec;
 use crate::framework::permissions::Permit;
+use crate::framework::store::objs_of;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{
     cell_ids, lemma_cell_ids_push, AuthorityCell, PriorCell, PriorToken,
@@ -92,8 +92,7 @@ impl Vdc {
             obj_versions_match_registered_view(state.registered(), task_spec.view()),
             forall|obj: ObjId|
                 #![auto]
-                obj_versions_access_set(task_spec.view()).contains(obj)
-                    ==> state.auth_ids().contains_key(obj),
+                objs_of(task_spec.view()).contains(obj) ==> state.auth_ids().contains_key(obj),
         ensures
             self.pending_matches(
                 registered_view_after_verified_rt_registration_fn(
@@ -132,7 +131,7 @@ impl Vdc {
                 obj_versions_match_registered_view(versions, inputs@),
                 forall|obj: ObjId|
                     #![auto]
-                    obj_versions_access_set(inputs@).contains(obj) ==> auth_ids.contains_key(obj),
+                    objs_of(inputs@).contains(obj) ==> auth_ids.contains_key(obj),
                 self.next_id() == next_id,
                 bundle.matches(inputs@.take(i as int), auth_ids, state.cells()),
                 self.pending_matches(
@@ -148,7 +147,7 @@ impl Vdc {
             let (obj, version) = inputs[i];
             let ghost prefix = inputs@.take(i as int);
             proof {
-                lemma_registered_match_entry_at_or_after_initial(versions, inputs@, i as int);
+                lemma_registered_entry(versions, inputs@, i as int);
                 let current = registered_view_after_verified_rt_registration_fn(versions, prefix);
                 assert(current.contains_key(obj) == versions.contains_key(obj));
                 assert(self.pending().contains_key(obj) == versions.contains_key(obj));

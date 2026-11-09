@@ -25,12 +25,12 @@ mod task_spec;
 pub use controller::VTaskId;
 pub(crate) use controller::Vdc;
 pub use spec::{
-    first_occurrence_map, input_versions, obj_versions_access_set,
-    obj_versions_match_registered_view, registered_task, registered_version_from_view,
-    registered_view_after_verified_rt_registration, version_after, VdcState, VdcView,
+    declared_versions, input_versions, obj_versions_match_registered_view, registered_task,
+    registered_version_from_view, registered_view_after_verified_rt_registration, version_after,
+    VdcState, VdcView,
 };
 pub use task_spec::TaskSpec;
 
 pub(crate) use cells::VerifiedRtExecHandleBundle;
-pub(crate) use proof::{lemma_first_occurrence_entry, lemma_first_occurrence_map};
-pub(crate) use spec::{first_seq_for_obj, task_spec_well_formed};
+pub(crate) use proof::lemma_declared_versions;
+pub(crate) use spec::task_spec_well_formed;

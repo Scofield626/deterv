@@ -5,9 +5,9 @@ use super::runtime::DirectStore;
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::log_task_ids;
 use crate::framework::spec::task::{Task, TaskOutput, TaskView};
-use crate::framework::store::StoreHandle;
+use crate::framework::store::{objs_of, StoreHandle};
 use crate::framework::types::*;
-use crate::verified_rt::vdc::{first_seq_for_obj, obj_versions_access_set};
+use crate::verified_rt::vdc::declared_versions;
 use crate::verified_rt::{InMemoryStore, Runtime, TaskSpec, TrustedPool};
 use vstd::prelude::*;
 
@@ -115,8 +115,8 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
             assert(spec.view() == seq![(x, input), (y, input)]);
             let ovs = spec.view();
             assert forall|obj: ObjId| #[trigger]
-                obj_versions_access_set(ovs).contains(obj) <==> obj == x || obj == y by {
-                if obj_versions_access_set(ovs).contains(obj) {
+                objs_of(ovs).contains(obj) <==> obj == x || obj == y by {
+                if objs_of(ovs).contains(obj) {
                     let k = choose|k: int| 0 <= k < ovs.len() && #[trigger] ovs[k].0 == obj;
                     assert(k == 0 || k == 1);
                 } else if obj == x {
@@ -125,23 +125,16 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
                     assert(ovs[1].0 == obj);
                 }
             }
-            assert(obj_versions_access_set(ovs) =~= ISet::<ObjId>::empty().insert(x).insert(y));
-            assert forall|obj: ObjId| obj == x || obj == y implies #[trigger] first_seq_for_obj(
+            assert(objs_of(ovs) =~= ISet::<ObjId>::empty().insert(x).insert(y));
+            assert forall|obj: ObjId| obj == x || obj == y implies #[trigger] declared_versions(
                 ovs,
-                obj,
-            ) == input by {
+            )[obj] == input by {
                 let index: int = if obj == x {
                     0
                 } else {
                     1
                 };
                 assert(ovs[index].0 == obj);
-                assert(forall|j: int| #![auto] 0 <= j < index ==> ovs[j].0 != obj);
-                let k = choose|k: int|
-                    0 <= k < ovs.len() && #[trigger] ovs[k].0 == obj && forall|j: int|
-                        #![auto]
-                        0 <= j < k ==> ovs[j].0 != obj;
-                assert(k == index);
             }
         }
 
