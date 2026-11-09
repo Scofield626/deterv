@@ -42,12 +42,15 @@ impl<'a, S: OptimisticCommitStore> TaskView<S::Value> for ReadView<'a, S> {
 
     /// Return the current value and record the read, even when the object is absent.
     fn get(&mut self, object: ObjId) -> (value: Option<S::Value>) {
-        proof {
-            broadcast use vstd::seq_lib::lemma_seq_contains_after_push;
+        broadcast use vstd::seq_lib::lemma_seq_contains_after_push;
 
-            assert(read_set(self.reads@.push(object)) =~= read_set(self.reads@).insert(object));
-        }
-        let value = self.read_layered(&object);
+        let value = match self.epoch_local_committed {
+            Some(epoch_local_committed) => match epoch_local_committed.read(&object) {
+                Some(value) => Some(value),
+                None => self.store.read(&object),
+            },
+            None => self.store.read(&object),
+        };
         self.reads.push(object);
         value
     }
@@ -57,20 +60,6 @@ impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
     /// Objects read so far, in order, including repeated reads.
     pub closed spec fn read_seq(&self) -> Seq<ObjId> {
         self.reads@
-    }
-
-    /// Read the epoch-local committed store first on retry, otherwise the store.
-    fn read_layered(&self, object: &ObjId) -> (value: Option<S::Value>)
-        ensures
-            value == self.state().get(*object),
-    {
-        match self.epoch_local_committed {
-            Some(epoch_local_committed) => match epoch_local_committed.read(object) {
-                Some(value) => Some(value),
-                None => self.store.read(object),
-            },
-            None => self.store.read(object),
-        }
     }
 }
 
