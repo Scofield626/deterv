@@ -1,5 +1,10 @@
-//! Remora's stateful execution path, ported to deterv's types.
+//! Remora's stateful execution path, ported to deterv's types and per-object versions (an input
+//! accessed at v is written at v + 1), with two changes:
+//! - A proxy reads each input's value and version once and runs the task on the values it checked.
+//! - A proxy sends no result for a transaction whose input versions differ from the assigned ones.
+pub mod api;
 pub mod networking;
+pub mod proxy;
 pub mod versioned_dependency_controller;
 
 /// Default channel size for communication between components.
