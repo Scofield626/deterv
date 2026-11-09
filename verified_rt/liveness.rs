@@ -1,6 +1,6 @@
 //! Join tasks in log order under a frontier invariant.
 //! `finish` implements the top-level `DeterministicRuntime` statement for the registration log.
-use super::pool::{pool_never_panics, Joins};
+use super::pool::{pool_ok, Joins};
 use super::refinement::lemma_serial_values;
 use super::runtime::Runtime;
 use super::spec::state_after;
@@ -108,7 +108,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
     /// Its `Ok` result also certifies that every logged task completed.
     fn finish(&mut self) -> (out: Result<Vec<T::Output>, String>)
         ensures
-            pool_never_panics() ==> out is Ok,
+            pool_ok() ==> out is Ok,
             out is Ok ==> self.state().is_closed() && self.state().log() == old(self).state().log()
                 && self.state().completed() == log_task_ids(old(self).state().log()),
     {

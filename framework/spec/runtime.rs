@@ -5,9 +5,7 @@
 //! against it.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
 use super::liveness::{eventually_complete, Jobs};
-use super::task::{
-    sequential_outputs, task_never_panics, task_semantics, values_after, Task, TaskOutput,
-};
+use super::task::{sequential_outputs, task_ok, task_semantics, values_after, Task, TaskOutput};
 use crate::framework::store::CommitStore;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
@@ -16,12 +14,11 @@ verus! {
 
 /// No job submitted to any pool panics, including its factory, its future, the verified code it
 /// runs, and the pool code that runs them.
-pub uninterp spec fn pool_never_panics() -> bool;
+pub uninterp spec fn pool_ok() -> bool;
 
 /// No pool job panics, and no task panics.
-pub open spec fn nothing_panics<T>(tasks: Seq<T>) -> bool {
-    pool_never_panics() && forall|i: int|
-        0 <= i < tasks.len() ==> task_never_panics(#[trigger] tasks[i])
+pub open spec fn all_ok<T>(tasks: Seq<T>) -> bool {
+    pool_ok() && forall|i: int| 0 <= i < tasks.len() ==> task_ok(#[trigger] tasks[i])
 }
 
 /// Runs tasks on a store of type `S`, possibly concurrently, with the effect of running them one at
@@ -59,7 +56,7 @@ pub trait DeterministicRuntime<S: CommitStore, T: Task<S::Value>> {
         requires
             old(self).wf(),
         ensures
-            nothing_panics(old(self).tasks()) ==> out is Ok,
+            all_ok(old(self).tasks()) ==> out is Ok,
             out matches Ok(results) ==> ({
                 let serial = sequential_outputs(
                     old(self).init_state(),

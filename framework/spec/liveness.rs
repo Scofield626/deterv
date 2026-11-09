@@ -13,7 +13,9 @@ pub ghost struct Jobs {
 
 /// One step of a run.
 pub ghost struct Step {
+    /// The pool's view: jobs that have run to the end, in any order.
     pub done: ISet<int>,
+    /// `finish`'s view: it has joined jobs `0..joins`, one at a time in task order.
     pub joins: nat,
 }
 

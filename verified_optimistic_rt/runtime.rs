@@ -6,7 +6,7 @@
 use super::{run_epoch, EpochOutput};
 use crate::framework::proof::liveness::lemma_eventually_complete;
 use crate::framework::spec::liveness::Jobs;
-use crate::framework::spec::runtime::{nothing_panics, DeterministicRuntime};
+use crate::framework::spec::runtime::{all_ok, DeterministicRuntime};
 use crate::framework::spec::task::{
     sequential_outputs, task_semantics, values_after, Task, TaskOutput,
 };
@@ -75,7 +75,7 @@ impl<'a, S, T> Runtime<'a, S, T> where
                 None => self.tasks() == old(self).tasks().push(task) && self.init_state() == old(
                     self,
                 ).init_state(),
-                Some(Err(_)) => !nothing_panics(old(self).tasks().push(task)),
+                Some(Err(_)) => !all_ok(old(self).tasks().push(task)),
                 Some(Ok(results)) => {
                     let serial = sequential_outputs(
                         old(self).init_state(),

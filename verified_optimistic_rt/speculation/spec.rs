@@ -6,7 +6,7 @@ use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
-pub use crate::framework::spec::task::task_never_panics;
+pub use crate::framework::spec::task::task_ok;
 
 verus! {
 

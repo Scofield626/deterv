@@ -6,7 +6,7 @@
 #![warn(unsafe_code)]
 use std::sync::Arc;
 
-use super::pool::{pool_never_panics, Joins, PoolHandle};
+use super::pool::{pool_ok, Joins, PoolHandle};
 use super::vdc::{input_versions, version_after, VdcState, VdcView};
 use crate::framework::proof::sequential::lemma_access_count_take;
 use crate::framework::spec::task::Task;
@@ -136,7 +136,7 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             old(state).inputs_published(self.task_id()),
         ensures
             joins.count() == old(joins).count() + 1,
-            pool_never_panics() ==> result is Ok,
+            pool_ok() ==> result is Ok,
             result is Ok ==> self.committed(),
             state.wf(),
             state@ == (VdcView { completed: state@.completed, ..old(state)@ }),

@@ -10,7 +10,7 @@ verus! {
 
 /// No execution of `task` panics, including its storage reads and the verified code they run.
 /// Task termination is a separate liveness assumption.
-pub uninterp spec fn task_never_panics<T>(task: T) -> bool;
+pub uninterp spec fn task_ok<T>(task: T) -> bool;
 
 /// A task's result and its ordered writes.
 pub struct TaskOutput<V, R> {

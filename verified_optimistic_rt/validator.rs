@@ -1,12 +1,12 @@
 //! Join, validate, retry, and commit speculative executions in input order.
 use super::spec::{committed_executions, history_of, traced_task_of};
-use super::speculation::{speculate, speculated, task_never_panics, Speculation};
+use super::speculation::{speculate, speculated, task_ok, Speculation};
 use super::validation::validate_reads;
 use super::workers::{merge_exclusive, submit_epoch};
 use super::EpochOutput;
 use crate::framework::proof::history::lemma_append;
 use crate::framework::spec::history::{replay, traced_task_ok};
-use crate::framework::spec::runtime::nothing_panics;
+use crate::framework::spec::runtime::all_ok;
 use crate::framework::spec::task::{apply_writes, Task};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
@@ -46,7 +46,7 @@ pub fn run_epoch<
         // At most one retry per task, so at most `2 * tasks.len()` task executions.
         out is Ok ==> out->Ok_0.retries() <= tasks.len(),
         out is Ok ==> epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
-        nothing_panics(tasks@) ==> out is Ok,
+        all_ok(tasks@) ==> out is Ok,
 {
     // Submit all tasks before committing, so workers speculate while the validator commits.
     let jobs = submit_epoch(store, pool, tasks);
@@ -78,7 +78,7 @@ pub fn run_epoch<
                     store.values(),
                 ),
             // Only a panic records a failure.
-            nothing_panics(tasks@) ==> failure is None,
+            all_ok(tasks@) ==> failure is None,
             prefix.wf(tasks@, store, epoch_local_committed),
     {
         let joined = job.join_next(Tracked(&mut joins));
@@ -130,7 +130,7 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
                 store.values(),
             ),
         ensures
-            joined is Ok && task_never_panics(tasks[old(self).results.len() as int]) ==> out is Ok,
+            joined is Ok && task_ok(tasks[old(self).results.len() as int]) ==> out is Ok,
             // A successful step commits one more task.
             out is Ok ==> self.results.len() == old(self).results.len() + 1,
             self.retries@ <= old(self).retries@ + 1,
@@ -181,7 +181,7 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
     ensures
         epoch_local_committed.values() == old(epoch_local_committed).values(),
         retries@ <= old(retries)@ + 1,
-        joined is Ok && task_never_panics(task) ==> out is Ok,
+        joined is Ok && task_ok(task) ==> out is Ok,
         out matches Ok(speculation) ==> {
             let e = speculation.execution@;
             &&& speculation.wf()

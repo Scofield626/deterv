@@ -9,7 +9,7 @@ use framework::spec::sequential::{log_task_ids, Transaction};
 use framework::spec::task::Task;
 use framework::store::CommitStore;
 use framework::types::{ObjId, TaskId};
-use verified_rt::pool::pool_never_panics;
+use verified_rt::pool::pool_ok;
 use verified_rt::vdc::spawn_requires;
 use verified_rt::{awaits, frontier, Runtime, TaskSpec, VTaskId};
 use vstd::prelude::*;
@@ -24,7 +24,7 @@ pub fn completed_run<S: CommitStore, T: Task<S::Value>>(rt: &mut Runtime<S, T>) 
     requires
         old(rt).wf(),
     ensures
-        pool_never_panics() ==> out is Ok,
+        pool_ok() ==> out is Ok,
         out is Ok ==> final(rt).state().completed() == log_task_ids(old(rt).state().log()),
 {
     rt.finish()
