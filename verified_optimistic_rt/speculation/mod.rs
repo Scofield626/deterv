@@ -76,6 +76,8 @@ pub(super) tracked struct Execution<T, V, R> {
     // Buffered (object, value) pairs returned by the task.
     ghost writes: Seq<(ObjId, V)>,
     ghost result: R,
+    // Whether this execution is a retry.
+    ghost retried: bool,
 }
 
 impl<T, V, R> Execution<T, V, R> {
@@ -119,6 +121,10 @@ impl<T, V, R> Execution<T, V, R> {
     pub(super) closed spec fn result(self) -> R {
         self.result
     }
+
+    pub(super) closed spec fn retried(self) -> bool {
+        self.retried
+    }
 }
 
 /// Output of one task execution; writes remain buffered until commit.
@@ -160,6 +166,7 @@ pub(super) open spec fn speculated<S: OptimisticCommitStore, T, R>(
     out: (T, Option<Speculation<T, S::Value, R>>),
     task: T,
     values: IMap<ObjId, S::Value>,
+    retried: bool,
 ) -> bool where T: Task<S::Value, Output = R> {
     &&& out.0 == task
     &&& match out.1 {
@@ -169,6 +176,7 @@ pub(super) open spec fn speculated<S: OptimisticCommitStore, T, R>(
             &&& e.invoked::<S>()
             &&& e.task() == task
             &&& e.input_state() == values
+            &&& e.retried() == retried
         },
         None => !task_ok(task),
     }
@@ -180,9 +188,18 @@ pub(super) fn speculate<S: OptimisticCommitStore, R, T: Task<S::Value, Output = 
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
     task: T,
+    Tracked(stale): Tracked<Option<Execution<T, S::Value, R>>>,
 ) -> (out: (T, Option<Speculation<T, S::Value, R>>))
+    requires
+        // A retry consumes the evidence of an execution that is not itself a retry.
+        epoch_local_committed is Some ==> (stale matches Some(e) && !e.retried()),
     ensures
-        speculated::<S, T, R>(out, task, view_values(*store, epoch_local_committed)),
+        speculated::<S, T, R>(
+            out,
+            task,
+            view_values(*store, epoch_local_committed),
+            epoch_local_committed is Some,
+        ),
 {
     // Invoke the task on a fresh view; `fresh` keeps the entry state for the proof below.
     let mut view = ReadView::<S> { store, epoch_local_committed, reads: Vec::new() };
@@ -202,6 +219,7 @@ pub(super) fn speculate<S: OptimisticCommitStore, R, T: Task<S::Value, Output = 
         reads: reads@,
         writes: writes@,
         result,
+        retried: epoch_local_committed is Some,
     };
 
     // Witness `invoked` with `invoke_task`'s `&mut` argument: it started as `fresh` and ended as `view`.

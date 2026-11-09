@@ -1,13 +1,17 @@
-# expect: verified_optimistic_rt/validator.rs: postcondition not satisfied
+# expect: verified_optimistic_rt/validator.rs: precondition not satisfied
 diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
 --- a/verified_optimistic_rt/validator.rs
 +++ b/verified_optimistic_rt/validator.rs
-@@ -211,6 +211,8 @@
+@@ -193,6 +193,12 @@
          return Ok(speculation);
      }
-     *retries = Ghost(retries@ + 1);
-+    let (callback, _) = speculate(store, Some(epoch_local_committed), callback);
-+    *retries = Ghost(retries@ + 1);
-     match speculate(store, Some(epoch_local_committed), callback) {
+     let tracked stale = Some(speculation.execution.get());
++    let (callback, first) = speculate(store, Some(epoch_local_committed), callback, Tracked(stale));
++    let first = match first {
++        Some(first) => first,
++        None => return Err("retry callback panicked".to_string()),
++    };
++    let tracked stale = Some(first.execution.get());
+     match speculate(store, Some(epoch_local_committed), callback, Tracked(stale)) {
          (_, Some(replacement)) => Ok(replacement),
          (_, None) => Err("retry callback panicked".to_string()),

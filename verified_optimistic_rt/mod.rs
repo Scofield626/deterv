@@ -36,17 +36,11 @@ verus! {
 pub struct EpochOutput<S: OptimisticCommitStore, R, T> {
     pub results: Vec<R>,
     committed: Tracked<Seq<Execution<T, S::Value, R>>>,
-    retries: Ghost<nat>,
 }
 
 impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value, Output = R> {
     pub closed spec fn result_values(&self) -> Seq<R> {
         self.results@
-    }
-
-    /// How many stale speculations the validator re-executed.
-    pub closed spec fn retries(&self) -> nat {
-        self.retries@
     }
 
     /// The committed executions as traces, in input order.

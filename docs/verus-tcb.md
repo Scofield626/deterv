@@ -546,7 +546,7 @@ No assumption bounds step counts, so neither does the theorem.
 |---|---|---|---|
 | R | `env`'s first two clauses: done jobs stay done, and a ready job is done at some step | A1–A4, A6; B1–B3, B6 | PES: a job whose awaited jobs have completed holds a receipt for each cell it takes, and a worker returns only after it publishes and signals every successor cell |
 | J | `env`'s first and third clauses: `prefix` only grows, and grows once the job being joined is done | A1, A5; B1, B5 | the `k`-th join takes the handle with index `k`: joins go through `join_next` with one `Joins` count |
-| D | job `p` awaits job `q` only if `jobs().awaits(p, q)` | PES: a worker awaits only its predecessor cells. OPT: a speculation has no `.await` | PES: `finish` derives each join's receipts through `jobs().awaits`, so it names every producer |
+| D | job `p` awaits job `q` only if `jobs().awaits(p, q)` | PES: a worker awaits only its predecessor cells. OPT: a speculation has no `.await` | PES: `finish` derives each join's receipts through `jobs().awaits`, so it names every producer. The trait fixes only `jobs().count`, so the definitions of `jobs()` and `awaits` must be read |
 | P | `pool_ok()` | A1, B1 | hypothesis of `finish`'s `Ok` clause |
 | N | `task_ok(task)` for every task | B4 | hypothesis of `finish`'s `Ok` clause |
 | T | trusted calls return: `Vec` and `Arc` operations, `invoke_task`, storage operations, and `merge_exclusive` | A3, A6; B2, B3, B6 | none; Verus reads trusted contracts as total |
@@ -570,15 +570,13 @@ The optimistic `run_epoch` joins in input order by prefix induction.
 `submit_epoch` gives task `k`'s speculation index `k`, and no speculation awaits another job, so `acyclic(jobs())` holds.
 The loop invariant keeps the committed prefix at the join count while no failure occurs: the `k`-th join commits task `k`.
 `commit_next` validates the joined speculation, retries it once on the validator if a read is stale, and commits it, extending the sequential history through `lemma_append`.
-A ghost `retries` count grows by at most one per join, so `run_epoch` ensures `retries() <= tasks.len()`: at most `2n` task executions for `n` tasks.
+A retry consumes the stale execution's evidence, and `speculate` requires that this evidence is not itself from a retry, so each task runs at most twice: at most `2n` task executions for `n` tasks.
 
 Verus rejects these mutations:
 
-- `liveness/self_wait`, `optimistic/coupled_speculation`: a job awaits itself or a later job.
 - `liveness/wait_free_jobs`, `liveness/wait_free_worker`: `jobs()` or `awaits` omits a producer.
 - `liveness/unordered_join`: `finish` restarts its `Joins` count.
 - `liveness/vacuous_jobs`: `jobs()` has no jobs.
-- `liveness/unconditional_return`: `eventually_complete` drops `env`.
 - `liveness/err_finish`, `optimistic/err_finish`: `finish` always returns `Err`.
 - `optimistic/skipped_retry`, `optimistic/second_retry`: the validator fails a stale task or retries it twice.
 - `optimistic/missing_completion`: a step does not extend the committed prefix.

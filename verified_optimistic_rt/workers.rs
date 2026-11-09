@@ -28,6 +28,7 @@ pub(super) fn submit_epoch<
                 out,
                 tasks@[j],
                 store.values(),
+                false,
             ),
 {
     let mut jobs: Vec<PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>> = Vec::new();
@@ -40,6 +41,7 @@ pub(super) fn submit_epoch<
                     out,
                     tasks@[j],
                     store.values(),
+                    false,
                 ),
     {
         let shared = store.clone();
@@ -47,7 +49,7 @@ pub(super) fn submit_epoch<
             move || -> (future: LocalFuture<(T, Option<Speculation<T, S::Value, R>>)>)
                 ensures
                     forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
-                        future.predicate(out) ==> speculated::<S, T, R>(out, task, store.values()),
+                        future.predicate(out) ==> speculated::<S, T, R>(out, task, store.values(), false),
                 { LocalFuture::new(speculate_shared(shared, task)) },
             Ghost(jobs@.len()),
         );
@@ -63,9 +65,9 @@ async fn speculate_shared<S: OptimisticCommitStore, R, T: Task<S::Value, Output 
     task: T,
 ) -> (out: (T, Option<Speculation<T, S::Value, R>>))
     ensures
-        speculated::<S, T, R>(out, task, store.values()),
+        speculated::<S, T, R>(out, task, store.values(), false),
 {
-    speculate(&store, None, task)
+    speculate(&store, None, task, Tracked(None))
 }
 
 /// Move `epoch_local_committed` into the store after all worker handles have joined.

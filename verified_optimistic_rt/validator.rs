@@ -43,8 +43,6 @@ pub fn run_epoch<
             tasks.len() as int,
         ),
         out is Ok ==> out->Ok_0.result_values().len() == tasks.len(),
-        // At most one retry per task, so at most `2 * tasks.len()` task executions.
-        out is Ok ==> out->Ok_0.retries() <= tasks.len(),
         out is Ok ==> epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
         all_ok(tasks@) ==> out is Ok,
 {
@@ -57,7 +55,6 @@ pub fn run_epoch<
     let mut prefix = EpochOutput {
         results: Vec::new(),
         committed: Tracked(committed),
-        retries: Ghost(0),
     };
     // The empty prefix replays to the epoch-start values.
     assert(store.layered_values(epoch_local_committed) == store.values());
@@ -67,7 +64,6 @@ pub fn run_epoch<
     for job in commit: jobs.into_iter()
         invariant
             joins.count() == commit.index(),
-            prefix.retries@ <= commit.index(),
             failure is None ==> prefix.results.len() == commit.index(),
             jobs.len() == tasks.len(),
             forall|j: int| 0 <= j < jobs.len() ==> (#[trigger] jobs@[j]).index() == j,
@@ -76,6 +72,7 @@ pub fn run_epoch<
                     out,
                     tasks@[j],
                     store.values(),
+                    false,
                 ),
             // Only a panic records a failure.
             all_ok(tasks@) ==> failure is None,
@@ -128,12 +125,12 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
                 joined,
                 tasks[old(self).results.len() as int],
                 store.values(),
+                false,
             ),
         ensures
             joined is Ok && task_ok(tasks[old(self).results.len() as int]) ==> out is Ok,
             // A successful step commits one more task.
             out is Ok ==> self.results.len() == old(self).results.len() + 1,
-            self.retries@ <= old(self).retries@ + 1,
             self.wf(tasks, store, epoch_local_committed),
     {
         // Validate the joined speculation, retrying once if its reads are stale.
@@ -144,7 +141,6 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
             store,
             epoch_local_committed,
             Ghost(tasks[i as int]),
-            &mut self.retries,
         ) {
             Ok(speculation) => speculation,
             Err(error) => return Err(error),
@@ -174,13 +170,11 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     Ghost(task): Ghost<T>,
-    retries: &mut Ghost<nat>,
 ) -> (out: Result<Speculation<T, S::Value, R>, String>)
     requires
-        joined matches Ok(joined) ==> speculated::<S, T, R>(joined, task, store.values()),
+        joined matches Ok(joined) ==> speculated::<S, T, R>(joined, task, store.values(), false),
     ensures
         epoch_local_committed.values() == old(epoch_local_committed).values(),
-        retries@ <= old(retries)@ + 1,
         joined is Ok && task_ok(task) ==> out is Ok,
         out matches Ok(speculation) ==> {
             let e = speculation.execution@;
@@ -198,8 +192,8 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
     if validate_reads(epoch_local_committed, &speculation.reads) {
         return Ok(speculation);
     }
-    *retries = Ghost(retries@ + 1);
-    match speculate(store, Some(epoch_local_committed), callback) {
+    let tracked stale = Some(speculation.execution.get());
+    match speculate(store, Some(epoch_local_committed), callback, Tracked(stale)) {
         (_, Some(replacement)) => Ok(replacement),
         (_, None) => Err("retry callback panicked".to_string()),
     }
