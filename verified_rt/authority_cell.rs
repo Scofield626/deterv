@@ -219,11 +219,6 @@ pub(crate) enum PriorCell {
     Predecessor(Arc<AuthorityCell>),
 }
 
-pub(crate) tracked enum PriorToken {
-    Initial(Permit),
-    Predecessor(AuthorityProtocol::take_cap),
-}
-
 impl PriorCell {
     pub(crate) open spec fn slot(&self) -> (ObjId, SeqNum) {
         match self {
@@ -239,61 +234,20 @@ impl PriorCell {
         }
     }
 
-    pub(crate) open spec fn accepts(&self, token: PriorToken) -> bool {
-        match (self, token) {
-            (Self::Initial(ids), PriorToken::Initial(permit)) => permit.wf() && permit.obj == ids@.0
-                && permit.version().value == INITIAL_VERSION && permit.auth_id == ids@.1,
-            (Self::Predecessor(cell), PriorToken::Predecessor(cap)) => cap.instance_id()
-                == cell.inst_id() && cap.value(),
-            _ => false,
-        }
-    }
-
+    /// The worker holds this cell's take capability, or the initial permit for its object.
     pub(crate) open spec fn accepts_input(
         &self,
         cap: Option<AuthorityProtocol::take_cap>,
         initial: vstd::imap::IMap<ObjId, Permit>,
     ) -> bool {
         match self {
-            Self::Initial(ids) => initial.contains_key(ids@.0) && self.accepts(
-                PriorToken::Initial(initial[ids@.0]),
+            Self::Initial(ids) => initial.contains_key(ids@.0) && permit_for(
+                initial[ids@.0],
+                self.slot(),
+                ids@.1,
             ),
-            Self::Predecessor(_) => cap is Some && self.accepts(
-                PriorToken::Predecessor(cap->Some_0),
-            ),
-        }
-    }
-
-    pub(crate) async fn wait_and_take(&self, token: Tracked<PriorToken>) -> (result: Tracked<
-        Permit,
-    >)
-        requires
-            self.accepts(token@),
-        ensures
-            permit_for(result@, self.slot(), self.auth_id()),
-    {
-        let Tracked(token) = token;
-        match self {
-            Self::Initial(_) => {
-                let tracked permit = match token {
-                    PriorToken::Initial(permit) => permit,
-                    _ => {
-                        assert(false);
-                        vstd::pervasive::proof_from_false()
-                    },
-                };
-                Tracked(permit)
-            },
-            Self::Predecessor(cell) => {
-                let tracked cap = match token {
-                    PriorToken::Predecessor(cap) => cap,
-                    _ => {
-                        assert(false);
-                        vstd::pervasive::proof_from_false()
-                    },
-                };
-                cell.wait_and_take(Tracked(cap)).await
-            },
+            Self::Predecessor(cell) => cap is Some && cap->Some_0.instance_id() == cell.inst_id()
+                && cap->Some_0.value(),
         }
     }
 }

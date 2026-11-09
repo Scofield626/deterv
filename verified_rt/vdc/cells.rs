@@ -11,9 +11,7 @@ use super::task_spec::TaskSpec;
 use crate::framework::permissions::Permit;
 use crate::framework::store::objs_of;
 use crate::framework::types::*;
-use crate::verified_rt::authority_cell::{
-    cell_ids, lemma_cell_ids_push, AuthorityCell, PriorCell, PriorToken,
-};
+use crate::verified_rt::authority_cell::{cell_ids, lemma_cell_ids_push, AuthorityCell, PriorCell};
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -62,14 +60,15 @@ impl TaskCells {
             0 <= i < inputs.len() ==> {
                 &&& self.prior_cells[i].slot() == inputs[i]
                 &&& self.prior_cells[i].auth_id() == auth_ids[inputs[i].0]
-                &&& (self.prior_cells[i] is Initial <==> inputs[i].1.value == INITIAL_VERSION)
-                &&& match self.prior_take_caps@[i] {
-                    Some(cap) => self.prior_cells[i].accepts(PriorToken::Predecessor(cap)),
-                    None => self.prior_cells[i] is Initial,
-                }
-                // Each predecessor is the recorded cell for its slot.
+                &&& (self.prior_cells[i] is Initial <==> inputs[i].1.value
+                    == INITIAL_VERSION)
+                // Each predecessor is the recorded cell for its slot, with its take capability.
                 &&& self.prior_cells[i] is Predecessor ==> ids.contains_key(inputs[i])
                     && self.prior_cells[i]->Predecessor_0.inst_id() == ids[inputs[i]]
+                    && self.prior_cells[i].accepts_input(
+                    self.prior_take_caps@[i],
+                    self.initial_permits@,
+                )
                 &&& self.next_cells[i].slot() == (inputs[i].0, inputs[i].1.next_spec())
                 &&& self.next_cells[i].auth_id() == auth_ids[inputs[i].0]
                 &&& self.next_publish_caps@[i].instance_id() == self.next_cells[i].inst_id()

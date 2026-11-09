@@ -10,7 +10,7 @@ use crate::verified_rt::authority_cell::{cell_ids, distinct_slots, AuthorityCell
 use crate::verified_rt::authority_protocol::{permit_for, AuthorityProtocol};
 use vstd::imap::IMap;
 use vstd::prelude::*;
-use vstd::seq::{group_seq_lemmas, Seq};
+use vstd::seq::Seq;
 
 verus! {
 
@@ -79,7 +79,6 @@ pub(super) fn publish_successor_cells<V>(
     let tracked mut receipts = IMap::<ObjKey, Receipt>::tracked_empty();
     let PermitList { len: _, permits: Tracked(mut permit_seq) } = advanced;
     let cell_len = cells.len();
-    broadcast use group_seq_lemmas;
     // Publish in reverse order so removing tokens preserves the remaining indices.
 
     let mut remaining = cell_len;

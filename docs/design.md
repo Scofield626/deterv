@@ -260,7 +260,7 @@ Explicit shutdown drains queued and detached tasks.
 Both spawn methods share registration and worker construction in `spawn_task_impl`.
 Its private `detached` flag selects pool submission with or without a result channel.
 `Authorities` holds shared authority handles; spawning borrows it without mutation.
-`TaskRegistration` carries dependency cells and tracked authority handles in task order.
+The worker receives the task's `TaskCells` and its tracked authority handles, both in task order.
 
 ```rust
 // Coordinator (sequential, defines the reference order)
@@ -276,11 +276,9 @@ fn Runtime::spawn(&mut self, task_spec, task_id, task: T)
 }
 
 // Worker (concurrent, parallel execution)
-async fn run_registered_task(store, task_id, obj_versions, registration, body)
+async fn run_registered_task(store, task_id, obj_versions, cells, authority_handles, body)
 {
-    let TaskRegistration {
-        cells, authority_handles: Tracked(authority_handles)
-    } = registration;
+    let Tracked(authority_handles) = authority_handles;
     let permits = wait_and_take_prior_permits(cells).await; // exact published permits
     let mut view = TaskStore::new(&store, &obj_versions);
     let (value, writes) = body.run(&mut view);

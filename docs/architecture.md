@@ -27,7 +27,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` joins tasks under a frontier invariant, then applies `lemma_serial_values` |
 | `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, authorities, and one handle per spawned task behind `wf`; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts |
 | `verified_rt/task/mod.rs` | Task handles and their crate-internal join |
-| `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
+| `verified_rt/task/spec.rs` | Successor slots and the worker's committed-writes contract |
 | `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
 | `verified_rt/task/spawn.rs` | Register, execute, and commit each task, then publish its completion |
 | `verified_rt/vdc/controller.rs` | Controller construction, task-ID allocation, and cell creation |
