@@ -1,5 +1,6 @@
-//! Remora's stateful execution path.
+//! Remora's stateful execution path, ported to deterv's types.
 pub mod networking;
+pub mod versioned_dependency_controller;
 
 /// Default channel size for communication between components.
 pub const DEFAULT_CHANNEL_SIZE: usize = 100_000;
