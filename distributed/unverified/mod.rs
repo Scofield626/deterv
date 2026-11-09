@@ -4,6 +4,7 @@
 //! - A proxy sends no result for a transaction whose input versions differ from the assigned ones.
 pub mod api;
 pub mod networking;
+pub mod primary;
 pub mod proxy;
 pub mod versioned_dependency_controller;
 
