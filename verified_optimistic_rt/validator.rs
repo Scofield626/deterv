@@ -6,10 +6,11 @@ use super::workers::{merge_exclusive, submit_epoch};
 use super::EpochOutput;
 use crate::framework::proof::history::lemma_append;
 use crate::framework::spec::history::{replay, traced_task_ok};
+use crate::framework::spec::runtime::no_panics;
 use crate::framework::spec::task::{apply_writes, Task};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
-use crate::verified_rt::pool::{no_pool_job_panics, Joins, PoolHandle, TrustedPool};
+use crate::verified_rt::pool::{Joins, TrustedPool};
 use std::sync::Arc;
 use vstd::prelude::*;
 
@@ -45,8 +46,7 @@ pub fn run_epoch<
         // At most one retry per task, so at most `2 * tasks.len()` task executions.
         out is Ok ==> out->Ok_0.retries() <= tasks.len(),
         out is Ok ==> epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty(),
-        no_pool_job_panics() && (forall|j: int|
-            0 <= j < tasks.len() ==> no_panic(#[trigger] tasks@[j])) ==> out is Ok,
+        no_panics(tasks@) ==> out is Ok,
 {
     // Submit all tasks before committing, so workers speculate while the validator commits.
     let jobs = submit_epoch(store, pool, tasks);
@@ -67,8 +67,8 @@ pub fn run_epoch<
     for job in commit: jobs.into_iter()
         invariant
             joins.count() == commit.index(),
-            failure is None ==> prefix.results.len() == commit.index() && prefix.retries@
-                <= commit.index(),
+            prefix.retries@ <= commit.index(),
+            failure is None ==> prefix.results.len() == commit.index(),
             jobs.len() == tasks.len(),
             forall|j: int| 0 <= j < jobs.len() ==> (#[trigger] jobs@[j]).index() == j,
             forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
@@ -78,20 +78,12 @@ pub fn run_epoch<
                     store.values(),
                 ),
             // Only a panic records a failure.
-            no_pool_job_panics() && (forall|j: int|
-                0 <= j < tasks.len() ==> no_panic(#[trigger] tasks@[j])) ==> failure is None,
+            no_panics(tasks@) ==> failure is None,
             prefix.wf(tasks@, store, epoch_local_committed),
     {
+        let joined = job.join_next(Tracked(&mut joins));
         if failure.is_none() {
-            failure = prefix.commit_next(
-                job,
-                Tracked(&mut joins),
-                store,
-                epoch_local_committed,
-                Ghost(tasks@),
-            ).err();
-        } else {
-            let _ = job.join_next(Tracked(&mut joins));
+            failure = prefix.commit_next(joined, store, epoch_local_committed, Ghost(tasks@)).err();
         }
     }
     if let Some(error) = failure {
@@ -120,39 +112,35 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
         &&& committed_executions::<S, T, R>(committed, tasks, self.results@, store.values())
     }
 
-    /// Join the next task, accept or retry it once, and extend the committed prefix by one.
+    /// Validate the next task's joined speculation, retry it once if stale, and commit it.
     fn commit_next(
         &mut self,
-        job: PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>,
-        Tracked(joins): Tracked<&mut Joins>,
+        joined: Result<(T, Option<Speculation<T, S::Value, R>>), String>,
         store: &StoreHandle<S, Optimistic>,
         epoch_local_committed: &mut StoreHandle<S, Optimistic>,
         Ghost(tasks): Ghost<Seq<T>>,
     ) -> (out: Result<(), String>)
         requires
-            job.index() == old(joins).count(),
             old(self).results.len() < tasks.len(),
             old(self).wf(tasks, store, old(epoch_local_committed)),
-            // The next job belongs to the next input task, which is invoked again on retry.
-            forall|joined: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
-                job.predicate(joined) ==> speculated::<S, T, R>(
-                    joined,
-                    tasks[old(self).results.len() as int],
-                    store.values(),
-                ),
+            // The speculation belongs to the next input task, which a retry invokes again.
+            joined matches Ok(joined) ==> speculated::<S, T, R>(
+                joined,
+                tasks[old(self).results.len() as int],
+                store.values(),
+            ),
         ensures
-            joins.count() == old(joins).count() + 1,
-            no_pool_job_panics() && no_panic(tasks[old(self).results.len() as int]) ==> out is Ok,
+            joined is Ok && no_panic(tasks[old(self).results.len() as int]) ==> out is Ok,
             // A successful step commits one more task.
             out is Ok ==> self.results.len() == old(self).results.len() + 1,
             self.retries@ <= old(self).retries@ + 1,
             self.wf(tasks, store, epoch_local_committed),
     {
-        // Join and validate the next speculation, retrying once if its reads are stale.
+        // Validate the joined speculation, retrying once if its reads are stale.
         // Failure returns before storage, results, or execution evidence change.
         let i = self.results.len();
         let speculation = match accept_speculation(
-            job.join_next(Tracked(joins)),
+            joined,
             store,
             epoch_local_committed,
             Ghost(tasks[i as int]),

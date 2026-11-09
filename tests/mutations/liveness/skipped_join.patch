@@ -2,20 +2,15 @@
 diff --git a/verified_rt/task/mod.rs b/verified_rt/task/mod.rs
 --- a/verified_rt/task/mod.rs
 +++ b/verified_rt/task/mod.rs
-@@ -166,16 +166,7 @@
+@@ -146,11 +146,7 @@
              },
              result is Ok ==> result->Ok_0 == self.result(),
      {
--        match self.handle.join_next(Tracked(joins)) {
--            Ok((value, completion)) => {
--                let Tracked(done) = completion;
--                proof {
--                    state.record_completion(done);
--                }
--                Ok(value)
--            },
--            Err(error) => Err(error),
+-        let (value, Tracked(done)) = self.handle.join_next(Tracked(joins))?;
+-        proof {
+-            state.record_completion(done);
 -        }
+-        Ok(value)
 +        Err("skipped join".to_string())
      }
  }

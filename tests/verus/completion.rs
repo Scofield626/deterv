@@ -82,13 +82,7 @@ pub proof fn self_wait()
 {
     let jobs = Jobs { count: 1, waits: |p: int, q: int| p == q };
     let run = |i: nat| Step { finished: ISet::empty(), joined: 0 };
-    assert forall|p: int, i: nat| 0 <= p < jobs.count implies !#[trigger] ready(
-        jobs,
-        p,
-        run(i).finished,
-    ) by {
-        assert((jobs.waits)(p, p));
-    }
+    assert((jobs.waits)(0, 0));
     assert(env(jobs, run));
 }
 

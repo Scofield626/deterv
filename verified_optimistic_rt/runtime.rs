@@ -4,7 +4,7 @@
 //! `submit` queues each task in the in-flight epoch; once the epoch holds `epoch_size` tasks, it
 //! seals and runs. `finish` seals a partial epoch.
 use super::{run_epoch, EpochOutput};
-use crate::framework::proof::liveness::{acyclic, lemma_joins_all};
+use crate::framework::proof::liveness::lemma_joins_all;
 use crate::framework::spec::liveness::Jobs;
 use crate::framework::spec::runtime::{no_panics, DeterministicRuntime};
 use crate::framework::spec::task::{
@@ -129,8 +129,6 @@ impl<'a, S, T> DeterministicRuntime<S, T> for Runtime<'a, S, T> where
     }
 
     proof fn lemma_live(&self) {
-        // A speculation awaits no other job, so each job awaits only earlier jobs.
-        assert(acyclic(self.jobs()));
         lemma_joins_all(self.jobs());
     }
 

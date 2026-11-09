@@ -146,16 +146,11 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             },
             result is Ok ==> result->Ok_0 == self.result(),
     {
-        match self.handle.join_next(Tracked(joins)) {
-            Ok((value, completion)) => {
-                let Tracked(done) = completion;
-                proof {
-                    state.record_completion(done);
-                }
-                Ok(value)
-            },
-            Err(error) => Err(error),
+        let (value, Tracked(done)) = self.handle.join_next(Tracked(joins))?;
+        proof {
+            state.record_completion(done);
         }
+        Ok(value)
     }
 }
 

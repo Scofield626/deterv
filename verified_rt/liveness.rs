@@ -55,8 +55,7 @@ pub proof fn lemma_frontier_monotone(log: Seq<Transaction>, done: ISet<TaskId>, 
     lemma_frontier(log, later);
 }
 
-/// The worker for log position `p` awaits the worker for `q` when `q` is the last task before `p`
-/// to access an object that `p` accesses: that worker publishes the cell `p` takes.
+/// Worker `p` awaits worker `q` if `q` is the last task before `p` to access an object of `p`.
 pub open spec fn awaits(log: Seq<Transaction>, p: int, q: int) -> bool {
     exists|obj: ObjId|
         #[trigger] log[p].access_set.contains(obj) && last_accessor(log.take(p), obj) == Some(q)
@@ -68,14 +67,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
         ensures
             acyclic(self.jobs()),
     {
-        let log = self.state().log();
-        assert forall|p: int, q: int| 0 <= p < log.len() && #[trigger] awaits(log, p, q) implies 0
-            <= q < p by {
-            let obj = choose|obj: ObjId|
-                #[trigger] log[p].access_set.contains(obj) && last_accessor(log.take(p), obj)
-                    == Some(q);
-            lemma_last_accessor(log.take(p), obj);
-        }
+        broadcast use lemma_last_accessor;
     }
 }
 
@@ -133,7 +125,6 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         }
 
         // Frontier induction: each join moves the frontier past the joined task.
-
         let tracked mut joins = Joins::new();
         let mut results = Vec::new();
         for handle in join: handles.into_iter()
@@ -161,8 +152,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         {
             let ghost before = state.completed();
             proof {
-                // Job `k` awaits only earlier jobs, which are behind the frontier and completed, so
-                // its inputs have receipts.
+                // Job `k` awaits only earlier jobs, which completed, so its inputs have receipts.
                 let k = join.index() as int;
                 lemma_frontier(log, state.completed());
                 old(self).lemma_acyclic();
@@ -170,11 +160,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
                     awaits(log, k, q) ==> (old(self).jobs().waits)(k, q));
                 state.lemma_inputs_published(k);
             }
-            let value = match handle.join_with_state(Tracked(state), Tracked(&mut joins)) {
-                Ok(value) => value,
-                Err(error) => return Err(error),
-            };
-            results.push(value);
+            results.push(handle.join_with_state(Tracked(state), Tracked(&mut joins))?);
             proof {
                 // Recording the joined task keeps the join index at or below the frontier.
                 lemma_frontier_monotone(log, before, state.completed());

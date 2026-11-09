@@ -37,8 +37,7 @@ proof fn lemma_joined(jobs: Jobs, run: spec_fn(nat) -> Step, n: nat) -> (i: nat)
     }
 }
 
-/// If each job awaits only earlier jobs, every run in the environment reaches a step where
-/// `finish` has joined every job.
+/// If each job awaits only earlier jobs, `finish` joins every job in every run in the environment.
 pub proof fn lemma_joins_all(jobs: Jobs)
     requires
         acyclic(jobs),

@@ -1,4 +1,4 @@
-# expect: verified_optimistic_rt/runtime.rs: assertion failed
+# expect: verified_optimistic_rt/runtime.rs: precondition not satisfied
 --- a/verified_optimistic_rt/runtime.rs
 +++ b/verified_optimistic_rt/runtime.rs
 @@ -125,7 +125,7 @@

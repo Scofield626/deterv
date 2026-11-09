@@ -1,11 +1,11 @@
 # expect: verified_rt/liveness.rs: precondition not satisfied
 --- a/verified_rt/liveness.rs
 +++ b/verified_rt/liveness.rs
-@@ -126,6 +126,7 @@
+@@ -159,6 +159,7 @@
                  assert(forall|q: int| #[trigger]
                      awaits(log, k, q) ==> (old(self).jobs().waits)(k, q));
                  state.lemma_inputs_published(k);
 +                joins = Joins::new();
              }
-             let value = match handle.join_with_state(Tracked(state), Tracked(&mut joins)) {
-                 Ok(value) => value,
+             results.push(handle.join_with_state(Tracked(state), Tracked(&mut joins))?);
+             proof {

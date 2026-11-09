@@ -1,9 +1,9 @@
 # expect: verified_rt/vdc/spec.rs: assertion failed
 --- a/verified_rt/liveness.rs
 +++ b/verified_rt/liveness.rs
-@@ -20,8 +20,7 @@
- /// The worker for log position `p` awaits the worker for `q` when `q` is the last task before `p`
- /// to access an object that `p` accesses: that worker publishes the cell `p` takes.
+@@ -57,8 +57,7 @@
+ 
+ /// Worker `p` awaits worker `q` if `q` is the last task before `p` to access an object of `p`.
  pub open spec fn awaits(log: Seq<Transaction>, p: int, q: int) -> bool {
 -    exists|obj: ObjId|
 -        #[trigger] log[p].access_set.contains(obj) && last_accessor(log.take(p), obj) == Some(q)

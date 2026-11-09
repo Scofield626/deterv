@@ -404,8 +404,7 @@ impl VdcState {
             ) > 0 ==> self.receipt_slots().contains((obj, version_after(self.log(), p, obj)))
     }
 
-    /// Registration lemma: once the tasks that the task at `p` awaits complete, each of its inputs
-    /// has a receipt.
+    /// Once the tasks that the task at `p` awaits complete, each of its inputs has a receipt.
     pub proof fn lemma_inputs_published(self, p: int)
         requires
             self.wf(),

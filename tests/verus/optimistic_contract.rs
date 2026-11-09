@@ -158,17 +158,15 @@ pub fn sealed_epochs(
         reveal_with_fuel(values_after, 2);
         reveal_with_fuel(apply_writes, 2);
     }
-    if let Some(Ok(_)) = rt.submit(task) {
-        if let Ok(_) = rt.finish() {
-            let results = match rt.submit(task) {
-                Some(results) => results,
-                None => rt.finish(),
-            };
-            // The second epoch's task reads the first one's write.
-            if let Ok(results) = results {
-                assert(results@[0] == Some(7u64));
-            }
-        }
+    let first = rt.submit(task);
+    let empty = rt.finish();
+    let results = match rt.submit(task) {
+        Some(results) => results,
+        None => rt.finish(),
+    };
+    // If every seal succeeds, the second epoch's task reads the first one's write.
+    if let (Some(Ok(_)), Ok(_), Ok(results)) = (first, empty, results) {
+        assert(results@[0] == Some(7u64));
     }
 }
 

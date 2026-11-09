@@ -477,19 +477,7 @@ The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the 
 
 #### Optimistic liveness
 
-`run_epoch` joins speculations in input order by prefix induction.
-Its loop invariant keeps the committed prefix at the join index: the `k`-th join commits task `k`.
-`commit_next` is the step: it joins speculation `k`, validates it or retries it once on the validator, and commits the accepted execution.
-It extends the sequential history through `lemma_append` and establishes storage values for the extended prefix.
-A speculation awaits no other job, so `acyclic(jobs())` holds and every speculation can finish at every step.
-The retry runs after every earlier task has committed, and no commit races with it, so it needs no second validation.
-The ghost `retries` count grows by at most one per step, so `run_epoch` ensures at most `n` retries: at most `2n` task executions per epoch.
-When no pool job panics and no input task panics, `run_epoch` can return only `Ok`: a stale read is retried, never failed.
-The validator's loop drains later joins after a failure.
-Verus rejects these mutations:
-- `skipped_retry` fails a stale task instead of retrying it;
-- `second_retry` retries a stale task twice;
-- `missing_completion` breaks the step's prefix advancement.
+Verus proves that, when no pool job panics and no input task panics, `run_epoch` can return only `Ok`: a stale read is retried, never failed.
 
 The runtime completion theorem, the optimistic `Runtime::finish` in `verified_optimistic_rt/runtime.rs`, composes completion with serial results for generic storage, results, and tasks.
 `submit` queues each task in the in-flight epoch; once it holds `epoch_size` tasks, `submit` seals it and returns its results, and `finish` seals a partial one.
@@ -507,7 +495,6 @@ The [liveness theorem](#liveness) rests on the assumptions below.
 | B5 | The validator never runs on a pool worker. `PoolHandle::join_next` blocks the calling thread, so a validator on the only worker of `pool` would wait for speculation jobs that never run. | Caller of `run_epoch` |
 | B6 | For `Ok`: submission, allocation, trusted storage operations, and destructors outside `invoke_task` finish normally. Reclamation has only the validator's remaining `Arc`, as argued above. | `TrustedPool::submit_job` and `WorkerPool::execute`; trusted storage operations; `merge_exclusive`; allocation and destruction |
 
-Verus does not rule out a panic in verified code, for example through `Vec::with_capacity(usize::MAX)` or the `Vec::push` in `ReadView::get`; P, N, and T in the [liveness](#liveness) table exclude it.
 As a runtime check, the smoke test in `tests/verified_runtime/optimistic.rs` runs this code, including a stale retry, and unwraps each epoch result.
 
 ## Pessimistic liveness assumptions
@@ -531,19 +518,7 @@ The [liveness theorem](#liveness) rests on the assumptions below.
 | A5 | The coordinator never runs on a pool worker | Coordinator code, whose `join` calls block their thread |
 | A6 | Submission, allocation, notification, and destruction finish normally | Pool submission, allocations, wakeups, and destructors of storage, tasks and their captured values, task results, and store values |
 
-`Runtime::finish` joins tasks in log order by frontier induction.
-`frontier(log, done)` is the earliest log position whose task is not in `done`, or the log length when every task is done.
-`lemma_frontier_monotone` shows that a growing done set never moves the frontier back, and that completing the frontier task moves it forward.
-Workers can complete tasks out of order, so one completion can move the frontier past several positions.
-For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6.
-`frontier_skips_done_tasks` in `tests/verus/completion.rs` checks this example at 0-based positions 3 and 5.
-The loop invariant keeps the join index at or below the frontier of `state().completed()`, which each join extends by the joined task.
-`join_with_state` requires receipts for the task's inputs, so producers join first.
-`lemma_producer` shows that each input's producer, the last earlier task that accesses its object, precedes its consumer.
-`lemma_acyclic` lifts this to `jobs()`: every job that job `k` awaits is below `k`, so it is behind the frontier and has completed.
-`lemma_inputs_published` then finds each input's receipt before every join.
-
-Verus also checks the following facts behind R and D below.
+Verus checks the following facts behind R in the [liveness](#liveness) table.
 Each task completion carries one receipt per successor cell, and each receipt comes from the cell's atomic publication and a signal of its wakeup.
 Each cell's TSM instance has one `wakeup_cap`, which `Wakeup::new` consumes, so the taker awaits the wakeup that publication signals.
 Each cell is awaited at most once, and registration gives each task the recorded cell of every input slot above the initial version.
@@ -556,87 +531,60 @@ The `cross_worker_wakes` smoke case exercises that wakeup.
 
 ## Liveness
 
-Each runtime proves `lemma_live`, an obligation of `DeterministicRuntime`, by `lemma_joins_all` (triggers omitted):
+`DeterministicRuntime::lemma_live` requires `wf()` and ensures `jobs().count == tasks().len()` and `joins_all(jobs())`, which the trusted `framework/spec/liveness.rs` defines:
 
-```rust
-// framework/spec/liveness.rs (trusted)
-pub ghost struct Jobs { pub count: nat, pub waits: spec_fn(int, int) -> bool }
-pub ghost struct Step { pub finished: ISet<int>, pub joined: nat }
+- `Jobs { count, waits }`: jobs `0..count` in the order that `finish` joins them; job `p` awaits job `q` only if `waits(p, q)`.
+- A run maps each step to a `Step { finished, joined }`: the finished jobs and how many jobs `finish` has joined.
+- `env(jobs, run)`: `finished` and `joined` only grow; a job whose awaited jobs have finished (`ready`) finishes at some step; once the job that `finish` is joining has finished, `joined` grows at some step.
+- `joins_all(jobs)`: every run in `env` reaches a step where `joined >= count`.
 
-pub open spec fn ready(jobs: Jobs, p: int, finished: ISet<int>) -> bool {
-    forall|q: int| (jobs.waits)(p, q) ==> finished.contains(q)
-}
+Both runtimes prove `lemma_live` with `lemma_joins_all` in `framework/proof/liveness.rs`, which requires `acyclic(jobs)`: each job awaits only earlier jobs.
+Between joins and after the last join, `finish` runs verified code, whose loops terminate, and trusted calls, which T assumes return, so it returns once it has joined every job.
+No assumption bounds step counts, so neither does the theorem.
 
-pub open spec fn env(jobs: Jobs, run: spec_fn(nat) -> Step) -> bool {
-    &&& forall|i: nat, j: nat| i <= j ==> run(i).finished.subset_of(run(j).finished)
-            && run(i).joined <= run(j).joined
-    &&& forall|p: int, i: nat| 0 <= p < jobs.count && ready(jobs, p, run(i).finished)
-            ==> exists|j: nat| run(j).finished.contains(p)
-    &&& forall|i: nat| run(i).joined < jobs.count && run(i).finished.contains(run(i).joined as int)
-            ==> exists|j: nat| run(j).joined > run(i).joined
-}
-
-pub open spec fn joins_all(jobs: Jobs) -> bool {
-    forall|run: spec_fn(nat) -> Step| env(jobs, run) ==> exists|i: nat| run(i).joined >= jobs.count
-}
-
-// framework/spec/runtime.rs (trusted), in DeterministicRuntime
-spec fn jobs(&self) -> Jobs;
-proof fn lemma_live(&self)
-    requires self.wf(),
-    ensures self.jobs().count == self.tasks().len(), joins_all(self.jobs());
-
-// framework/proof/liveness.rs (checked)
-pub proof fn lemma_joins_all(jobs: Jobs)
-    requires acyclic(jobs),  // each job awaits only earlier jobs
-    ensures joins_all(jobs);
-```
-
-A run maps each step to the jobs that have finished and the number of joins `finish` has made.
-The theorem: every run in the environment reaches a step where `finish` has joined all tasks.
-Between joins and after the last join, `finish` runs verified code, which terminates, and trusted calls under T, so it returns at that step.
-It is unbounded, "at some step", because A1–A6 and B1–B6 bound no step counts.
-The conclusion reads `joined >= count` because `env` does not bound the joined count.
-`lemma_joined` inducts on `n`: once jobs `0..n-1` have finished and `n - 1` have been joined, job `n - 1` is ready, so it finishes and `finish` joins it.
-
-R and J restate A1–A6 and B1–B6 per job, so each is stronger than any one of those rows.
-The Trust column lists the steps from those rows to R and J that Verus checks; an auditor checks the rest of the composition.
-
-| ID | Verus encoding | Composed from | Trust |
+| ID | Assumption | Source | Checked by Verus |
 |---|---|---|---|
-| R | `env`'s first two clauses: finished jobs stay finished, and a job whose awaited jobs have all finished finishes at some step | PES: A1, A2, A3, A4, A6. OPT: B1, B2, B3, B6 | Hypothesis of `joins_all`. PES: Verus checks that once the tasks that task `p` `awaits` have completed, each cell `p` takes has a receipt (`lemma_inputs_published`), and that a worker returns only with a receipt, made by publication and a signal, for each successor cell. An auditor checks that the waits on those cells then complete (A2), that the body, storage, and publication return (A3, A4, A6), and that the pool runs the job (A1). |
-| J | `env`'s first and third clauses: the joined count only grows, and once the job `finish` is joining finishes, the count grows | A1 (delivery), A5; B1, B5 | Hypothesis of `joins_all`. Verus checks that every join takes the handle whose index is its caller's `Joins` count. An auditor checks that `joined` is that count and that the join returns once its job finishes (A1, A5). |
-| D | job `p` awaits job `q` only if `jobs().waits(p, q)` | PES: a worker awaits only its predecessor cells. OPT: a speculation has no `.await`. | PES: `finish` discharges each join's input-receipt precondition through `jobs()`, so Verus rejects a `jobs()` that omits a producer (`wait_free_jobs`). An auditor checks that a worker awaits only its predecessor cells and that a speculation awaits nothing. |
-| P | `no_pool_job_panics()` | A1's and B1's no-panic clauses | Hypothesis of `finish`'s `Ok` clause; R and J hold only under it. A panic in verified pool-job code, such as a failed allocation in a worker or a speculation, falsifies P, so it is outside the theorem. |
-| N | `no_panic(task)` | B4 | Hypothesis of `finish`'s `Ok` clause; a task panic, including one in a verified storage read, ends an optimistic epoch with `Err`. |
-| T | Other trusted calls return: `Vec` and `Arc` operations, `invoke_task`, storage operations, and `merge_exclusive` | A3, A6; B2, B3, B6 | Verus reads trusted contracts as total. A panic in verified coordinator code, such as an allocation in `finish` or the validator, unwinds out of `finish`; A6 and B6 exclude it, so it is also outside the theorem. |
-| Termination | Every exec loop has `decreases`; `verus-check.sh` rejects `exec_allows_no_decreases_clause` and `assume_termination` | the tool | Soundness of Verus and Z3 at the pinned version. |
+| R | `env`'s first two clauses: finished jobs stay finished, and a ready job finishes | A1–A4, A6; B1–B3, B6 | PES: a job whose awaited jobs have completed holds a receipt for each cell it takes, and a worker returns only after it publishes and signals every successor cell |
+| J | `env`'s first and third clauses: `joined` only grows, and grows once the job being joined finishes | A1, A5; B1, B5 | the `k`-th join takes the handle with index `k`: joins go through `join_next` with one `Joins` count |
+| D | job `p` awaits job `q` only if `jobs().waits(p, q)` | PES: a worker awaits only its predecessor cells. OPT: a speculation has no `.await` | PES: `finish` derives each join's receipts through `jobs().waits`, so it names every producer |
+| P | `no_pool_job_panics()` | A1, B1 | hypothesis of `finish`'s `Ok` clause |
+| N | `no_panic(task)` for every task | B4 | hypothesis of `finish`'s `Ok` clause |
+| T | trusted calls return: `Vec` and `Arc` operations, `invoke_task`, storage operations, and `merge_exclusive` | A3, A6; B2, B3, B6 | none; Verus reads trusted contracts as total |
+| Termination | every exec loop has `decreases` | the tool | `verus-check.sh` rejects `exec_allows_no_decreases_clause` and `assume_termination` |
 
-The theorem is tied to `finish`'s code as follows:
+R and J restate the A and B rows per job; an auditor checks what the last column leaves out.
+No ghost state records the run; R and J assume that the real execution is one.
+Verus does not rule out a panic in verified code, such as a failed allocation or the `Vec::push` in `ReadView::get`.
+Such a panic in a pool job or a task falsifies P or N; in `finish` or the validator, it unwinds out of `finish`, which A6 and B6 exclude.
 
-- Both `finish`es join only through `join_next` with one `Joins` count, so their `k`-th join takes the handle with index `k`.
-- PES: `spawn` gives the worker for log position `k`, job `k` of `jobs()`, index `k`, and `handles_match_log` keeps it.
-  `finish` proves job `k` ready from its frontier invariant and `lemma_acyclic`, then applies `lemma_inputs_published` to join it.
-- OPT: `submit_epoch` gives task `j`'s speculation index `j`, and no job awaits another.
-  `run_epoch` joins by prefix induction and retries each task at most once, so the work between joins terminates.
-- No ghost state records the run; R and J assume that the real execution is a run in the environment.
+The pessimistic `finish` joins in log order by frontier induction.
+`frontier(log, done)` is the earliest log position whose task is not in `done`.
+`lemma_frontier_monotone` shows that a growing done set never moves the frontier back, and that completing the frontier task moves it forward.
+Workers complete tasks out of order, so one completion can move the frontier past several positions.
+For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6; `frontier_skips_done_tasks` in `tests/verus/completion.rs` checks this.
+The loop invariant keeps the join index `k` at or below the frontier of `state().completed()`, and `handles_match_log` gives handle `k` index `k`.
+`lemma_acyclic` proves `acyclic(jobs())`: a task awaits only the last earlier task to access each of its objects.
+So every job that job `k` awaits is behind the frontier and has completed, and `lemma_inputs_published` supplies the receipts that its join requires.
 
-Mutations that Verus rejects:
+The optimistic `run_epoch` joins in input order by prefix induction.
+`submit_epoch` gives task `k`'s speculation index `k`, and no speculation awaits another job, so `acyclic(jobs())` holds.
+The loop invariant keeps the committed prefix at the join count while no failure occurs: the `k`-th join commits task `k`.
+`commit_next` validates the joined speculation, retries it once on the validator if a read is stale, and commits it, extending the sequential history through `lemma_append`.
+A ghost `retries` count grows by at most one per join, so `run_epoch` ensures `retries() <= tasks.len()`: at most `2n` task executions for `n` tasks.
 
-- `liveness/self_wait`: a worker awaits itself, so `lemma_acyclic` fails.
-- `optimistic/coupled_speculation`: a speculation awaits the next one, so `lemma_joins_all`'s precondition fails.
-- `liveness/wait_free_jobs`: `jobs()` names no waits, so `finish` cannot show that `jobs()` names every task that job `k` `awaits`.
-- `liveness/wait_free_worker`: `awaits` names no producer, so `lemma_inputs_published` fails.
-- `liveness/unordered_join`: `finish` restarts its `Joins` count, so a join's index precondition fails.
-- `liveness/vacuous_jobs`: `jobs()` has no jobs, so `lemma_live`'s count clause fails.
-- `liveness/unconditional_return`: `joins_all` drops `env`, so `lemma_joins_all` fails.
-- `liveness/err_finish` and `optimistic/err_finish`: `finish` always returns `Err`, so its `Ok` clause fails.
+Verus rejects these mutations:
 
-`tests/verus/completion.rs` checks that the theorem is not vacuous:
+- `liveness/self_wait`, `optimistic/coupled_speculation`: a job awaits itself or a later job.
+- `liveness/wait_free_jobs`, `liveness/wait_free_worker`: `jobs()` or `awaits` omits a producer.
+- `liveness/unordered_join`: `finish` restarts its `Joins` count.
+- `liveness/vacuous_jobs`: `jobs()` has no jobs.
+- `liveness/unconditional_return`: `joins_all` drops `env`.
+- `liveness/err_finish`, `optimistic/err_finish`: `finish` always returns `Err`.
+- `optimistic/skipped_retry`, `optimistic/second_retry`: the validator fails a stale task or retries it twice.
+- `optimistic/missing_completion`: a step does not extend the committed prefix.
 
-- `env_run`: for any jobs, some run in the environment starts with no job finished and none joined.
-- `self_wait`: a job that awaits itself does not satisfy `joins_all`.
-- `worker_awaits_producer`: in a two-task log on one object, the second worker awaits the first.
+`tests/verus/completion.rs` checks that the theorem is not vacuous.
+`env_run` builds a run in `env` for any jobs, `self_wait` shows that a job awaiting itself violates `joins_all`, and `worker_awaits_producer` shows that a worker awaits its producer.
 
 ## Open trust-reduction work
 
