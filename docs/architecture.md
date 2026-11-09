@@ -13,13 +13,13 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/spec/sequential.rs` | Reference-log accesses and per-object access counts |
 | `framework/spec/task.rs` | The `Task` and `TaskView` traits, ordered write application, task value contracts, and sequential outputs |
 | `framework/spec/history.rs` | Transactions, length-indexed replay, and sequential histories |
-| `framework/spec/liveness.rs` | Jobs, runs, their environment, and `joins_all`, the liveness statement |
+| `framework/spec/liveness.rs` | Jobs, runs, their environment, and `eventually_complete`, the liveness statement |
 | `framework/spec/runtime.rs` | `DeterministicRuntime`, the top-level result: finishing gives sequential results and stored values, and every run in the environment reaches a step where `finish` has joined all tasks |
 | `theorems.rs` | The two theorems that name each runtime's `DeterministicRuntime` implementation |
 | `framework/proof/sequential.rs` | Lemmas about access counts and predecessor accesses |
 | `framework/proof/task.rs` | Conditional value refinement from execution contracts and read agreement, and lemmas on written and stored values |
 | `framework/proof/history.rs` | The append lemma and the bridge from `replay` to `values_after` |
-| `framework/proof/liveness.rs` | `lemma_joins_all`: if each job awaits only earlier jobs, `joins_all` holds |
+| `framework/proof/liveness.rs` | `lemma_eventually_complete`: if each job awaits only earlier jobs, `eventually_complete` holds |
 | `framework/gsm.rs` | Object-version protocol |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |

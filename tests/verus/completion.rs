@@ -3,7 +3,7 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use framework::spec::liveness::{env, joins_all, ready, Jobs, Step};
+use framework::spec::liveness::{env, eventually_complete, ready, Jobs, Step};
 use framework::spec::runtime::DeterministicRuntime;
 use framework::spec::sequential::{log_task_ids, Transaction};
 use framework::spec::task::Task;
@@ -78,7 +78,7 @@ pub proof fn env_run(jobs: Jobs)
 /// A job that awaits itself never finishes, so `finish` never joins it.
 pub proof fn self_wait()
     ensures
-        !joins_all(Jobs { count: 1, waits: |p: int, q: int| p == q }),
+        !eventually_complete(Jobs { count: 1, waits: |p: int, q: int| p == q }),
 {
     let jobs = Jobs { count: 1, waits: |p: int, q: int| p == q };
     let run = |i: nat| Step { finished: ISet::empty(), joined: 0 };

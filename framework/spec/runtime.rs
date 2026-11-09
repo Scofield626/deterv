@@ -4,7 +4,7 @@
 //! implementing the trait, and Verus checks that implementation's `finish` and `lemma_live`
 //! against it.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
-use super::liveness::{joins_all, Jobs};
+use super::liveness::{eventually_complete, Jobs};
 use super::task::{no_panic, sequential_outputs, task_semantics, values_after, Task, TaskOutput};
 use crate::framework::store::CommitStore;
 use crate::framework::types::ObjId;
@@ -48,7 +48,7 @@ pub trait DeterministicRuntime<S: CommitStore, T: Task<S::Value>> {
             self.wf(),
         ensures
             self.jobs().count == self.tasks().len(),
-            joins_all(self.jobs()),
+            eventually_complete(self.jobs()),
     ;
 
     /// Returns each task's result as if run one at a time, or a panic's message.

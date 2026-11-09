@@ -531,14 +531,14 @@ The `cross_worker_wakes` smoke case exercises that wakeup.
 
 ## Liveness
 
-`DeterministicRuntime::lemma_live` requires `wf()` and ensures `jobs().count == tasks().len()` and `joins_all(jobs())`, which the trusted `framework/spec/liveness.rs` defines:
+`DeterministicRuntime::lemma_live` requires `wf()` and ensures `jobs().count == tasks().len()` and `eventually_complete(jobs())`, which the trusted `framework/spec/liveness.rs` defines:
 
 - `Jobs { count, waits }`: jobs `0..count` in the order that `finish` joins them; job `p` awaits job `q` only if `waits(p, q)`.
 - A run maps each step to a `Step { finished, joined }`: the finished jobs and how many jobs `finish` has joined.
 - `env(jobs, run)`: `finished` and `joined` only grow; a job whose awaited jobs have finished (`ready`) finishes at some step; once the job that `finish` is joining has finished, `joined` grows at some step.
-- `joins_all(jobs)`: every run in `env` reaches a step where `joined >= count`.
+- `eventually_complete(jobs)`: every run in `env` reaches a step where `joined >= count`.
 
-Both runtimes prove `lemma_live` with `lemma_joins_all` in `framework/proof/liveness.rs`, which requires `acyclic(jobs)`: each job awaits only earlier jobs.
+Both runtimes prove `lemma_live` with `lemma_eventually_complete` in `framework/proof/liveness.rs`, which requires `acyclic(jobs)`: each job awaits only earlier jobs.
 Between joins and after the last join, `finish` runs verified code, whose loops terminate, and trusted calls, which T assumes return, so it returns once it has joined every job.
 No assumption bounds step counts, so neither does the theorem.
 
@@ -578,13 +578,13 @@ Verus rejects these mutations:
 - `liveness/wait_free_jobs`, `liveness/wait_free_worker`: `jobs()` or `awaits` omits a producer.
 - `liveness/unordered_join`: `finish` restarts its `Joins` count.
 - `liveness/vacuous_jobs`: `jobs()` has no jobs.
-- `liveness/unconditional_return`: `joins_all` drops `env`.
+- `liveness/unconditional_return`: `eventually_complete` drops `env`.
 - `liveness/err_finish`, `optimistic/err_finish`: `finish` always returns `Err`.
 - `optimistic/skipped_retry`, `optimistic/second_retry`: the validator fails a stale task or retries it twice.
 - `optimistic/missing_completion`: a step does not extend the committed prefix.
 
 `tests/verus/completion.rs` checks that the theorem is not vacuous.
-`env_run` builds a run in `env` for any jobs, `self_wait` shows that a job awaiting itself violates `joins_all`, and `worker_awaits_producer` shows that a worker awaits its producer.
+`env_run` builds a run in `env` for any jobs, `self_wait` shows that a job awaiting itself violates `eventually_complete`, and `worker_awaits_producer` shows that a worker awaits its producer.
 
 ## Open trust-reduction work
 

@@ -1,5 +1,5 @@
 //! The liveness theorem: if each job awaits only earlier jobs, `finish` joins every job.
-use crate::framework::spec::liveness::{env, joins_all, ready, Jobs, Step};
+use crate::framework::spec::liveness::{env, eventually_complete, ready, Jobs, Step};
 use vstd::prelude::*;
 
 verus! {
@@ -10,7 +10,7 @@ pub open spec fn acyclic(jobs: Jobs) -> bool {
 }
 
 /// Some step of a run in the environment has finished jobs `0..n` and joined `n` jobs.
-proof fn lemma_joined(jobs: Jobs, run: spec_fn(nat) -> Step, n: nat) -> (i: nat)
+proof fn lemma_progress(jobs: Jobs, run: spec_fn(nat) -> Step, n: nat) -> (i: nat)
     requires
         acyclic(jobs),
         env(jobs, run),
@@ -23,7 +23,7 @@ proof fn lemma_joined(jobs: Jobs, run: spec_fn(nat) -> Step, n: nat) -> (i: nat)
     if n == 0 {
         0
     } else {
-        let i = lemma_joined(jobs, run, (n - 1) as nat);
+        let i = lemma_progress(jobs, run, (n - 1) as nat);
         // Job `n - 1` awaits only jobs below it, which finished by step `i`.
         assert(ready(jobs, n - 1, run(i).finished));
         let j = choose|j: nat| #[trigger] run(j).finished.contains(n - 1);
@@ -38,15 +38,15 @@ proof fn lemma_joined(jobs: Jobs, run: spec_fn(nat) -> Step, n: nat) -> (i: nat)
 }
 
 /// If each job awaits only earlier jobs, `finish` joins every job in every run in the environment.
-pub proof fn lemma_joins_all(jobs: Jobs)
+pub proof fn lemma_eventually_complete(jobs: Jobs)
     requires
         acyclic(jobs),
     ensures
-        joins_all(jobs),
+        eventually_complete(jobs),
 {
     assert forall|run: spec_fn(nat) -> Step| #[trigger] env(jobs, run) implies exists|i: nat|
         #[trigger] run(i).joined >= jobs.count by {
-        lemma_joined(jobs, run, jobs.count);
+        lemma_progress(jobs, run, jobs.count);
     }
 }
 

@@ -38,7 +38,7 @@ pub open spec fn env(jobs: Jobs, run: spec_fn(nat) -> Step) -> bool {
 }
 
 /// Every run in the environment reaches a step where `finish` has joined every job.
-pub open spec fn joins_all(jobs: Jobs) -> bool {
+pub open spec fn eventually_complete(jobs: Jobs) -> bool {
     forall|run: spec_fn(nat) -> Step| #[trigger]
         env(jobs, run) ==> exists|i: nat| #[trigger] run(i).joined >= jobs.count
 }

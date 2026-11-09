@@ -5,7 +5,7 @@ use super::refinement::lemma_serial_values;
 use super::runtime::Runtime;
 use super::spec::state_after;
 use super::vdc::input_versions;
-use crate::framework::proof::liveness::{acyclic, lemma_joins_all};
+use crate::framework::proof::liveness::{acyclic, lemma_eventually_complete};
 use crate::framework::proof::sequential::lemma_last_accessor;
 use crate::framework::spec::liveness::Jobs;
 use crate::framework::spec::runtime::DeterministicRuntime;
@@ -101,7 +101,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
 
     proof fn lemma_live(&self) {
         self.lemma_acyclic();
-        lemma_joins_all(self.jobs());
+        lemma_eventually_complete(self.jobs());
     }
 
     /// Close registration and join tasks in log order.
