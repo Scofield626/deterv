@@ -32,11 +32,6 @@ pub open spec fn log_has_unique_task_ids(log: Seq<Transaction>) -> bool {
     forall|i: int, j: int| #![auto] (0 <= i < j < log.len()) ==> log[i].task_id != log[j].task_id
 }
 
-/// Log is well-formed (unique task IDs).
-pub open spec fn log_well_formed(log: Seq<Transaction>) -> bool {
-    log_has_unique_task_ids(log)
-}
-
 // =============================================================================
 // PER-OBJECT ACCESS COUNT
 // =============================================================================

@@ -1,0 +1,13 @@
+# expect: verified_rt/task/spawn.rs: postcondition not satisfied
+diff --git a/verified_rt/task/spawn.rs b/verified_rt/task/spawn.rs
+--- a/verified_rt/task/spawn.rs
++++ b/verified_rt/task/spawn.rs
+@@ -152,7 +152,7 @@
+             )
+         };
+     if detached {
+-        Spawned::Detached(pool.submit_detached(worker))
++        Spawned::Detached(pool.submit_detached(|| crate::verified_rt::pool::propagate_panic(String::new())))
+     } else {
+         let handle = pool.submit(worker);
+         Spawned::Joinable(

@@ -47,7 +47,7 @@ Fields not mentioned are unchanged, so no frame condition is written by hand.
 |---|---|---|
 | Trusted code marked in source and counted | `#![cfg_attr(verus_keep_ghost, verus::trusted)]` on trusted files; `scripts/verus-line-count.sh` (#125) | Done |
 | Specifications separated from proofs | `framework/spec` vs `framework/proof`; runtime `spec.rs` vs `refinement.rs` (#130, #131) | Done |
-| L1: name repeated contracts | `spawn_requires` (task/spec.rs) and `registered_task` (vdc/spec.rs) state the spawn contract once | Done |
+| L1: name repeated contracts | `spawn_requires` and `registered_task` (vdc/spec.rs) state the spawn contract once | Done |
 | L2: transitions without hand-written frames | `VdcView` struct updates replace the frame lists | Done |
 | L3: one runtime handle with `wf()` | `Runtime` (verified_rt/runtime.rs) owns the pool, store, controller, its state, and authorities | Done |
 | L4: one trusted statement for both runtimes | `DeterministicRuntime` (framework/spec/runtime.rs); both runtimes' `Runtime::finish` implement it, and `theorems.rs` names them | Done |
@@ -133,7 +133,7 @@ L1 and L2 make this step smaller, because the bundled contract becomes `self.wf(
 
 **Result.**
 `Runtime<S>` in `verified_rt/runtime.rs` owns the pool, the store, the controller, its `VdcState`, and the setup `Authorities`.
-Its open `wf()` is `state().wf()` and `agrees()`, which holds `cells_match`, `allocations_wf`, `Authorities::wf`, and agreement between recorded authority IDs and their handles.
+Its open `wf()` is `state().wf()` and `agrees()`, which holds `cells_match`, `allocations_wf`, and agreement between recorded authority IDs and their handles.
 `Runtime::new` builds the controller, authorities, and initial permits in verified code; the harness `init_runtime` only creates the pool and store.
 Each contract is `self.wf()` plus named predicates.
 `spawn_requires(state, id, view)` now states only the per-task conditions, and `registered_task(old_state, state, ..)` only the change to the history.

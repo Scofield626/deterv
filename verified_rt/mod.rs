@@ -35,7 +35,7 @@
 //!
 //! Workers call `commit_effects` after executing the task body,
 //! which applies writes to the `CommitStore` (trusted runtime) and advances
-//! per-object ghost permits via `AtomicInvariant`/`GhostVar` (verified).
+//! each object's permit through its `AtomicInvariant` (verified).
 //! Setup retains initial permissions in the coordinator's tracked state.
 //! First registration transfers them directly; each worker's `publish_permit` runs the
 //! verified `publish` transition in the atomic store that sets the cell's ready bit, and

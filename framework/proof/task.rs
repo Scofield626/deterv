@@ -1,6 +1,6 @@
 //! Conditional refinement of task executions to sequential value semantics.
 use crate::framework::spec::task::*;
-use crate::framework::store::write_data_objs;
+use crate::framework::store::objs_of;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
@@ -24,21 +24,18 @@ pub proof fn lemma_task_value_refinement<V, R>(
         assert forall|i: int| 0 <= i < prefix.len() implies #[trigger] prefix.take(i)
             == executions.take(i) by {};
         lemma_task_value_refinement(initial, tasks.drop_last(), prefix);
-        assert(execution_outputs(executions) =~= execution_outputs(prefix).push(
-            executions.last().output,
-        ));
     }
 }
 
 /// After `writes`, `obj` holds its last write, or its old value if unwritten.
 pub proof fn lemma_apply_writes_get<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>, obj: ObjId)
     ensures
-        apply_writes(values, writes).get(obj) == if write_data_objs(writes).contains(obj) {
+        apply_writes(values, writes).get(obj) == if objs_of(writes).contains(obj) {
             apply_writes(IMap::empty(), writes).get(obj)
         } else {
             values.get(obj)
         },
-        write_data_objs(writes).contains(obj) ==> apply_writes(values, writes).contains_key(obj),
+        objs_of(writes).contains(obj) ==> apply_writes(values, writes).contains_key(obj),
     decreases writes.len(),
 {
     if writes.len() > 0 {

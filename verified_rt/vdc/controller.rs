@@ -68,7 +68,6 @@ impl Vdc {
             entry.take_cap@.instance_id() == entry.cell.inst_id(),
             entry.take_cap@.value(),
     {
-        let ghost before = self.pending();
         proof {
             // Trust ObjId's derived Hash, Eq, and Clone, and FxBuildHasher's hashers.
             assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
@@ -77,7 +76,6 @@ impl Vdc {
         let entry = self.map.remove(&slot.0).unwrap();
         proof {
             use_type_invariant(&entry);
-            assert(self.pending() =~= before.remove(slot.0));
         }
         entry
     }
@@ -94,7 +92,6 @@ impl Vdc {
             result.0.auth_id() == auth_id@,
             result.1@.instance_id() == result.0.inst_id(),
     {
-        let ghost before = self.pending();
         let (cell, publish_cap, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
         let cell = Arc::new(cell);
         proof {
@@ -103,7 +100,6 @@ impl Vdc {
             assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
         }
         self.map.insert(slot.0, AuthorityCellEntry { cell: cell.clone(), take_cap });
-        assert(self.pending() =~= before.insert(slot.0, cell));
         (cell, publish_cap)
     }
 
@@ -151,7 +147,6 @@ impl Vdc {
     pub(crate) fn with_capacity(capacity: usize) -> (result: (Self, Tracked<VdcState>))
         ensures
             result.1@.wf(),
-            result.0.pending() == Map::<ObjId, Arc<AuthorityCell>>::empty(),
             result.0.allocations_wf(result.1@),
             result.0.cells_match(result.1@),
             !result.1@.is_closed(),
@@ -162,15 +157,12 @@ impl Vdc {
             result.1@.auth_ids() == IMap::<ObjId, AuthorityId>::empty(),
     {
         let controller = Vdc { map: new_map(capacity), next_id: 0 };
-        assert(controller.pending() =~= Map::empty());
         (controller, Tracked(VdcState::empty()))
     }
 
     /// Allocate without wraparound. Exhaustion leaves the history unchanged.
-    pub(crate) fn next_task_id_with_state(
-        &mut self,
-        Tracked(state): Tracked<&mut VdcState>,
-    ) -> (result: Option<VTaskId>)
+    pub(crate) fn next_task_id(&mut self, Tracked(state): Tracked<&mut VdcState>) -> (result:
+        Option<VTaskId>)
         requires
             old(state).wf(),
             old(self).allocations_wf(*old(state)),

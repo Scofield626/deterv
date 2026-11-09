@@ -6,7 +6,7 @@
 //! Publication is one atomic store that runs the publish transition and deposits the permit.
 //! Consumption is one atomic swap; only a set bit lets it run the take transition.
 //! Tokio wakeups grant no authority.
-use super::authority_protocol::AuthorityProtocol;
+use super::authority_protocol::{permit_for, AuthorityProtocol};
 pub(crate) use super::signal::Receipt;
 use super::signal::{lost_wakeup, Wakeup};
 use crate::framework::permissions::Permit;
@@ -147,10 +147,7 @@ impl AuthorityCell {
     ) -> (receipt: Tracked<Receipt>)
         requires
             publish_cap.instance_id() == self.inst_id(),
-            permit.wf(),
-            permit.obj == self.slot().0,
-            permit.version() == self.slot().1,
-            permit.auth_id == self.auth_id(),
+            permit_for(permit, self.slot(), self.auth_id()),
         ensures
             receipt@.inst_id() == self.inst_id(),
     {
@@ -172,10 +169,7 @@ impl AuthorityCell {
             take_cap@.instance_id() == self.inst_id(),
             take_cap@.value(),
         ensures
-            result@.wf(),
-            result@.obj == self.slot().0,
-            result@.version() == self.slot().1,
-            result@.auth_id == self.auth_id(),
+            permit_for(result@, self.slot(), self.auth_id()),
     {
         let Tracked(cap) = take_cap;
         proof {
@@ -198,10 +192,7 @@ impl AuthorityCell {
             cap.instance_id() == self.inst_id(),
             published.instance_id() == self.inst_id(),
         ensures
-            result@.wf(),
-            result@.obj == self.slot().0,
-            result@.version() == self.slot().1,
-            result@.auth_id == self.auth_id(),
+            permit_for(result@, self.slot(), self.auth_id()),
     {
         proof {
             use_type_invariant(self);
@@ -228,11 +219,6 @@ pub(crate) enum PriorCell {
     Predecessor(Arc<AuthorityCell>),
 }
 
-pub(crate) tracked enum PriorToken {
-    Initial(Permit),
-    Predecessor(AuthorityProtocol::take_cap),
-}
-
 impl PriorCell {
     pub(crate) open spec fn slot(&self) -> (ObjId, SeqNum) {
         match self {
@@ -248,64 +234,20 @@ impl PriorCell {
         }
     }
 
-    pub(crate) open spec fn accepts(&self, token: PriorToken) -> bool {
-        match (self, token) {
-            (Self::Initial(ids), PriorToken::Initial(permit)) => permit.wf() && permit.obj == ids@.0
-                && permit.version().value == INITIAL_VERSION && permit.auth_id == ids@.1,
-            (Self::Predecessor(cell), PriorToken::Predecessor(cap)) => cap.instance_id()
-                == cell.inst_id() && cap.value(),
-            _ => false,
-        }
-    }
-
+    /// The worker holds this cell's take capability, or the initial permit for its object.
     pub(crate) open spec fn accepts_input(
         &self,
         cap: Option<AuthorityProtocol::take_cap>,
         initial: vstd::imap::IMap<ObjId, Permit>,
     ) -> bool {
         match self {
-            Self::Initial(ids) => initial.contains_key(ids@.0) && self.accepts(
-                PriorToken::Initial(initial[ids@.0]),
+            Self::Initial(ids) => initial.contains_key(ids@.0) && permit_for(
+                initial[ids@.0],
+                self.slot(),
+                ids@.1,
             ),
-            Self::Predecessor(_) => cap is Some && self.accepts(
-                PriorToken::Predecessor(cap->Some_0),
-            ),
-        }
-    }
-
-    pub(crate) async fn wait_and_take(&self, token: Tracked<PriorToken>) -> (result: Tracked<
-        Permit,
-    >)
-        requires
-            self.accepts(token@),
-        ensures
-            result@.wf(),
-            result@.obj == self.slot().0,
-            result@.version() == self.slot().1,
-            result@.auth_id == self.auth_id(),
-    {
-        let Tracked(token) = token;
-        match self {
-            Self::Initial(_) => {
-                let tracked permit = match token {
-                    PriorToken::Initial(permit) => permit,
-                    _ => {
-                        assert(false);
-                        vstd::pervasive::proof_from_false()
-                    },
-                };
-                Tracked(permit)
-            },
-            Self::Predecessor(cell) => {
-                let tracked cap = match token {
-                    PriorToken::Predecessor(cap) => cap,
-                    _ => {
-                        assert(false);
-                        vstd::pervasive::proof_from_false()
-                    },
-                };
-                cell.wait_and_take(Tracked(cap)).await
-            },
+            Self::Predecessor(cell) => cap is Some && cap->Some_0.instance_id() == cell.inst_id()
+                && cap->Some_0.value(),
         }
     }
 }

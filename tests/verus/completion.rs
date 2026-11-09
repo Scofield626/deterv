@@ -8,7 +8,7 @@ use framework::spec::sequential::{log_task_ids, Transaction};
 use framework::spec::task::Task;
 use framework::store::CommitStore;
 use framework::types::{ObjId, TaskId};
-use verified_rt::task::spawn_requires;
+use verified_rt::vdc::spawn_requires;
 use verified_rt::{frontier, Runtime, TaskSpec, VTaskId};
 use vstd::prelude::*;
 

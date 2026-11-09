@@ -1,6 +1,6 @@
 //! Verified task lifecycle with async dependency waits on worker-local executors.
 //!
-//! - `spec.rs`: registration well-formedness and object-authority specifications
+//! - `spec.rs`: successor slots and the worker's committed-writes contract
 //! - `completion.rs`: application evidence and successor publication
 //! - `spawn.rs`: registration and the worker lifecycle
 #![warn(unsafe_code)]
@@ -21,8 +21,8 @@ mod spec;
 
 pub use completion::TaskCompletion;
 pub(super) use spawn::{spawn_task_impl, Spawned};
+pub use spec::committed;
 use spec::successor_slots;
-pub use spec::{committed, spawn_requires};
 
 verus! {
 
@@ -116,20 +116,6 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
         }
     }
 
-    fn join_with_completion(self) -> (result: Result<(T::Output, Tracked<TaskCompletion>), String>)
-        requires
-            self.wf(),
-        ensures
-            no_pool_job_panics() ==> result is Ok,
-            match result {
-                Ok(out) => out.1@.task_id() == self.task_id() && out.1@.outputs() == self.outputs()
-                    && out.0 == self.result() && self.committed(),
-                Err(_) => true,
-            },
-    {
-        self.handle.join()
-    }
-
     /// Retain successful completion in the controller's existing proof state.
     /// Receipts for the inputs show that each producer published first.
     pub(crate) fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result:
@@ -150,7 +136,7 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             },
             result is Ok ==> result->Ok_0 == self.result(),
     {
-        match self.join_with_completion() {
+        match self.handle.join() {
             Ok((value, completion)) => {
                 let Tracked(done) = completion;
                 proof {

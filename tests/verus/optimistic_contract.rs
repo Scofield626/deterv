@@ -16,7 +16,7 @@ use verified_optimistic_rt::{
     invoked_as, no_panic, run_epoch, InMemoryOptimisticStore, ReadView,
 };
 use verified_rt::pool::no_pool_job_panics;
-use verified_rt::task::spawn_requires;
+use verified_rt::vdc::spawn_requires;
 use std::sync::Arc;
 use verified_rt::{Runtime, TaskSpec, TrustedPool, VTaskId};
 use vstd::prelude::*;

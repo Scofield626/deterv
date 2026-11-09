@@ -181,7 +181,7 @@ The task interface enables a clean task model.
 A task implements `Task<Value>`, whose `run<View: TaskView<Value>>(&self, &mut View) -> (Output, Vec<(ObjId, Value)>)` reads from the view and returns its writes as data.
 Its postcondition states that the output is the `semantics` of the view's state, so one task type serves both runtimes.
 Under the task contract's determinism and no-bypass assumptions, the returned write vector is the only channel for effects.
-`writes_within_access` checks the linking precondition, `write_data_objs(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired permit.
+`writes_within_access` checks the linking precondition, `objs_of(writes@).subset_of(permits.objs())`, before commit: every written object must have an acquired permit.
 The write set may be a strict subset of the access set, including empty for a read-only task; all permits still advance.
 
 ### Commit entry point
@@ -197,7 +197,7 @@ fn commit_effects<S: CommitStore>(
     permits: PermitList,
 ) -> (result: CommittedEffects<S::Value>)
     requires permits.wf(), permits.no_overflow(),
-             write_data_objs(writes@).subset_of(permits.objs()),
+             objs_of(writes@).subset_of(permits.objs()),
              permits_match_invariants(*invariants, permits),
     ensures  result.permits().advanced_from(permits),
              result.matches(store.id(), task_id, writes@),
@@ -260,7 +260,7 @@ Explicit shutdown drains queued and detached tasks.
 Both spawn methods share registration and worker construction in `spawn_task_impl`.
 Its private `detached` flag selects pool submission with or without a result channel.
 `Authorities` holds shared authority handles; spawning borrows it without mutation.
-`TaskRegistration` carries dependency cells and tracked authority handles in task order.
+The worker receives the task's `TaskCells` and its tracked authority handles, both in task order.
 
 ```rust
 // Coordinator (sequential, defines the reference order)
@@ -276,18 +276,16 @@ fn Runtime::spawn(&mut self, task_spec, task_id, task: T)
 }
 
 // Worker (concurrent, parallel execution)
-async fn run_registered_task(store, task_id, obj_versions, registration, body)
+async fn run_registered_task(store, task_id, obj_versions, cells, authority_handles, body)
 {
-    let TaskRegistration {
-        exec_bundle, authority_handles: Tracked(authority_handles)
-    } = registration;
-    let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
+    let Tracked(authority_handles) = authority_handles;
+    let permits = wait_and_take_prior_permits(cells).await; // exact published permits
     let mut view = TaskStore::new(&store, &obj_versions);
     let (value, writes) = body.run(&mut view);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
     let committed = commit_effects(&store, task_id, &writes,
         Tracked(&authority_handles), permits);              // store + ghost commit
-    publish_successor_permits(exec_bundle, committed,
+    publish_successor_permits(cells, committed,
         Ghost(store.id()), Ghost(task_id), Ghost(writes@));
     value
 }

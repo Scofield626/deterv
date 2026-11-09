@@ -124,7 +124,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         requires
             permits@.wf(),
             permits@.no_overflow(),
-            write_data_objs(writes@).subset_of(permits@.objs()),
+            objs_of(writes@).subset_of(permits@.objs()),
         ensures
             witness@.matches(self.id(), task_id, writes@),
             witness@.input_permits() == *permits@,
@@ -160,7 +160,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
             0 <= i < permits.len() ==> {
                 let permit = #[trigger] permits[i];
                 let next = self.value_at(permit.auth_id, permit.obj, permit.version().next_spec());
-                next == if write_data_objs(writes).contains(permit.obj) {
+                next == if objs_of(writes).contains(permit.obj) {
                     apply_writes(IMap::empty(), writes).get(permit.obj)
                 } else {
                     self.value_at(permit.auth_id, permit.obj, permit.version())
@@ -307,7 +307,7 @@ impl<'a, S: CommitStore> TaskStore<'a, S> {
     /// The declared objects; `get` rejects every other read.
     pub(crate) fn access(&self) -> (access: &Vec<(ObjId, SeqNum)>)
         ensures
-            self.reads() == write_data_objs(access@),
+            self.reads() == objs_of(access@),
     {
         self.access
     }
@@ -321,7 +321,7 @@ impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
 
     /// The declared objects, which include every object read.
     closed spec fn reads(&self) -> ISet<ObjId> {
-        write_data_objs(self.access@)
+        objs_of(self.access@)
     }
 
     fn get(&mut self, object: ObjId) -> (value: Option<S::Value>) {
@@ -335,7 +335,6 @@ impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
             ),
             None => reject_access(),
         };
-        assert(self.reads().insert(object) =~= self.reads());
         value
     }
 }
@@ -364,7 +363,7 @@ fn access_index(access: &Vec<(ObjId, SeqNum)>, obj: &ObjId) -> (index: Option<us
     ensures
         match index {
             Some(i) => i < access.len() && access@[i as int].0 == *obj,
-            None => !write_data_objs(access@).contains(*obj),
+            None => !objs_of(access@).contains(*obj),
         },
 {
     // Binary search finds `obj` when `access` is sorted by id; otherwise scan.
@@ -402,14 +401,13 @@ fn access_index(access: &Vec<(ObjId, SeqNum)>, obj: &ObjId) -> (index: Option<us
 pub fn writes_within_access<V>(writes: &Vec<(ObjId, V)>, access: &Vec<(ObjId, SeqNum)>) -> (valid:
     bool)
     ensures
-        valid ==> write_data_objs(writes@).subset_of(write_data_objs(access@)),
+        valid ==> objs_of(writes@).subset_of(objs_of(access@)),
 {
     let mut i = 0;
     while i < writes.len()
         invariant
             i <= writes.len(),
-            forall|j: int|
-                0 <= j < i ==> write_data_objs(access@).contains(#[trigger] writes@[j].0),
+            forall|j: int| 0 <= j < i ==> objs_of(access@).contains(#[trigger] writes@[j].0),
         decreases writes.len() - i,
     {
         if access_index(access, &writes[i].0).is_none() {
@@ -420,9 +418,9 @@ pub fn writes_within_access<V>(writes: &Vec<(ObjId, V)>, access: &Vec<(ObjId, Se
     true
 }
 
-/// Project object IDs from runtime write data.
-pub open spec fn write_data_objs<V>(writes: Seq<(ObjId, V)>) -> ISet<ObjId> {
-    ISet::new(|obj: ObjId| exists|i: int| 0 <= i < writes.len() && #[trigger] writes[i].0 == obj)
+/// The objects named in a sequence of (object, data) pairs.
+pub open spec fn objs_of<V>(pairs: Seq<(ObjId, V)>) -> ISet<ObjId> {
+    ISet::new(|obj: ObjId| exists|i: int| 0 <= i < pairs.len() && #[trigger] pairs[i].0 == obj)
 }
 
 } // verus!

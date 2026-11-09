@@ -20,13 +20,9 @@ pub proof fn lemma_last_accessor(log: Seq<Transaction>, obj: ObjId)
         },
     decreases log.len(),
 {
-    broadcast use vstd::seq::group_seq_axioms;
-
     if log.len() > 0 {
         let prefix = log.drop_last();
-        if log.last().access_set.contains(obj) {
-            assert(prefix == log.take(log.len() as int - 1));
-        } else {
+        if !log.last().access_set.contains(obj) {
             lemma_last_accessor(prefix, obj);
             match last_accessor(prefix, obj) {
                 None => {

@@ -3,27 +3,27 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::completion::{publish_successor_cells, TaskCompletion};
-use super::spec::{committed, spawn_requires, task_authority_handles, TaskRegistration};
+use super::spec::committed;
 use super::TaskHandle;
 use crate::framework::commit::commit_effects;
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
 use crate::framework::proof::task::lemma_apply_writes_get;
 use crate::framework::spec::task::{apply_writes, reads_determine_output, Task};
 use crate::framework::store::{
-    reject_access, write_data_objs, writes_within_access, CommitStore, ReadWrite, StoreHandle,
-    TaskStore,
+    objs_of, reject_access, writes_within_access, CommitStore, ReadWrite, StoreHandle, TaskStore,
 };
 use crate::framework::types::*;
-use crate::verified_rt::authority_cell::{cell_ids, PriorCell, PriorToken};
+use crate::verified_rt::authority_cell::{cell_ids, PriorCell};
+use crate::verified_rt::authority_protocol::permit_for;
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
 use crate::verified_rt::spec::{agrees, Authorities};
 use crate::verified_rt::vdc::{
-    first_occurrence_map, lemma_first_occurrence_map, obj_versions_access_set, registered_task,
-    task_spec_well_formed, TaskSpec, VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
+    declared_versions, lemma_declared_versions, registered_task, spawn_requires,
+    task_spec_well_formed, TaskCells, TaskSpec, VTaskId, Vdc, VdcState,
 };
 use vstd::imap::IMap;
 use vstd::prelude::*;
-use vstd::seq::{group_seq_lemmas, Seq};
+use vstd::seq::Seq;
 
 verus! {
 
@@ -34,11 +34,12 @@ proof fn collect_authority_handles(
 ) -> (tracked result: Seq<Arc<ObjInvariant>>)
     requires
         forall|obj: ObjId|
-            obj_versions_access_set(obj_versions).contains(obj) ==> authority_handles.contains_key(
-                obj,
-            ),
+            objs_of(obj_versions).contains(obj) ==> authority_handles.contains_key(obj),
     ensures
-        result == task_authority_handles(*authority_handles, obj_versions),
+        result.len() == obj_versions.len(),
+        forall|i: int|
+            0 <= i < obj_versions.len() ==> #[trigger] result[i]
+                == authority_handles[obj_versions[i].0],
     decreases obj_versions.len(),
 {
     if obj_versions.len() == 0 {
@@ -50,11 +51,6 @@ proof fn collect_authority_handles(
             obj_versions[obj_versions.len() - 1].0,
         ).clone();
         result.tracked_push(last);
-        assert(obj_versions == prefix.push(obj_versions[obj_versions.len() - 1]));
-        assert(task_authority_handles(*authority_handles, obj_versions) == task_authority_handles(
-            *authority_handles,
-            prefix,
-        ).push(authority_handles[obj_versions[obj_versions.len() - 1].0]));
         result
     }
 }
@@ -95,7 +91,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
                 && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.task()
                 == body && handle.store() == *store && handle.auth_ids() == old(vdc_state).auth_ids()
-                && handle.versions() == first_occurrence_map(task_spec.view()),
+                && handle.versions() == declared_versions(task_spec.view()),
             Spawned::Detached(submitted) => detached && forall|out: (R, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
@@ -107,23 +103,27 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     proof {
         use_type_invariant(&task_spec);
     }
-    let exec_bundle = vdc.register_task_bundle_with_state(task, &task_spec, Tracked(vdc_state));
+    let cells = vdc.register_task(task, &task_spec, Tracked(vdc_state));
     let tracked authority_handles = collect_authority_handles(
         task_spec.view(),
         &authorities.handles,
     );
-    let registration = TaskRegistration {
-        exec_bundle,
-        authority_handles: Tracked(authority_handles),
-    };
+    let ghost outputs = cell_ids(cells.next_cells@);
+    let ghost versions = declared_versions(task_spec.view());
     proof {
         // Declared objects are in the access set, so each has an authority.
-        lemma_first_occurrence_map(task_spec.view());
-        registration.lemma_successor_slots(task_spec.view(), auth_ids, ids);
+        lemma_declared_versions(task_spec.view());
+        // Each declared object's next version is a successor cell.
+        assert forall|obj: ObjId| #[trigger]
+            versions.contains_key(obj) implies outputs.contains_key(
+            (obj, versions[obj].next_spec()),
+        ) by {
+            let i = choose|i: int|
+                0 <= i < task_spec.view().len() && #[trigger] task_spec.view()[i].0 == obj;
+            assert(cells.next_cells@[i].slot() == (obj, versions[obj].next_spec()));
+        }
     }
-    let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
     let ghost shared = store;
-    let ghost versions = first_occurrence_map(task_spec.view());
     let ghost spawned = body;
     let ghost result = spawned.semantics(store.values_at(auth_ids, versions)).result;
     let obj_versions = task_spec.into_vec();
@@ -143,7 +143,8 @@ pub(in crate::verified_rt) fn spawn_task_impl<
                     store,
                     task_id,
                     obj_versions,
-                    registration,
+                    cells,
+                    Tracked(authority_handles),
                     Ghost(auth_ids),
                     Ghost(ids),
                     body,
@@ -176,39 +177,54 @@ async fn run_registered_task<
     store: Arc<StoreHandle<S, ReadWrite>>,
     task_id: TaskId,
     obj_versions: Vec<(ObjId, SeqNum)>,
-    registration: TaskRegistration,
+    cells: TaskCells,
+    authority_handles: Tracked<Seq<Arc<ObjInvariant>>>,
     auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
     ids: Ghost<IMap<ObjKey, InstanceId>>,
     body: T,
 ) -> (result: (R, Tracked<TaskCompletion>))
     requires
-        registration.wf(obj_versions@, auth_ids@, ids@),
+        task_spec_well_formed(obj_versions@),
+        cells.matches(obj_versions@, auth_ids@, ids@),
+        authority_handles@.len() == obj_versions.len(),
+        forall|i: int|
+            #![trigger authority_handles@[i].constant()]
+            #![trigger obj_versions@[i]]
+            0 <= i < obj_versions.len() ==> auth_ids@.contains_key(obj_versions@[i].0)
+                && authority_handles@[i].constant() == (
+                obj_versions@[i].0,
+                auth_ids@[obj_versions@[i].0],
+            ),
+        forall|i: int|
+            #![auto]
+            0 <= i < cells.prior_cells.len() ==> cells.prior_cells[i].accepts_input(
+                cells.prior_take_caps@[i],
+                cells.initial_permits@,
+            ),
     ensures
         result.1@.task_id() == task_id,
-        result.1@.outputs() == cell_ids(registration.exec_bundle.next_cells@),
+        result.1@.outputs() == cell_ids(cells.next_cells@),
         result.0 == body.semantics(
-            store.values_at(auth_ids@, first_occurrence_map(obj_versions@)),
+            store.values_at(auth_ids@, declared_versions(obj_versions@)),
         ).result,
         committed(
             *store,
             auth_ids@,
-            first_occurrence_map(obj_versions@),
+            declared_versions(obj_versions@),
             |state| body.semantics(state),
         ),
 {
-    let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
-        registration;
-    let VerifiedRtExecHandleBundle {
+    let Tracked(authority_handles) = authority_handles;
+    let TaskCells {
         prior_cells,
         next_cells,
         prior_take_caps: Tracked(mut take_caps),
         initial_permits: Tracked(mut initial_permits),
         next_publish_caps: Tracked(publish_caps),
-    } = exec_bundle;
+    } = cells;
 
     // Acquire permits in reverse order, then prepend each to preserve task order.
     let tracked mut prior_permits = Seq::<Permit>::tracked_empty();
-    broadcast use group_seq_lemmas;
 
     let mut remaining = prior_cells.len();
     while remaining > 0
@@ -231,36 +247,33 @@ async fn run_registered_task<
             // Collected permits cover the suffix in task order.
             forall|k: int|
                 #![auto]
-                0 <= k < prior_permits.len() ==> prior_permits[k].wf() && prior_permits[k].obj
-                    == obj_versions@[remaining as int + k].0 && prior_permits[k].version()
-                    == obj_versions@[remaining as int + k].1 && prior_permits[k].auth_id
-                    == prior_cells@[remaining as int + k].auth_id(),
+                0 <= k < prior_permits.len() ==> permit_for(
+                    prior_permits[k],
+                    obj_versions@[remaining as int + k],
+                    prior_cells@[remaining as int + k].auth_id(),
+                ),
         decreases remaining,
     {
-        let tracked token;
+        let tracked cap = take_caps.tracked_pop();
+        let Tracked(permit) = match &prior_cells[remaining - 1] {
+            PriorCell::Initial(ids) => {
+                let tracked permit = initial_permits.tracked_remove(ids@.0);
+                Tracked(permit)
+            },
+            PriorCell::Predecessor(cell) => cell.wait_and_take(
+                Tracked(cap.tracked_unwrap()),
+            ).await ,
+        };
         proof {
-            let ghost previous_initial = initial_permits;
-            let ghost previous_caps = take_caps;
-            let tracked cap = take_caps.tracked_pop();
-            token =
-            match &prior_cells@[remaining - 1] {
-                PriorCell::Initial(ids) => PriorToken::Initial(
-                    initial_permits.tracked_remove(ids@.0),
-                ),
-                PriorCell::Predecessor(_) => PriorToken::Predecessor(cap.tracked_unwrap()),
-            };
+            assert((permit.obj, permit.version()) == prior_cells@[remaining - 1].slot());
             assert forall|k: int|
                 #![auto]
                 0 <= k < remaining - 1 implies prior_cells@[k].accepts_input(
                 take_caps[k],
                 initial_permits,
             ) by {
-                assert(prior_cells@[k].accepts_input(previous_caps[k], previous_initial));
                 assert(prior_cells@[k].slot().0 != prior_cells@[remaining - 1].slot().0);
             }
-        }
-        let Tracked(permit) = prior_cells[remaining - 1].wait_and_take(Tracked(token)).await ;
-        proof {
             prior_permits.tracked_insert(0, permit);
         }
         remaining -= 1;
@@ -268,10 +281,7 @@ async fn run_registered_task<
 
     // Hold all permits while the body reads and returns its writes.
 
-    let ghost versions = first_occurrence_map(obj_versions@);
-    proof {
-        lemma_first_occurrence_map(obj_versions@);
-    }
+    let ghost versions = declared_versions(obj_versions@);
     let mut view = TaskStore::new(
         &*store,
         &obj_versions,
@@ -293,7 +303,7 @@ async fn run_registered_task<
             #![trigger permits.view()[i].obj]
             #![trigger obj_versions@[i].0]
             0 <= i < obj_versions.len() implies permits.view()[i].obj == obj_versions@[i].0 by {}
-        assert(permits.objs() =~= write_data_objs(obj_versions@));
+        assert(permits.objs() =~= objs_of(obj_versions@));
     }
     let committed = commit_effects(
         &*store,

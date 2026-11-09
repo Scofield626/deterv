@@ -7,10 +7,10 @@ use crate::framework::commit::CommittedEffects;
 use crate::framework::permissions::PermitList;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, distinct_slots, AuthorityCell, Receipt};
-use crate::verified_rt::authority_protocol::AuthorityProtocol;
+use crate::verified_rt::authority_protocol::{permit_for, AuthorityProtocol};
 use vstd::imap::IMap;
 use vstd::prelude::*;
-use vstd::seq::{group_seq_lemmas, Seq};
+use vstd::seq::Seq;
 
 verus! {
 
@@ -79,7 +79,6 @@ pub(super) fn publish_successor_cells<V>(
     let tracked mut receipts = IMap::<ObjKey, Receipt>::tracked_empty();
     let PermitList { len: _, permits: Tracked(mut permit_seq) } = advanced;
     let cell_len = cells.len();
-    broadcast use group_seq_lemmas;
     // Publish in reverse order so removing tokens preserves the remaining indices.
 
     let mut remaining = cell_len;
@@ -95,9 +94,11 @@ pub(super) fn publish_successor_cells<V>(
                     == cells@[j].inst_id(),
             forall|j: int|
                 #![auto]
-                0 <= j < permit_seq.len() ==> permit_seq[j].wf() && permit_seq[j].obj
-                    == cells@[j].slot().0 && permit_seq[j].version() == cells@[j].slot().1
-                    && permit_seq[j].auth_id == cells@[j].auth_id(),
+                0 <= j < permit_seq.len() ==> permit_for(
+                    permit_seq[j],
+                    cells@[j].slot(),
+                    cells@[j].auth_id(),
+                ),
             distinct_slots(cells@),
             // Every published cell has its receipt, and every receipt has its cell.
             forall|j: int|

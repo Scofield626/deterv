@@ -27,15 +27,14 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` joins tasks under a frontier invariant, then applies `lemma_serial_values` |
 | `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, authorities, and one handle per spawned task behind `wf`; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts |
 | `verified_rt/task/mod.rs` | Task handles and their crate-internal join |
-| `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
+| `verified_rt/task/spec.rs` | Successor slots and the worker's committed-writes contract |
 | `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
 | `verified_rt/task/spawn.rs` | Register, execute, and commit each task, then publish its completion |
 | `verified_rt/vdc/controller.rs` | Controller construction, task-ID allocation, and cell creation |
-| `verified_rt/vdc/history.rs` | Verified registration and closure steps that update `VdcState` |
-| `verified_rt/vdc/cells.rs` | Task handoff registration |
+| `verified_rt/vdc/cells.rs` | Task registration: handoff cells and the `VdcState` update |
 | `verified_rt/vdc/task_spec.rs` | Task input validation |
 | `verified_rt/vdc/spec.rs` | Task-input and registered-view specifications; `VdcState` and its transitions |
-| `verified_rt/vdc/proof.rs` | Lemmas over the task-input and registered-view specifications |
+| `verified_rt/vdc/proof.rs` | Lemmas over task input, the registered view, and the registration log |
 | `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Public epoch output and the closed views over its private completion evidence |

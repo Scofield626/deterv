@@ -1,6 +1,6 @@
 //! Apply task writes and advance the permits that authorize them.
 use super::permissions::*;
-use super::store::{write_data_objs, CommitStore, ReadWrite, StoreHandle, StoreWitness};
+use super::store::{objs_of, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use super::types::*;
 use std::sync::Arc;
 use std::vec::Vec;
@@ -67,7 +67,7 @@ pub fn commit_effects<S: CommitStore>(
 ) -> (result: CommittedEffects<S::Value>)
     requires
         permits.wf(),
-        write_data_objs(writes@).subset_of(permits.objs()),
+        objs_of(writes@).subset_of(permits.objs()),
         permits.no_overflow(),
         permits_match_invariants(*invariants, permits),
     ensures
