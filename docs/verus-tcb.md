@@ -449,11 +449,11 @@ When `run` returns, `invoke_task` returns its output with the postcondition that
 After a panic, including a panic in a storage read through the view, it returns `None`.
 `no_panic(task)` (`uninterp spec`) states that no execution of `task` panics; a returning `invoke_task` then returns `Some`.
 Task termination is a separate assumption.
-Such a call also runs the verified `ReadView::get` and `read_layered`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
+Such a call also runs the verified `ReadView::get`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
 Verus never proves `no_panic`; success clauses use it as a hypothesis.
 The optimistic `Runtime::finish` needs neither: it re-raises a failed epoch's panic.
 `run_epoch`'s completion contract on `Ok` and `EpochOutput::lemma_serial_results` do not depend on either predicate.
-The private execution evidence connects the task's postcondition to the storage it read, its ordered writes, result, and task identity.
+The private execution evidence connects the task's postcondition to the storage it read, its ordered writes, result, and task.
 `ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the task left behind.
 No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
 The evidence takes input values from the view at entry, so the proof never inspects the storage of the view the task left behind.
@@ -491,7 +491,7 @@ The runtime completion theorem, the optimistic `Runtime::finish` in `verified_op
 `submit` queues each task in the in-flight epoch; once it holds `epoch_size` tasks, `submit` seals it and returns its results, and `finish` seals a partial one.
 Sealing runs `run_epoch` on the runtime's shared store, re-raises an `Err` through `propagate_panic`, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
 Its contract exposes exact serial results and storage values for the in-flight epoch, and the next epoch starts from the final state.
-The proof follows the runtime calls: `commit_next` advances each prefix, `run_epoch` composes those steps, and `finish_epoch` establishes completion.
+The proof follows the runtime calls: `commit_next` advances each prefix; `run_epoch` composes those steps to establish completion and then merges the commits into the store.
 `lemma_serial_results` then establishes equality with serial execution, and `finish` exposes the combined contract to callers.
 This proves what a returning call produces; it does not prove eventual return or scheduling fairness.
 
@@ -508,10 +508,10 @@ Absence of panic alone does not establish termination or fair execution.
 
 | ID | Assumption | Boundary |
 |---|---|---|
-| B1 | Fair execution gives each runnable speculation job and the validator execution steps, and delivers each completed result to its join. No other job on the pool blocks its worker thread indefinitely. For `Ok`: no pool job anywhere in the program panics (`no_pool_job_panics`). | `TrustedPool`, Tokio `LocalSet`, `PoolHandle::join`; verified job code (`submit_speculation`'s closure, `speculate_shared`, `speculate`); other jobs that share the pool |
+| B1 | Fair execution gives each runnable speculation job and the validator execution steps, and delivers each completed result to its join. No other job on the pool blocks its worker thread indefinitely. For `Ok`: no pool job anywhere in the program panics (`no_pool_job_panics`). | `TrustedPool`, Tokio `LocalSet`, `PoolHandle::join`; verified job code (`submit_epoch`'s closure, `speculate_shared`, `speculate`); other jobs that share the pool |
 | B2 | Each task execution returns or panics, without waiting for another task. Dropping a task, its output, or a panic payload returns. | Application tasks; destructors of the task result type `R` and the store value type `S::Value`; panic payloads of tasks and storage reads |
 | B3 | Each storage operation, including the drop of the store after an error, returns or panics. | `OptimisticCommitStore` implementation |
-| B4 | For `Ok`: no input task panics (`no_panic`), including in its storage reads. | Application tasks and storage reads; verified `ReadView::get` and `read_layered` |
+| B4 | For `Ok`: no input task panics (`no_panic`), including in its storage reads. | Application tasks and storage reads; verified `ReadView::get` |
 | B5 | The validator never runs on a pool worker. `PoolHandle::join` blocks the calling thread, so a validator on the only worker of `pool` would wait for speculation jobs that never run. | Caller of `run_epoch` |
 | B6 | For `Ok`: submission, allocation, trusted storage operations, and destructors outside `invoke_task` finish normally. Reclamation has only the validator's remaining `Arc`, as argued above. | `TrustedPool::submit` and `WorkerPool::execute`; trusted storage operations; `merge_exclusive`; allocation and destruction |
 
@@ -537,7 +537,7 @@ Validation either accepts its initial execution or runs one terminating retry ag
 No commit races with that retry, so it needs no further validation.
 The verified `commit_next` contract then advances the prefix to `i + 1` without changing earlier commits.
 After `n` steps, all handles have joined; the last-owner argument and B6 permit reclamation and merging to finish normally.
-The verified `finish_epoch` contract establishes `completed` and leaves the store at the replayed history, and `EpochOutput::lemma_serial_results` gives the serial results and values.
+The verified `run_epoch` contract establishes `completed` and leaves the store at the replayed history, and `EpochOutput::lemma_serial_results` gives the serial results and values.
 For `n = 0`, the empty epoch-local committed store makes finalization preserve the initial values.
 `sealed_epochs` in `tests/verus/optimistic_contract.rs` seals two epochs through one `Runtime`; the second reads the first one's write.
 The eventuality induction, fairness, and last-owner argument remain outside Verus; no temporal logic or additional trusted annotation is introduced.

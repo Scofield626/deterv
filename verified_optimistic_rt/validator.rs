@@ -1,13 +1,12 @@
 //! Join, validate, retry, and commit speculative executions in input order.
-use super::commit::commit_writes;
 use super::spec::{committed_executions, history_of, traced_task_of};
-use super::speculation::{no_panic, speculate, speculated, Execution, Speculation};
+use super::speculation::{no_panic, speculate, speculated, Speculation};
 use super::validation::validate_reads;
-use super::workers::submit_epoch;
-use super::{finish_epoch, EpochOutput};
+use super::workers::{merge_exclusive, submit_epoch};
+use super::EpochOutput;
 use crate::framework::proof::history::lemma_append;
 use crate::framework::spec::history::{replay, traced_task_ok};
-use crate::framework::spec::task::Task;
+use crate::framework::spec::task::{apply_writes, Task};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::pool::{no_pool_job_panics, PoolHandle, TrustedPool};
@@ -47,16 +46,12 @@ pub fn run_epoch<
         no_pool_job_panics() && (forall|j: int|
             0 <= j < tasks.len() ==> no_panic(#[trigger] tasks@[j])) ==> out is Ok,
 {
-    let ghost input = tasks@;
-
     // Submit all tasks before committing, so workers speculate while the validator commits.
-    let n = tasks.len();
     let jobs = submit_epoch(store, pool, tasks);
     let mut failure = None;
 
-    let ghost handles = jobs@;
     let tracked committed = Seq::tracked_empty();
-    let mut prefix = CommittedPrefix { results: Vec::new(), committed: Tracked(committed) };
+    let mut prefix = EpochOutput { results: Vec::new(), committed: Tracked(committed) };
     // The empty prefix replays to the epoch-start values.
     assert(store.layered_values(epoch_local_committed) == store.values());
 
@@ -64,23 +59,21 @@ pub fn run_epoch<
     // Join every speculation even after a failure, so no worker still reads storage.
     for job in commit: jobs.into_iter()
         invariant
-            commit.seq() == handles,
             failure is None ==> prefix.results.len() == commit.index(),
-            n == input.len() == handles.len(),
+            jobs.len() == tasks.len(),
             forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
-                0 <= j < n && #[trigger] handles[j].predicate(out) ==> speculated::<S, T, R>(
+                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                     out,
-                    input[j],
-                    j as nat,
+                    tasks@[j],
                     store.values(),
                 ),
             // Only a panic records a failure.
-            no_pool_job_panics() && (forall|j: int| 0 <= j < n ==> no_panic(#[trigger] input[j]))
-                ==> failure is None,
-            prefix.wf(input, store, epoch_local_committed),
+            no_pool_job_panics() && (forall|j: int|
+                0 <= j < tasks.len() ==> no_panic(#[trigger] tasks@[j])) ==> failure is None,
+            prefix.wf(tasks@, store, epoch_local_committed),
     {
         if failure.is_none() {
-            failure = prefix.commit_next(job, store, epoch_local_committed, Ghost(input)).err();
+            failure = prefix.commit_next(job, store, epoch_local_committed, Ghost(tasks@)).err();
         } else {
             let _ = job.join();
         }
@@ -88,20 +81,15 @@ pub fn run_epoch<
     if let Some(error) = failure {
         return Err(error);
     }
-    Ok(finish_epoch(store, epoch_local_committed, prefix, Ghost(input)))
+    merge_exclusive(store, epoch_local_committed);
+    Ok(prefix)
 }
 
-/// One result and one execution per committed task, in input order.
-pub(super) struct CommittedPrefix<S: OptimisticCommitStore, R, T> {
-    pub(super) results: Vec<R>,
-    pub(super) committed: Tracked<Seq<Execution<T, S::Value, R>>>,
-}
-
-impl<S: OptimisticCommitStore, R, T> CommittedPrefix<S, R, T> where T: Task<S::Value, Output = R> {
+impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value, Output = R> {
     /// (I1) Abstraction relation: the epoch-local commits over `store` equal the replayed history.
-    /// (I2) Prefix property: the commits invoked `tasks[0..len]` in order, and their history is sequential.
+    /// (I2) Prefix property: commit `j` invoked `tasks[j]`, and the commits' history is sequential.
     #[verifier::prophetic]
-    pub(super) open spec fn wf(
+    spec fn wf(
         &self,
         tasks: Seq<T>,
         store: &StoreHandle<S, Optimistic>,
@@ -132,7 +120,6 @@ impl<S: OptimisticCommitStore, R, T> CommittedPrefix<S, R, T> where T: Task<S::V
                 job.predicate(joined) ==> speculated::<S, T, R>(
                     joined,
                     tasks[old(self).results.len() as int],
-                    old(self).results.len() as nat,
                     store.values(),
                 ),
         ensures
@@ -149,7 +136,6 @@ impl<S: OptimisticCommitStore, R, T> CommittedPrefix<S, R, T> where T: Task<S::V
             store,
             epoch_local_committed,
             Ghost(tasks[i as int]),
-            Ghost(i as nat),
         ) {
             Ok(speculation) => speculation,
             Err(error) => return Err(error),
@@ -179,10 +165,9 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     Ghost(task): Ghost<T>,
-    Ghost(task_id): Ghost<nat>,
 ) -> (out: Result<Speculation<T, S::Value, R>, String>)
     requires
-        joined matches Ok(joined) ==> speculated::<S, T, R>(joined, task, task_id, store.values()),
+        joined matches Ok(joined) ==> speculated::<S, T, R>(joined, task, store.values()),
     ensures
         epoch_local_committed.values() == old(epoch_local_committed).values(),
         joined is Ok && no_panic(task) ==> out is Ok,
@@ -191,7 +176,6 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
             &&& speculation.wf()
             &&& e.invoked::<S>()
             &&& e.task() == task
-            &&& e.task_id() == task_id
             &&& traced_task_ok(store.layered_values(epoch_local_committed), traced_task_of(e))
         },
 {
@@ -203,9 +187,43 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
     if validate_reads(epoch_local_committed, &speculation.reads) {
         return Ok(speculation);
     }
-    match speculate(store, Some(epoch_local_committed), callback, Ghost(task_id)) {
+    match speculate(store, Some(epoch_local_committed), callback) {
         (_, Some(replacement)) => Ok(replacement),
         (_, None) => Err("retry callback panicked".to_string()),
+    }
+}
+
+/// Apply writes in order to `epoch_local_committed`, so the last write to an object wins.
+/// Values read through the epoch-local committed store over `store` then reflect the writes.
+fn commit_writes<S: OptimisticCommitStore>(
+    Ghost(store): Ghost<StoreHandle<S, Optimistic>>,
+    epoch_local_committed: &mut StoreHandle<S, Optimistic>,
+    task_id: TaskId,
+    writes: Vec<(ObjId, S::Value)>,
+)
+    ensures
+        store.layered_values(epoch_local_committed) == apply_writes(
+            store.layered_values(old(epoch_local_committed)),
+            writes@,
+        ),
+{
+    broadcast use vstd::seq_lib::group_seq_properties;
+
+    for write in iter: writes.into_iter()
+        invariant
+            store.layered_values(epoch_local_committed) == apply_writes(
+                store.layered_values(old(epoch_local_committed)),
+                writes@.take(iter.index() as int),
+            ),
+    {
+        let (object, value) = write;
+        epoch_local_committed.write(task_id, object, value);
+
+        proof {
+            // Relate the new write to the recursive definition of `apply_writes`.
+            let k = iter.index() as int;
+            assert(writes@.take(k + 1).drop_last() =~= writes@.take(k));
+        }
     }
 }
 

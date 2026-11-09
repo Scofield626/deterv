@@ -2,8 +2,8 @@
 diff --git a/verified_optimistic_rt/spec.rs b/verified_optimistic_rt/spec.rs
 --- a/verified_optimistic_rt/spec.rs
 +++ b/verified_optimistic_rt/spec.rs
-@@ -41,7 +41,6 @@
-             &&& e.task_id() == j
+@@ -48,7 +48,6 @@
+             &&& e.task() == tasks[j]
              &&& e.result() == results[j]
          }
 -    &&& sequential(initial, history_of(committed))

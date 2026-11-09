@@ -1,8 +1,8 @@
-# expect: verified_optimistic_rt/commit.rs: invariant not satisfied at end of loop body
-diff --git a/verified_optimistic_rt/commit.rs b/verified_optimistic_rt/commit.rs
---- a/verified_optimistic_rt/commit.rs
-+++ b/verified_optimistic_rt/commit.rs
-@@ -37,7 +37,6 @@
+# expect: verified_optimistic_rt/validator.rs: invariant not satisfied at end of loop body
+diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
+--- a/verified_optimistic_rt/validator.rs
++++ b/verified_optimistic_rt/validator.rs
+@@ -217,7 +217,6 @@
              ),
      {
          let (object, value) = write;

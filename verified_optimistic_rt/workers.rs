@@ -26,57 +26,31 @@ pub(super) fn submit_epoch<
             0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                 out,
                 tasks@[j],
-                j as nat,
                 store.values(),
             ),
 {
-    let ghost input = tasks@;
     let mut jobs: Vec<PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>> = Vec::new();
     for task in submit: tasks.into_iter()
         invariant
             jobs.len() == submit.index(),
-            submit.seq() == input,
             forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
                 0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
                     out,
-                    input[j],
-                    j as nat,
+                    tasks@[j],
                     store.values(),
                 ),
     {
-        jobs.push(submit_speculation(store, pool, task, Ghost(jobs.len() as nat)));
+        let shared = store.clone();
+        let job = pool.submit(
+            move || -> (future: LocalFuture<(T, Option<Speculation<T, S::Value, R>>)>)
+                ensures
+                    forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
+                        future.predicate(out) ==> speculated::<S, T, R>(out, task, store.values()),
+                { LocalFuture::new(speculate_shared(shared, task)) },
+        );
+        jobs.push(job);
     }
     jobs
-}
-
-/// Submit one execution and retain its task identity in the worker's output contract.
-fn submit_speculation<
-    S: OptimisticCommitStore + 'static,
-    R: Send + 'static,
-    T: Task<S::Value, Output = R> + Send + 'static,
->(
-    store: &Arc<StoreHandle<S, Optimistic>>,
-    pool: &TrustedPool,
-    task: T,
-    Ghost(task_id): Ghost<nat>,
-) -> (job: PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>) where S::Value: 'static
-    ensures
-        forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
-            job.predicate(out) ==> speculated::<S, T, R>(out, task, task_id, store.values()),
-{
-    let shared = store.clone();
-    pool.submit(
-        move || -> (future: LocalFuture<(T, Option<Speculation<T, S::Value, R>>)>)
-            ensures
-                forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
-                    future.predicate(out) ==> speculated::<S, T, R>(
-                        out,
-                        task,
-                        task_id,
-                        store.values(),
-                    ),
-            { LocalFuture::new(speculate_shared(shared, task, Ghost(task_id))) },
-    )
 }
 
 /// Adapt `speculate` for pool jobs, which need an owned future over the epoch-start store.
@@ -84,12 +58,11 @@ fn submit_speculation<
 async fn speculate_shared<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
     store: Arc<StoreHandle<S, Optimistic>>,
     task: T,
-    task_id: Ghost<nat>,
 ) -> (out: (T, Option<Speculation<T, S::Value, R>>))
     ensures
-        speculated::<S, T, R>(out, task, task_id@, store.values()),
+        speculated::<S, T, R>(out, task, store.values()),
 {
-    speculate(&store, None, task, task_id)
+    speculate(&store, None, task)
 }
 
 /// Move `epoch_local_committed` into the store after all worker handles have joined.

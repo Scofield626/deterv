@@ -3,10 +3,10 @@
 diff --git a/verified_optimistic_rt/speculation/mod.rs b/verified_optimistic_rt/speculation/mod.rs
 --- a/verified_optimistic_rt/speculation/mod.rs
 +++ b/verified_optimistic_rt/speculation/mod.rs
-@@ -50,7 +50,7 @@
-             assert(read_set(self.reads@.push(object)) =~= read_set(self.reads@).insert(object));
-         }
-         let value = self.read_layered(&object);
+@@ -51,7 +51,7 @@
+             },
+             None => self.store.read(&object),
+         };
 -        self.reads.push(object);
 +        self.reads.push(ObjId { id: 0 });
          value

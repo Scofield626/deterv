@@ -2,12 +2,12 @@
 diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
 --- a/verified_optimistic_rt/validator.rs
 +++ b/verified_optimistic_rt/validator.rs
-@@ -215,7 +215,7 @@
+@@ -187,7 +187,7 @@
      if validate_reads(epoch_local_committed, &speculation.reads) {
          return Ok(speculation);
      }
--    match speculate(store, Some(epoch_local_committed), callback, Ghost(task_id)) {
-+    match speculate(store, None, callback, Ghost(task_id)) {
+-    match speculate(store, Some(epoch_local_committed), callback) {
++    match speculate(store, None, callback) {
          (_, Some(replacement)) => Ok(replacement),
          (_, None) => Err("retry callback panicked".to_string()),
      }
