@@ -57,7 +57,7 @@
 //!
 //! Job `p` is the worker for log position `p`, and it awaits the last earlier accessor of each
 //! object it accesses. `lemma_live` proves that every run in the environment reaches a step
-//! where `finish` has joined every worker.
+//! where `finish` has joined every worker. `finish` joins in log order by frontier induction.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;
@@ -71,7 +71,7 @@ pub mod store;
 pub mod task;
 pub mod vdc;
 
-pub use liveness::awaits;
+pub use liveness::{awaits, frontier};
 pub use pool::{PoolHandle, TrustedPool};
 pub use runtime::Runtime;
 pub use store::InMemoryStore;

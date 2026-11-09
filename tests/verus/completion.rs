@@ -11,7 +11,7 @@ use framework::store::CommitStore;
 use framework::types::{ObjId, TaskId};
 use verified_rt::pool::no_pool_job_panics;
 use verified_rt::vdc::spawn_requires;
-use verified_rt::{awaits, Runtime, TaskSpec, VTaskId};
+use verified_rt::{awaits, frontier, Runtime, TaskSpec, VTaskId};
 use vstd::prelude::*;
 
 verus! {
@@ -90,6 +90,18 @@ pub proof fn self_wait()
         assert((jobs.waits)(p, p));
     }
     assert(env(jobs, run));
+}
+
+/// Task IDs are positions plus one: with T5 done before T4, the frontier stays at T4 (position 3), then skips to T6.
+pub proof fn frontier_skips_done_tasks() {
+    let log = Seq::new(
+        6,
+        |i: int| Transaction { task_id: (i + 1) as TaskId, access_set: ISet::empty() },
+    );
+    let done = ISet::empty().insert(1).insert(2).insert(3).insert(5);
+    reveal_with_fuel(frontier, 6);
+    assert(frontier(log, done) == 3);
+    assert(frontier(log, done.insert(4)) == 5);
 }
 
 } // verus!

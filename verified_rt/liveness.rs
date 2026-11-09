@@ -1,4 +1,4 @@
-//! Join tasks in log order.
+//! Join tasks in log order under a frontier invariant.
 //! `finish` implements the top-level `DeterministicRuntime` statement for the registration log.
 use super::pool::{no_pool_job_panics, Joins};
 use super::refinement::lemma_serial_values;
@@ -16,6 +16,44 @@ use crate::framework::types::*;
 use vstd::prelude::*;
 
 verus! {
+
+/// The earliest log position whose task is not in `done`, or `log.len()` when all are done.
+pub open spec fn frontier(log: Seq<Transaction>, done: ISet<TaskId>) -> int
+    decreases log.len(),
+{
+    if log.len() > 0 && done.contains(log[0].task_id) {
+        1 + frontier(log.drop_first(), done)
+    } else {
+        0
+    }
+}
+
+/// Every task before the frontier is done, and the task at the frontier is not.
+pub proof fn lemma_frontier(log: Seq<Transaction>, done: ISet<TaskId>)
+    ensures
+        0 <= frontier(log, done) <= log.len(),
+        forall|q: int| 0 <= q < frontier(log, done) ==> done.contains(#[trigger] log[q].task_id),
+        frontier(log, done) < log.len() ==> !done.contains(log[frontier(log, done)].task_id),
+    decreases log.len(),
+{
+    if log.len() > 0 && done.contains(log[0].task_id) {
+        lemma_frontier(log.drop_first(), done);
+        assert(forall|q: int| 0 < q < log.len() ==> #[trigger] log[q] == log.drop_first()[q - 1]);
+    }
+}
+
+/// A growing done set never moves the frontier back; completing the frontier task moves it forward.
+pub proof fn lemma_frontier_monotone(log: Seq<Transaction>, done: ISet<TaskId>, later: ISet<TaskId>)
+    requires
+        done.subset_of(later),
+    ensures
+        frontier(log, done) <= frontier(log, later),
+        frontier(log, done) < log.len() && later.contains(log[frontier(log, done)].task_id)
+            ==> frontier(log, later) > frontier(log, done),
+{
+    lemma_frontier(log, done);
+    lemma_frontier(log, later);
+}
 
 /// The worker for log position `p` awaits the worker for `q` when `q` is the last task before `p`
 /// to access an object that `p` accesses: that worker publishes the cell `p` takes.
@@ -91,7 +129,10 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         let ghost jobs = handles@;
         proof {
             state.close();
+            lemma_frontier(log, state.completed());
         }
+
+        // Frontier induction: each join moves the frontier past the joined task.
 
         let tracked mut joins = Joins::new();
         let mut results = Vec::new();
@@ -112,16 +153,18 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
                         jobs[i].task_id(),
                         jobs[i].outputs(),
                     ),
-                forall|q: int|
-                    0 <= q < join.index() ==> state.completed().contains(#[trigger] log[q].task_id),
+                join.index() <= frontier(log, state.completed()),
                 // Each joined task returned its result and its worker's proof of committed writes.
                 forall|i: int|
                     0 <= i < join.index() ==> results@[i] == (#[trigger] jobs[i]).result()
                         && jobs[i].committed(),
         {
+            let ghost before = state.completed();
             proof {
-                // Job `k` awaits only earlier jobs, which completed, so its inputs have receipts.
+                // Job `k` awaits only earlier jobs, which are behind the frontier and completed, so
+                // its inputs have receipts.
                 let k = join.index() as int;
+                lemma_frontier(log, state.completed());
                 old(self).lemma_acyclic();
                 assert(forall|q: int| #[trigger]
                     awaits(log, k, q) ==> (old(self).jobs().waits)(k, q));
@@ -132,8 +175,13 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
                 Err(error) => return Err(error),
             };
             results.push(value);
+            proof {
+                // Recording the joined task keeps the join index at or below the frontier.
+                lemma_frontier_monotone(log, before, state.completed());
+            }
         }
         proof {
+            lemma_frontier(log, state.completed());
             // Joined tasks, in log order, give the sequential results and stored values.
             assert forall|i: int| 0 <= i < jobs.len() implies (#[trigger] jobs[i]).versions()
                 == input_versions(log, i) && jobs[i].versions().dom().subset_of(auth_ids.dom()) by {

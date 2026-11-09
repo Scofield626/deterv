@@ -526,11 +526,17 @@ The [liveness theorem](#liveness) rests on the assumptions below.
 | A5 | The coordinator never runs on a pool worker | Coordinator code, whose `join` calls block their thread |
 | A6 | Submission, allocation, notification, and destruction finish normally | Pool submission, allocations, wakeups, and destructors of storage, tasks and their captured values, task results, and store values |
 
-The `Runtime::finish` loop keeps every task before the join index in `state().completed()`, which each join extends by the joined task.
+`Runtime::finish` joins tasks in log order by frontier induction.
+`frontier(log, done)` is the earliest log position whose task is not in `done`, or the log length when every task is done.
+`lemma_frontier_monotone` shows that a growing done set never moves the frontier back, and that completing the frontier task moves it forward.
+Workers can complete tasks out of order, so one completion can move the frontier past several positions.
+For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6.
+`frontier_skips_done_tasks` in `tests/verus/completion.rs` checks this example at 0-based positions 3 and 5.
+The loop invariant keeps the join index at or below the frontier of `state().completed()`, which each join extends by the joined task.
 `join_with_state` requires receipts for the task's inputs, so producers join first.
 `lemma_producer` shows that each input's producer, the last earlier task that accesses its object, precedes its consumer.
-`lemma_inputs_published` finds each input's receipt once the tasks that the task `awaits` have completed.
-`finish` shows from `lemma_acyclic` that every job that `jobs()` says job `k` awaits is below `k`, so it completed, and applies `lemma_inputs_published` before every join.
+`lemma_acyclic` lifts this to `jobs()`: every job that job `k` awaits is below `k`, so it is behind the frontier and has completed.
+`lemma_inputs_published` then finds each input's receipt before every join.
 
 Verus also checks the following facts behind R and D below.
 Each task completion carries one receipt per successor cell, and each receipt comes from the cell's atomic publication and a signal of its wakeup.
@@ -605,7 +611,7 @@ The theorem is tied to `finish`'s code as follows:
 
 - Both `finish`es join only through `join_next` with one `Joins` count, so their `k`-th join takes the handle with index `k`.
 - PES: `spawn` gives the worker for log position `k`, job `k` of `jobs()`, index `k`, and `handles_match_log` keeps it.
-  `finish` proves job `k` ready from its loop invariant and `lemma_acyclic`, then applies `lemma_inputs_published` to join it.
+  `finish` proves job `k` ready from its frontier invariant and `lemma_acyclic`, then applies `lemma_inputs_published` to join it.
 - OPT: `submit_epoch` gives task `j`'s speculation index `j`, and no job awaits another.
 - No ghost state records the run; R and J assume that the real execution is a run in the environment.
 
