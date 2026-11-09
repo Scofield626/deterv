@@ -1,0 +1,66 @@
+//! Remora's stateful messages, transaction, and object store with deterv's types.
+use std::collections::BTreeMap;
+
+use dashmap::DashMap;
+
+use crate::unverified_rt::{ObjId, SeqNum};
+
+pub type ProxyId = usize;
+
+/// The value a transaction writes to every input, and its result: one above the wrapping sum of
+/// its input values. A transaction writes all its inputs.
+pub fn next_value(values: impl IntoIterator<Item = u64>) -> u64 {
+    values.into_iter().fold(1, u64::wrapping_add)
+}
+
+pub struct Transaction {
+    /// The transaction's position in the consensus log.
+    pub index: u64,
+    /// The task's input objects, with the versions the primary assigns.
+    pub shared_objects: BTreeMap<ObjId, Option<SeqNum>>,
+}
+
+/// Objects with their values and versions.
+pub type NewStates = BTreeMap<ObjId, (u64, SeqNum)>;
+
+pub struct ExecutionResults {
+    pub transaction: Transaction,
+    pub result: u64,
+    pub new_state: NewStates,
+}
+
+/// Each input version, with the proxy to pull it from, or `None` if the receiving proxy holds it.
+pub type RequiredStates = Vec<((ObjId, SeqNum), Option<ProxyId>)>;
+
+pub enum PrimaryToProxyMessage {
+    CombinedTxn(Transaction, RequiredStates),
+}
+
+pub enum InterProxyRequest {
+    Stateful(ProxyId, Vec<(ObjId, SeqNum)>),
+}
+
+pub enum InterProxyReply {
+    Stateful(NewStates),
+}
+
+pub enum ProxyToProxyMessage {
+    Request(InterProxyRequest),
+    Reply(InterProxyReply),
+}
+
+/// A proxy's objects, each with its value and version.
+#[derive(Default)]
+pub struct StateStore(DashMap<ObjId, (u64, SeqNum)>);
+
+impl StateStore {
+    pub fn read_object(&self, id: &ObjId) -> Option<(u64, SeqNum)> {
+        self.0.get(id).map(|object| *object)
+    }
+
+    pub fn commit_objects(&self, new_state: &NewStates) {
+        for (&id, &object) in new_state {
+            self.0.insert(id, object);
+        }
+    }
+}
