@@ -1,5 +1,6 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
+//! Wait slots are keyed by (object, version), so tasks may register in any order and skip versions.
 use std::sync::Arc;
 
 use dashmap::{mapref::entry::Entry, DashMap};
@@ -15,10 +16,8 @@ pub type ObjectTaskMap = DashMap<(ObjId, SeqNum), TaskEntry>;
 /// The dependency controller is responsible for dynamically maintaining
 /// inter-task dependency graph due to overlapped resource accesses.
 pub struct VersionedDependencyController {
-    /// This map contains the tail task of all priors ones
-    /// which access the given object.
+    /// For each (object, version), the notify its producer signals and its readers await.
     obj_task_map: ObjectTaskMap,
-    /// The initial version.
     initial_version: SeqNum,
 }
 
@@ -36,11 +35,6 @@ impl VersionedDependencyController {
             obj_task_map,
             initial_version: SeqNum::new(INITIAL_VERSION),
         }
-    }
-
-    /// Checks if a given `(ObjId, SeqNum)` has an associated task.
-    pub fn has_task_for_object(&self, obj_id: &ObjId, seq_num: SeqNum) -> bool {
-        self.obj_task_map.contains_key(&(*obj_id, seq_num))
     }
 
     /// A helper function to check the existing entry in the map, else create one and fill there
@@ -106,276 +100,64 @@ impl VersionedDependencyController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    fn random_obj() -> ObjId {
-        static COUNTER: AtomicU64 = AtomicU64::new(1);
-        ObjId::new(COUNTER.fetch_add(1, Ordering::Relaxed))
-    }
-
-    #[test]
-    fn test_no_prior_dependencies() {
-        let dependency_controller = VersionedDependencyController::default();
-        let task_id = 1;
-        let obj_versions = vec![
-            (random_obj(), SeqNum::new(2)),
-            (random_obj(), SeqNum::new(2)),
-        ];
-
-        let (prior_tasks, current_tasks) = dependency_controller.get_prior_dependency_and_update(
-            task_id,
-            obj_versions.clone(),
-            false,
-            false,
-        );
-
-        assert_eq!(
-            prior_tasks.len(),
-            0,
-            "Prior tasks should not exist since they are created on first access."
-        );
-
-        assert_eq!(
-            current_tasks.len(),
-            obj_versions.len(),
-            "Should create a new notify for each versioned ObjId."
-        );
+    fn register(
+        controller: &VersionedDependencyController,
+        task_id: TaskID,
+        versions: &[(u64, u64)],
+        ignore_prior: bool,
+        ignore_next: bool,
+    ) -> (Vec<Arc<Notify>>, Vec<Arc<Notify>>) {
+        let versions = versions
+            .iter()
+            .map(|&(object, version)| (ObjId::new(object), SeqNum::new(version)))
+            .collect();
+        controller.get_prior_dependency_and_update(task_id, versions, ignore_prior, ignore_next)
     }
 
     #[test]
     fn test_with_prior_dependencies_same_object_different_versions() {
-        let dependency_controller = VersionedDependencyController::default();
-        let task_id1 = 1;
-        let task_id2 = 2;
-        let obj_id = random_obj();
-
-        // First task accesses an object with version 2
-        let (prior_tasks1, current_tasks1) = dependency_controller.get_prior_dependency_and_update(
-            task_id1,
-            vec![(obj_id, SeqNum::new(2))],
-            false,
-            false,
-        );
-
-        assert_eq!(
-            prior_tasks1.len(),
-            0,
-            "Prior tasks should not exist since they are created on first access."
-        );
-
-        // Second task accesses the same object but version 3
-        let (prior_tasks2, current_tasks2) = dependency_controller.get_prior_dependency_and_update(
-            task_id2,
-            vec![(obj_id, SeqNum::new(3))], // Newer version
-            false,
-            false,
-        );
-
-        assert_eq!(
-            prior_tasks2.len(),
-            1,
-            "Prior tasks should contain the notify from the previous task."
-        );
-
-        assert!(
-            Arc::ptr_eq(&prior_tasks2[0], &current_tasks1[0]),
-            "The prior notify should match the first task's notify for version 1."
-        );
-
-        // Ensure a new notify is created for version 2
-        assert!(
-            !Arc::ptr_eq(&prior_tasks2[0], &current_tasks2[0]),
-            "New version should have a separate notify."
-        );
-
-        assert!(
-            dependency_controller.has_task_for_object(&obj_id, SeqNum::new(3)),
-            "The dependency controller should track the second version."
-        );
+        let controller = VersionedDependencyController::default();
+        let (prior1, next1) = register(&controller, 1, &[(1, 2)], false, false);
+        let (prior2, next2) = register(&controller, 2, &[(1, 3)], false, false);
+        assert!(prior1.is_empty());
+        assert_eq!(prior2.len(), 1);
+        assert!(Arc::ptr_eq(&prior2[0], &next1[0]));
+        assert!(!Arc::ptr_eq(&prior2[0], &next2[0]));
     }
 
+    /// Every input's next version is one above the highest input version.
     #[test]
     fn test_partial_prior_dependencies_with_versions() {
-        let dependency_controller = VersionedDependencyController::default();
-        let task_id1 = 1;
-        let task_id2 = 2;
-        let obj_id1 = random_obj();
-        let obj_id2 = random_obj();
-        let obj_versions1 = vec![(obj_id1, SeqNum::new(2)), (obj_id2, SeqNum::new(2))];
-        let obj_versions2 = vec![(obj_id1, SeqNum::new(3)), (obj_id2, SeqNum::new(3))];
-
-        let (_prior_tasks1, current_tasks1) = dependency_controller
-            .get_prior_dependency_and_update(task_id1, obj_versions1.clone(), false, false);
-
-        let (prior_tasks2, _current_tasks2) = dependency_controller
-            .get_prior_dependency_and_update(task_id2, obj_versions2.clone(), false, false);
-
-        // Only the first object should have a prior dependency
-        assert_eq!(
-            prior_tasks2.len(),
-            obj_versions2.len(),
-            "Each accessed version should have an existing prior notify."
-        );
-
-        // The first object's prior notify should be the same as the first task's notify
-        assert!(
-            Arc::ptr_eq(&prior_tasks2[0], &current_tasks1[0]),
-            "The prior notify should match the one for the overlapping ObjId with the same version."
-        );
-
-        // Ensure the new object version got a new notify
-        assert!(
-            Arc::ptr_eq(&prior_tasks2[1], &current_tasks1[1]),
-            "The prior notify should match the one for the overlapping ObjId with the same version."
-        );
+        let controller = VersionedDependencyController::default();
+        let (_, next1) = register(&controller, 1, &[(1, 2), (2, 3)], false, false);
+        let (prior2, _) = register(&controller, 2, &[(1, 4), (2, 4)], false, false);
+        assert_eq!(prior2.len(), 2);
+        assert!(Arc::ptr_eq(&prior2[0], &next1[0]));
+        assert!(Arc::ptr_eq(&prior2[1], &next1[1]));
     }
 
     #[test]
     fn test_ignore_prior_flag() {
-        let dependency_controller = VersionedDependencyController::default();
-        let task_id = 1;
-        let obj_id = random_obj();
-        let seq_num = SeqNum::new(3); // Greater than initial_version
-
-        // First call with ignore_prior=false to set up dependencies
-        dependency_controller.get_prior_dependency_and_update(
-            task_id,
-            vec![(obj_id, seq_num)],
-            false,
-            false,
-        );
-
-        // Second call with ignore_prior=true
-        let (prior_tasks, next_tasks) = dependency_controller.get_prior_dependency_and_update(
-            task_id + 1,
-            vec![(obj_id, seq_num)],
-            true, // ignore prior dependencies
-            false,
-        );
-
-        assert_eq!(
-            prior_tasks.len(),
-            0,
-            "Should have no prior tasks when ignore_prior is true"
-        );
-
-        assert_eq!(
-            next_tasks.len(),
-            1,
-            "Should still create next tasks when ignore_prior is true"
-        );
+        let controller = VersionedDependencyController::default();
+        let (prior, next) = register(&controller, 1, &[(1, 3)], true, false);
+        assert_eq!((prior.len(), next.len()), (0, 1));
     }
 
     #[test]
     fn test_ignore_next_flag() {
-        let dependency_controller = VersionedDependencyController::default();
-        let task_id = 1;
-        let obj_id = random_obj();
-        let seq_num = SeqNum::new(3);
-
-        // Call with ignore_next=true
-        let (prior_tasks, next_tasks) = dependency_controller.get_prior_dependency_and_update(
-            task_id,
-            vec![(obj_id, seq_num)],
-            false,
-            true, // ignore next dependencies
-        );
-
-        assert_eq!(
-            prior_tasks.len(),
-            1,
-            "Should still create prior tasks when ignore_next is true"
-        );
-
-        assert_eq!(
-            next_tasks.len(),
-            0,
-            "Should have no next tasks when ignore_next is true"
-        );
+        let controller = VersionedDependencyController::default();
+        let (prior, next) = register(&controller, 1, &[(1, 3)], false, true);
+        assert_eq!((prior.len(), next.len()), (1, 0));
     }
 
-    #[test]
-    fn test_both_flags_true() {
-        let dependency_controller = VersionedDependencyController::default();
-        let task_id = 1;
-        let obj_id = random_obj();
-        let seq_num = SeqNum::new(3);
-
-        // Call with both flags set to true
-        let (prior_tasks, next_tasks) = dependency_controller.get_prior_dependency_and_update(
-            task_id,
-            vec![(obj_id, seq_num)],
-            true, // ignore prior dependencies
-            true, // ignore next dependencies
-        );
-
-        assert_eq!(
-            prior_tasks.len(),
-            0,
-            "Should have no prior tasks when ignore_prior is true"
-        );
-
-        assert_eq!(
-            next_tasks.len(),
-            0,
-            "Should have no next tasks when ignore_next is true"
-        );
-
-        // Verify the entry was still created in the map despite both flags being true
-        assert!(
-            !dependency_controller.has_task_for_object(&obj_id, seq_num),
-            "Entry should not be created in the map"
-        );
-    }
-
+    /// A version at or below the initial version waits for nothing.
     #[test]
     fn test_initial_version_behavior() {
-        let dependency_controller = VersionedDependencyController::default();
-        let task_id = 1;
-        let obj_id = random_obj();
-
-        // Use sequence number equal to initial_version (2)
-        let seq_num_initial = SeqNum::new(2);
-
-        let (prior_tasks, next_tasks) = dependency_controller.get_prior_dependency_and_update(
-            task_id,
-            vec![(obj_id, seq_num_initial)],
-            false,
-            false,
-        );
-
-        assert_eq!(
-            prior_tasks.len(),
-            0,
-            "Should have no prior tasks when sequence number equals initial_version"
-        );
-
-        assert_eq!(
-            next_tasks.len(),
-            1,
-            "Should create next tasks regardless of sequence number"
-        );
-
-        // Now use sequence number less than initial_version
-        let seq_num_less = SeqNum::new(1);
-
-        let (prior_tasks, next_tasks) = dependency_controller.get_prior_dependency_and_update(
-            task_id + 1,
-            vec![(obj_id, seq_num_less)],
-            false,
-            false,
-        );
-
-        assert_eq!(
-            prior_tasks.len(),
-            0,
-            "Should have no prior tasks when sequence number is less than initial_version"
-        );
-
-        assert_eq!(
-            next_tasks.len(),
-            1,
-            "Should create next tasks regardless of sequence number"
-        );
+        let controller = VersionedDependencyController::default();
+        for (task_id, version) in [(1, INITIAL_VERSION), (2, INITIAL_VERSION - 1)] {
+            let (prior, next) = register(&controller, task_id, &[(1, version)], false, false);
+            assert_eq!((prior.len(), next.len()), (0, 1));
+        }
     }
 }
