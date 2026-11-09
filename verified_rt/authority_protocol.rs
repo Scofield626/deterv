@@ -36,6 +36,14 @@ pub enum AuthorityPhase {
     Taken,
 }
 
+/// The permit is well formed and carries the slot's object, version, and authority.
+pub open spec fn permit_for(p: Permit, slot: (ObjId, SeqNum), auth_id: AuthorityId) -> bool {
+    &&& p.wf()
+    &&& p.obj == slot.0
+    &&& p.version() == slot.1
+    &&& p.auth_id == auth_id
+}
+
 } // verus!
 tokenized_state_machine! { AuthorityProtocol {
     fields {
@@ -104,11 +112,7 @@ tokenized_state_machine! { AuthorityProtocol {
     transition! {
         publish(p: Permit) {
             remove publish_cap -= Some(());
-            // Permit must be well-formed and match this slot.
-            require p.wf();
-            require p.obj    == pre.slot.0;
-            require p.version() == pre.slot.1;
-            require p.auth_id   == pre.auth_id;
+            require permit_for(p, pre.slot, pre.auth_id);
 
             update phase        = AuthorityPhase::Ready;
             deposit authority   += Some(p);
@@ -133,10 +137,7 @@ tokenized_state_machine! { AuthorityProtocol {
             update phase     = AuthorityPhase::Taken;
             withdraw authority -= Some(let p);
             // `wf_authority_content` proves this, and the generated `take` ensures it.
-            assert(p.wf());
-            assert(p.obj == pre.slot.0);
-            assert(p.version() == pre.slot.1);
-            assert(p.auth_id == pre.auth_id);
+            assert(permit_for(p, pre.slot, pre.auth_id));
         }
     }
 
@@ -186,11 +187,7 @@ tokenized_state_machine! { AuthorityProtocol {
     /// Permit content well-formedness when authority is present.
     #[invariant]
     pub fn wf_authority_content(&self) -> bool {
-        self.authority is Some ==>
-            self.authority->Some_0.wf()
-            && self.authority->Some_0.obj     == self.slot.0
-            && self.authority->Some_0.version() == self.slot.1
-            && self.authority->Some_0.auth_id   == self.auth_id
+        self.authority is Some ==> permit_for(self.authority->Some_0, self.slot, self.auth_id)
     }
 
     // -------------------------------------------------------------------------

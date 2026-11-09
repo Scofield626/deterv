@@ -279,15 +279,15 @@ fn Runtime::spawn(&mut self, task_spec, task_id, task: T)
 async fn run_registered_task(store, task_id, obj_versions, registration, body)
 {
     let TaskRegistration {
-        exec_bundle, authority_handles: Tracked(authority_handles)
+        cells, authority_handles: Tracked(authority_handles)
     } = registration;
-    let permits = wait_and_take_prior_permits(exec_bundle).await; // exact published permits
+    let permits = wait_and_take_prior_permits(cells).await; // exact published permits
     let mut view = TaskStore::new(&store, &obj_versions);
     let (value, writes) = body.run(&mut view);
     if !writes_within_access(&writes, &obj_versions) { reject_access(); }
     let committed = commit_effects(&store, task_id, &writes,
         Tracked(&authority_handles), permits);              // store + ghost commit
-    publish_successor_permits(exec_bundle, committed,
+    publish_successor_permits(cells, committed,
         Ghost(store.id()), Ghost(task_id), Ghost(writes@));
     value
 }

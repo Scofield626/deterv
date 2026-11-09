@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::completion::{publish_successor_cells, TaskCompletion};
-use super::spec::{committed, spawn_requires, task_authority_handles, TaskRegistration};
+use super::spec::{committed, task_authority_handles, TaskRegistration};
 use super::TaskHandle;
 use crate::framework::commit::commit_effects;
 use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
@@ -14,11 +14,12 @@ use crate::framework::store::{
 };
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, PriorCell, PriorToken};
+use crate::verified_rt::authority_protocol::permit_for;
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
 use crate::verified_rt::spec::{agrees, Authorities};
 use crate::verified_rt::vdc::{
-    declared_versions, lemma_declared_versions, registered_task, task_spec_well_formed, TaskSpec,
-    VTaskId, Vdc, VdcState, VerifiedRtExecHandleBundle,
+    declared_versions, lemma_declared_versions, registered_task, spawn_requires,
+    task_spec_well_formed, TaskCells, TaskSpec, VTaskId, Vdc, VdcState,
 };
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -104,23 +105,28 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     proof {
         use_type_invariant(&task_spec);
     }
-    let exec_bundle = vdc.register_task_bundle_with_state(task, &task_spec, Tracked(vdc_state));
+    let cells = vdc.register_task(task, &task_spec, Tracked(vdc_state));
     let tracked authority_handles = collect_authority_handles(
         task_spec.view(),
         &authorities.handles,
     );
-    let registration = TaskRegistration {
-        exec_bundle,
-        authority_handles: Tracked(authority_handles),
-    };
+    let registration = TaskRegistration { cells, authority_handles: Tracked(authority_handles) };
+    let ghost outputs = cell_ids(registration.cells.next_cells@);
+    let ghost versions = declared_versions(task_spec.view());
     proof {
         // Declared objects are in the access set, so each has an authority.
         lemma_declared_versions(task_spec.view());
-        registration.lemma_successor_slots(task_spec.view(), auth_ids, ids);
+        // Each declared object's next version is a successor cell.
+        assert forall|obj: ObjId| #[trigger]
+            versions.contains_key(obj) implies outputs.contains_key(
+            (obj, versions[obj].next_spec()),
+        ) by {
+            let i = choose|i: int|
+                0 <= i < task_spec.view().len() && #[trigger] task_spec.view()[i].0 == obj;
+            assert(registration.cells.next_cells@[i].slot() == (obj, versions[obj].next_spec()));
+        }
     }
-    let ghost outputs = cell_ids(registration.exec_bundle.next_cells@);
     let ghost shared = store;
-    let ghost versions = declared_versions(task_spec.view());
     let ghost spawned = body;
     let ghost result = spawned.semantics(store.values_at(auth_ids, versions)).result;
     let obj_versions = task_spec.into_vec();
@@ -182,7 +188,7 @@ async fn run_registered_task<
         registration.wf(obj_versions@, auth_ids@, ids@),
     ensures
         result.1@.task_id() == task_id,
-        result.1@.outputs() == cell_ids(registration.exec_bundle.next_cells@),
+        result.1@.outputs() == cell_ids(registration.cells.next_cells@),
         result.0 == body.semantics(
             store.values_at(auth_ids@, declared_versions(obj_versions@)),
         ).result,
@@ -193,15 +199,14 @@ async fn run_registered_task<
             |state| body.semantics(state),
         ),
 {
-    let TaskRegistration { exec_bundle, authority_handles: Tracked(authority_handles) } =
-        registration;
-    let VerifiedRtExecHandleBundle {
+    let TaskRegistration { cells, authority_handles: Tracked(authority_handles) } = registration;
+    let TaskCells {
         prior_cells,
         next_cells,
         prior_take_caps: Tracked(mut take_caps),
         initial_permits: Tracked(mut initial_permits),
         next_publish_caps: Tracked(publish_caps),
-    } = exec_bundle;
+    } = cells;
 
     // Acquire permits in reverse order, then prepend each to preserve task order.
     let tracked mut prior_permits = Seq::<Permit>::tracked_empty();
@@ -228,10 +233,11 @@ async fn run_registered_task<
             // Collected permits cover the suffix in task order.
             forall|k: int|
                 #![auto]
-                0 <= k < prior_permits.len() ==> prior_permits[k].wf() && prior_permits[k].obj
-                    == obj_versions@[remaining as int + k].0 && prior_permits[k].version()
-                    == obj_versions@[remaining as int + k].1 && prior_permits[k].auth_id
-                    == prior_cells@[remaining as int + k].auth_id(),
+                0 <= k < prior_permits.len() ==> permit_for(
+                    prior_permits[k],
+                    obj_versions@[remaining as int + k],
+                    prior_cells@[remaining as int + k].auth_id(),
+                ),
         decreases remaining,
     {
         let tracked token;

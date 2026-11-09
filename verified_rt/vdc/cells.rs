@@ -1,11 +1,11 @@
-//! Verified handoff registration.
+//! Verified task registration: handoff cells, history, and initial permits.
 use std::sync::Arc;
 use std::vec::Vec;
 
-use super::controller::Vdc;
+use super::controller::{VTaskId, Vdc};
 use super::proof::{lemma_access_set_push, lemma_registered_entry};
 use super::spec::{
-    obj_versions_match_registered_view, registered_view_after_verified_rt_registration_fn, VdcState,
+    obj_versions_match_registered_view, registered_after, registered_task, spawn_requires, VdcState,
 };
 use super::task_spec::TaskSpec;
 use crate::framework::permissions::Permit;
@@ -35,7 +35,7 @@ impl AuthorityCellEntry {
 }
 
 /// Prior and successor cells with their matching authority-protocol capabilities.
-pub(crate) struct VerifiedRtExecHandleBundle {
+pub(crate) struct TaskCells {
     pub prior_cells: Vec<PriorCell>,
     pub next_cells: Vec<Arc<AuthorityCell>>,
     pub prior_take_caps: Tracked<Seq<Option<AuthorityProtocol::take_cap>>>,
@@ -43,7 +43,7 @@ pub(crate) struct VerifiedRtExecHandleBundle {
     pub next_publish_caps: Tracked<Seq<AuthorityProtocol::publish_cap>>,
 }
 
-impl VerifiedRtExecHandleBundle {
+impl TaskCells {
     /// Positional agreement between task inputs, cells, and their owned capabilities.
     /// `ids` holds the recorded cell of each slot.
     pub(crate) open spec fn matches(
@@ -78,32 +78,30 @@ impl VerifiedRtExecHandleBundle {
 }
 
 impl Vdc {
-    /// Claim each predecessor and create its successor, in task-input order.
-    ///
-    /// Each iteration transfers one predecessor capability and retains the successor's capability.
-    pub(super) fn claim_task_cells(
+    /// Register the task: claim each predecessor and create its successor, in task-input order,
+    /// then record the task and hand over the initial permits of the objects it registers first.
+    pub(crate) fn register_task(
         &mut self,
+        task: VTaskId,
         task_spec: &TaskSpec,
-        Tracked(state): Tracked<&VdcState>,
-    ) -> (result: VerifiedRtExecHandleBundle)
+        Tracked(state): Tracked<&mut VdcState>,
+    ) -> (result: TaskCells)
         requires
-            old(self).cells_match(*state),
-            state.wf(),
-            obj_versions_match_registered_view(state.registered(), task_spec.view()),
-            forall|obj: ObjId|
-                #![auto]
-                objs_of(task_spec.view()).contains(obj) ==> state.auth_ids().contains_key(obj),
+            old(self).cells_match(*old(state)),
+            old(state).wf(),
+            spawn_requires(*old(state), task.id(), task_spec.view()),
         ensures
-            self.pending_matches(
-                registered_view_after_verified_rt_registration_fn(
-                    state.registered(),
-                    task_spec.view(),
-                ),
-                state.auth_ids(),
-                state.cells().union_prefer_right(cell_ids(result.next_cells@)),
-            ),
+            self.cells_match(*state),
             self.next_id() == old(self).next_id(),
-            result.matches(task_spec.view(), state.auth_ids(), state.cells()),
+            registered_task(*old(state), *state, task.id(), task_spec.view()),
+            result.matches(task_spec.view(), old(state).auth_ids(), old(state).cells()),
+            forall|i: int|
+                #![trigger result.prior_cells[i]]
+                0 <= i < result.prior_cells.len() ==> result.prior_cells[i].accepts_input(
+                    result.prior_take_caps@[i],
+                    result.initial_permits@,
+                ),
+            state.registered_outputs(task.id(), cell_ids(result.next_cells@)),
     {
         proof {
             use_type_invariant(task_spec);
@@ -112,7 +110,7 @@ impl Vdc {
         let ghost versions = state.registered();
         let ghost next_id = self.next_id();
         let inputs = task_spec.as_vec();
-        let mut bundle = VerifiedRtExecHandleBundle {
+        let mut bundle = TaskCells {
             prior_cells: Vec::new(),
             next_cells: Vec::with_capacity(inputs.len()),
             prior_take_caps: Tracked(Seq::tracked_empty()),
@@ -135,10 +133,7 @@ impl Vdc {
                 self.next_id() == next_id,
                 bundle.matches(inputs@.take(i as int), auth_ids, state.cells()),
                 self.pending_matches(
-                    registered_view_after_verified_rt_registration_fn(
-                        versions,
-                        inputs@.take(i as int),
-                    ),
+                    registered_after(versions, inputs@.take(i as int)),
                     auth_ids,
                     state.cells().union_prefer_right(cell_ids(bundle.next_cells@)),
                 ),
@@ -148,13 +143,7 @@ impl Vdc {
             let ghost prefix = inputs@.take(i as int);
             proof {
                 lemma_registered_entry(versions, inputs@, i as int);
-                let current = registered_view_after_verified_rt_registration_fn(versions, prefix);
-                assert(current.contains_key(obj) == versions.contains_key(obj));
                 assert(self.pending().contains_key(obj) == versions.contains_key(obj));
-                if versions.contains_key(obj) {
-                    assert(current[obj] == versions[obj]);
-                    assert(self.pending()[obj].slot() == (obj, version));
-                }
             }
             if version.value == INITIAL_VERSION {
                 bundle.prior_cells.push(PriorCell::Initial(Ghost((obj, auth_ids[obj]))));
@@ -187,6 +176,22 @@ impl Vdc {
             i += 1;
         }
         assert(inputs@.take(inputs.len() as int) == inputs@);
+        let tracked initial;
+        proof {
+            initial = state.record_registration(task.id(), task_spec.view(), bundle.next_cells@);
+            assert forall|i: int|
+                #![trigger bundle.prior_cells[i]]
+                0 <= i < bundle.prior_cells.len() implies bundle.prior_cells[i].accepts_input(
+                bundle.prior_take_caps@[i],
+                initial,
+            ) by {
+                lemma_registered_entry(versions, task_spec.view(), i);
+                if bundle.prior_cells[i] is Initial {
+                    assert(initial.contains_key(bundle.prior_cells[i].slot().0));
+                }
+            }
+        }
+        bundle.initial_permits = Tracked(initial);
         bundle
     }
 }

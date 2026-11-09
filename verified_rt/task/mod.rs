@@ -21,8 +21,8 @@ mod spec;
 
 pub use completion::TaskCompletion;
 pub(super) use spawn::{spawn_task_impl, Spawned};
+pub use spec::committed;
 use spec::successor_slots;
-pub use spec::{committed, spawn_requires};
 
 verus! {
 

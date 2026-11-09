@@ -8,8 +8,7 @@
 //! contracts name.
 //!
 //! - `controller.rs`: construction and task-ID allocation
-//! - `history.rs`: verified registration and closure steps that update `VdcState`
-//! - `cells.rs`: verified handoff registration
+//! - `cells.rs`: verified task registration
 //! - `task_spec.rs`: validated task input
 //! - `spec.rs`: task-input and registered-view specifications, and `VdcState` with its transitions
 //! - `proof.rs`: lemmas over those specifications
@@ -17,7 +16,6 @@
 
 mod cells;
 mod controller;
-mod history;
 mod proof;
 mod spec;
 mod task_spec;
@@ -26,11 +24,10 @@ pub use controller::VTaskId;
 pub(crate) use controller::Vdc;
 pub use spec::{
     declared_versions, input_versions, obj_versions_match_registered_view, registered_task,
-    registered_version_from_view, registered_view_after_verified_rt_registration, version_after,
-    VdcState, VdcView,
+    registered_version_from_view, spawn_requires, version_after, VdcState, VdcView,
 };
 pub use task_spec::TaskSpec;
 
-pub(crate) use cells::VerifiedRtExecHandleBundle;
+pub(crate) use cells::TaskCells;
 pub(crate) use proof::lemma_declared_versions;
 pub(crate) use spec::task_spec_well_formed;

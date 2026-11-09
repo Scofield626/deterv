@@ -1,8 +1,10 @@
 //! Lemmas over the task-input and registered-view specifications.
 use super::spec::{
     declared_versions, obj_versions_match_registered_view, registered_version_from_view,
-    task_spec_well_formed,
+    task_spec_well_formed, version_after,
 };
+use crate::framework::proof::sequential::lemma_last_accessor;
+use crate::framework::spec::sequential::{access_count, last_accessor, Transaction};
 use crate::framework::store::objs_of;
 use crate::framework::types::*;
 use vstd::imap::IMap;
@@ -19,19 +21,13 @@ pub(super) proof fn lemma_access_set_push(prefix: Seq<ObjKey>, entry: ObjKey)
     let extended = prefix.push(entry);
     assert forall|obj: ObjId| #[trigger]
         objs_of(extended).contains(obj) <==> objs_of(prefix).contains(obj) || obj == entry.0 by {
-        if objs_of(extended).contains(obj) {
-            let j = choose|j: int| 0 <= j < extended.len() && #[trigger] extended[j].0 == obj;
-            if j < prefix.len() {
-                assert(prefix[j].0 == obj);
-            }
-        } else if objs_of(prefix).contains(obj) {
+        if objs_of(prefix).contains(obj) {
             let j = choose|j: int| 0 <= j < prefix.len() && #[trigger] prefix[j].0 == obj;
             assert(extended[j].0 == obj);
         } else if obj == entry.0 {
             assert(extended[prefix.len() as int].0 == obj);
         }
     }
-    assert(objs_of(extended) =~= objs_of(prefix).insert(entry.0));
 }
 
 /// Each entry declares its object's registered version.
@@ -61,6 +57,24 @@ pub(crate) proof fn lemma_declared_versions(obj_versions: Seq<(ObjId, SeqNum)>)
                 obj_versions[i].0,
             ) && declared_versions(obj_versions)[obj_versions[i].0] == obj_versions[i].1,
 {
+}
+
+/// Each input of the task at `p` comes from its producer `q < p`, the last earlier accessor,
+/// at the version it reads.
+pub(super) proof fn lemma_producer(log: Seq<Transaction>, p: int, obj: ObjId) -> (q: int)
+    requires
+        0 <= p <= log.len(),
+        access_count(log.take(p), obj) > 0,
+    ensures
+        0 <= q < p,
+        log[q].access_set.contains(obj),
+        version_after(log, q + 1, obj) == version_after(log, p, obj),
+{
+    let q = last_accessor(log.take(p), obj)->Some_0;
+    lemma_last_accessor(log.take(p), obj);
+    assert(log.take(p).take(q) =~= log.take(q));
+    assert(log.take(q + 1).drop_last() =~= log.take(q));
+    q
 }
 
 } // verus!

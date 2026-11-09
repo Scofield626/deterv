@@ -47,7 +47,7 @@ Fields not mentioned are unchanged, so no frame condition is written by hand.
 |---|---|---|
 | Trusted code marked in source and counted | `#![cfg_attr(verus_keep_ghost, verus::trusted)]` on trusted files; `scripts/verus-line-count.sh` (#125) | Done |
 | Specifications separated from proofs | `framework/spec` vs `framework/proof`; runtime `spec.rs` vs `refinement.rs` (#130, #131) | Done |
-| L1: name repeated contracts | `spawn_requires` (task/spec.rs) and `registered_task` (vdc/spec.rs) state the spawn contract once | Done |
+| L1: name repeated contracts | `spawn_requires` and `registered_task` (vdc/spec.rs) state the spawn contract once | Done |
 | L2: transitions without hand-written frames | `VdcView` struct updates replace the frame lists | Done |
 | L3: one runtime handle with `wf()` | `Runtime` (verified_rt/runtime.rs) owns the pool, store, controller, its state, and authorities | Done |
 | L4: one trusted statement for both runtimes | `DeterministicRuntime` (framework/spec/runtime.rs); both runtimes' `Runtime::finish` implement it, and `theorems.rs` names them | Done |

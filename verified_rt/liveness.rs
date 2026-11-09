@@ -5,7 +5,7 @@
 use super::pool::propagate_panic;
 use super::refinement::lemma_serial_values;
 use super::runtime::Runtime;
-use super::spec::{agrees, state_after};
+use super::spec::state_after;
 use super::vdc::input_versions;
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
@@ -89,16 +89,12 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         let mut handles = Vec::new();
         core::mem::swap(&mut handles, &mut self.handles);
         let ghost store = self.store_view();
-        let vdc = &mut self.vdc;
         let tracked state = self.state.borrow_mut();
-        let ghost authorities = self.authorities@;
         let ghost log = state.log();
-        let ghost registered = state.registered();
-        let ghost cells = state.cells();
         let ghost auth_ids = state.auth_ids();
         let ghost jobs = handles@;
         proof {
-            vdc.close(state);
+            state.close();
             lemma_frontier(log, state.completed());
         }
 
@@ -112,10 +108,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
                 state.wf(),
                 state.is_closed(),
                 state.log() == log,
-                state.registered() == registered,
-                state.cells() == cells,
                 state.auth_ids() == auth_ids,
-                agrees(*vdc, *state, authorities),
                 forall|i: int|
                     0 <= i < jobs.len() ==> (#[trigger] jobs[i]).wf() && jobs[i].task_id()
                         == log[i].task_id && state.registered_outputs(

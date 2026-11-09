@@ -9,8 +9,8 @@ use std::vec::Vec;
 use super::pool::{Submitted, TrustedPool};
 use super::refinement::tasks_of;
 use super::spec::{agrees, Authorities};
-use super::task::{spawn_requires, spawn_task_impl, Spawned, TaskCompletion, TaskHandle};
-use super::vdc::{registered_task, TaskSpec, VTaskId, Vdc, VdcState, VdcView};
+use super::task::{spawn_task_impl, Spawned, TaskCompletion, TaskHandle};
+use super::vdc::{registered_task, spawn_requires, TaskSpec, VTaskId, Vdc, VdcState, VdcView};
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::Transaction;
 use crate::framework::spec::task::Task;
@@ -137,7 +137,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
                 None => self.state().allocated_task_ids() == old(self).state().allocated_task_ids(),
             },
     {
-        self.vdc.next_task_id_with_state(Tracked(self.state.borrow_mut()))
+        self.vdc.next_task_id(Tracked(self.state.borrow_mut()))
     }
 
     /// The run's store, for reads outside tasks.

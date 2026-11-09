@@ -6,7 +6,7 @@
 //! Publication is one atomic store that runs the publish transition and deposits the permit.
 //! Consumption is one atomic swap; only a set bit lets it run the take transition.
 //! Tokio wakeups grant no authority.
-use super::authority_protocol::AuthorityProtocol;
+use super::authority_protocol::{permit_for, AuthorityProtocol};
 pub(crate) use super::signal::Receipt;
 use super::signal::{lost_wakeup, Wakeup};
 use crate::framework::permissions::Permit;
@@ -147,10 +147,7 @@ impl AuthorityCell {
     ) -> (receipt: Tracked<Receipt>)
         requires
             publish_cap.instance_id() == self.inst_id(),
-            permit.wf(),
-            permit.obj == self.slot().0,
-            permit.version() == self.slot().1,
-            permit.auth_id == self.auth_id(),
+            permit_for(permit, self.slot(), self.auth_id()),
         ensures
             receipt@.inst_id() == self.inst_id(),
     {
@@ -172,10 +169,7 @@ impl AuthorityCell {
             take_cap@.instance_id() == self.inst_id(),
             take_cap@.value(),
         ensures
-            result@.wf(),
-            result@.obj == self.slot().0,
-            result@.version() == self.slot().1,
-            result@.auth_id == self.auth_id(),
+            permit_for(result@, self.slot(), self.auth_id()),
     {
         let Tracked(cap) = take_cap;
         proof {
@@ -198,10 +192,7 @@ impl AuthorityCell {
             cap.instance_id() == self.inst_id(),
             published.instance_id() == self.inst_id(),
         ensures
-            result@.wf(),
-            result@.obj == self.slot().0,
-            result@.version() == self.slot().1,
-            result@.auth_id == self.auth_id(),
+            permit_for(result@, self.slot(), self.auth_id()),
     {
         proof {
             use_type_invariant(self);
@@ -279,10 +270,7 @@ impl PriorCell {
         requires
             self.accepts(token@),
         ensures
-            result@.wf(),
-            result@.obj == self.slot().0,
-            result@.version() == self.slot().1,
-            result@.auth_id == self.auth_id(),
+            permit_for(result@, self.slot(), self.auth_id()),
     {
         let Tracked(token) = token;
         match self {

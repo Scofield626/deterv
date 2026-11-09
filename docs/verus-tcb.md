@@ -56,7 +56,7 @@ An auditor reads these items as well:
 - `verified_rt/spec.rs`: `state_after` and `log_versions`, which the pessimistic `init_state` and `final_state` name.
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
 - `verified_rt/runtime.rs`: `is_open`, `state`, `store_view`, and `spawned_tasks`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, and `store`, which define the log and its tasks.
-  The spawn contracts name `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
+  The spawn contracts name `spawn_requires` and `registered_task` in `verified_rt/vdc/spec.rs`.
 - `verified_rt/signal.rs`: the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, and result views.
@@ -70,7 +70,7 @@ An auditor reads these items as well:
 
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
 
-The list omits the crate-internal controller and task contracts, such as `Vdc::with_capacity`, `next_task_id_with_state`, `close`, and `join_with_state`; the `Runtime` contracts above are verified against them.
+The list omits the crate-internal controller and task contracts, such as `Vdc::with_capacity`, `Vdc::next_task_id`, `VdcState::close`, and `join_with_state`; the `Runtime` contracts above are verified against them.
 It also omits `agrees` in `verified_rt/spec.rs`, `Runtime::handles_match_log`, `VdcState::registered_outputs`, and the `TaskHandle` views: `wf` names them, but `new` establishes `wf` and every operation preserves it, so a caller needs no fact they state.
 The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves its value postconditions from it, so it need not be trusted.
 
@@ -311,9 +311,8 @@ All controller operations, registration-history reasoning, and permit handoff ar
 Each `Runtime` owns one VDC, its history, and the handles of the tasks it spawns, so no handle passes from one run to another.
 
 `controller.rs` contains construction and task-ID allocation.
-`history.rs` contains the verified registration and closure steps that update `VdcState`.
 `controller.rs` also verifies cell creation and consumer-capability removal.
-`cells.rs` verifies task handoff registration.
+`cells.rs` verifies task registration: the handoff cells and the `VdcState` update.
 `task_spec.rs` contains task-input validation.
 `spec.rs` contains the task-input and registered-view specifications, plus `VdcState` and its transitions; `proof.rs` contains the lemmas.
 `Runtime::new` and `VdcState::record_initial_permits` retain setup permissions in tracked state without creating notification entries.
@@ -334,12 +333,11 @@ They also assume `vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>()
 `FxHasher` is stateless and deterministic, so every hasher it builds hashes equal keys equally.
 
 `Vdc::with_capacity` constructs empty tracked history explicitly and verifies its invariants; `Runtime::new` calls it.
-`next_task_id_with_state` uses a checked sequential counter and updates the allocated-ID set in verified code.
+`Vdc::next_task_id` uses a checked sequential counter and updates the allocated-ID set in verified code.
 Its allocation invariant places every issued ID below the next unused ID.
 Exhaustion returns `None` without changing the counter or history.
 
-`register_task_bundle_with_state` consumes the task allocation token and updates the open history.
-`claim_task_cells` borrows that history to assemble the task's handoffs.
+`Vdc::register_task` consumes the task allocation token, assembles the task's handoffs, and then updates the open history.
 Its loop verifies agreement between each processed input, its cells, and their capabilities.
 The registry invariant tracks the latest version for processed objects and the previous version for unprocessed objects.
 Verified history updates then establish agreement for the complete task.
@@ -577,8 +575,7 @@ For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and compl
 
 Frontier progress states that the frontier task eventually completes.
 Verus checks its first part: every task up to and including the frontier has a receipt for each input above the initial version.
-We call `q` the level of a cell produced by the task at position `q`.
-`lemma_producer_level` shows that each input's producer, the last earlier task that accesses its object, has a lower level than its consumer.
+`lemma_producer` shows that each input's producer, the last earlier task that accesses its object, precedes its consumer.
 That producer precedes the frontier, so it has completed, and `lemma_prefix_published` finds its receipt.
 The second part, that a task with published inputs finishes, is the written argument below, under A1–A6.
 

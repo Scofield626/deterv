@@ -2,10 +2,10 @@
 diff --git a/verified_rt/vdc/controller.rs b/verified_rt/vdc/controller.rs
 --- a/verified_rt/vdc/controller.rs
 +++ b/verified_rt/vdc/controller.rs
-@@ -94,7 +94,7 @@
+@@ -92,7 +92,7 @@
+             result.0.auth_id() == auth_id@,
              result.1@.instance_id() == result.0.inst_id(),
      {
-         let ghost before = self.pending();
 -        let (cell, publish_cap, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
 +        let (cell, publish_cap, take_cap) = AuthorityCell::new(ObjId { id: 0 }, slot.1, auth_id);
          let cell = Arc::new(cell);
