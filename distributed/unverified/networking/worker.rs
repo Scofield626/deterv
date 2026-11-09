@@ -125,7 +125,7 @@ where
         Ok(())
     }
 
-    /// Handle writing from the stream.
+    /// Handle writing to the stream.
     async fn handle_write_stream(
         mut writer: OwnedWriteHalf,
         mut rx_outgoing: Receiver<O>,

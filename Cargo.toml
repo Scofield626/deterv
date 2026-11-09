@@ -37,7 +37,7 @@ tracing = "0.1"
 
 [dev-dependencies]
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }
-tokio = { version = "=1.50.0", features = ["sync", "rt-multi-thread", "macros", "time", "test-util"] }
+tokio = { version = "=1.50.0", features = ["sync", "rt-multi-thread", "macros", "test-util"] }
 
 [build-dependencies]
 sha2 = "0.10"

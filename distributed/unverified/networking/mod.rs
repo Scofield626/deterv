@@ -7,20 +7,11 @@ mod worker;
 #[cfg(test)]
 mod tests {
 
-    use std::net::{SocketAddr, TcpListener};
-
     use futures::join;
     use tokio::sync::mpsc::{self};
 
     use super::{client::NetworkClient, server::NetworkServer};
-
-    /// Return a socket address on the local machine with a random port.
-    fn get_test_address() -> SocketAddr {
-        TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-    }
+    use crate::distributed::unverified::get_test_address;
 
     #[tokio::test]
     async fn client_primary_connection() {

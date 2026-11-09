@@ -11,11 +11,8 @@ use tokio::{
 
 use super::{super::DEFAULT_CHANNEL_SIZE, worker::ConnectionWorker};
 
-/// A server run by the primary machine that listens for connections from proxies
-/// and transactions from clients. When a new client connects, a new worker is spawned.
-/// The server can leverage the bidirectional channel opened by the client to send messages
-/// as well. To this purpose, the server propagate a communication channel to the application
-/// layer, which can use it to send messages to the client.
+/// Accepts connections on `server_address`. For each, it spawns a `ConnectionWorker` and sends
+/// the application a sender to that peer.
 pub struct NetworkServer<I, O> {
     /// The socket address of the server.
     server_address: SocketAddr,

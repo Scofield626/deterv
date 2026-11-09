@@ -12,11 +12,10 @@ use tokio::{
 
 use super::worker::ConnectionWorker;
 
-/// A client ran by the proxy (and the load generator) to connects to the server on the
-/// primary machine and receive messages to process. The client can also leverage the
-/// bidirectional connection to send messages back to the server.
+/// Connects to `server_address`, retrying every second, then exchanges messages through
+/// `tx_incoming` and `rx_outgoing`.
 pub struct NetworkClient<I, O> {
-    /// The address of the validator.
+    /// The server's address.
     server_address: SocketAddr,
     /// The sender for messages received from the network to send to the application layer.
     tx_incoming: Sender<I>,
