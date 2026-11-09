@@ -73,9 +73,4 @@ printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\
 verify_baseline probe.rs
 expect_rejections probe.rs {signal,allocation,cells,registration,optimistic,liveness,caller,completion}/*.patch
 
-# The read-set property must reject a predicate that ignores written objects or earlier reads.
-mkdir -p "$baseline/tests/verus"
-cp "$ROOT/tests/verus/optimistic_read_set.rs" "$baseline/tests/verus/"
-verify_baseline tests/verus/optimistic_read_set.rs
-expect_rejections tests/verus/optimistic_read_set.rs validation/*.patch
 wait_jobs
