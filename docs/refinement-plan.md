@@ -26,7 +26,7 @@ Each task still produces its reference writes.
    State the [deterministic-task assumption](task-semantics.md#deterministic-task-assumption): equal declared inputs produce equal results and ordered writes.
    Keep no-bypass and faithful-storage assumptions separate.
 1. **Final state.**
-   State the final-value conclusion beside the existing verified version-and-completion theorem.
+   State the final-value conclusion beside the verified task-completion result.
 
 Both runtimes state the deterministic-task assumption as the postcondition of `Task::run`, which Verus checks for verified tasks.
 Equal declared input values and fixed immutable inputs must produce equal results and ordered write vectors.
@@ -46,14 +46,13 @@ We will adopt this connection between runtime resources and protocol transitions
 
 The reusable GSM belongs in `framework`; runtime-specific permit transfer stays in `verified_rt::authority_protocol`.
 Its committed versions must describe the same resources that workers acquire and advance.
-The controller's registration map describes expected future versions, and terminal harvesting describes completed execution.
-Neither map alone defines the live committed state.
+The controller's registration map describes expected future versions; it does not define the live committed state.
 A global executable `head()` accessor is not required.
 
 First specify initialization, permitted version transitions, and their invariant against the existing ownership interfaces.
 Keep authoritative/fragment agreement wherever it discharges an actual obligation.
 If generated GSM tokens replace those resources, remove the superseded representation rather than maintaining independent version records.
-Preserve object and run identity through initialization, handoff, advancement, and terminal collection.
+Preserve object and run identity through initialization, handoff, and advancement.
 Task completion must remain bound to the registered task and its executed worker path.
 
 Whole-task atomic ghost commit is a separate decision.
@@ -80,7 +79,7 @@ Split a step further when necessary, but keep each PR independently verifiable.
 | 2 | Minimal GSM transition design and its connection to the existing authorities or replacement tokens | Initialization and transition invariants verify; document the commit-granularity decision |
 | 3 | Runtime integration through handoff, commit, completion, and final collection | The actual worker path uses the GSM resources; wrong object/run and duplicate use are rejected |
 | 4 | Explicit deterministic-task assumption and written value argument | Keep determinism, no-bypass, and faithful storage separate; preserve the task API |
-| 5 | Document the theorem boundaries and required paper corrections | Separate the checked runtime version theorem from the written value argument |
+| 5 | Document the theorem boundaries and required paper corrections | Separate the checked runtime theorem from the written value argument |
 
 Slice numbers specify review order, not a requirement to add one module per slice.
 Keep reference definitions in `framework/spec/`, model lemmas in `framework/proof/`, and runtime connections near their callers.
@@ -102,15 +101,11 @@ Registration now proves that each prior cell carries its reference-prefix versio
 `framework/gsm.rs` defines `ObjectVersion`, with one authority and one permit token per object instance.
 These generated tokens replace the previous `GhostVarAuth` and `GhostVar` pair.
 The authority remains inside the object's `AtomicInvariant`; its instance identity remains the permit's `auth_id`.
-The existing handoff protocol transports the same permit through acquisition, commit, publication, and terminal collection.
-`commit_one` invokes the generated `advance` transition and exposes that transition in its postcondition.
+The existing handoff protocol transports the same permit through acquisition, commit, and publication.
+`commit_one` invokes the generated `advance` transition.
 No additional trusted contract is introduced.
 
 The global state is the mathematical product of the object protocols, not another mutable map held by the runtime.
-`gsm::head` projects committed authorities and omits untouched initial entries, matching the sequential model's representation.
-`VdcState::finish` also proves that the GSM projection of harvested object states equals the sequential model's final version map.
-This conclusion uses the existing terminal collection and access-count proof, rather than a global GSM execution trace.
-The terminal object map is a pure projection of collected permits, not additional stored ghost state.
 
 The commit-granularity decision is to retain per-object transitions.
 The worker retains every permit until physical application and all version advances finish, before publishing successors.
@@ -122,11 +117,10 @@ Task completion remains a separate runtime obligation.
 Slices 1–3 establish predecessor versions, generated object-version transitions, and their runtime ownership path.
 Slice 4 states the deterministic-task assumption; the framework verifies the conditional value induction separately.
 Both runtimes connect their execution evidence to all premises of that theorem.
-The pessimistic final theorem proves versions, task completion, including the GSM projection of harvested permits, and serial results and stored values.
+The pessimistic final theorem proves task completion and serial results and stored values.
 It does not establish a global runtime-to-GSM execution trace.
 The value proof requires deterministic task bodies, no bypass of declared accesses, and faithful storage.
 These boundaries are described in [task semantics](task-semantics.md#pessimistic-value-refinement).
 
-The refinement cleanup removes `DepState`, its identity projection, redundant version-theorem wrappers, and the unused determinism corollary.
-The runtime constructs `ExecutionState` directly and compares it with the sequential model's closed form.
-The GSM projection and the access-count and predecessor lemmas remain necessary.
+The refinement cleanup removes `DepState`, its identity projection, the uncalled version theorem with its `ExecutionState` model and GSM projection, and the unused determinism corollary.
+The access-count and predecessor lemmas remain necessary.

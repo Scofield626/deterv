@@ -45,7 +45,7 @@ It also counts `external_body`, `assume_specification`, and `assume` lines in an
 Lemmas inside trusted files count as proof, so the two theorems in `theorems.rs` count as Spec and Proof lines.
 The code carries no item-level `verus::trusted` markers and no `$line_count$` comments.
 
-Trusted files are `framework/types.rs`, `framework/spec/{versions,sequential,task,history,runtime}.rs`, `theorems.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
+Trusted files are `framework/types.rs`, `framework/spec/{sequential,task,history,runtime}.rs`, `theorems.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
 The tool counts only code inside `verus!`, so the plain Rust in `shared/{commit_store,fxhash,worker_pool}.rs` and other `#[verifier::external]` items are missing from the count.
 The script fails when a `#[verifier::external]` item sits outside a trusted file and does not include one.
 
@@ -53,9 +53,7 @@ Some trusted spec still lives in files that also hold verified code, so the coun
 An auditor reads these items as well:
 
 - `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, the store identity and value views, and `holds_writes`, which `apply` ensures.
-- `framework/gsm.rs`: `well_formed` and `head`, which `VdcState::finish` names.
-- `verified_rt/spec.rs`: `final_state`, `terminal_matches`, the `TerminalPermits` views, and `state_after` and `log_versions`, which the pessimistic `init_state` and `final_state` name.
-- `verified_rt/refinement.rs`: the statement of `VdcState::finish`.
+- `verified_rt/spec.rs`: `state_after` and `log_versions`, which the pessimistic `init_state` and `final_state` name.
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
 - `verified_rt/runtime.rs`: `is_open`, `state`, `store_view`, and `spawned_tasks`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, and `store`, which define the log and its tasks.
   The spawn contracts name `spawn_requires` in `verified_rt/task/spec.rs` and `registered_task` in `verified_rt/vdc/spec.rs`.
@@ -72,7 +70,7 @@ An auditor reads these items as well:
 
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
 
-The list omits the crate-internal controller and task contracts, such as `Vdc::with_capacity`, `next_task_id_with_state`, `close`, `join_with_state`, and `collect_terminal_permit`; the `Runtime` contracts above are verified against them.
+The list omits the crate-internal controller and task contracts, such as `Vdc::with_capacity`, `next_task_id_with_state`, `close`, and `join_with_state`; the `Runtime` contracts above are verified against them.
 It also omits `agrees` in `verified_rt/spec.rs`, `Runtime::handles_match_log`, `VdcState::registered_outputs`, and the `TaskHandle` views: `wf` names them, but `new` establishes `wf` and every operation preserves it, so a caller needs no fact they state.
 The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves its value postconditions from it, so it need not be trusted.
 
@@ -257,7 +255,7 @@ The optimistic `submit` seals a full epoch as `finish` does and returns its resu
 Explicit pool shutdown drains the queue and local tasks before joining worker threads.
 It can wait indefinitely after a predecessor fails or abandons its permits.
 Pool destruction without explicit shutdown does not promise completion.
-The final theorem requires successful completion evidence and terminal permits; neither cancellation nor a failed join supplies them.
+The final theorem requires successful completion evidence; neither cancellation nor a failed join supplies it.
 These are safety contracts for completed runs, not verified scheduling or recovery guarantees.
 
 ### `verified_rt/signal.rs`
@@ -288,7 +286,7 @@ These are safety contracts for completed runs, not verified scheduling or recove
   The private field keeps other modules from constructing it.
   Justification: it records an external effect that Verus cannot observe.
   Its instance identity comes directly from the publication token.
-  Downstream callers: `AuthorityCell::publish_permit` and terminal-permit collection.
+  Downstream callers: `AuthorityCell::publish_permit`.
 
 ### `verified_rt/authority_cell.rs`
 
@@ -315,7 +313,7 @@ Each `Runtime` owns one VDC, its history, and the handles of the tasks it spawns
 `controller.rs` contains construction and task-ID allocation.
 `history.rs` contains the verified registration and closure steps that update `VdcState`.
 `controller.rs` also verifies cell creation and consumer-capability removal.
-`cells.rs` verifies task handoff registration and terminal claims.
+`cells.rs` verifies task handoff registration.
 `task_spec.rs` contains task-input validation.
 `spec.rs` contains the task-input and registered-view specifications, plus `VdcState` and its transitions; `proof.rs` contains the lemmas.
 `Runtime::new` and `VdcState::record_initial_permits` retain setup permissions in tracked state without creating notification entries.
@@ -351,21 +349,15 @@ Their contracts establish the exact insertion or removal in the map's cell view.
 An entry's type invariant binds its owned take capability to its cell's TSM instance.
 Creation retains that capability and returns the publish capability.
 Claiming removes the entry and transfers the existing capability, without creating a replacement.
-`Vdc::cells_match` connects the concrete map to registered versions, setup authorities, terminal claims, and each pending cell's recorded identity.
-Construction establishes this invariant; registration and collection preserve it.
-
-`take_terminal_cell` verifies that closed registration has the object's final cell and removes its consumer capability.
-It updates `claimed_terminal_objects` in checked proof code.
-`collect_terminal_permit` requires the receipt that the last accessor's join recorded.
-The receipt proves that the ready bit is set, so one atomic swap takes the permit without waiting.
-Repeated claims for the same object are rejected.
+`Vdc::cells_match` connects the concrete map to registered versions, setup authorities, and each pending cell's recorded identity.
+Construction establishes this invariant; registration preserves it.
 
 ### `verified_rt/refinement.rs`
 
-`VdcState::finish` has no trusted body. It derives access counts from the
-controller's private registration history and checks terminal ownership against
-registered versions and authorities. Successful joins record completion tokens
-in the same state, including for tasks with no access slots.
+`lemma_serial_values` has no trusted body. It reads each task's input versions
+from access counts over the controller's private registration history. Successful
+joins record completion tokens in the same state, including for tasks with no
+access slots.
 
 `VdcState` also records each created cell's instance id and the receipts that joined tasks return.
 A completion enters `VdcState` only through `record_completion`, which requires receipts for the task's input slots above the initial version.
@@ -427,7 +419,7 @@ entry: runtime construction, allocation, spawning, `Runtime::finish`, and loop i
 
 The refinement loop is a verified integration test: it spawns tasks accessing both `x` and `y`, then calls `Runtime::finish`.
 It also includes a task with no accesses, whose completion must still be recorded; the harness separately exercises a run with no tasks.
-The resulting agreement covers object versions, completed task IDs, and serial results and stored values; the value part rests on the [task contract and storage assumptions](task-semantics.md).
+The resulting agreement covers registered versions, completed task IDs, and serial results and stored values; the value part rests on the [task contract and storage assumptions](task-semantics.md).
 
 Unverified closures become tasks through `Unchecked<F>` in `tests/support/runtime.rs`, the harness's one task adapter.
 Its `semantics` is `uninterp spec`, and its `run` is `external_body`.

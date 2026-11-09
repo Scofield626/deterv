@@ -49,7 +49,7 @@ Fields not mentioned are unchanged, so no frame condition is written by hand.
 | Specifications separated from proofs | `framework/spec` vs `framework/proof`; runtime `spec.rs` vs `refinement.rs` (#130, #131) | Done |
 | L1: name repeated contracts | `spawn_requires` (task/spec.rs) and `registered_task` (vdc/spec.rs) state the spawn contract once | Done |
 | L2: transitions without hand-written frames | `VdcView` struct updates replace the frame lists | Done |
-| L3: one runtime handle with `wf()` | `Runtime` (verified_rt/runtime.rs) owns the pool, store, controller, its state, and authorities; proof-level `VdcState::finish` and `record_completion` probes keep `VdcState` | Done |
+| L3: one runtime handle with `wf()` | `Runtime` (verified_rt/runtime.rs) owns the pool, store, controller, its state, and authorities | Done |
 | L4: one trusted statement for both runtimes | `DeterministicRuntime` (framework/spec/runtime.rs); both runtimes' `Runtime::finish` implement it, and `theorems.rs` names them | Done |
 | L5: task contract as a trait | `Task` and `TaskView` (framework/spec/task.rs); both runtimes take the same task type | Done |
 
@@ -103,7 +103,7 @@ pub(super) proof fn record_allocation(tracked &mut self, id: TaskId)
 ```
 
 `VdcState` keeps its tracked fields, `initial_permits` and `receipts`, outside the view.
-Their frames stay explicit: putting `receipt_slots()` in the view would need a computed projection that costs more lines than its six frame lines.
+Transitions state no frame for them, because no caller reads one; putting `receipt_slots()` in the view would need a computed projection.
 The existing accessors become open projections of the view, so callers that use one accessor keep compiling.
 Callers whose frame lists only forward a transition's frame use the same struct-update form.
 `finish_run` keeps its ensures: it is a trusted statement, and the struct-update form would strengthen it without saving lines.
@@ -153,21 +153,20 @@ The API has four methods beyond `new`, `spawn`, `join`, and `finish`:
   The controller is dropped after the closure returns, so the open-loop benchmark's timer excludes it, as before.
 
 The free functions `spawn_task`, `spawn_task_detached`, and `finish_run` are gone, as are `TaskHandle::join`, `Vdc::new`, `genesis_auth_ids_agree`, and `task_inputs`.
-`Vdc`, `join_with_state`, `collect_terminal_permit`, and the controller's state-threading methods are crate-internal.
+`Vdc`, `join_with_state`, and the controller's state-threading methods are crate-internal.
 Tests, benchmarks, and the exec invalid-caller checks use `Runtime`.
 `tests/verus/vdc_ownership.rs` now probes the `Runtime` contracts:
 
 - Double close is a second `finish`, and allocation after close is `next_task_id` after `finish`; both fail at the not-closed precondition.
 - A double terminal claim is a duplicate terminal slot, which fails at `finish`'s distinct-terminal precondition rather than at `take_terminal_cell`'s claimed-once guard.
-  That guard is crate-internal; `finish` reaches it only with distinct slots.
 - A repeated first access is a second `spawn` at the initial version, which fails at `spawn_requires`.
   The positive check no longer asserts the registration bundle's initial permit; `spawn`'s proof consumes that permit to acquire the task's input.
 
 The trusted line count stays at 473.
 
 **Left.**
-Four proof-level probes in `tests/verus/completion.rs` still take `VdcState`.
-They test `VdcState::finish` and `record_completion` with foreign or incomplete evidence that no `Runtime` caller can supply, so they have no `Runtime` form.
+Four proof-level probes in `tests/verus/completion.rs` took `VdcState`, to test `VdcState::finish` and `record_completion` with foreign or incomplete evidence that no `Runtime` caller can supply.
+Neither the probes nor `VdcState::finish` remain.
 
 ## L4: One Trusted Statement for Both Runtimes
 

@@ -1,8 +1,8 @@
 # Design
 
 We present a framework for verifying deterministic execution of concurrent tasks.
-Given a reference total order over tasks (as required by deterministic databases, state-machine replication, and blockchain execution engines), the framework proves that final versions and completion evidence agree regardless of the runtime schedule.
-Equality of stored values additionally depends on the assumptions in [task-semantics.md](task-semantics.md).
+Given a reference total order over tasks (as required by deterministic databases, state-machine replication, and blockchain execution engines), the framework proves that completed runs return the sequential results and stored values regardless of the runtime schedule.
+This equality depends on the assumptions in [task-semantics.md](task-semantics.md).
 The core abstraction is a Hoare-style boundary contract at the commit point, which decomposes the global determinism goal into independent per-object properties and connects them via refinement to a sequential reference execution.
 We describe the design using Verus pseudocode.
 The abstract presentation retains write/version terminology; the current runtime advances a version for every declared accessor, including readers.
@@ -28,10 +28,9 @@ This decomposition is the enabling decision for everything that follows: the gho
 
 ### Specification target
 
-The runtime's final theorem compares an `ExecutionState` with sequential execution of the registration log.
-This state contains the collected object versions and completed-task IDs.
-Workers advance distributed object authorities; they do not mutate this final snapshot.
-The live committed-version model is the product of the object protocols, projected through `gsm::head`.
+The runtime's final theorem compares the run's results and stored values with sequential execution of the registration log.
+The pessimistic `Runtime::finish` also proves that every logged task completed.
+Workers advance distributed object authorities.
 The controller's registration map records expected future versions and is separate from committed state.
 
 ### Per-object authority
@@ -54,9 +53,8 @@ type ObjInvariant = AtomicInvariant<(ObjId, AuthorityId), ObjVersionInner, ObjVe
 ```
 
 The second part is the *permit*: each task carries one `Permit` per accessed object, containing an `ObjectVersion::permit` token.
-The protocol invariant requires this token's version to equal the authority's version.
 A permit is a claim that says "I know this object is at version V, and I am authorized to advance it."
-The permit can only be used when its version matches the authority, and using it advances both to the next version atomically.
+Using it sets the permit and the authority to the next version atomically.
 
 ```rust
 tracked struct Permit {
@@ -92,7 +90,7 @@ Monotonicity (versions only increase) guarantees that a resolved dependency rema
 
 ### Ordering obligation: the task permit
 
-The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
+The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions for any held permit, but it says nothing about whether the task has the *right* to commit at this point in the execution.
 Consider a task that reads object A and writes object B.
 The `commit_one` call for B only checks B's permit version; nothing in that call verifies that A's writer has already committed.
 The runtime discharges this ordering obligation by acquiring the exact predecessor permit for every object in the task's declared access set.
@@ -103,14 +101,10 @@ There is no separate `TaskPermit` type in the implementation.
 
 ## Refinement
 
-The GSM composes the object protocols mathematically and projects their authorities through `gsm::head`.
 `commit_one` invokes the generated transition with the actual authority and permit tokens.
 This establishes per-object transitions, not one atomic whole-task step or a global runtime execution trace.
 
-`VdcState::finish` proves final version and completion equality from registration history, successful joins, and collected terminal permits.
-It compares the terminal permits' head with the sequential model's closed form.
-By `lemma_seq_exec_version_is_access_count`, an object is present in `sequential_execution` exactly when accessed, at `INITIAL_VERSION` plus its access count.
-The theorem also identifies the GSM projection of terminal object states with the final reference version map.
+`VdcState::wf` keeps each registered object's version at `INITIAL_VERSION` plus its access count in the registration log.
 There is no additional `DepState` representation or identity abstraction.
 
 Versions count every declared access, including read-only accesses.
@@ -266,9 +260,6 @@ Both spawn methods share registration and worker construction in `spawn_task_imp
 Its private `detached` flag selects pool submission with or without a result channel.
 `Authorities` holds shared authority handles; spawning borrows it without mutation.
 `TaskRegistration` carries dependency cells and tracked authority handles in task order.
-`TerminalPermits` separately owns the permits collected after execution.
-Harvest checks each permit against the authority ID and final version recorded in `VdcState`.
-`VdcState::finish` uses these permits and successful completion evidence; it does not need the shared handles.
 
 ```rust
 // Coordinator (sequential, defines the reference order)
@@ -319,7 +310,7 @@ The framework guarantees safety (if all tasks commit, the result is deterministi
 For the pessimistic runtime, progress follows from a structural argument: dependencies only point backward in the reference total order, so the wait graph is acyclic by construction.
 A task waits only on signals from predecessors that are strictly earlier in the reference order; those predecessors in turn wait only on their own earlier predecessors.
 No cycle is possible, but progress also requires that tasks complete successfully: a rejected or panicking task may hold permits and strand successors.
-Closing prevents registration without waiting for workers; terminal collection takes each final permit with its recorded receipt, so it does not block.
+Closing prevents registration without waiting for workers.
 Verus checks the receipts and producer-first joins that this argument uses; [verus-tcb.md](verus-tcb.md#pessimistic-liveness-assumptions) lists the remaining assumptions and the written step.
 
 **Trust surface.**
@@ -331,7 +322,7 @@ This follows the standard Verus systems pattern: verify the ghost protocol end-t
 See [verus-tcb.md](verus-tcb.md) for the current trusted-code inventory.
 
 **Verification chain.**
-The runtime proof connects registration, worker execution, completion, and terminal collection:
+The runtime proof connects registration, worker execution, and completion:
 
 ```
 Registration history
@@ -343,12 +334,6 @@ Worker acquires every predecessor permit
     ├─ commit_one for each object                      ← ObjectVersion::advance
     └─ publishes successor permits, returns completion evidence
 
-Successful joins + terminal permission collection
-    └─ VdcState::finish
-         ├─ lemma_seq_exec_version_is_access_count, lemma_sequential_execution_executed_tasks
-         │    └─ final_state == sequential_execution(log)
-         └─ gsm::head(terminal_objects) == reference final versions
-
 Successful joins, each delivering its worker's `committed` proof
     └─ lemma_serial_values
          ├─ lemma_log_values: values after each log prefix == values_after(its outputs)
@@ -356,6 +341,6 @@ Successful joins, each delivering its worker's `committed` proof
               └─ results and stored values == sequential_outputs in log order
 ```
 
-The final proof uses collected permits and registration counts; it does not construct a global execution trace.
+The final proof uses the workers' proofs and registration counts; it does not construct a global execution trace.
 Reads and writes to shared store state and concurrency substrate contracts remain trusted; the task execution is checked.
 Final value equality also rests on the [task and storage assumptions](task-semantics.md); Verus checks the induction from them.
