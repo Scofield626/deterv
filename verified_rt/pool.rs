@@ -71,6 +71,10 @@ pub struct Submitted<T> {
     _marker: PhantomData<T>,
 }
 
+impl<T> Submitted<T> {
+    pub uninterp spec fn predicate(&self, value: T) -> bool;
+}
+
 pub assume_specification<F, T>[ TrustedPool::submit ](pool: &TrustedPool, factory: F) -> (handle:
     PoolHandle<T>) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: Send + 'static
     requires
@@ -87,6 +91,10 @@ pub assume_specification<F, T>[ TrustedPool::submit_detached ](
 ) -> (submitted: Submitted<T>) where F: FnOnce() -> LocalFuture<T> + Send + 'static, T: 'static
     requires
         factory.requires(()),
+    ensures
+        forall|value: T| #[trigger]
+            submitted.predicate(value) ==> exists|future: LocalFuture<T>|
+                factory.ensures((), future) && #[trigger] future.predicate(value),
 ;
 
 pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (result: Result<

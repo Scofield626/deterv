@@ -234,11 +234,12 @@ The optimistic `submit` seals a full epoch as `finish` does and returns its resu
 
 - `TrustedPool::submit_detached` (`assume_specification`)
   Trusted predicate: requires the factory precondition and returns `Submitted` evidence.
+  Any value satisfying the evidence predicate satisfies the predicate of a future that the factory may return, as for `submit`.
   It provides no completion evidence.
   Justification: the same queue and local-executor implementation as joinable submission.
   Downstream callers: detached runtime scheduling.
 
-- `Submitted<T>` (`external_body`)
+- `Submitted<T>` (`external_body`) and `predicate` (`uninterp spec`)
   Trusted predicate: evidence that the pool accepted one detached factory; it carries no result.
   Justification: only `submit_detached` creates it, so neither `spawn_task_impl` nor `Runtime::spawn_detached` can skip submission.
   Downstream callers: `spawn_task_impl`, `Runtime::spawn_detached`.
