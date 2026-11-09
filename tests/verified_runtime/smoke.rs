@@ -309,7 +309,7 @@ fn smoke_async_shutdown() -> bool {
 }
 
 /// Waiters and publishers on different workers finish before a deadline.
-/// This exercises the cross-thread `LocalSet` wakeup that assumptions A1 and A2 rely on.
+/// This exercises the cross-thread `LocalSet` wakeup that the pool and `Wakeup::wait` assume.
 #[verifier::external]
 fn smoke_cross_worker_wakes() -> bool {
     use crate::verified_rt::TrustedPool;

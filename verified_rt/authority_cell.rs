@@ -123,10 +123,10 @@ impl AuthorityCell {
         let tracked (
             Tracked(inst),
             Tracked(phase),
-            _,
+            Tracked(_published),
             Tracked(publish_cap),
             Tracked(take_cap),
-            _,
+            Tracked(_wait_ticket),
             Tracked(wakeup_cap),
         ) = AuthorityProtocol::Instance::new((obj, seq_num), auth_id, None);
         let ready = AtomicBool::new(Ghost(inst.id()), false, Tracked(phase));
