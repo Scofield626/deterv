@@ -335,7 +335,6 @@ impl<'a, S: CommitStore> TaskView<S::Value> for TaskStore<'a, S> {
             ),
             None => reject_access(),
         };
-        assert(self.reads().insert(object) =~= self.reads());
         value
     }
 }

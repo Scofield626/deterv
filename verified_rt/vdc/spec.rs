@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::proof::{lemma_producer, lemma_registered_entry};
 use crate::framework::permissions::Permit;
 use crate::framework::spec::sequential::{
-    access_count, log_task_ids, log_well_formed, Transaction,
+    access_count, log_has_unique_task_ids, log_task_ids, Transaction,
 };
 use crate::framework::store::objs_of;
 use crate::framework::types::*;
@@ -458,7 +458,7 @@ impl VdcState {
         &&& self.initial_permissions_wf()
         &&& self.receipts_wf()
         &&& self.completed().subset_of(log_task_ids(self.log()))
-        &&& log_well_formed(self.log())
+        &&& log_has_unique_task_ids(self.log())
         &&& log_task_ids(self.log()).subset_of(self.allocated_task_ids())
         &&& forall|obj: ObjId|
             #![trigger access_count(self.log(), obj)]

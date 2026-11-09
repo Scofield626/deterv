@@ -24,9 +24,6 @@ pub proof fn lemma_task_value_refinement<V, R>(
         assert forall|i: int| 0 <= i < prefix.len() implies #[trigger] prefix.take(i)
             == executions.take(i) by {};
         lemma_task_value_refinement(initial, tasks.drop_last(), prefix);
-        assert(execution_outputs(executions) =~= execution_outputs(prefix).push(
-            executions.last().output,
-        ));
     }
 }
 

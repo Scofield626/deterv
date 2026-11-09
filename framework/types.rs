@@ -14,26 +14,10 @@ pub struct ObjId {
     pub id: u64,
 }
 
-impl View for ObjId {
-    type V = u64;
-
-    open spec fn view(&self) -> u64 {
-        self.id
-    }
-}
-
 /// Abstract model of SequenceNumber with verified operations.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SeqNum {
     pub value: u64,
-}
-
-impl View for SeqNum {
-    type V = u64;
-
-    open spec fn view(&self) -> u64 {
-        self.value
-    }
 }
 
 impl SeqNum {
@@ -49,14 +33,6 @@ impl SeqNum {
             self.can_advance(),
     {
         SeqNum { value: (self.value + 1) as u64 }
-    }
-
-    /// Create a new SeqNum from a u64 value
-    pub fn from_u64(v: u64) -> (result: Self)
-        ensures
-            result.value == v,
-    {
-        SeqNum { value: v }
     }
 
     /// Get the next sequence number (executable version)
