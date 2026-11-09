@@ -98,7 +98,7 @@ impl<T, V, R> Execution<T, V, R> {
             }
     }
 
-    // Open contracts expose these identity facts without exposing private fields.
+    // Open contracts expose the task without exposing private fields.
     pub(super) closed spec fn task(self) -> T {
         self.task
     }

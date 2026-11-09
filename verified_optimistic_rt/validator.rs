@@ -87,7 +87,7 @@ pub fn run_epoch<
 
 impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value, Output = R> {
     /// (I1) Abstraction relation: the epoch-local commits over `store` equal the replayed history.
-    /// (I2) Prefix property: the commits invoked `tasks[0..len]` in order, and their history is sequential.
+    /// (I2) Prefix property: commit `j` invoked `tasks[j]`, and the commits' history is sequential.
     #[verifier::prophetic]
     spec fn wf(
         &self,

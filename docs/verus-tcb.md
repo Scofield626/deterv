@@ -463,7 +463,7 @@ Such a call also runs the verified `ReadView::get`; Verus does not rule out a pa
 Verus never proves `no_panic`; success clauses use it as a hypothesis.
 The optimistic `Runtime::finish` needs neither: it re-raises a failed epoch's panic.
 `run_epoch`'s completion contract on `Ok` and `EpochOutput::lemma_serial_results` do not depend on either predicate.
-The private execution evidence connects the task's postcondition to the storage it read, its ordered writes, result, and task identity.
+The private execution evidence connects the task's postcondition to the storage it read, its ordered writes, result, and task.
 `ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the task left behind.
 No read through the view can therefore be omitted; reads that bypass the view remain excluded only by assumption.
 The evidence takes input values from the view at entry, so the proof never inspects the storage of the view the task left behind.
@@ -501,7 +501,7 @@ The runtime completion theorem, the optimistic `Runtime::finish` in `verified_op
 `submit` queues each task in the in-flight epoch; once it holds `epoch_size` tasks, `submit` seals it and returns its results, and `finish` seals a partial one.
 Sealing runs `run_epoch` on the runtime's shared store, re-raises an `Err` through `propagate_panic`, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
 Its contract exposes exact serial results and storage values for the in-flight epoch, and the next epoch starts from the final state.
-The proof follows the runtime calls: `commit_next` advances each prefix, and `run_epoch` composes those steps and merges the commits to establish completion.
+The proof follows the runtime calls: `commit_next` advances each prefix; `run_epoch` composes those steps to establish completion and then merges the commits into the store.
 `lemma_serial_results` then establishes equality with serial execution, and `finish` exposes the combined contract to callers.
 This proves what a returning call produces; it does not prove eventual return or scheduling fairness.
 

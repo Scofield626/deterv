@@ -32,7 +32,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Successful epoch output, with private evidence for committed executions.
+/// Committed results with private evidence for their executions; `run_epoch` extends it one commit at a time.
 pub struct EpochOutput<S: OptimisticCommitStore, R, T> {
     pub results: Vec<R>,
     committed: Tracked<Seq<Execution<T, S::Value, R>>>,
