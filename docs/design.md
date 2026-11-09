@@ -53,8 +53,9 @@ type ObjInvariant = AtomicInvariant<(ObjId, AuthorityId), ObjVersionInner, ObjVe
 ```
 
 The second part is the *permit*: each task carries one `Permit` per accessed object, containing an `ObjectVersion::permit` token.
+The protocol invariant requires this token's version to equal the authority's version.
 A permit is a claim that says "I know this object is at version V, and I am authorized to advance it."
-Using it sets the permit and the authority to the next version atomically.
+The permit can only be used when its version matches the authority, and using it advances both to the next version atomically.
 
 ```rust
 tracked struct Permit {
@@ -90,7 +91,7 @@ Monotonicity (versions only increase) guarantees that a resolved dependency rema
 
 ### Ordering obligation: the task permit
 
-The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions for any held permit, but it says nothing about whether the task has the *right* to commit at this point in the execution.
+The per-object mechanism (`commit_one`) is intentionally minimal: it advances versions whenever the permit matches the authority, but it says nothing about whether the task has the *right* to commit at this point in the execution.
 Consider a task that reads object A and writes object B.
 The `commit_one` call for B only checks B's permit version; nothing in that call verifies that A's writer has already committed.
 The runtime discharges this ordering obligation by acquiring the exact predecessor permit for every object in the task's declared access set.

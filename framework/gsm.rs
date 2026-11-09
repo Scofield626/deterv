@@ -2,7 +2,7 @@
 //!
 //! Each object has a shared authority and one transferable permit token.
 //! Like an authoritative resource algebra, the protocol connects shared authority
-//! to a separately owned token. Each advance sets both tokens to the permit's next version.
+//! to a separately owned token. Here, both tokens agree on the exact version.
 //! The TSM generates their update operation from the declared GSM transition,
 //! making the connection between token updates and the state model explicit.
 //! Task completion and dependency registration remain runtime obligations.
@@ -35,4 +35,15 @@ tokenized_state_machine! { ObjectVersion {
             update permit = pre.permit.next_spec();
         }
     }
+
+    #[invariant]
+    pub fn agreement(&self) -> bool {
+        self.authority == self.permit
+    }
+
+    #[inductive(new)]
+    fn new_inductive(post: Self, object: ObjId, version: SeqNum) {}
+
+    #[inductive(advance)]
+    fn advance_inductive(pre: Self, post: Self) {}
 }}
