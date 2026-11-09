@@ -1,0 +1,13 @@
+# expect: verified_optimistic_rt/validator.rs: postcondition not satisfied
+diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
+--- a/verified_optimistic_rt/validator.rs
++++ b/verified_optimistic_rt/validator.rs
+@@ -211,6 +211,8 @@
+         return Ok(speculation);
+     }
+     *retries = Ghost(retries@ + 1);
++    let (callback, _) = speculate(store, Some(epoch_local_committed), callback);
++    *retries = Ghost(retries@ + 1);
+     match speculate(store, Some(epoch_local_committed), callback) {
+         (_, Some(replacement)) => Ok(replacement),
+         (_, None) => Err("retry callback panicked".to_string()),

@@ -477,14 +477,19 @@ The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the 
 
 #### Optimistic liveness
 
-Verus proves that, when no pool job panics and no input task panics, `run_epoch` can return only `Ok`.
-The private `commit_next` contract states the useful progress step: a successful returning call advances a committed prefix of length `i` to length `i + 1`.
-It consumes the next job handle, joins its speculation, validates or retries once, and commits the accepted execution.
-Under the no-panic hypotheses, a returning call is `Ok`.
+`run_epoch` joins speculations in input order by prefix induction.
+Its loop invariant keeps the committed prefix at the join index: the `k`-th join commits task `k`.
+`commit_next` is the step: it joins speculation `k`, validates it or retries it once on the validator, and commits the accepted execution.
 It extends the sequential history through `lemma_append` and establishes storage values for the extended prefix.
-The validator's loop composes these steps and drains later joins after a failure.
-The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
-The `missing_completion` mutation tests the step's prefix-advancement obligation.
+A speculation awaits no other job, so `acyclic(jobs())` holds and every speculation can finish at every step.
+The retry runs after every earlier task has committed, and no commit races with it, so it needs no second validation.
+The ghost `retries` count grows by at most one per step, so `run_epoch` ensures at most `n` retries: at most `2n` task executions per epoch.
+When no pool job panics and no input task panics, `run_epoch` can return only `Ok`: a stale read is retried, never failed.
+The validator's loop drains later joins after a failure.
+Verus rejects these mutations:
+- `skipped_retry` fails a stale task instead of retrying it;
+- `second_retry` retries a stale task twice;
+- `missing_completion` breaks the step's prefix advancement.
 
 The runtime completion theorem, the optimistic `Runtime::finish` in `verified_optimistic_rt/runtime.rs`, composes completion with serial results for generic storage, results, and tasks.
 `submit` queues each task in the in-flight epoch; once it holds `epoch_size` tasks, `submit` seals it and returns its results, and `finish` seals a partial one.
@@ -613,6 +618,7 @@ The theorem is tied to `finish`'s code as follows:
 - PES: `spawn` gives the worker for log position `k`, job `k` of `jobs()`, index `k`, and `handles_match_log` keeps it.
   `finish` proves job `k` ready from its frontier invariant and `lemma_acyclic`, then applies `lemma_inputs_published` to join it.
 - OPT: `submit_epoch` gives task `j`'s speculation index `j`, and no job awaits another.
+  `run_epoch` joins by prefix induction and retries each task at most once, so the work between joins terminates.
 - No ghost state records the run; R and J assume that the real execution is a run in the environment.
 
 Mutations that Verus rejects:
