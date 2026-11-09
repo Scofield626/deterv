@@ -74,12 +74,11 @@ impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
     }
 }
 
-/// A retry can change reads, writes, and result without changing the transaction identity.
+/// A retry can change reads, writes, and result, but not the task.
 /// Only `speculate` constructs this evidence, binding all three to the execution that `invoke_task` reports.
 /// Private fields prevent the validator from relabeling or mixing initial and retry outputs.
 pub(super) tracked struct Execution<T, V, R> {
     ghost task: T,
-    ghost task_id: nat,
     // Shared store state visible to this task, including objects it did not read.
     // This proof-only map binds the task's input view to its output; it is not copied at runtime.
     ghost input_state: IMap<ObjId, V>,
@@ -113,10 +112,6 @@ impl<T, V, R> Execution<T, V, R> {
     // Open contracts expose these identity facts without exposing private fields.
     pub(super) closed spec fn task(self) -> T {
         self.task
-    }
-
-    pub(super) closed spec fn task_id(self) -> nat {
-        self.task_id
     }
 
     // The validator uses these values to prove its public completion contract.
@@ -175,7 +170,6 @@ fn invoke_task<S: OptimisticCommitStore, T: Task<S::Value>>(
 pub(super) open spec fn speculated<S: OptimisticCommitStore, T, R>(
     out: (T, Option<Speculation<T, S::Value, R>>),
     task: T,
-    task_id: nat,
     values: IMap<ObjId, S::Value>,
 ) -> bool where T: Task<S::Value, Output = R> {
     &&& out.0 == task
@@ -185,7 +179,6 @@ pub(super) open spec fn speculated<S: OptimisticCommitStore, T, R>(
             &&& speculation.wf()
             &&& e.invoked::<S>()
             &&& e.task() == task
-            &&& e.task_id() == task_id
             &&& e.input_state() == values
         },
         None => !no_panic(task),
@@ -198,10 +191,9 @@ pub(super) fn speculate<S: OptimisticCommitStore, R, T: Task<S::Value, Output = 
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
     task: T,
-    task_id: Ghost<nat>,
 ) -> (out: (T, Option<Speculation<T, S::Value, R>>))
     ensures
-        speculated::<S, T, R>(out, task, task_id@, view_values(*store, epoch_local_committed)),
+        speculated::<S, T, R>(out, task, view_values(*store, epoch_local_committed)),
 {
     // Invoke the task on a fresh view; `fresh` keeps the entry state for the proof below.
     let mut view = ReadView::<S> { store, epoch_local_committed, reads: Vec::new() };
@@ -217,7 +209,6 @@ pub(super) fn speculate<S: OptimisticCommitStore, R, T: Task<S::Value, Output = 
     let (result, writes) = output;
     let tracked execution = Execution {
         task,
-        task_id: task_id@,
         input_state: view_values(*store, epoch_local_committed),
         reads: reads@,
         writes: writes@,

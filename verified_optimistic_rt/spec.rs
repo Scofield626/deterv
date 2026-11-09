@@ -46,7 +46,6 @@ pub(super) open spec fn committed_executions<
             let e = #[trigger] committed[j];
             &&& e.invoked::<S>()
             &&& e.task() == tasks[j]
-            &&& e.task_id() == j
             &&& e.result() == results[j]
         }
     &&& sequential(initial, history_of(committed))
