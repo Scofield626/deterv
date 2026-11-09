@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 
 use dashmap::DashMap;
+use serde::{Deserialize, Serialize};
 
 use crate::unverified_rt::{ObjId, SeqNum};
 
@@ -13,6 +14,7 @@ pub fn next_value(values: impl IntoIterator<Item = u64>) -> u64 {
     values.into_iter().fold(1, u64::wrapping_add)
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Transaction {
     /// The transaction's position in the consensus log.
     pub index: u64,
@@ -32,18 +34,22 @@ pub struct ExecutionResults {
 /// Each input version, with the proxy to pull it from, or `None` if the receiving proxy holds it.
 pub type RequiredStates = Vec<((ObjId, SeqNum), Option<ProxyId>)>;
 
+#[derive(Serialize, Deserialize)]
 pub enum PrimaryToProxyMessage {
     CombinedTxn(Transaction, RequiredStates),
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum InterProxyRequest {
     Stateful(ProxyId, Vec<(ObjId, SeqNum)>),
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum InterProxyReply {
     Stateful(NewStates),
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum ProxyToProxyMessage {
     Request(InterProxyRequest),
     Reply(InterProxyReply),

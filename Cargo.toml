@@ -29,7 +29,7 @@ bytes = "1"
 crossbeam-channel = "0.5"
 dashmap = "6"
 futures = "0.3"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 tikv-jemallocator = "0.7"
 # Liveness assumptions A1 and A2 rely on this exact Tokio version (keep both pins equal); see docs/verus-tcb.md.
 tokio = { version = "=1.50.0", features = ["sync", "rt-multi-thread", "macros", "net", "io-util", "time"] }
