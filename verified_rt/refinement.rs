@@ -1,5 +1,5 @@
 //! Connect joined tasks' committed writes to sequential task values.
-use super::spec::state_after;
+use super::spec::{state_after, tasks_of};
 use super::task::TaskHandle;
 use super::vdc::input_versions;
 use crate::framework::proof::sequential::lemma_access_count_take;
@@ -14,11 +14,6 @@ use crate::framework::types::*;
 use vstd::prelude::*;
 
 verus! {
-
-/// The tasks the handles hold, in order.
-pub open spec fn tasks_of<S: CommitStore, T: Task<S::Value>>(handles: Seq<TaskHandle<S, T>>) -> Seq<T> {
-    handles.map_values(|h: TaskHandle<S, T>| h.task())
-}
 
 /// The execution each handle certifies: its inputs, its declared objects as its reads, and its
 /// task's output on those inputs.

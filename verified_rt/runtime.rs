@@ -7,8 +7,7 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::pool::{Submitted, TrustedPool};
-use super::refinement::tasks_of;
-use super::spec::{agrees, Authorities};
+use super::spec::{agrees, tasks_of, Authorities};
 use super::task::{spawn_task_impl, Spawned, TaskCompletion, TaskHandle};
 use super::vdc::{registered_task, spawn_requires, TaskSpec, VTaskId, Vdc, VdcState, VdcView};
 use crate::framework::spec::runtime::DeterministicRuntime;
@@ -79,9 +78,6 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
     /// Start a run whose objects begin at the initial version, each with a fresh authority.
     pub fn new(pool: TrustedPool, store: Arc<StoreHandle<S, ReadWrite>>, objects: &Vec<ObjId>) -> (rt:
         Self)
-        requires
-            forall|i: int, j: int|
-                0 <= i < j < objects.len() ==> (#[trigger] objects@[i]) != (#[trigger] objects@[j]),
         ensures
             rt.wf(),
             rt.tasks() == Seq::<T>::empty(),
@@ -93,17 +89,8 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
                 rt.state().auth_ids().contains_key(obj) <==> objects@.contains(obj),
     {
         let (mut vdc, Tracked(mut state)) = Vdc::with_capacity(objects.len());
-        let ghost head = IMap::new(
-            |obj: ObjId| objects@.contains(obj),
-            |_obj: ObjId| SeqNum { value: INITIAL_VERSION },
-        );
-        // A finite domain, as authority creation requires.
-        assert(head.dom() == objects@.to_set().to_iset());
-        let tracked (authorities, permits) = Authorities::new(head);
+        let tracked (authorities, permits) = Authorities::new(objects@.to_set().to_iset());
         proof {
-            // The authority postcondition triggers on `head[obj]`.
-            assert forall|obj: ObjId| #[trigger] permits.contains_key(obj) implies head[obj].value
-                == INITIAL_VERSION by {}
             state.record_initial_permits(permits);
         }
         Runtime {
@@ -204,9 +191,6 @@ impl<S: CommitStore + 'static, T: Task<S::Value> + Send + 'static> Runtime<S, T>
             self.is_open(),
             self.store_view() == old(self).store_view(),
             registered_task(old(self).state(), self.state(), id.id(), task_spec.view()),
-            // The pool accepted this task's worker.
-            forall|out: (T::Output, Tracked<TaskCompletion>)| #[trigger]
-                submitted.predicate(out) ==> out.1@.task_id() == id.id(),
     {
         match spawn_task_impl(
             &self.pool,

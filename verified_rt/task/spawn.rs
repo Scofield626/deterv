@@ -92,9 +92,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
                 && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.task()
                 == body && handle.store() == *store && handle.auth_ids() == old(vdc_state).auth_ids()
                 && handle.versions() == declared_versions(task_spec.view()),
-            Spawned::Detached(submitted) => detached && forall|out: (R, Tracked<TaskCompletion>)|
-                #![trigger submitted.predicate(out)]
-                submitted.predicate(out) ==> out.1@.task_id() == task.id(),
+            Spawned::Detached(_) => detached,
         },
 {
     let task_id = task.get_id();

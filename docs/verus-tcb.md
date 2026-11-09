@@ -53,7 +53,7 @@ Some trusted spec still lives in files that also hold verified code, so the coun
 An auditor reads these items as well:
 
 - `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, the store identity and value views, and `holds_writes`, which `apply` ensures.
-- `verified_rt/spec.rs`: `state_after` and `log_versions`, which the pessimistic `init_state` and `final_state` name.
+- `verified_rt/spec.rs`: `state_after` and `tasks_of`, which the pessimistic `init_state`, `final_state`, and `tasks` name.
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
 - `verified_rt/runtime.rs`: `is_open`, `state`, `store_view`, and `spawned_tasks`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, and `store`, which define the log and its tasks.
   The spawn contracts name `spawn_requires` and `registered_task` in `verified_rt/vdc/spec.rs`.
@@ -234,12 +234,11 @@ The optimistic `submit` seals a full epoch as `finish` does and returns its resu
 
 - `TrustedPool::submit_detached` (`assume_specification`)
   Trusted predicate: requires the factory precondition and returns `Submitted` evidence.
-  Any value satisfying the evidence predicate satisfies the predicate of a future that the factory may return, as for `submit`.
   It provides no completion evidence.
   Justification: the same queue and local-executor implementation as joinable submission.
   Downstream callers: detached runtime scheduling.
 
-- `Submitted<T>` (`external_body`) and `predicate` (`uninterp spec`)
+- `Submitted<T>` (`external_body`)
   Trusted predicate: evidence that the pool accepted one detached factory; it carries no result.
   Justification: only `submit_detached` creates it, so neither `spawn_task_impl` nor `Runtime::spawn_detached` can skip submission.
   Downstream callers: `spawn_task_impl`, `Runtime::spawn_detached`.
@@ -369,7 +368,7 @@ Callers supply input versions matching the controller's registered versions when
 
 `Runtime<S, T>` owns the pool, the store, the controller, its `VdcState`, the setup `Authorities`, and one handle per spawned task, which holds the task.
 No caller passes a controller, its state, authorities, or handles.
-`is_open()` is `state().wf()`, an open controller, and `agrees()`: `Vdc::cells_match`, `Vdc::allocations_wf`, `Authorities::wf`, and agreement between each recorded authority ID and its handle.
+`is_open()` is `state().wf()`, an open controller, and `agrees()`: `Vdc::cells_match`, `Vdc::allocations_wf`, and agreement between each recorded authority ID and its object's handle.
 `wf()` adds `handles_match_log()`: one handle per logged task, carrying the run's store and authorities and the task's registered successor cells.
 `new` establishes `wf()`; `spawn` and `next_task_id` preserve it, and `spawn` appends its task to `tasks()` without changing `init_state()`.
 `spawn_detached` keeps only `is_open()`: its task has no handle, so `finish` is unavailable afterwards.

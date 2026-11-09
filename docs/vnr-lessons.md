@@ -133,7 +133,7 @@ L1 and L2 make this step smaller, because the bundled contract becomes `self.wf(
 
 **Result.**
 `Runtime<S>` in `verified_rt/runtime.rs` owns the pool, the store, the controller, its `VdcState`, and the setup `Authorities`.
-Its open `wf()` is `state().wf()` and `agrees()`, which holds `cells_match`, `allocations_wf`, `Authorities::wf`, and agreement between recorded authority IDs and their handles.
+Its open `wf()` is `state().wf()` and `agrees()`, which holds `cells_match`, `allocations_wf`, and agreement between recorded authority IDs and their handles.
 `Runtime::new` builds the controller, authorities, and initial permits in verified code; the harness `init_runtime` only creates the pool and store.
 Each contract is `self.wf()` plus named predicates.
 `spawn_requires(state, id, view)` now states only the per-task conditions, and `registered_task(old_state, state, ..)` only the change to the history.

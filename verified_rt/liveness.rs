@@ -84,8 +84,6 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
             self.state().log() == old(self).state().log(),
             self.state().completed() == log_task_ids(old(self).state().log()),
     {
-        broadcast use vstd::seq::group_seq_lemmas;
-
         let mut handles = Vec::new();
         core::mem::swap(&mut handles, &mut self.handles);
         let ghost store = self.store_view();
@@ -139,7 +137,6 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         }
         proof {
             lemma_frontier(log, state.completed());
-            assert(state.completed() =~= log_task_ids(log));
             // Joined tasks, in log order, give the sequential results and stored values.
             assert forall|i: int| 0 <= i < jobs.len() implies (#[trigger] jobs[i]).versions()
                 == input_versions(log, i) && jobs[i].versions().dom().subset_of(auth_ids.dom()) by {
