@@ -24,11 +24,16 @@ concurrent-queue = { version = "2", optional = true }
 crossbeam-utils = { version = "0.8", optional = true }
 equivalent = { version = "1", optional = true }
 parking_lot = { version = "0.12", optional = true }
+bincode = "1"
+bytes = "1"
 crossbeam-channel = "0.5"
 dashmap = "6"
+futures = "0.3"
+serde = "1"
 tikv-jemallocator = "0.7"
 # Liveness assumptions A1 and A2 rely on this exact Tokio version (keep both pins equal); see docs/verus-tcb.md.
-tokio = { version = "=1.50.0", features = ["sync", "rt-multi-thread", "macros"] }
+tokio = { version = "=1.50.0", features = ["sync", "rt-multi-thread", "macros", "net", "io-util", "time"] }
+tracing = "0.1"
 
 [dev-dependencies]
 proptest = { version = "1.11.0", default-features = false, features = ["std"] }
