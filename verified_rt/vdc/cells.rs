@@ -109,7 +109,7 @@ impl Vdc {
         let ghost versions = state.registered();
         let ghost next_id = self.next_id();
         let inputs = task_spec.as_vec();
-        let mut bundle = TaskCells {
+        let mut cells = TaskCells {
             prior_cells: Vec::new(),
             next_cells: Vec::with_capacity(inputs.len()),
             prior_take_caps: Tracked(Seq::tracked_empty()),
@@ -130,11 +130,11 @@ impl Vdc {
                     #![auto]
                     objs_of(inputs@).contains(obj) ==> auth_ids.contains_key(obj),
                 self.next_id() == next_id,
-                bundle.matches(inputs@.take(i as int), auth_ids, state.cells()),
+                cells.matches(inputs@.take(i as int), auth_ids, state.cells()),
                 self.pending_matches(
                     registered_after(versions, inputs@.take(i as int)),
                     auth_ids,
-                    state.cells().union_prefer_right(cell_ids(bundle.next_cells@)),
+                    state.cells().union_prefer_right(cell_ids(cells.next_cells@)),
                 ),
             decreases inputs.len() - i,
         {
@@ -145,30 +145,30 @@ impl Vdc {
                 assert(self.pending().contains_key(obj) == versions.contains_key(obj));
             }
             if version.value == INITIAL_VERSION {
-                bundle.prior_cells.push(PriorCell::Initial(Ghost((obj, auth_ids[obj]))));
+                cells.prior_cells.push(PriorCell::Initial(Ghost((obj, auth_ids[obj]))));
                 proof {
-                    bundle.prior_take_caps.borrow_mut().tracked_push(None);
+                    cells.prior_take_caps.borrow_mut().tracked_push(None);
                 }
             } else {
                 let AuthorityCellEntry { cell, take_cap: Tracked(cap) } = self.claim_consumer(
                     (obj, version),
                 );
-                bundle.prior_cells.push(PriorCell::Predecessor(cell));
+                cells.prior_cells.push(PriorCell::Predecessor(cell));
                 proof {
-                    bundle.prior_take_caps.borrow_mut().tracked_push(Some(cap));
+                    cells.prior_take_caps.borrow_mut().tracked_push(Some(cap));
                 }
             }
             let successor = (obj, version.next_exec());
-            let ghost earlier = bundle.next_cells@;
+            let ghost earlier = cells.next_cells@;
             let (cell, Tracked(publish_cap)) = self.create_successor(
                 successor,
                 Ghost(auth_ids[obj]),
             );
-            bundle.next_cells.push(cell);
+            cells.next_cells.push(cell);
             proof {
                 // Earlier successors belong to other objects, so this slot is new.
                 lemma_cell_ids_push(earlier, cell);
-                bundle.next_publish_caps.borrow_mut().tracked_push(publish_cap);
+                cells.next_publish_caps.borrow_mut().tracked_push(publish_cap);
                 assert(inputs@.take(i + 1) == prefix.push((obj, version)));
                 lemma_access_set_push(prefix, (obj, version));
             }
@@ -177,21 +177,21 @@ impl Vdc {
         assert(inputs@.take(inputs.len() as int) == inputs@);
         let tracked initial;
         proof {
-            initial = state.record_registration(task.id(), task_spec.view(), bundle.next_cells@);
+            initial = state.record_registration(task.id(), task_spec.view(), cells.next_cells@);
             assert forall|i: int|
-                #![trigger bundle.prior_cells[i]]
-                0 <= i < bundle.prior_cells.len() implies bundle.prior_cells[i].accepts_input(
-                bundle.prior_take_caps@[i],
+                #![trigger cells.prior_cells[i]]
+                0 <= i < cells.prior_cells.len() implies cells.prior_cells[i].accepts_input(
+                cells.prior_take_caps@[i],
                 initial,
             ) by {
                 lemma_registered_entry(versions, task_spec.view(), i);
-                if bundle.prior_cells[i] is Initial {
-                    assert(initial.contains_key(bundle.prior_cells[i].slot().0));
+                if cells.prior_cells[i] is Initial {
+                    assert(initial.contains_key(cells.prior_cells[i].slot().0));
                 }
             }
         }
-        bundle.initial_permits = Tracked(initial);
-        bundle
+        cells.initial_permits = Tracked(initial);
+        cells
     }
 }
 

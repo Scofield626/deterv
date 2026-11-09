@@ -511,6 +511,7 @@ pub open spec fn spawn_requires(
 }
 
 /// The controller state after registering one task: it is logged and its objects advance.
+/// Its cells may change, but every earlier task keeps its registered outputs.
 pub open spec fn registered_task(
     old_st: VdcState,
     st: VdcState,

@@ -310,8 +310,7 @@ All controller operations, registration-history reasoning, and permit handoff ar
 `controller.rs` has two `external_body` items, `ExFxBuildHasher` and `new_map`, and no `assume_new`.
 Each `Runtime` owns one VDC, its history, and the handles of the tasks it spawns, so no handle passes from one run to another.
 
-`controller.rs` contains construction and task-ID allocation.
-`controller.rs` also verifies cell creation and consumer-capability removal.
+`controller.rs` verifies construction, task-ID allocation, cell creation, and consumer-capability removal.
 `cells.rs` verifies task registration: the handoff cells and the `VdcState` update.
 `task_spec.rs` contains task-input validation.
 `spec.rs` contains the task-input and registered-view specifications, plus `VdcState` and its transitions; `proof.rs` contains the lemmas.

@@ -1,4 +1,4 @@
-//! Lemmas over the task-input and registered-view specifications.
+//! Lemmas over task input, the registered view, and the registration log.
 use super::spec::{
     declared_versions, obj_versions_match_registered_view, registered_version_from_view,
     task_spec_well_formed, version_after,
