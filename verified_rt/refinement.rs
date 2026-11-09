@@ -1,17 +1,10 @@
-//! Connect completed registration history and terminal permits to sequential execution,
-//! and joined tasks' committed writes to sequential task values.
-use super::spec::{state_after, TerminalPermits};
+//! Connect joined tasks' committed writes to sequential task values.
+use super::spec::state_after;
 use super::task::TaskHandle;
-use super::vdc::{input_versions, VdcState};
-use crate::framework::gsm;
-use crate::framework::proof::sequential::{
-    lemma_access_count_take, lemma_seq_exec_version_is_access_count,
-    lemma_sequential_execution_executed_tasks,
-};
+use super::vdc::input_versions;
+use crate::framework::proof::sequential::lemma_access_count_take;
 use crate::framework::proof::task::{lemma_apply_writes_get, lemma_task_value_refinement};
-use crate::framework::spec::sequential::{
-    access_count, log_task_ids, sequential_execution, Transaction,
-};
+use crate::framework::spec::sequential::{access_count, Transaction};
 use crate::framework::spec::task::{
     apply_writes, execution_outputs, sequential_outputs, task_semantics, values_after, Task,
     TaskExecution,
@@ -21,35 +14,6 @@ use crate::framework::types::*;
 use vstd::prelude::*;
 
 verus! {
-
-impl VdcState {
-    /// Counts follow from registration history; completion requires successful joins.
-    pub proof fn finish(tracked &self, tracked terminal_permits: &TerminalPermits)
-        requires
-            self.wf(),
-            self.is_closed(),
-            self.completed() == log_task_ids(self.log()),
-            self.claimed_terminal_objects() == self.registered().dom(),
-            self.terminal_matches(*terminal_permits),
-        ensures
-            self.final_state(*terminal_permits) == sequential_execution(self.log()),
-            gsm::well_formed(terminal_permits.terminal_objects()),
-            gsm::head(terminal_permits.terminal_objects()) == sequential_execution(
-                self.log(),
-            ).object_versions,
-    {
-        let log = self.log();
-        let head = terminal_permits.head();
-        let model = sequential_execution(log).object_versions;
-        lemma_sequential_execution_executed_tasks(log);
-        assert forall|obj: ObjId| #[trigger]
-            head.contains_key(obj) == model.contains_key(obj) && (head.contains_key(obj)
-                ==> head[obj] == model[obj]) by {
-            lemma_seq_exec_version_is_access_count(log, obj);
-        }
-        assert(head =~= model);
-    }
-}
 
 /// The tasks the handles hold, in order.
 pub open spec fn tasks_of<S: CommitStore, T: Task<S::Value>>(handles: Seq<TaskHandle<S, T>>) -> Seq<T> {

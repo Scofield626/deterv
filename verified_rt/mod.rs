@@ -14,8 +14,8 @@
 //! | `vdc`     | `Vdc` (`HashMap`-backed) + proof contract     |
 //! | `pool`    | `TrustedPool`, `PoolHandle` (local executors)           |
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
-//! | `spec`   | `Authorities`, their controller agreement, `TerminalPermits`, and refinement views |
-//! | `refinement` | `VdcState::finish` connects completion to sequential versions; `lemma_serial_values` connects committed writes to sequential values |
+//! | `spec`   | `Authorities`, their controller agreement, and refinement views |
+//! | `refinement` | `lemma_serial_values` connects committed writes to sequential values |
 //! | `runtime` | `Runtime`: one handle for the pool, store, controller, proof state, and task handles |
 //! | `task`    | Registration and the worker lifecycle behind `Runtime::spawn` |
 //! | `liveness` | `Runtime::finish` composes joins, completion, and serial values |
@@ -48,12 +48,10 @@
 //! successor cell.
 //!
 //! `VdcState` records registration history, each created cell's identity, and the
-//! receipts of joined tasks. Closing freezes registration; collection takes each
-//! terminal permit with its recorded receipt, without waiting. Its `finish`
-//! theorem derives version/count and completion correspondence for arbitrary
-//! logs. Each joined task also delivers its worker's proof that its writes reached
-//! the store at its successor versions; `lemma_serial_values` turns these proofs into
-//! sequential results and stored values in log order.
+//! receipts of joined tasks. Closing freezes registration. Each joined task delivers
+//! its worker's proof that its writes reached the store at its successor versions;
+//! `lemma_serial_values` turns these proofs into sequential results and stored values
+//! in log order.
 //!
 //! # Liveness
 //!
@@ -82,7 +80,6 @@ pub mod vdc;
 pub use liveness::frontier;
 pub use pool::{PoolHandle, TrustedPool};
 pub use runtime::Runtime;
-pub use spec::TerminalPermits;
 pub use store::InMemoryStore;
 pub use task::{TaskCompletion, TaskHandle};
 pub use vdc::{TaskSpec, VTaskId, VdcState};

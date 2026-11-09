@@ -112,14 +112,12 @@ impl Vdc {
         &self,
         versions: IMap<ObjId, SeqNum>,
         auth_ids: IMap<ObjId, AuthorityId>,
-        claimed: ISet<ObjId>,
         ids: IMap<ObjKey, InstanceId>,
     ) -> bool {
         forall|obj: ObjId|
             #![trigger self.pending().contains_key(obj)]
             {
-                &&& (self.pending().contains_key(obj) <==> versions.contains_key(obj)
-                    && !claimed.contains(obj))
+                &&& self.pending().contains_key(obj) <==> versions.contains_key(obj)
                 &&& self.pending().contains_key(obj) ==> {
                     &&& auth_ids.contains_key(obj)
                     &&& self.pending()[obj].slot() == (obj, versions[obj])
@@ -131,12 +129,7 @@ impl Vdc {
     }
 
     pub open spec fn cells_match(&self, state: VdcState) -> bool {
-        self.pending_matches(
-            state.registered(),
-            state.auth_ids(),
-            state.claimed_terminal_objects(),
-            state.cells(),
-        )
+        self.pending_matches(state.registered(), state.auth_ids(), state.cells())
     }
 
     /// Concrete entries projected to their shared handoff cells.
@@ -162,7 +155,6 @@ impl Vdc {
             result.0.allocations_wf(result.1@),
             result.0.cells_match(result.1@),
             !result.1@.is_closed(),
-            result.1@.claimed_terminal_objects() == ISet::<ObjId>::empty(),
             result.1@.registered() == IMap::<ObjId, SeqNum>::empty(),
             result.1@.log() == Seq::<Transaction>::empty(),
             result.1@.completed() == ISet::<TaskId>::empty(),

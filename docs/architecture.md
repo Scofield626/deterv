@@ -10,30 +10,29 @@ Test and benchmark binaries include those same source modules; they do not conta
 | Location | Responsibility |
 |---|---|
 | `framework/types.rs` | Object, version, task, and authority-identity types |
-| `framework/spec/versions.rs` | Current object version and version advancement |
-| `framework/spec/sequential.rs` | Reference-log accesses and sequential execution |
+| `framework/spec/sequential.rs` | Reference-log accesses and per-object access counts |
 | `framework/spec/task.rs` | The `Task` and `TaskView` traits, ordered write application, task value contracts, and sequential outputs |
 | `framework/spec/history.rs` | Transactions, length-indexed replay, and sequential histories |
 | `framework/spec/runtime.rs` | `DeterministicRuntime`, the top-level result: finishing gives sequential results and stored values |
 | `theorems.rs` | The two theorems that name each runtime's `DeterministicRuntime` implementation |
-| `framework/proof/sequential.rs` | Lemmas about sequential versions, task completion, and predecessor accesses |
+| `framework/proof/sequential.rs` | Lemmas about access counts and predecessor accesses |
 | `framework/proof/task.rs` | Conditional value refinement from execution contracts and read agreement, and lemmas on written and stored values |
 | `framework/proof/history.rs` | The append lemma and the bridge from `replay` to `values_after` |
-| `framework/gsm.rs` | Object-version protocol and global committed-version projection |
+| `framework/gsm.rs` | Object-version protocol |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, the access-checked `TaskStore` view, and local application witness |
-| `verified_rt/spec.rs` | Shared authority handles, their agreement with the controller, terminal permits, and the views used by refinement |
-| `verified_rt/refinement.rs` | Derive sequential versions and task completion from registration history and terminal permits, and sequential values from joined workers' proofs |
+| `verified_rt/spec.rs` | Shared authority handles, their agreement with the controller, and the views used by refinement |
+| `verified_rt/refinement.rs` | Derive sequential results and stored values from joined workers' proofs |
 | `verified_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` joins tasks under a frontier invariant, then applies `lemma_serial_values` |
 | `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, authorities, and one handle per spawned task behind `wf`; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts |
-| `verified_rt/task/mod.rs` | Task handles, crate-internal join and terminal collection |
+| `verified_rt/task/mod.rs` | Task handles and their crate-internal join |
 | `verified_rt/task/spec.rs` | Registration well-formedness and object-authority specifications |
 | `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
 | `verified_rt/task/spawn.rs` | Register, execute, and commit each task, then publish its completion |
 | `verified_rt/vdc/controller.rs` | Controller construction, task-ID allocation, and cell creation |
 | `verified_rt/vdc/history.rs` | Verified registration and closure steps that update `VdcState` |
-| `verified_rt/vdc/cells.rs` | Task handoff registration and terminal claims |
+| `verified_rt/vdc/cells.rs` | Task handoff registration |
 | `verified_rt/vdc/task_spec.rs` | Task input validation |
 | `verified_rt/vdc/spec.rs` | Task-input and registered-view specifications; `VdcState` and its transitions |
 | `verified_rt/vdc/proof.rs` | Lemmas over the task-input and registered-view specifications |
@@ -59,8 +58,8 @@ The [design book](design.md) explains the access-permit mechanism and store API.
 See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
 The [refinement implementation plan](refinement-plan.md) records the GSM design, implementation stages, and acceptance criteria.
 
-`framework/spec/` defines sequential versions, task value semantics, sequential histories, and reference outputs without importing their proofs.
-`framework/proof/` proves the model lemmas and conditional version and value refinement.
+`framework/spec/` defines the registration log, task value semantics, sequential histories, and reference outputs without importing their proofs.
+`framework/proof/` proves the model lemmas and conditional value refinement.
 Permission ownership and executable commits remain separate modules.
 Runtime proofs stay with the components whose ownership rules they enforce.
 Each runtime's `refinement.rs` connects its execution evidence to the shared reference model.
@@ -118,7 +117,7 @@ Both optimistic runners use `InMemoryOptimisticStore`, with capacity reserved fo
 Each runner commits into a second, empty `InMemoryOptimisticStore`, its epoch-local committed store, and merges it into the store when an epoch ends.
 A successful epoch leaves the epoch-local committed store empty, so neither runner clears storage between epochs.
 Both runners make the same storage calls to validate and commit each transaction.
-Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers or establish the completion and terminal-collection premises of `VdcState::finish`.
+Both spawn paths maintain registration history, but benchmark scheduling does not verify its callers, and detached spawns leave no handle for `Runtime::finish` to join.
 The Block-STM runner replays the same blocks through `BlockStmRuntime` over one `InMemoryOptimisticStore`.
 Its reads wait on unresolved earlier writers, then validation aborts and re-executes any stale reader.
 It applies accepted writes after each block, whereas the optimistic runners commit during speculation and merge at epoch end.
@@ -139,8 +138,8 @@ The organization audit removed the following duplication:
 - A second hasher and a second benchmark workload generator.
 - The uncalled abstract execution-trace and batch-refinement proof branches.
   The controller's count-based proof and the store-application mutation checks remain the active proof path.
-- The redundant `DepState` projection and theorem wrappers around final version equality.
-  The runtime now constructs `ExecutionState` directly and uses one count-and-completion lemma.
+- The redundant `DepState` projection and the uncalled final-version theorem, with its `ExecutionState` model and terminal-permit collection.
+  `VdcState::wf` states each registered version as `INITIAL_VERSION` plus its access count.
 - The unused version-determinism corollary, sequential prefix-step lemma, task-membership accessor, and sequence comparison helpers.
 - The documentation-only Rust correspondence module.
   Its current scope is described in [unverified runtime notes](unverified-runtime.md).

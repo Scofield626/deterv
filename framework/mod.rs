@@ -2,13 +2,12 @@
 //!
 //! - types              — ObjId, SeqNum, TaskId, AuthorityId
 //! - store              — store handles in ReadWrite and Optimistic modes
-//! - spec::versions     — advance_head, head_version
-//! - spec::sequential   — Transaction, ExecutionState
+//! - spec::sequential   — Transaction, access counts
 //! - spec::task         — task value contracts and sequential outputs
 //! - permissions        — per-object Permit, ObjInvariant
-//! - gsm                — object-version protocol and global projection
+//! - gsm                — object-version protocol
 //! - commit             — commit_one, commit_effects
-//! - proof              — model lemmas and version/value refinement
+//! - proof              — model lemmas and value refinement
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 #![deny(unsafe_code)]
 pub mod commit;

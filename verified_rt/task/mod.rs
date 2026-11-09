@@ -7,8 +7,7 @@
 use std::sync::Arc;
 
 use super::pool::{no_pool_job_panics, PoolHandle};
-use super::spec::TerminalPermits;
-use super::vdc::{input_versions, version_after, Vdc, VdcState, VdcView};
+use super::vdc::{input_versions, version_after, VdcState, VdcView};
 use crate::framework::proof::sequential::lemma_access_count_take;
 use crate::framework::spec::task::Task;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
@@ -161,69 +160,6 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             },
             Err(error) => Err(error),
         }
-    }
-}
-
-/// Collect one object's final permit after the controller closes.
-/// The recorded receipt proves publication, so the take does not wait.
-/// The controller's recorded authority identity binds the permit to this run.
-pub(crate) fn collect_terminal_permit(
-    vdc: &mut Vdc,
-    obj: ObjId,
-    terminal: SeqNum,
-    Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(terminal_permits): Tracked<&mut TerminalPermits>,
-)
-    requires
-        old(vdc).cells_match(*old(vdc_state)),
-        old(vdc_state).wf(),
-        old(vdc_state).is_closed(),
-        !old(vdc_state).claimed_terminal_objects().contains(obj),
-        old(vdc_state).registered().contains_key(obj),
-        old(vdc_state).registered()[obj] == terminal,
-        old(vdc_state).auth_ids().contains_key(obj),
-        old(vdc_state).terminal_matches(*old(terminal_permits)),
-        old(vdc_state).receipt_slots().contains((obj, terminal)),
-    ensures
-        vdc.cells_match(*vdc_state),
-        vdc.next_id() == old(vdc).next_id(),
-        vdc_state.wf(),
-        vdc_state@ == (VdcView {
-            claimed_terminal_objects: old(vdc_state)@.claimed_terminal_objects.insert(obj),
-            ..old(vdc_state)@
-        }),
-        vdc_state.receipt_slots() == old(vdc_state).receipt_slots(),
-        vdc_state.terminal_matches(*terminal_permits),
-        terminal_permits.permits == old(terminal_permits).permits.insert(
-            obj,
-            terminal_permits.permits[obj],
-        ),
-        terminal_permits.permits[obj].version() == terminal,
-{
-    let ghost auth_ids = vdc_state.auth_ids();
-    let (cell, take_cap) = vdc.take_terminal_cell(
-        obj,
-        terminal,
-        Ghost(auth_ids),
-        Tracked(vdc_state),
-    );
-    let tracked receipt = vdc_state.tracked_receipt((obj, terminal));
-    let Tracked(permit) = cell.take_published(take_cap, Tracked(receipt.published()));
-    proof {
-        terminal_permits.permits.tracked_insert(obj, permit);
-        assert forall|o: ObjId| #[trigger] terminal_permits.permits.contains_key(o) implies {
-            &&& terminal_permits.permits[o].wf()
-            &&& terminal_permits.permits[o].obj == o
-            &&& vdc_state.registered().contains_key(o)
-            &&& vdc_state.auth_ids().contains_key(o)
-            &&& terminal_permits.permits[o].auth_id == vdc_state.auth_ids()[o]
-            &&& terminal_permits.permits[o].version() == vdc_state.registered()[o]
-        } by {
-            if o != obj {
-                assert(old(terminal_permits).permits.contains_key(o));
-            }
-        }
-        assert(terminal_permits.permits.dom() =~= vdc_state.claimed_terminal_objects());
     }
 }
 

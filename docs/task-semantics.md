@@ -66,7 +66,6 @@ It maps a store state to a result and an ordered write vector, independently of 
 `reads_determine_output` requires the recorded reads to cover every input dependency, including branch-dependent reads.
 `valid_executions` also requires each execution to follow its specification and its observed values to agree with preceding writes on those reads.
 Given these premises, `lemma_task_value_refinement` proves that the recorded outputs equal `sequential_outputs`, the value-level reference, for an arbitrary task sequence.
-`sequential_outputs` is separate from the version-only `sequential_execution`; no lemma connects the two.
 The theorem states equality of the output sequences, not of final maps; equal batch sequences give equal `values_after` maps, including duplicate-key writes.
 The optimistic runtime defines its committed storage values with the same `values_after`.
 
@@ -79,8 +78,7 @@ The pessimistic runtime discharges them from each worker's proof, as [described 
 
 ## Pessimistic value refinement
 
-`VdcState::finish` proves that final versions and completed-task IDs match
-`sequential_execution` for the controller's registration log.
+`Runtime::finish` proves that every task in the controller's registration log completed.
 `lemma_serial_values` in `verified_rt/refinement.rs` proves the value statement: joined tasks, in log order, produce `sequential_outputs` of their specifications, and the store holds the values those outputs leave.
 Each object's values are indexed by version: `state_after(.., p)` is each object's value at its version after the first `p` logged tasks.
 Version `INITIAL_VERSION` holds the initial value, and the task at position `p` reads each declared object at its version after the first `p` tasks.
@@ -157,7 +155,7 @@ Results and values are compared with spec equality, so their types need structur
 
 Under that contract, `EpochOutput::lemma_serial_results` proves that the results and the replayed history's values equal those of `sequential_outputs` for `task_semantics(tasks)`, the tasks' specifications.
 `run_epoch` does not apply this theorem; its postcondition `completed` records the committed executions that the theorem requires.
-A verified caller invokes `output.lemma_serial_results(tasks, initial)` after a successful epoch, as the pessimistic runtime's callers invoke `VdcState::finish`.
+A verified caller invokes `output.lemma_serial_results(tasks, initial)` after a successful epoch.
 Alternatively, `Runtime::finish`, the optimistic `DeterministicRuntime` implementation, composes the success and serial-result contracts in the runtime API.
 Its `submit` queues tasks in the in-flight epoch; once the epoch reaches its size, `submit` seals it and returns its results, and `finish` seals a partial one.
 Sealing runs `run_epoch` on the shared store, re-raises a failed epoch's panic, and applies `lemma_serial_results` to its successful output.

@@ -9,7 +9,7 @@
 //!
 //! - `controller.rs`: construction and task-ID allocation
 //! - `history.rs`: verified registration and closure steps that update `VdcState`
-//! - `cells.rs`: verified handoff registration and terminal claims
+//! - `cells.rs`: verified handoff registration
 //! - `task_spec.rs`: validated task input
 //! - `spec.rs`: task-input and registered-view specifications, and `VdcState` with its transitions
 //! - `proof.rs`: lemmas over those specifications

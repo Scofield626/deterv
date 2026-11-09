@@ -35,7 +35,7 @@ See [repository organization](docs/architecture.md) for the detailed file map.
 
 The pessimistic runtime uses exclusive permits to order access to each object.
 Every declared access advances the object's version, including read-only accesses.
-For completed runs, Verus proves that final versions and completed-task IDs match sequential execution of the registration log.
+For completed runs, Verus proves that every registered task completes and that the run returns the sequential outputs and stored values of the registration log.
 
 The optimistic runtime validates recorded reads and commits transactions in input order.
 A read is stale when an earlier commit in the same batch wrote its object; the runtime retries a transaction with a stale read.

@@ -4,7 +4,6 @@ use std::sync::Arc;
 use crate::framework::permissions::ObjInvariant;
 use crate::framework::spec::sequential::log_task_ids;
 use crate::framework::spec::task::{apply_writes, reads_determine_output, TaskSemantics};
-use crate::framework::spec::versions::advance_head;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::cell_ids;
@@ -125,7 +124,7 @@ pub open spec fn committed<S: CommitStore, R>(
 ) -> bool {
     let inputs = store.values_at(auth_ids, versions);
     &&& reads_determine_output(task, inputs, versions.dom())
-    &&& store.values_at(auth_ids, advance_head(versions, versions.dom())) == apply_writes(
+    &&& store.values_at(auth_ids, versions.map_values(|v: SeqNum| v.next_spec())) == apply_writes(
         inputs,
         task(inputs).writes,
     )

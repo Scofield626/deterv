@@ -1,11 +1,10 @@
-//! Authority and terminal-permit state, with the views used by runtime refinement.
+//! Authority state, with the views used by runtime refinement.
 #![deny(unsafe_code)]
 use std::sync::Arc;
 
 use super::vdc::{version_after, Vdc, VdcState};
-use crate::framework::gsm;
 use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit};
-use crate::framework::spec::sequential::{ExecutionState, Transaction};
+use crate::framework::spec::sequential::Transaction;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::{group_imap_lemmas, IMap};
@@ -52,63 +51,6 @@ pub open spec fn state_after<S: CommitStore>(
     p: int,
 ) -> IMap<ObjId, S::Value> {
     store.values_at(auth_ids, log_versions(auth_ids, log, p))
-}
-
-/// Owned permits collected from the final publication for each accessed object.
-pub tracked struct TerminalPermits {
-    pub tracked permits: IMap<ObjId, Permit>,
-}
-
-impl TerminalPermits {
-    pub proof fn empty() -> (tracked result: Self)
-        ensures
-            result.wf(),
-            result.permits == IMap::<ObjId, Permit>::empty(),
-    {
-        Self { permits: IMap::tracked_empty() }
-    }
-
-    pub open spec fn wf(self) -> bool {
-        forall|obj: ObjId| #[trigger]
-            self.permits.contains_key(obj) ==> self.permits[obj].wf() && self.permits[obj].obj
-                == obj
-    }
-
-    /// Final object versions, read directly from the collected permits.
-    pub open spec fn head(self) -> IMap<ObjId, SeqNum> {
-        IMap::new(
-            |obj: ObjId| self.permits.contains_key(obj),
-            |obj: ObjId| self.permits[obj].version(),
-        )
-    }
-
-    /// Final protocol states represented by the collected permits.
-    pub open spec fn terminal_objects(self) -> IMap<ObjId, gsm::ObjectVersion::State> {
-        IMap::new(
-            |obj: ObjId| self.permits.contains_key(obj),
-            |obj: ObjId| self.permits[obj].state(),
-        )
-    }
-}
-
-impl VdcState {
-    pub open spec fn final_state(self, terminal_permits: TerminalPermits) -> ExecutionState {
-        ExecutionState {
-            object_versions: terminal_permits.head(),
-            executed_tasks: self.completed(),
-        }
-    }
-
-    /// Local ownership facts established by terminal permission collection; no reference-log premise.
-    pub open spec fn terminal_matches(self, terminal_permits: TerminalPermits) -> bool {
-        &&& terminal_permits.wf()
-        &&& terminal_permits.permits.dom() == self.claimed_terminal_objects()
-        &&& forall|obj: ObjId| #[trigger]
-            terminal_permits.permits.contains_key(obj) ==> self.registered().contains_key(obj)
-                && self.auth_ids().contains_key(obj) && terminal_permits.permits[obj].auth_id
-                == self.auth_ids()[obj] && terminal_permits.permits[obj].version()
-                == self.registered()[obj]
-    }
 }
 
 impl Authorities {

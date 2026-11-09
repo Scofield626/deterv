@@ -129,7 +129,6 @@ pub fn commit_one(
         result@.obj == permit.obj,
         result@.auth_id == permit.auth_id,
         result@.version() == permit.version().next_spec(),
-        super::gsm::ObjectVersion::State::advance(permit.state(), result@.state()),
 {
     let Tracked(credit) = create_open_invariant_credit();
     let tracked Permit { obj, auth_id, token } = permit;
