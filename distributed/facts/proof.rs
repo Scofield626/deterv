@@ -127,7 +127,7 @@ pub proof fn lemma_checked_inputs<V, R>(
     }
 }
 
-/// A real task creates facts at +1. Reads outside its declared set are disallowed.
+/// A real task creates facts at +1. The output depends only on declared inputs.
 pub proof fn lemma_execute<V, R>(log: Log<V, R>, i: int, inputs: IMap<ObjId, V>, o: ObjId)
     requires
         log_wf(log),

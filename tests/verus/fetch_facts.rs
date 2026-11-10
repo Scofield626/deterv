@@ -9,6 +9,35 @@ use vstd::prelude::*;
 
 verus! {
 
+/// A nonempty, satisfiable log: a disjoint task preserves x's version and value.
+pub proof fn named_value_across_disjoint_task() {
+    use framework::spec::sequential::Transaction;
+    let x = ObjId { id: 1 };
+    let y = ObjId { id: 2 };
+    let log = Log {
+        initial: IMap::empty().insert(x, 10nat).insert(y, 20nat),
+        transactions: seq![
+            Transaction { task_id: 0, access_set: ISet::empty().insert(x) },
+            Transaction { task_id: 1, access_set: ISet::empty().insert(y) },
+        ],
+        tasks: seq![
+            (|_s: IMap<ObjId, nat>| TaskOutput { result: (), writes: seq![(x, 11nat)] }),
+            (|_s: IMap<ObjId, nat>| TaskOutput { result: (), writes: seq![(y, 21nat)] }),
+        ],
+    };
+    assert(log_wf(log));
+    lemma_step(log, 0);
+    lemma_step(log, 1);
+    lemma_named_value(log, 0, x);
+    lemma_named_value(log, 1, x);
+    lemma_named_value(log, 2, x);
+    assert(version(log, 0, x) == 2);
+    assert(version(log, 1, x) == 3);
+    assert(version(log, 2, x) == 3);
+    assert(value(log, x, 2) == Some(10nat));
+    assert(value(log, x, 3) == Some(11nat));
+}
+
 // Positive controls and unsound callers share the same contracts and call sites.
 pub proof fn import_needs_a_fact<V, R>(
     log: Log<V, R>,
