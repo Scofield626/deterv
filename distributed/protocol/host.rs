@@ -8,6 +8,9 @@ use vstd::prelude::*;
 
 verus! {
 
+/// A proxy's index among the cluster's proxies.
+pub type ProxyId = nat;
+
 /// Transaction `index` and its task, forwarded to `proxy` with its input versions.
 #[verifier::reject_recursive_types(V)]
 pub ghost struct DistributedTxn<V, R> {
