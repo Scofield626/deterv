@@ -94,7 +94,6 @@ pub proof fn lemma_import<V, R>(log: Log<V, R>, store: Map<ObjId, Copy<V>>, o: O
         fact(log, o, copy),
     ensures
         store_inv(log, install(store, o, copy)),
-        store.contains_key(o) ==> install(store, o, copy)[o].version >= store[o].version,
 {
 }
 

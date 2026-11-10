@@ -73,15 +73,13 @@ pub open spec fn export<V>(store: Map<ObjId, Copy<V>>, requested: Map<ObjId, nat
     )
 }
 
+/// The existing handler overwrites its slot unconditionally. Preserve that
+/// behavior in the model; value facts alone do not imply monotonic storage.
 pub open spec fn install<V>(store: Map<ObjId, Copy<V>>, o: ObjId, copy: Copy<V>) -> Map<
     ObjId,
     Copy<V>,
 > {
-    if !store.contains_key(o) || store[o].version < copy.version {
-        store.insert(o, copy)
-    } else {
-        store
-    }
+    store.insert(o, copy)
 }
 
 } // verus!
