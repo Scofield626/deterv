@@ -31,8 +31,8 @@
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
 //!
 //!   5. Distributed protocol (distributed/protocol/, specs and proofs only)
-//!      - spec           — the log, object copies, and the serial reference functions
-//!      - proof          — lemmas about the serial reference functions
+//!      - spec           — the log, object copies and versions, and execution records
+//!      - proof          — the execution records are valid executions of the log
 //!
 //! Files marked `verus::trusted` hold the trusted code.
 // Framework
@@ -47,7 +47,7 @@ pub mod verified_optimistic_rt;
 // Top-level theorems over both runtimes
 pub mod theorems;
 
-// Distributed protocol (the serial reference over framework::spec; no exec code)
+// Distributed protocol (execution records over framework::spec::task; no exec code)
 pub mod distributed {
     pub mod protocol;
 }

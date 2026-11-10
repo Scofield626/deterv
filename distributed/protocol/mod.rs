@@ -1,8 +1,8 @@
-//! The Remora protocol's serial reference: what each object holds, at which version, after each
-//! prefix of the log.
+//! The Remora protocol's vocabulary: object copies and versions, and the execution records that
+//! make a cluster's run valid executions of the log.
 //!
-//! - spec  — ObjectCopy, Log; the serial reference serial_outputs, state_after,
-//!           version_after, input_versions; respects_access, is_serial_copy
-//! - proof — lemmas about the serial reference
+//! - spec  — ObjectCopy, Log; version_after, input_versions, respects_access; execution records
+//!           (execution, executions) and written copies (is_written_copy, executed_ok)
+//! - proof — a version names one written copy; lemma_valid_executions
 pub mod proof;
 pub mod spec;
