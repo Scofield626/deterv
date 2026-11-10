@@ -1,17 +1,18 @@
 //! The Remora protocol: a coordinator and proxies exchanging packets.
-//! A transaction's results are its serial result once every transaction before it has a result.
-//! Once every transaction has a result, every copy at an object's final version holds the
-//! object's serial value.
+//! Once the first `n` transactions have results, those results, and every copy at an object's
+//! version after them, are those of running the `n` transactions one at a time.
 //!
-//! - spec       — ObjectCopy, Log; the serial reference serial_outputs, state_after,
-//!                version_after, input_versions; respects_access, is_serial_copy
+//! - spec       — ObjectCopy, Log; version_after, input_versions, respects_access; execution
+//!                records (execution, executions) and written copies (is_written_copy,
+//!                executed_ok)
 //! - host       — Packet, Coordinator, Proxy; each host operation's guard and effect
 //! - machine    — Cluster, one transition per host operation; the invariant conjuncts
-//!                coordinator_serial, packets_serial, txns_serial, stores_serial; is_behavior,
-//!                reachable
-//! - proof      — lemmas about the serial reference
-//! - refinement — theorem_results_serial, theorem_final_values_serial,
-//!                theorem_deployment_independent
+//!                coordinator_serial, packets_ok, txns_serial, stores_ok, executed_ok;
+//!                is_behavior, reachable
+//! - proof      — a version names one written copy; lemma_valid_executions
+//! - refinement — theorem_results_serial, theorem_values_serial,
+//!                theorem_deployment_independent, by the framework's
+//!                lemma_task_value_refinement
 pub mod host;
 pub mod machine;
 pub mod proof;

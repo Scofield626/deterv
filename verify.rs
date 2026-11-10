@@ -31,12 +31,13 @@
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
 //!
 //!   5. Distributed protocol (distributed/protocol/, specs and proofs only)
-//!      - spec           — the log, object copies, and the serial reference functions
+//!      - spec           — the log, object copies and versions, and execution records
 //!      - host           — packets, the coordinator and proxy states, and each host operation
 //!      - machine        — Cluster (coordinator, proxies, and sent packets) and its invariant
-//!      - proof          — lemmas about the serial reference functions
-//!      - refinement     — the results of a log prefix whose transactions all have results, and
-//!                         final-version copies once the whole log has, match the serial run
+//!      - proof          — the execution records are valid executions of the log
+//!      - refinement     — by lemma_task_value_refinement, the results of a log prefix whose
+//!                         transactions all have results, and the copies at the versions after
+//!                         it, match running it one transaction at a time
 //!
 //! Files marked `verus::trusted` hold the trusted code.
 // Framework
