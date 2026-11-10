@@ -1,0 +1,13 @@
+# expect: distributed/protocol/machine.rs: could not show invariant `packets_serial` on the `post` state
+diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
+--- a/distributed/protocol/host.rs
++++ b/distributed/protocol/host.rs
+@@ -194,7 +194,7 @@
+         txn: DistributedTxn<V, R>,
+         inputs: IMap<ObjId, V>,
+     ) -> bool {
+-        self.has_read_inputs(txn, inputs) && respects_access(txn.transaction, inputs)
++        self.has_read_inputs(txn, inputs)
+     }
+ 
+     /// `txn`'s result on `inputs`.

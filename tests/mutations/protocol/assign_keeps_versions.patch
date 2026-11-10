@@ -1,0 +1,20 @@
+# expect: distributed/protocol/machine.rs: could not show invariant `coordinator_serial` on the `post` state
+diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
+--- a/distributed/protocol/host.rs
++++ b/distributed/protocol/host.rs
+@@ -74,14 +74,7 @@
+         let access_set = c.log[self.next as int].access_set;
+         Coordinator {
+             next: self.next + 1,
+-            versions: IMap::total(
+-                |o: ObjId|
+-                    if access_set.contains(o) {
+-                        self.versions[o] + 1
+-                    } else {
+-                        self.versions[o]
+-                    },
+-            ),
++            versions: self.versions,
+             input_versions: self.input_versions.insert(
+                 self.next,
+                 self.versions.restrict(access_set),

@@ -1,0 +1,14 @@
+# expect: distributed/protocol/machine.rs: could not show invariant `reads_serial` on the `post` state
+diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
+--- a/distributed/protocol/host.rs
++++ b/distributed/protocol/host.rs
+@@ -143,8 +143,7 @@
+     }
+ 
+     pub open spec fn can_read_input<R>(self, txn: DistributedTxn<V, R>, object: ObjId) -> bool {
+-        &&& txn.transaction.access_set.contains(object)
+-        &&& self.store[object].version == txn.input_versions[object]
++        txn.transaction.access_set.contains(object)
+     }
+ 
+     /// Record the value of this proxy's copy of `object` as read for `txn`.

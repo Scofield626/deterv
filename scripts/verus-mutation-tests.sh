@@ -67,6 +67,13 @@ printf 'pub mod framework;\n' >"$baseline/probe.rs"
 verify_baseline probe.rs
 expect_rejections probe.rs application/*.patch
 
+# Each protocol mutant must break the invariant conjunct of the item it changes.
+mkdir "$baseline/distributed"
+cp -R "$ROOT/distributed/protocol" "$baseline/distributed/"
+printf 'pub mod framework; pub mod distributed { pub mod protocol; }\n' >"$baseline/probe.rs"
+verify_baseline probe.rs
+expect_rejections probe.rs protocol/*.patch
+
 # Verify both runtimes before changing their storage or scheduling operations.
 cp -R "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$baseline/"
 printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$baseline/probe.rs"

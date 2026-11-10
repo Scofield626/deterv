@@ -32,7 +32,11 @@
 //!
 //!   5. Distributed protocol (distributed/protocol/, specs and proofs only)
 //!      - spec           — transactions, object copies, and the serial reference functions
+//!      - host           — packets, the coordinator and proxy states, and each host operation
+//!      - machine        — Cluster (coordinator, proxies, and sent packets) and its invariant
 //!      - proof          — lemmas about the serial reference functions
+//!      - refinement     — the results of a log prefix whose transactions all have results, and
+//!                         final-version copies once the whole log has, match the serial run
 //!
 //! Files marked `verus::trusted` hold the trusted code.
 // Framework
@@ -47,7 +51,7 @@ pub mod verified_optimistic_rt;
 // Top-level theorems over both runtimes
 pub mod theorems;
 
-// Distributed protocol (the serial reference over framework::spec::task; no exec code)
+// Distributed protocol (a state machine over framework::spec::task; no exec code)
 pub mod distributed {
     pub mod protocol;
 }
