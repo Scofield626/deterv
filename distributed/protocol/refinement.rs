@@ -4,6 +4,8 @@ use super::host::*;
 use super::machine::*;
 use super::proof::*;
 use super::spec::*;
+use crate::framework::proof::task::lemma_sequential_output_at;
+use crate::framework::spec::sequential::Transaction;
 use crate::framework::spec::task::*;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
@@ -35,7 +37,7 @@ proof fn lemma_prefix_respects_access<V, R>(s: Cluster::State<V, R>, n: nat)
         prefix_has_results(s, n),
     ensures
         s.invariant(),
-        prefix_respects_access(s.constants, n),
+        prefix_respects_access(s.log, n),
     decreases n,
 {
     let b = choose|b: Seq<Cluster::State<V, R>>| is_behavior(b) && b.last() == s;
@@ -54,8 +56,8 @@ pub proof fn theorem_results_serial<V, R>(s: Cluster::State<V, R>, i: nat, resul
         prefix_has_results(s, i),
         s.sent.contains(Packet::Result(ExecutionResult { index: i, result })),
     ensures
-        i < s.constants.log.len(),
-        result == serial_outputs(s.constants)[i as int].result,
+        i < s.log.transactions.len(),
+        result == serial_outputs(s.log)[i as int].result,
 {
     lemma_prefix_respects_access(s, i);
 }
@@ -69,20 +71,20 @@ pub proof fn theorem_final_values_serial<V, R>(
 )
     requires
         reachable(s),
-        prefix_has_results(s, s.constants.log.len()),
+        prefix_has_results(s, s.log.transactions.len()),
         has_copy(s, o, copy),
-        copy.version == version_after(s.constants, s.constants.log.len(), o),
+        copy.version == version_after(s.log, s.log.transactions.len(), o),
     ensures
-        copy.value == values_after(s.constants.initial, serial_outputs(s.constants)).get(o),
+        copy.value == values_after(s.log.initial, serial_outputs(s.log)).get(o),
 {
-    let (c, len) = (s.constants, s.constants.log.len());
+    let (log, len) = (s.log, s.log.transactions.len());
     lemma_prefix_respects_access(s, len);
-    lemma_serial_copy_value(c, o, copy, len);
-    lemma_serial_output_at(c, 0);
-    assert(serial_outputs(c).take(len as int) =~= serial_outputs(c));
+    lemma_serial_copy_value(log, o, copy, len);
+    lemma_sequential_output_at(log.initial, log.tasks, 0);
+    assert(serial_outputs(log).take(len as int) =~= serial_outputs(log));
 }
 
-/// Two clusters with the same constants send the same result of transaction `i` once every
+/// Two clusters with the same log send the same result of transaction `i` once every
 /// transaction before `i` has a result in both, whatever their proxy counts, placements, and
 /// schedules.
 pub proof fn theorem_deployment_independent<V, R>(
@@ -95,7 +97,7 @@ pub proof fn theorem_deployment_independent<V, R>(
     requires
         reachable(s1),
         reachable(s2),
-        s1.constants == s2.constants,
+        s1.log == s2.log,
         prefix_has_results(s1, i),
         prefix_has_results(s2, i),
         s1.sent.contains(Packet::Result(ExecutionResult { index: i, result: result1 })),
@@ -113,41 +115,43 @@ pub proof fn lemma_complete_run_exists() -> (s: Cluster::State<int, Option<int>>
     ensures
         reachable(s),
         prefix_has_results(s, 2),
-        s.constants.log.len() == 2,
+        s.log.transactions.len() == 2,
         s.sent.contains(Packet::Result(ExecutionResult { index: 1, result: Some(1int) })),
         has_copy(
             s,
             ObjId { id: 0 },
-            ObjectCopy {
-                version: version_after(s.constants, 2, ObjId { id: 0 }),
-                value: Some(1int),
-            },
+            ObjectCopy { version: version_after(s.log, 2, ObjId { id: 0 }), value: Some(1int) },
         ),
 {
     let a = ObjId { id: 0 };
-    let t = Transaction {
-        semantics: |state: IMap<ObjId, int>|
-            TaskOutput { result: state.get(a), writes: seq![(a, 1int)] },
-        access_set: ISet::empty().insert(a),
+    let access_set = ISet::empty().insert(a);
+    let task = |state: IMap<ObjId, int>|
+        TaskOutput { result: state.get(a), writes: seq![(a, 1int)] };
+    let log = Log {
+        initial: IMap::empty(),
+        transactions: seq![
+            Transaction { task_id: 0, access_set },
+            Transaction { task_id: 1, access_set },
+        ],
+        tasks: seq![task, task],
     };
-    let c = Constants { initial: IMap::empty(), log: seq![t, t] };
     let s0 = Cluster::State {
-        constants: c,
+        log,
         coordinator: Coordinator::init(),
-        proxies: Seq::new(2, |p: int| Proxy::init(c)),
+        proxies: Seq::new(2, |p: int| Proxy::init(log)),
         sent: Set::empty(),
     };
-    Cluster::show::initialize(s0, c, 2);
+    Cluster::show::initialize(s0, log, 2);
 
     // The coordinator assigns both transactions and forwards them to proxies 0 and 1.
-    let s1 = Cluster::State { coordinator: s0.coordinator.assign_versions(c), ..s0 };
+    let s1 = Cluster::State { coordinator: s0.coordinator.assign_versions(log), ..s0 };
     Cluster::show::assign_versions(s0, s1);
-    let s2 = Cluster::State { coordinator: s1.coordinator.assign_versions(c), ..s1 };
+    let s2 = Cluster::State { coordinator: s1.coordinator.assign_versions(log), ..s1 };
     Cluster::show::assign_versions(s1, s2);
-    let txn0 = s2.coordinator.forward_txn(c, 0, 0);
+    let txn0 = s2.coordinator.forward_txn(log, 0, 0);
     let s3 = Cluster::State { sent: s2.sent.insert(Packet::DistributedTxn(txn0)), ..s2 };
     Cluster::show::forward_txn(s2, s3, 0, 0);
-    let txn1 = s3.coordinator.forward_txn(c, 1, 1);
+    let txn1 = s3.coordinator.forward_txn(log, 1, 1);
     let s4 = Cluster::State { sent: s3.sent.insert(Packet::DistributedTxn(txn1)), ..s3 };
     Cluster::show::forward_txn(s3, s4, 1, 1);
 
@@ -187,8 +191,9 @@ pub proof fn lemma_complete_run_exists() -> (s: Cluster::State<int, Option<int>>
     let b = seq![s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13];
     assert(is_behavior(b) && b.last() == s13);
     assert(s13.sent.contains(result0) && s13.sent.contains(result1));
-    reveal_with_fuel(version_after, 3);
-    assert(s13.proxies[1].store[a].version == version_after(c, 2, a));
+    lemma_version_step(log, 0);
+    lemma_version_step(log, 1);
+    assert(s13.proxies[1].store[a].version == version_after(log, 2, a));
     s13
 }
 

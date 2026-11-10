@@ -3,8 +3,8 @@
 //! Once every transaction has a result, every copy at an object's final version holds the
 //! object's serial value.
 //!
-//! - spec       — Transaction, ObjectCopy, Constants; the serial reference serial_outputs,
-//!                state_after, version_after, input_versions; respects_access, is_serial_copy
+//! - spec       — ObjectCopy, Log; the serial reference serial_outputs, state_after,
+//!                version_after, input_versions; respects_access, is_serial_copy
 //! - host       — Packet, Coordinator, Proxy; each host operation's guard and effect
 //! - machine    — Cluster, one transition per host operation; the invariant conjuncts
 //!                coordinator_serial, packets_serial, stores_serial, reads_serial; is_behavior,

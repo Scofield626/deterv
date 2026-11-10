@@ -31,7 +31,7 @@
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
 //!
 //!   5. Distributed protocol (distributed/protocol/, specs and proofs only)
-//!      - spec           — transactions, object copies, and the serial reference functions
+//!      - spec           — the log, object copies, and the serial reference functions
 //!      - host           — packets, the coordinator and proxy states, and each host operation
 //!      - machine        — Cluster (coordinator, proxies, and sent packets) and its invariant
 //!      - proof          — lemmas about the serial reference functions

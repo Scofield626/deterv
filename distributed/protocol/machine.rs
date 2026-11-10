@@ -14,7 +14,7 @@ state_machine! {
     #[verifier::reject_recursive_types(V)]
     Cluster<V, R> {
         fields {
-            pub constants: Constants<V, R>,
+            pub log: Log<V, R>,
             pub coordinator: Coordinator,
             pub proxies: Seq<Proxy<V>>,
             /// Every packet a host has sent. Receiving a packet leaves it here, so it can be
@@ -23,18 +23,19 @@ state_machine! {
         }
 
         init! {
-            initialize(constants: Constants<V, R>, proxy_count: nat) {
-                init constants = constants;
+            initialize(log: Log<V, R>, proxy_count: nat) {
+                require(log.wf());
+                init log = log;
                 init coordinator = Coordinator::init();
-                init proxies = Seq::new(proxy_count, |p: int| Proxy::init(constants));
+                init proxies = Seq::new(proxy_count, |p: int| Proxy::init(log));
                 init sent = Set::empty();
             }
         }
 
         transition! {
             assign_versions() {
-                require(pre.coordinator.can_assign_versions(pre.constants));
-                update coordinator = pre.coordinator.assign_versions(pre.constants);
+                require(pre.coordinator.can_assign_versions(pre.log));
+                update coordinator = pre.coordinator.assign_versions(pre.log);
             }
         }
 
@@ -42,7 +43,7 @@ state_machine! {
             forward_txn(index: nat, proxy: ProxyId) {
                 require(pre.coordinator.can_forward_txn(index));
                 require(proxy < pre.proxies.len());
-                let txn = pre.coordinator.forward_txn(pre.constants, index, proxy);
+                let txn = pre.coordinator.forward_txn(pre.log, index, proxy);
                 update sent = pre.sent.insert(Packet::DistributedTxn(txn));
             }
         }
@@ -103,38 +104,45 @@ state_machine! {
             }
         }
 
+        /// Each transaction has one task.
+        #[invariant]
+        pub fn log_wf(&self) -> bool {
+            self.log.wf()
+        }
+
         /// The coordinator's versions are the serial versions after the entries it has assigned,
         /// and each assigned entry has its serial input versions.
         #[invariant]
         pub fn coordinator_serial(&self) -> bool {
-            let (c, coordinator) = (self.constants, self.coordinator);
-            &&& coordinator.versions =~= versions_after(c, coordinator.next)
+            let (log, coordinator) = (self.log, self.coordinator);
+            &&& coordinator.versions =~= versions_after(log, coordinator.next)
             &&& forall|i: nat| #[trigger] coordinator.input_versions.contains_key(i) ==> {
-                &&& i < c.log.len()
-                &&& coordinator.input_versions[i] == input_versions(c, i)
+                &&& i < log.transactions.len()
+                &&& coordinator.input_versions[i] == input_versions(log, i)
             }
         }
 
-        /// Each forwarded transaction is a log entry with its serial input versions, and each
+        /// Each forwarded transaction is a log entry with its task and serial input versions; each
         /// reply carries a serial copy. A result's index `i` is in the log; if the transactions
         /// before `i` respect their access sets, it shows that `i` does too, and is `i`'s serial
         /// result.
         #[invariant]
         pub fn packets_serial(&self) -> bool {
-            let c = self.constants;
+            let log = self.log;
             forall|packet: Packet<V, R>| #[trigger] self.sent.contains(packet) ==> match packet {
                 Packet::DistributedTxn(txn) => {
-                    &&& txn.index < c.log.len()
-                    &&& txn.transaction == c.log[txn.index as int]
-                    &&& txn.input_versions == input_versions(c, txn.index)
+                    &&& txn.index < log.transactions.len()
+                    &&& txn.transaction == log.transactions[txn.index as int]
+                    &&& txn.task == log.tasks[txn.index as int]
+                    &&& txn.input_versions == input_versions(log, txn.index)
                 },
                 Packet::Request(_) => true,
-                Packet::Reply(reply) => is_serial_copy(c, reply.object, reply.copy),
+                Packet::Reply(reply) => is_serial_copy(log, reply.object, reply.copy),
                 Packet::Result(execution) => {
-                    &&& execution.index < c.log.len()
-                    &&& prefix_respects_access(c, execution.index) ==> {
-                        &&& prefix_respects_access(c, execution.index + 1)
-                        &&& execution.result == serial_outputs(c)[execution.index as int].result
+                    &&& execution.index < log.transactions.len()
+                    &&& prefix_respects_access(log, execution.index) ==> {
+                        &&& prefix_respects_access(log, execution.index + 1)
+                        &&& execution.result == serial_outputs(log)[execution.index as int].result
                     }
                 },
             }
@@ -145,7 +153,7 @@ state_machine! {
         pub fn stores_serial(&self) -> bool {
             forall|p: int, o: ObjId|
                 0 <= p < self.proxies.len() ==> is_serial_copy(
-                    self.constants,
+                    self.log,
                     o,
                     #[trigger] self.proxies[p].store[o],
                 )
@@ -155,21 +163,23 @@ state_machine! {
         /// transaction `i` is `o`'s value before `i` in the serial run.
         #[invariant]
         pub fn reads_serial(&self) -> bool {
-            let c = self.constants;
+            let log = self.log;
             forall|p: int, i: nat, o: ObjId, x: Option<V>|
                 0 <= p < self.proxies.len() && #[trigger] self.proxies[p].reads.contains((i, o, x))
-                    && prefix_respects_access(c, i) ==> x == state_after(c, i).get(o)
+                    && prefix_respects_access(log, i) ==> x == state_after(log, i).get(o)
         }
 
         #[inductive(initialize)]
-        pub fn initialize_inductive(post: Self, constants: Constants<V, R>, proxy_count: nat) {
+        pub fn initialize_inductive(post: Self, log: Log<V, R>, proxy_count: nat) {
             // Every copy is the initial copy: the serial copy before the first transaction.
             assert forall|p: int, o: ObjId| 0 <= p < post.proxies.len() implies
-                #[trigger] post.proxies[p].store[o] == copy_after(constants, 0, o) by {}
+                #[trigger] post.proxies[p].store[o] == copy_after(log, 0, o) by {}
         }
 
         #[inductive(assign_versions)]
-        pub fn assign_versions_inductive(pre: Self, post: Self) { }
+        pub fn assign_versions_inductive(pre: Self, post: Self) {
+            lemma_version_step(pre.log, pre.coordinator.next);
+        }
 
         /// The forwarded transaction is serial by `coordinator_serial`.
         #[inductive(forward_txn)]
@@ -194,10 +204,10 @@ state_machine! {
             txn: DistributedTxn<V, R>,
             object: ObjId,
         ) {
-            let (c, i) = (pre.constants, txn.index);
+            let (log, i) = (pre.log, txn.index);
             let copy = pre.proxies[txn.proxy as int].store[object];
-            if prefix_respects_access(c, i) && copy.version == version_after(c, i, object) {
-                lemma_serial_copy_value(c, object, copy, i);
+            if prefix_respects_access(log, i) && copy.version == version_after(log, i, object) {
+                lemma_serial_copy_value(log, object, copy, i);
             }
         }
 
@@ -211,12 +221,13 @@ state_machine! {
             inputs: IMap<ObjId, V>,
             object: ObjId,
         ) {
-            let (c, i) = (pre.constants, txn.index);
-            if prefix_respects_access(c, i) {
-                lemma_output_is_serial(c, i, inputs);
+            let (log, i) = (pre.log, txn.index);
+            if prefix_respects_access(log, i) {
+                lemma_output_is_serial(log, i, inputs);
             }
             // Witness `i + 1` for the written copy's `is_serial_copy`.
-            assert(version_after(c, i + 1, object) == copy_after(c, i + 1, object).version);
+            lemma_version_step(log, i);
+            assert(version_after(log, i + 1, object) == copy_after(log, i + 1, object).version);
         }
 
         /// `txn` is log entry `i` by `packets_serial`. By `reads_serial`, `inputs` agrees with the
@@ -228,9 +239,9 @@ state_machine! {
             txn: DistributedTxn<V, R>,
             inputs: IMap<ObjId, V>,
         ) {
-            let (c, i) = (pre.constants, txn.index);
-            if prefix_respects_access(c, i) {
-                lemma_output_is_serial(c, i, inputs);
+            let (log, i) = (pre.log, txn.index);
+            if prefix_respects_access(log, i) {
+                lemma_output_is_serial(log, i, inputs);
             }
         }
     }
@@ -261,8 +272,8 @@ pub proof fn lemma_invariant_always<V, R>(b: Seq<Cluster::State<V, R>>, k: int)
 {
     if k == 0 {
         case_on_init!{b[0], Cluster::<V, R> => {
-            initialize(constants, proxy_count) => {
-                Cluster::State::initialize_inductive(b[0], constants, proxy_count);
+            initialize(log, proxy_count) => {
+                Cluster::State::initialize_inductive(b[0], log, proxy_count);
             }
         }}
     } else {

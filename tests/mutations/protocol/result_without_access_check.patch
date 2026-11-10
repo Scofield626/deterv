@@ -2,11 +2,15 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -194,7 +194,7 @@
+@@ -198,11 +198,7 @@
          txn: DistributedTxn<V, R>,
          inputs: IMap<ObjId, V>,
      ) -> bool {
--        self.has_read_inputs(txn, inputs) && respects_access(txn.transaction, inputs)
+-        self.has_read_inputs(txn, inputs) && respects_access(
+-            txn.task,
+-            txn.transaction.access_set,
+-            inputs,
+-        )
 +        self.has_read_inputs(txn, inputs)
      }
  

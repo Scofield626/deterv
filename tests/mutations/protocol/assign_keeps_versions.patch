@@ -2,8 +2,8 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -74,14 +74,7 @@
-         let access_set = c.log[self.next as int].access_set;
+@@ -76,14 +76,7 @@
+         let access_set = log.transactions[self.next as int].access_set;
          Coordinator {
              next: self.next + 1,
 -            versions: IMap::total(

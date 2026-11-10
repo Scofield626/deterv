@@ -1,18 +1,20 @@
 //! The coordinator and proxy states, the packets they exchange, and each host operation as a
 //! guard and an effect: the host's next state, or the packet it sends.
 use super::spec::*;
-use crate::framework::spec::task::apply_writes;
+use crate::framework::spec::sequential::Transaction;
+use crate::framework::spec::task::{apply_writes, TaskSemantics};
 use crate::framework::types::{ObjId, INITIAL_VERSION};
 use vstd::prelude::*;
 
 verus! {
 
-/// Transaction `index`, forwarded to `proxy` with its input versions.
+/// Transaction `index` and its task, forwarded to `proxy` with its input versions.
 #[verifier::reject_recursive_types(V)]
 pub ghost struct DistributedTxn<V, R> {
     pub proxy: ProxyId,
     pub index: nat,
-    pub transaction: Transaction<V, R>,
+    pub transaction: Transaction,
+    pub task: TaskSemantics<V, R>,
     pub input_versions: IMap<ObjId, Version>,
 }
 
@@ -65,13 +67,13 @@ impl Coordinator {
         }
     }
 
-    pub open spec fn can_assign_versions<V, R>(self, c: Constants<V, R>) -> bool {
-        self.next < c.log.len()
+    pub open spec fn can_assign_versions<V, R>(self, log: Log<V, R>) -> bool {
+        self.next < log.transactions.len()
     }
 
     /// Give the next transaction its objects' current versions, and advance each of them.
-    pub open spec fn assign_versions<V, R>(self, c: Constants<V, R>) -> Self {
-        let access_set = c.log[self.next as int].access_set;
+    pub open spec fn assign_versions<V, R>(self, log: Log<V, R>) -> Self {
+        let access_set = log.transactions[self.next as int].access_set;
         Coordinator {
             next: self.next + 1,
             versions: IMap::total(
@@ -96,14 +98,15 @@ impl Coordinator {
     /// The packet that sends transaction `index` to `proxy`.
     pub open spec fn forward_txn<V, R>(
         self,
-        c: Constants<V, R>,
+        log: Log<V, R>,
         index: nat,
         proxy: ProxyId,
     ) -> DistributedTxn<V, R> {
         DistributedTxn {
             proxy,
             index,
-            transaction: c.log[index as int],
+            transaction: log.transactions[index as int],
+            task: log.tasks[index as int],
             input_versions: self.input_versions[index],
         }
     }
@@ -119,10 +122,11 @@ pub ghost struct Proxy<V> {
 
 impl<V> Proxy<V> {
     /// Every object's initial copy, and no reads.
-    pub open spec fn init<R>(c: Constants<V, R>) -> Self {
+    pub open spec fn init<R>(log: Log<V, R>) -> Self {
         Proxy {
             store: IMap::total(
-                |o: ObjId| ObjectCopy { version: INITIAL_VERSION as nat, value: c.initial.get(o) },
+                |o: ObjId|
+                    ObjectCopy { version: INITIAL_VERSION as nat, value: log.initial.get(o) },
             ),
             reads: Set::empty(),
         }
@@ -181,7 +185,7 @@ impl<V> Proxy<V> {
         inputs: IMap<ObjId, V>,
         object: ObjId,
     ) -> Self {
-        let writes = (txn.transaction.semantics)(inputs).writes;
+        let writes = (txn.task)(inputs).writes;
         let copy = ObjectCopy {
             version: txn.input_versions[object] + 1,
             value: apply_writes(inputs, writes).get(object),
@@ -194,7 +198,11 @@ impl<V> Proxy<V> {
         txn: DistributedTxn<V, R>,
         inputs: IMap<ObjId, V>,
     ) -> bool {
-        self.has_read_inputs(txn, inputs) && respects_access(txn.transaction, inputs)
+        self.has_read_inputs(txn, inputs) && respects_access(
+            txn.task,
+            txn.transaction.access_set,
+            inputs,
+        )
     }
 
     /// `txn`'s result on `inputs`.
@@ -202,7 +210,7 @@ impl<V> Proxy<V> {
         txn: DistributedTxn<V, R>,
         inputs: IMap<ObjId, V>,
     ) -> ExecutionResult<R> {
-        ExecutionResult { index: txn.index, result: (txn.transaction.semantics)(inputs).result }
+        ExecutionResult { index: txn.index, result: (txn.task)(inputs).result }
     }
 }
 
