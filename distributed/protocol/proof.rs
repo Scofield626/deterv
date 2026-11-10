@@ -45,21 +45,19 @@ proof fn lemma_same_version_same_value<V, R>(log: Log<V, R>, n1: nat, n2: nat, o
         copy_after(log, n1, o).version == copy_after(log, n2, o).version,
     ensures
         copy_after(log, n1, o) == copy_after(log, n2, o),
-    decreases n2,
+    decreases n2 - n1,
 {
     if n1 < n2 {
-        let n = (n2 - 1) as nat;
-        lemma_version_monotone(log, n1, n, o);
-        lemma_version_step(log, n);
-        assert(version_after(log, n + 1, o) == version_after(log, n2, o));
-        lemma_same_version_same_value(log, n1, n, o);
-        lemma_sequential_output_at(log.initial, log.tasks, n as int);
-        lemma_apply_writes_get(state_after(log, n), serial_outputs(log)[n as int].writes, o);
+        lemma_version_step(log, n1);
+        lemma_version_monotone(log, n1 + 1, n2, o);
+        lemma_same_version_same_value(log, n1 + 1, n2, o);
+        lemma_sequential_output_at(log.initial, log.tasks, n1 as int);
+        lemma_apply_writes_get(state_after(log, n1), serial_outputs(log)[n1 as int].writes, o);
     }
 }
 
 /// A serial copy of `o` at `o`'s version after the first `m` transactions holds `o`'s value
-/// after them, if they respect their access sets and `m` is the whole log or transaction `m`
+/// after them, if they respect their access sets and `m` is the log's length or transaction `m`
 /// declares `o`.
 pub proof fn lemma_serial_copy_value<V, R>(log: Log<V, R>, o: ObjId, copy: ObjectCopy<V>, m: nat)
     requires
@@ -90,8 +88,8 @@ pub proof fn lemma_serial_copy_value<V, R>(log: Log<V, R>, o: ObjId, copy: Objec
 
 /// Let `inputs` agree with the state before transaction `i` on `i`'s access set. If `i`
 /// respects its access set on `inputs`, it does on that state. If it does on that state, it
-/// produces its serial output on `inputs`, and its writes leave its declared objects at their
-/// values after `i`.
+/// produces its serial output on `inputs`, and its writes, applied to `inputs`, leave its
+/// declared objects at their values after `i`.
 pub proof fn lemma_output_is_serial<V, R>(log: Log<V, R>, i: nat, inputs: IMap<ObjId, V>)
     requires
         log.wf(),
