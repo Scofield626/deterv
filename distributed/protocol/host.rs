@@ -165,14 +165,11 @@ impl<V, R> Proxy<V, R> {
         Proxy { txns: self.txns.insert(txn), ..self }
     }
 
-    /// A request to each source `txn` names: the inputs another proxy will hold.
-    pub open spec fn fetches(txn: DistributedTxn<V, R>) -> ISet<Packet<V, R>> {
-        ISet::new(
-            |packet: Packet<V, R>|
-                exists|o: ObjId| #[trigger]
-                    txn.transaction.access_set.contains(o) && txn.sources[o] is Some && packet
-                        == Packet::<V, R>::Request(Self::request(txn, o)),
-        )
+    /// `txn` waits here and names another proxy as the source of `object`.
+    pub open spec fn can_send_request(self, txn: DistributedTxn<V, R>, object: ObjId) -> bool {
+        &&& self.txns.contains(txn)
+        &&& txn.transaction.access_set.contains(object)
+        &&& txn.sources[object] is Some
     }
 
     /// The request for `object` from `txn`'s source of it.

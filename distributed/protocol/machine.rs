@@ -13,7 +13,6 @@ use vstd::prelude::*;
 
 state_machine! {
     #[verifier::reject_recursive_types(V)]
-    #[verifier::reject_recursive_types(R)]
     Cluster<V, R> {
         fields {
             pub log: Log<V, R>,
@@ -21,7 +20,7 @@ state_machine! {
             pub proxies: Seq<Proxy<V, R>>,
             /// Every packet a host has sent. Receiving a packet leaves it here, so it can be
             /// received any number of times, in any order.
-            pub sent: ISet<Packet<V, R>>,
+            pub sent: Set<Packet<V, R>>,
         }
 
         init! {
@@ -30,7 +29,7 @@ state_machine! {
                 init log = log;
                 init coordinator = Coordinator::init();
                 init proxies = Seq::new(proxy_count, |p: int| Proxy::init(log));
-                init sent = ISet::empty();
+                init sent = Set::empty();
             }
         }
 
@@ -50,7 +49,14 @@ state_machine! {
                 require(txn.proxy < pre.proxies.len());
                 let received = pre.proxies[txn.proxy as int].handle_txn(txn);
                 update proxies = pre.proxies.update(txn.proxy as int, received);
-                update sent = pre.sent + Proxy::fetches(txn);
+            }
+        }
+
+        transition! {
+            send_request(txn: DistributedTxn<V, R>, object: ObjId) {
+                require(txn.proxy < pre.proxies.len());
+                require(pre.proxies[txn.proxy as int].can_send_request(txn, object));
+                update sent = pre.sent.insert(Packet::Request(Proxy::request(txn, object)));
             }
         }
 
@@ -161,6 +167,15 @@ state_machine! {
         #[inductive(handle_txn)]
         pub fn handle_txn_inductive(pre: Self, post: Self, txn: DistributedTxn<V, R>) { }
 
+        #[inductive(send_request)]
+        pub fn send_request_inductive(
+            pre: Self,
+            post: Self,
+            txn: DistributedTxn<V, R>,
+            object: ObjId,
+        ) {
+        }
+
         #[inductive(handle_request)]
         pub fn handle_request_inductive(pre: Self, post: Self, request: Request) { }
 
@@ -229,6 +244,9 @@ pub proof fn lemma_invariant_always<V, R>(b: Seq<Cluster::State<V, R>>, k: int)
             }
             handle_txn(txn) => {
                 Cluster::State::handle_txn_inductive(pre, post, txn);
+            }
+            send_request(txn, object) => {
+                Cluster::State::send_request_inductive(pre, post, txn, object);
             }
             handle_request(request) => {
                 Cluster::State::handle_request_inductive(pre, post, request);

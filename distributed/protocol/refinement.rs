@@ -139,7 +139,7 @@ pub proof fn lemma_complete_run_exists() -> (s: Cluster::State<int, Option<int>>
         log,
         coordinator: Coordinator::init(),
         proxies: Seq::new(2, |p: int| Proxy::init(log)),
-        sent: ISet::empty(),
+        sent: Set::empty(),
     };
     Cluster::show::initialize(s0, log, 2);
 
@@ -161,21 +161,16 @@ pub proof fn lemma_complete_run_exists() -> (s: Cluster::State<int, Option<int>>
     Cluster::show::forward_txn(s1, s2, 1);
 
     // Proxy 0 waits on its own `a`; proxy 1 asks proxy 0 for it.
-    let s3 = Cluster::State {
-        proxies: s2.proxies.update(0, s2.proxies[0].handle_txn(txn0)),
-        sent: s2.sent + Proxy::fetches(txn0),
-        ..s2
-    };
+    let s3 = Cluster::State { proxies: s2.proxies.update(0, s2.proxies[0].handle_txn(txn0)), ..s2 };
     Cluster::show::handle_txn(s2, s3, txn0);
-    let s4 = Cluster::State {
+    let s3b = Cluster::State {
         proxies: s3.proxies.update(1, s3.proxies[1].handle_txn(txn1)),
-        sent: s3.sent + Proxy::fetches(txn1),
         ..s3
     };
-    Cluster::show::handle_txn(s3, s4, txn1);
+    Cluster::show::handle_txn(s3, s3b, txn1);
     let request = Proxy::<int, Option<int>>::request(txn1, a);
-    assert(txn1.transaction.access_set.contains(a));
-    assert(Proxy::fetches(txn1).contains(Packet::Request(request)));
+    let s4 = Cluster::State { sent: s3b.sent.insert(Packet::Request(request)), ..s3b };
+    Cluster::show::send_request(s3b, s4, txn1, a);
 
     // Proxy 0 runs transaction 0; then it receives the request and replies.
     let inputs0 = IMap::empty();
@@ -214,7 +209,7 @@ pub proof fn lemma_complete_run_exists() -> (s: Cluster::State<int, Option<int>>
     };
     Cluster::show::execute(s8, s9, txn1, inputs1);
 
-    let b = seq![s0, s1, s2, s3, s4, s5, s6, s7, s8, s9];
+    let b = seq![s0, s1, s2, s3, s3b, s4, s5, s6, s7, s8, s9];
     assert(is_behavior(b) && b.last() == s9);
     assert(s9.sent.contains(result0) && s9.sent.contains(result1));
     lemma_version_step(log, 0);
