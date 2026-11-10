@@ -49,6 +49,7 @@ struct PrimaryMessageProcessor {
     tx_results: Sender<ExecutionResults>,
     tx_inter_proxy_replies: Arc<DashMap<ProxyId, Sender<ProxyToProxyMessage>>>,
     stateful_controller: Arc<VersionedDependencyController>,
+    pending_imports: Arc<DashMap<(ObjId, SeqNum), ()>>,
 }
 
 impl PrimaryMessageProcessor {
@@ -67,6 +68,7 @@ impl PrimaryMessageProcessor {
         for &(state, proxy_id) in &required_states {
             if let Some(proxy_id) = proxy_id {
                 assert_ne!(proxy_id, self.id);
+                self.pending_imports.insert(state, ());
                 let request = InterProxyRequest::Stateful(self.id, vec![state]);
                 ProxyMessageProcessor::send_msg_to_proxy(
                     &self.tx_inter_proxy_replies,
@@ -108,11 +110,11 @@ impl PrimaryMessageProcessor {
             let index = transaction.index;
             let execution_result = pre_execute_check(&store, &transaction)
                 .map(|inputs| execute(&store, transaction, inputs));
-            for notify in current_handles {
-                notify.notify_one();
-            }
             match execution_result {
                 Some(execution_result) => {
+                    for notify in current_handles {
+                        notify.notify_one();
+                    }
                     let _ = tx_results.send(execution_result).await;
                 }
                 None => tracing::warn!("Proxy {id} skipped execution for transaction {index}"),
@@ -125,6 +127,7 @@ struct ProxyMessageProcessor {
     store: Arc<StateStore>,
     tx_inter_proxy_replies: Arc<DashMap<ProxyId, Sender<ProxyToProxyMessage>>>,
     stateful_controller: Arc<VersionedDependencyController>,
+    pending_imports: Arc<DashMap<(ObjId, SeqNum), ()>>,
 }
 
 impl ProxyMessageProcessor {
@@ -141,21 +144,15 @@ impl ProxyMessageProcessor {
     }
 
     fn handle_stateful_reply(&self, objects: NewStates) {
-        // Mock the states update (oid, v) as a txn from (oid, v - 1) to (oid, v).
-        let objs = objects
-            .iter()
-            .map(|(oid, (_, version))| (*oid, SeqNum::new(version.value - 1)))
-            .collect();
-        let (_, current_handles) = self.stateful_controller.get_prior_dependency_and_update(
-            self.stateful_controller.next_task_id(),
-            objs,
-            true,
-            false,
-        );
-        // Newly migrated states are committed without waiting for the prior dependencies.
-        self.store.commit_objects(&objects);
-        for notify in current_handles {
-            notify.notify_one();
+        for (id, object) in objects {
+            // A reply carries a value fact, not permission to overwrite the store.
+            // Consume the locally issued permit before attempting the write.
+            if self.pending_imports.remove(&(id, object.1)).is_none() {
+                continue;
+            }
+            if self.store.import_object(id, object) {
+                self.stateful_controller.signal_import(id, object.1);
+            }
         }
     }
 
@@ -222,17 +219,20 @@ impl ProxyCore {
     /// Spawns the handlers of primary messages and of inter-proxy messages.
     pub fn spawn(mut self) {
         let stateful_controller = Arc::new(VersionedDependencyController::new());
+        let pending_imports = Arc::new(DashMap::new());
         let primary_processor = PrimaryMessageProcessor {
             id: self.id,
             store: self.store.clone(),
             tx_results: self.tx_results,
             tx_inter_proxy_replies: self.tx_inter_proxy_replies.clone(),
             stateful_controller: stateful_controller.clone(),
+            pending_imports: pending_imports.clone(),
         };
         let proxy_processor = ProxyMessageProcessor {
             store: self.store,
             tx_inter_proxy_replies: self.tx_inter_proxy_replies,
             stateful_controller,
+            pending_imports,
         };
         tokio::spawn(async move {
             while let Some(message) = self.rx_transactions.recv().await {
@@ -300,6 +300,121 @@ pub(crate) mod tests {
             .await
             .expect("no result arrived")
             .unwrap()
+    }
+
+    fn reply_processor() -> ProxyMessageProcessor {
+        ProxyMessageProcessor {
+            store: Arc::default(),
+            tx_inter_proxy_replies: Arc::default(),
+            stateful_controller: Arc::default(),
+            pending_imports: Arc::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn replies_require_permits_and_signal_each_objects_version() {
+        let processor = reply_processor();
+        let (a, b) = (ObjId::new(1), ObjId::new(2));
+        processor.handle_stateful_reply(NewStates::new());
+        processor.handle_stateful_reply(state(99, 3));
+        assert_eq!(processor.store.read_object(&a), None);
+        assert!(!processor
+            .stateful_controller
+            .has_task_for_object(&a, SeqNum::new(3)));
+
+        let objects = BTreeMap::from([(a, (10, SeqNum::new(3))), (b, (20, SeqNum::new(7)))]);
+        for (&id, &(_, version)) in &objects {
+            processor.pending_imports.insert((id, version), ());
+        }
+        processor.handle_stateful_reply(objects.clone());
+        for (&id, &object) in &objects {
+            assert_eq!(processor.store.read_object(&id), Some(object));
+            let (prior, _) = processor
+                .stateful_controller
+                .get_prior_dependency_and_update(
+                    processor.stateful_controller.next_task_id(),
+                    vec![(id, object.1)],
+                    false,
+                    true,
+                );
+            timeout(Duration::from_secs(1), prior[0].notified())
+                .await
+                .unwrap();
+            // A duplicate cannot publish a second wakeup, even before the next commit.
+            processor.handle_stateful_reply(objects.clone());
+            assert!(timeout(Duration::from_millis(10), prior[0].notified())
+                .await
+                .is_err());
+        }
+        assert!(processor.pending_imports.is_empty());
+    }
+
+    #[test]
+    fn late_permitted_reply_cannot_overwrite_newer_local_state() {
+        let processor = reply_processor();
+        let id = ObjId::new(1);
+        processor.pending_imports.insert((id, SeqNum::new(3)), ());
+        processor.store.commit_objects(&state(20, 5));
+        processor.handle_stateful_reply(state(10, 3));
+        assert_eq!(processor.store.read_object(&id), Some((20, SeqNum::new(5))));
+        assert!(processor.pending_imports.is_empty());
+        assert!(!processor
+            .stateful_controller
+            .has_task_for_object(&id, SeqNum::new(3)));
+    }
+
+    #[test]
+    fn equal_version_and_wrong_version_replies_do_not_write_or_signal() {
+        let processor = reply_processor();
+        let id = ObjId::new(1);
+        processor.pending_imports.insert((id, SeqNum::new(3)), ());
+        processor.handle_stateful_reply(state(90, 4));
+        assert!(processor
+            .pending_imports
+            .contains_key(&(id, SeqNum::new(3))));
+        processor.store.commit_objects(&state(10, 3));
+        processor.handle_stateful_reply(state(90, 3));
+        assert_eq!(processor.store.read_object(&id), Some((10, SeqNum::new(3))));
+        assert!(!processor
+            .stateful_controller
+            .has_task_for_object(&id, SeqNum::new(3)));
+        processor.handle_stateful_reply(state(0, 0));
+    }
+
+    #[tokio::test]
+    async fn permit_exists_before_request_is_observable() {
+        let processor = reply_processor();
+        let (tx, mut rx) = channel(1);
+        tx.send(ProxyToProxyMessage::Reply(InterProxyReply::Stateful(
+            NewStates::new(),
+        )))
+        .await
+        .unwrap();
+        processor.tx_inter_proxy_replies.insert(1, tx);
+        let (tx_results, _rx_results) = channel(1);
+        let primary = PrimaryMessageProcessor {
+            id: 0,
+            store: processor.store.clone(),
+            tx_results,
+            tx_inter_proxy_replies: processor.tx_inter_proxy_replies.clone(),
+            stateful_controller: processor.stateful_controller.clone(),
+            pending_imports: processor.pending_imports.clone(),
+        };
+        let PrimaryToProxyMessage::CombinedTxn(transaction, required) = txn(0, 3, Some(1));
+        let mut schedule = Box::pin(primary.schedule_stateful_transaction(transaction, required));
+        assert!(futures::poll!(schedule.as_mut()).is_pending());
+        assert!(processor
+            .pending_imports
+            .contains_key(&(ObjId::new(1), SeqNum::new(3))));
+        rx.recv().await.unwrap(); // Unblock send only after checking the permit.
+        schedule.await;
+        assert!(matches!(
+            rx.recv().await,
+            Some(ProxyToProxyMessage::Request(_))
+        ));
+        assert!(processor
+            .pending_imports
+            .contains_key(&(ObjId::new(1), SeqNum::new(3))));
     }
 
     #[tokio::test]

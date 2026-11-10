@@ -95,6 +95,12 @@ impl VersionedDependencyController {
         }
     }
 
+    /// Publish exactly the imported version; no synthetic predecessor is needed.
+    pub(crate) fn signal_import(&self, object: ObjId, version: SeqNum) {
+        self.entry_helper(object, version, self.next_task_id())
+            .notify_one();
+    }
+
     /// Get handles for prior dependencies (to await) and next dependencies (to signal).
     ///
     /// For each `(obj, seq_num)` in `obj_versions`:

@@ -1,7 +1,7 @@
 //! Remora's stateful messages, transaction, and object store with deterv's types.
 use std::collections::BTreeMap;
 
-use dashmap::DashMap;
+use dashmap::{mapref::entry::Entry, DashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::unverified_rt::{ObjId, SeqNum};
@@ -62,6 +62,22 @@ pub struct StateStore(DashMap<ObjId, (u64, SeqNum)>);
 impl StateStore {
     pub fn read_object(&self, id: &ObjId) -> Option<(u64, SeqNum)> {
         self.0.get(id).map(|object| *object)
+    }
+
+    /// Install a fetched copy only if it advances this slot. The check and write
+    /// share a map entry lock, so a late reply cannot roll back a newer copy.
+    pub(crate) fn import_object(&self, id: ObjId, object: (u64, SeqNum)) -> bool {
+        match self.0.entry(id) {
+            Entry::Occupied(mut entry) if entry.get().1 < object.1 => {
+                entry.insert(object);
+                true
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(object);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn commit_objects(&self, new_state: &NewStates) {
