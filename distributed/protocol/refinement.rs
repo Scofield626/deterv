@@ -139,62 +139,88 @@ pub proof fn lemma_complete_run_exists() -> (s: Cluster::State<int, Option<int>>
         log,
         coordinator: Coordinator::init(),
         proxies: Seq::new(2, |p: int| Proxy::init(log)),
-        sent: Set::empty(),
+        sent: ISet::empty(),
     };
     Cluster::show::initialize(s0, log, 2);
 
-    // The coordinator assigns both transactions and forwards them to proxies 0 and 1.
-    let s1 = Cluster::State { coordinator: s0.coordinator.assign_versions(log), ..s0 };
-    Cluster::show::assign_versions(s0, s1);
-    let s2 = Cluster::State { coordinator: s1.coordinator.assign_versions(log), ..s1 };
-    Cluster::show::assign_versions(s1, s2);
-    let txn0 = s2.coordinator.forward_txn(log, 0, 0);
-    let s3 = Cluster::State { sent: s2.sent.insert(Packet::DistributedTxn(txn0)), ..s2 };
-    Cluster::show::forward_txn(s2, s3, 0, 0);
-    let txn1 = s3.coordinator.forward_txn(log, 1, 1);
-    let s4 = Cluster::State { sent: s3.sent.insert(Packet::DistributedTxn(txn1)), ..s3 };
-    Cluster::show::forward_txn(s3, s4, 1, 1);
+    // The coordinator forwards transaction 0 to proxy 0, and transaction 1 to proxy 1, naming
+    // proxy 0 as the source of `a`.
+    let txn0 = s0.coordinator.forward_txn(log, 0);
+    let s1 = Cluster::State {
+        coordinator: s0.coordinator.assign_versions(log, 0),
+        sent: s0.sent.insert(Packet::DistributedTxn(txn0)),
+        ..s0
+    };
+    Cluster::show::forward_txn(s0, s1, 0);
+    let txn1 = s1.coordinator.forward_txn(log, 1);
+    let s2 = Cluster::State {
+        coordinator: s1.coordinator.assign_versions(log, 1),
+        sent: s1.sent.insert(Packet::DistributedTxn(txn1)),
+        ..s1
+    };
+    Cluster::show::forward_txn(s1, s2, 1);
 
-    // Proxy 0 runs transaction 0 on the initial copy.
+    // Proxy 0 waits on its own `a`; proxy 1 asks proxy 0 for it.
+    let s3 = Cluster::State {
+        proxies: s2.proxies.update(0, s2.proxies[0].handle_txn(txn0)),
+        sent: s2.sent + Proxy::fetches(txn0),
+        ..s2
+    };
+    Cluster::show::handle_txn(s2, s3, txn0);
+    let s4 = Cluster::State {
+        proxies: s3.proxies.update(1, s3.proxies[1].handle_txn(txn1)),
+        sent: s3.sent + Proxy::fetches(txn1),
+        ..s3
+    };
+    Cluster::show::handle_txn(s3, s4, txn1);
+    let request = Proxy::<int, Option<int>>::request(txn1, a);
+    assert(txn1.transaction.access_set.contains(a));
+    assert(Proxy::fetches(txn1).contains(Packet::Request(request)));
+
+    // Proxy 0 runs transaction 0; then it receives the request and replies.
     let inputs0 = IMap::empty();
-    let proxy = s4.proxies[0].read_input(txn0, a);
-    let s5 = Cluster::State { proxies: s4.proxies.update(0, proxy), ..s4 };
-    Cluster::show::read_input(s4, s5, txn0, a);
-    let proxy = s5.proxies[0].write_output(txn0, inputs0, a);
-    let s6 = Cluster::State { proxies: s5.proxies.update(0, proxy), ..s5 };
-    Cluster::show::write_output(s5, s6, txn0, inputs0, a);
-    let result0 = Packet::Result(Proxy::send_result(txn0, inputs0));
-    let s7 = Cluster::State { sent: s6.sent.insert(result0), ..s6 };
-    Cluster::show::send_result(s6, s7, txn0, inputs0);
+    let result0 = Packet::Result(Proxy::result(txn0, inputs0));
+    let s5 = Cluster::State {
+        proxies: s4.proxies.update(0, s4.proxies[0].execute(txn0, inputs0)),
+        sent: s4.sent.insert(result0),
+        ..s4
+    };
+    Cluster::show::execute(s4, s5, txn0, inputs0);
+    let s6 = Cluster::State {
+        proxies: s5.proxies.update(0, s5.proxies[0].handle_request(request)),
+        ..s5
+    };
+    Cluster::show::handle_request(s5, s6, request);
+    let reply = s6.proxies[0].reply(request);
+    let s7 = Cluster::State {
+        proxies: s6.proxies.update(0, s6.proxies[0].send_reply(request)),
+        sent: s6.sent.insert(Packet::Reply(reply)),
+        ..s6
+    };
+    Cluster::show::send_reply(s6, s7, request);
 
-    // Proxy 1 pulls the output from proxy 0, then runs transaction 1 on it.
-    let request = Request { from: 1, to: 0, object: a, version: txn1.input_versions[a] };
-    let s8 = Cluster::State { sent: s7.sent.insert(Packet::Request(request)), ..s7 };
-    Cluster::show::send_request(s7, s8, request);
-    let reply = s8.proxies[0].handle_request(request);
-    let s9 = Cluster::State { sent: s8.sent.insert(Packet::Reply(reply)), ..s8 };
-    Cluster::show::handle_request(s8, s9, request);
-    let proxy = s9.proxies[1].handle_reply(reply);
-    let s10 = Cluster::State { proxies: s9.proxies.update(1, proxy), ..s9 };
-    Cluster::show::handle_reply(s9, s10, reply);
+    // Proxy 1 updates `a` and signals it, then runs transaction 1.
+    let s8 = Cluster::State {
+        proxies: s7.proxies.update(1, s7.proxies[1].handle_reply(reply)),
+        ..s7
+    };
+    Cluster::show::handle_reply(s7, s8, reply);
     let inputs1 = IMap::empty().insert(a, 1int);
-    let proxy = s10.proxies[1].read_input(txn1, a);
-    let s11 = Cluster::State { proxies: s10.proxies.update(1, proxy), ..s10 };
-    Cluster::show::read_input(s10, s11, txn1, a);
-    let proxy = s11.proxies[1].write_output(txn1, inputs1, a);
-    let s12 = Cluster::State { proxies: s11.proxies.update(1, proxy), ..s11 };
-    Cluster::show::write_output(s11, s12, txn1, inputs1, a);
-    let result1 = Packet::Result(Proxy::send_result(txn1, inputs1));
-    let s13 = Cluster::State { sent: s12.sent.insert(result1), ..s12 };
-    Cluster::show::send_result(s12, s13, txn1, inputs1);
+    let result1 = Packet::Result(Proxy::result(txn1, inputs1));
+    let s9 = Cluster::State {
+        proxies: s8.proxies.update(1, s8.proxies[1].execute(txn1, inputs1)),
+        sent: s8.sent.insert(result1),
+        ..s8
+    };
+    Cluster::show::execute(s8, s9, txn1, inputs1);
 
-    let b = seq![s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13];
-    assert(is_behavior(b) && b.last() == s13);
-    assert(s13.sent.contains(result0) && s13.sent.contains(result1));
+    let b = seq![s0, s1, s2, s3, s4, s5, s6, s7, s8, s9];
+    assert(is_behavior(b) && b.last() == s9);
+    assert(s9.sent.contains(result0) && s9.sent.contains(result1));
     lemma_version_step(log, 0);
     lemma_version_step(log, 1);
-    assert(s13.proxies[1].store[a].version == version_after(log, 2, a));
-    s13
+    assert(s9.proxies[1].store[a].version == version_after(log, 2, a));
+    s9
 }
 
 } // verus!

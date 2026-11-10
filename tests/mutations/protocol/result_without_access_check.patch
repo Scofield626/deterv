@@ -2,16 +2,11 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -198,11 +198,7 @@
-         txn: DistributedTxn<V, R>,
-         inputs: IMap<ObjId, V>,
-     ) -> bool {
--        self.has_read_inputs(txn, inputs) && respects_access(
--            txn.task,
--            txn.transaction.access_set,
--            inputs,
--        )
-+        self.has_read_inputs(txn, inputs)
+@@ -227,7 +227,6 @@
+                     value: inputs.get(o),
+                 }
+             }
+-        &&& respects_access(txn.task, txn.transaction.access_set, inputs)
      }
  
-     /// `txn`'s result on `inputs`.
+     /// Update each object `txn` declares to its next version, and signal it ready.

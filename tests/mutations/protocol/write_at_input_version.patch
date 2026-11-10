@@ -2,12 +2,12 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -190,7 +190,7 @@
-     ) -> Self {
-         let writes = (txn.task)(inputs).writes;
-         let copy = ObjectCopy {
--            version: txn.input_versions[object] + 1,
-+            version: txn.input_versions[object],
-             value: apply_writes(inputs, writes).get(object),
-         };
-         Proxy { store: self.store.insert(object, copy), ..self }
+@@ -240,7 +240,7 @@
+             store: IMap::total(
+                 |o: ObjId|
+                     if access_set.contains(o) {
+-                        ObjectCopy { version: txn.input_versions[o] + 1, value: state.get(o) }
++                        ObjectCopy { version: txn.input_versions[o], value: state.get(o) }
+                     } else {
+                         self.store[o]
+                     },

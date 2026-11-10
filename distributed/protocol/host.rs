@@ -11,7 +11,8 @@ verus! {
 /// A proxy's index among the cluster's proxies.
 pub type ProxyId = nat;
 
-/// Transaction `index` and its task, forwarded to `proxy` with its input versions.
+/// Transaction `index` and its task, forwarded to `proxy` with its input versions and, for each
+/// input another proxy will hold, that proxy.
 #[verifier::reject_recursive_types(V)]
 pub ghost struct DistributedTxn<V, R> {
     pub proxy: ProxyId,
@@ -19,6 +20,17 @@ pub ghost struct DistributedTxn<V, R> {
     pub transaction: Transaction,
     pub task: TaskSemantics<V, R>,
     pub input_versions: IMap<ObjId, Version>,
+    pub sources: IMap<ObjId, Option<ProxyId>>,
+}
+
+impl<V, R> DistributedTxn<V, R> {
+    /// Log entry `index`, with its task and its serial input versions.
+    pub open spec fn is_log_entry(self, log: Log<V, R>) -> bool {
+        &&& self.index < log.transactions.len()
+        &&& self.transaction == log.transactions[self.index as int]
+        &&& self.task == log.tasks[self.index as int]
+        &&& self.input_versions == input_versions(log, self.index)
+    }
 }
 
 /// Proxy `from` asks proxy `to` for `object` at `version`.
@@ -29,7 +41,7 @@ pub ghost struct Request {
     pub version: Version,
 }
 
-/// A copy of `object` for proxy `to`.
+/// `object` at the version the replying proxy holds, for proxy `to`.
 pub ghost struct Reply<V> {
     pub to: ProxyId,
     pub object: ObjId,
@@ -51,14 +63,14 @@ pub ghost enum Packet<V, R> {
     Result(ExecutionResult<R>),
 }
 
-/// The coordinator: it assigns versions in log order and forwards transactions to proxies.
+/// The coordinator: it assigns versions and forwards transactions in log order.
 pub ghost struct Coordinator {
-    /// The number of log entries with versions assigned.
+    /// The number of transactions forwarded.
     pub next: nat,
     /// `versions[o]`: the version the next transaction declaring `o` reads.
     pub versions: IMap<ObjId, Version>,
-    /// `input_versions[i]`: the input versions assigned to transaction `i`.
-    pub input_versions: Map<nat, IMap<ObjId, Version>>,
+    /// `owner[(o, v)]`: the proxy that will hold `o` at version `v`.
+    pub owner: IMap<(ObjId, Version), Option<ProxyId>>,
 }
 
 impl Coordinator {
@@ -66,7 +78,7 @@ impl Coordinator {
         Coordinator {
             next: 0,
             versions: IMap::total(|o: ObjId| INITIAL_VERSION as nat),
-            input_versions: Map::empty(),
+            owner: IMap::total(|ov: (ObjId, Version)| None),
         }
     }
 
@@ -74,8 +86,30 @@ impl Coordinator {
         self.next < log.transactions.len()
     }
 
-    /// Give the next transaction its objects' current versions, and advance each of them.
-    pub open spec fn assign_versions<V, R>(self, log: Log<V, R>) -> Self {
+    /// The next transaction, for `proxy`, with the owner of each input another proxy will hold.
+    pub open spec fn forward_txn<V, R>(self, log: Log<V, R>, proxy: ProxyId) -> DistributedTxn<
+        V,
+        R,
+    > {
+        let access_set = log.transactions[self.next as int].access_set;
+        DistributedTxn {
+            proxy,
+            index: self.next,
+            transaction: log.transactions[self.next as int],
+            task: log.tasks[self.next as int],
+            input_versions: self.versions.restrict(access_set),
+            sources: IMap::total(
+                |o: ObjId|
+                    match self.owner[(o, self.versions[o])] {
+                        Some(q) if access_set.contains(o) && q != proxy => Some(q),
+                        _ => None,
+                    },
+            ),
+        }
+    }
+
+    /// Advance each declared object's version, and record `proxy` as the owner of the new versions.
+    pub open spec fn assign_versions<V, R>(self, log: Log<V, R>, proxy: ProxyId) -> Self {
         let access_set = log.transactions[self.next as int].access_set;
         Coordinator {
             next: self.next + 1,
@@ -87,132 +121,143 @@ impl Coordinator {
                         self.versions[o]
                     },
             ),
-            input_versions: self.input_versions.insert(
-                self.next,
-                self.versions.restrict(access_set),
+            owner: IMap::total(
+                |ov: (ObjId, Version)|
+                    if access_set.contains(ov.0) && ov.1 == self.versions[ov.0] + 1 {
+                        Some(proxy)
+                    } else {
+                        self.owner[ov]
+                    },
             ),
         }
     }
-
-    pub open spec fn can_forward_txn(self, index: nat) -> bool {
-        self.input_versions.contains_key(index)
-    }
-
-    /// The packet that sends transaction `index` to `proxy`.
-    pub open spec fn forward_txn<V, R>(
-        self,
-        log: Log<V, R>,
-        index: nat,
-        proxy: ProxyId,
-    ) -> DistributedTxn<V, R> {
-        DistributedTxn {
-            proxy,
-            index,
-            transaction: log.transactions[index as int],
-            task: log.tasks[index as int],
-            input_versions: self.input_versions[index],
-        }
-    }
 }
 
-/// A proxy: its copy of every object, and the values it has read for transactions.
-pub ghost struct Proxy<V> {
-    /// This proxy's copy of each object.
+/// A proxy: one version of each object, the versions it has signalled ready, and the
+/// transactions and requests that wait for them.
+#[verifier::reject_recursive_types(V)]
+pub ghost struct Proxy<V, R> {
     pub store: IMap<ObjId, ObjectCopy<V>>,
-    /// `(i, o, x)`: this proxy has read value `x` of `o` at transaction `i`'s input version.
-    pub reads: Set<(nat, ObjId, Option<V>)>,
+    /// `(o, v)`: this proxy has produced or received `o` at version `v`.
+    pub ready: ISet<(ObjId, Version)>,
+    /// Received transactions, each waiting until its inputs are ready.
+    pub txns: Set<DistributedTxn<V, R>>,
+    /// Received requests, each waiting until its version is ready.
+    pub requests: Set<Request>,
 }
 
-impl<V> Proxy<V> {
-    /// Every object's initial copy, and no reads.
-    pub open spec fn init<R>(log: Log<V, R>) -> Self {
+impl<V, R> Proxy<V, R> {
+    /// Every object at its initial version, ready.
+    pub open spec fn init(log: Log<V, R>) -> Self {
         Proxy {
             store: IMap::total(
                 |o: ObjId|
                     ObjectCopy { version: INITIAL_VERSION as nat, value: log.initial.get(o) },
             ),
-            reads: Set::empty(),
+            ready: ISet::new(|ov: (ObjId, Version)| ov.1 == INITIAL_VERSION as nat),
+            txns: Set::empty(),
+            requests: Set::empty(),
         }
     }
 
-    pub open spec fn can_handle_request(self, request: Request) -> bool {
-        self.store[request.object].version == request.version
+    /// Wait for `txn`'s inputs.
+    pub open spec fn handle_txn(self, txn: DistributedTxn<V, R>) -> Self {
+        Proxy { txns: self.txns.insert(txn), ..self }
     }
 
-    /// The reply carrying this proxy's copy of the requested object.
-    pub open spec fn handle_request(self, request: Request) -> Reply<V> {
-        Reply { to: request.from, object: request.object, copy: self.store[request.object] }
-    }
-
-    /// Store the received copy, whatever copy is stored now.
-    pub open spec fn handle_reply(self, reply: Reply<V>) -> Self {
-        Proxy { store: self.store.insert(reply.object, reply.copy), ..self }
-    }
-
-    pub open spec fn can_read_input<R>(self, txn: DistributedTxn<V, R>, object: ObjId) -> bool {
-        &&& txn.transaction.access_set.contains(object)
-        &&& self.store[object].version == txn.input_versions[object]
-    }
-
-    /// Record the value of this proxy's copy of `object` as read for `txn`.
-    pub open spec fn read_input<R>(self, txn: DistributedTxn<V, R>, object: ObjId) -> Self {
-        Proxy { reads: self.reads.insert((txn.index, object, self.store[object].value)), ..self }
-    }
-
-    /// This proxy has read, for `txn`, the value `inputs` holds for each object `txn` declares.
-    pub open spec fn has_read_inputs<R>(
-        self,
-        txn: DistributedTxn<V, R>,
-        inputs: IMap<ObjId, V>,
-    ) -> bool {
-        forall|o: ObjId| #[trigger]
-            txn.transaction.access_set.contains(o) ==> self.reads.contains(
-                (txn.index, o, inputs.get(o)),
-            )
-    }
-
-    pub open spec fn can_write_output<R>(
-        self,
-        txn: DistributedTxn<V, R>,
-        inputs: IMap<ObjId, V>,
-        object: ObjId,
-    ) -> bool {
-        self.has_read_inputs(txn, inputs) && txn.transaction.access_set.contains(object)
-    }
-
-    /// Store `object` at its next version, with the value `txn` leaves in it on `inputs`,
-    /// whatever copy is stored now.
-    pub open spec fn write_output<R>(
-        self,
-        txn: DistributedTxn<V, R>,
-        inputs: IMap<ObjId, V>,
-        object: ObjId,
-    ) -> Self {
-        let writes = (txn.task)(inputs).writes;
-        let copy = ObjectCopy {
-            version: txn.input_versions[object] + 1,
-            value: apply_writes(inputs, writes).get(object),
-        };
-        Proxy { store: self.store.insert(object, copy), ..self }
-    }
-
-    pub open spec fn can_send_result<R>(
-        self,
-        txn: DistributedTxn<V, R>,
-        inputs: IMap<ObjId, V>,
-    ) -> bool {
-        self.has_read_inputs(txn, inputs) && respects_access(
-            txn.task,
-            txn.transaction.access_set,
-            inputs,
+    /// A request to each source `txn` names: the inputs another proxy will hold.
+    pub open spec fn fetches(txn: DistributedTxn<V, R>) -> ISet<Packet<V, R>> {
+        ISet::new(
+            |packet: Packet<V, R>|
+                exists|o: ObjId| #[trigger]
+                    txn.transaction.access_set.contains(o) && txn.sources[o] is Some && packet
+                        == Packet::<V, R>::Request(Self::request(txn, o)),
         )
     }
 
+    /// The request for `object` from `txn`'s source of it.
+    pub open spec fn request(txn: DistributedTxn<V, R>, object: ObjId) -> Request {
+        Request {
+            from: txn.proxy,
+            to: txn.sources[object].unwrap(),
+            object,
+            version: txn.input_versions[object],
+        }
+    }
+
+    /// Wait until `request`'s version is ready.
+    pub open spec fn handle_request(self, request: Request) -> Self {
+        Proxy { requests: self.requests.insert(request), ..self }
+    }
+
+    pub open spec fn can_reply(self, request: Request) -> bool {
+        &&& self.requests.contains(request)
+        &&& self.ready.contains((request.object, request.version))
+        &&& self.store[request.object].version == request.version
+    }
+
+    /// The reply to `request`: this proxy's `request.object`.
+    pub open spec fn reply(self, request: Request) -> Reply<V> {
+        Reply { to: request.from, object: request.object, copy: self.store[request.object] }
+    }
+
+    /// Stop waiting on `request`.
+    pub open spec fn send_reply(self, request: Request) -> Self {
+        Proxy { requests: self.requests.remove(request), ..self }
+    }
+
+    /// Update `reply.object` to the received version, and signal it ready.
+    pub open spec fn handle_reply(self, reply: Reply<V>) -> Self {
+        Proxy {
+            store: self.store.insert(reply.object, reply.copy),
+            ready: self.ready.insert((reply.object, reply.copy.version)),
+            ..self
+        }
+    }
+
+    /// Each object `txn` declares is ready and at its input version, with the value in `inputs`,
+    /// and `txn` keeps to its access set on `inputs`.
+    pub open spec fn can_execute(self, txn: DistributedTxn<V, R>, inputs: IMap<ObjId, V>) -> bool {
+        &&& self.txns.contains(txn)
+        &&& forall|o: ObjId| #[trigger]
+            txn.transaction.access_set.contains(o) ==> {
+                &&& self.ready.contains((o, txn.input_versions[o]))
+                &&& self.store[o] == ObjectCopy {
+                    version: txn.input_versions[o],
+                    value: inputs.get(o),
+                }
+            }
+        &&& respects_access(txn.task, txn.transaction.access_set, inputs)
+    }
+
+    /// Update each object `txn` declares to its next version, and signal it ready.
+    pub open spec fn execute(self, txn: DistributedTxn<V, R>, inputs: IMap<ObjId, V>) -> Self {
+        let (access_set, state) = (
+            txn.transaction.access_set,
+            apply_writes(inputs, (txn.task)(inputs).writes),
+        );
+        Proxy {
+            store: IMap::total(
+                |o: ObjId|
+                    if access_set.contains(o) {
+                        ObjectCopy { version: txn.input_versions[o] + 1, value: state.get(o) }
+                    } else {
+                        self.store[o]
+                    },
+            ),
+            ready: self.ready + ISet::new(
+                |ov: (ObjId, Version)|
+                    access_set.contains(ov.0) && ov.1 == txn.input_versions[ov.0] + 1,
+            ),
+            txns: self.txns.remove(txn),
+            ..self
+        }
+    }
+
     /// `txn`'s result on `inputs`.
-    pub open spec fn send_result<R>(
-        txn: DistributedTxn<V, R>,
-        inputs: IMap<ObjId, V>,
-    ) -> ExecutionResult<R> {
+    pub open spec fn result(txn: DistributedTxn<V, R>, inputs: IMap<ObjId, V>) -> ExecutionResult<
+        R,
+    > {
         ExecutionResult { index: txn.index, result: (txn.task)(inputs).result }
     }
 }

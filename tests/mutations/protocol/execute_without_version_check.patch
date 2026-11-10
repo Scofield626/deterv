@@ -1,0 +1,16 @@
+# expect: distributed/protocol/machine.rs: precondition not satisfied
+diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
+--- a/distributed/protocol/host.rs
++++ b/distributed/protocol/host.rs
+@@ -222,10 +222,7 @@
+         &&& forall|o: ObjId| #[trigger]
+             txn.transaction.access_set.contains(o) ==> {
+                 &&& self.ready.contains((o, txn.input_versions[o]))
+-                &&& self.store[o] == ObjectCopy {
+-                    version: txn.input_versions[o],
+-                    value: inputs.get(o),
+-                }
++                &&& self.store[o].value == inputs.get(o)
+             }
+         &&& respects_access(txn.task, txn.transaction.access_set, inputs)
+     }

@@ -7,7 +7,7 @@
 //!                version_after, input_versions; respects_access, is_serial_copy
 //! - host       — Packet, Coordinator, Proxy; each host operation's guard and effect
 //! - machine    — Cluster, one transition per host operation; the invariant conjuncts
-//!                coordinator_serial, packets_serial, stores_serial, reads_serial; is_behavior,
+//!                coordinator_serial, packets_serial, txns_serial, stores_serial; is_behavior,
 //!                reachable
 //! - proof      — lemmas about the serial reference
 //! - refinement — theorem_results_serial, theorem_final_values_serial,

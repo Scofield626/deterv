@@ -2,24 +2,18 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -134,7 +134,8 @@
+@@ -193,12 +193,12 @@
+     pub open spec fn can_reply(self, request: Request) -> bool {
+         &&& self.requests.contains(request)
+         &&& self.ready.contains((request.object, request.version))
+-        &&& self.store[request.object].version == request.version
+     }
  
-     /// The reply carrying this proxy's copy of the requested object.
-     pub open spec fn handle_request(self, request: Request) -> Reply<V> {
+     /// The reply to `request`: this proxy's `request.object`.
+     pub open spec fn reply(self, request: Request) -> Reply<V> {
 -        Reply { to: request.from, object: request.object, copy: self.store[request.object] }
 +        let copy = ObjectCopy { version: request.version, ..self.store[request.object] };
 +        Reply { to: request.from, object: request.object, copy }
      }
  
-     /// Store the received copy, whatever copy is stored now.
-diff --git a/distributed/protocol/machine.rs b/distributed/protocol/machine.rs
---- a/distributed/protocol/machine.rs
-+++ b/distributed/protocol/machine.rs
-@@ -58,7 +58,6 @@
-                 require(pre.sent.contains(Packet::Request(request)));
-                 require(request.to < pre.proxies.len());
-                 let proxy = pre.proxies[request.to as int];
--                require(proxy.can_handle_request(request));
-                 update sent = pre.sent.insert(Packet::Reply(proxy.handle_request(request)));
-             }
-         }
+     /// Stop waiting on `request`.

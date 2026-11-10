@@ -67,7 +67,7 @@ printf 'pub mod framework;\n' >"$baseline/probe.rs"
 verify_baseline probe.rs
 expect_rejections probe.rs application/*.patch
 
-# Each protocol mutant must break the invariant conjunct of the item it changes.
+# Each protocol mutant must fail the proof of the transition it changes.
 mkdir "$baseline/distributed"
 cp -R "$ROOT/distributed/protocol" "$baseline/distributed/"
 printf 'pub mod framework; pub mod distributed { pub mod protocol; }\n' >"$baseline/probe.rs"
