@@ -186,10 +186,7 @@ impl<V, R> Proxy<V, R> {
     /// Every object at its initial version, ready.
     pub open spec fn init(log: Log<V, R>) -> Self {
         Proxy {
-            store: IMap::total(
-                |o: ObjId|
-                    ObjectCopy { version: INITIAL_VERSION as nat, value: log.initial.get(o) },
-            ),
+            store: IMap::total(|o: ObjId| initial_copy(log, o)),
             ready: ISet::new(|ov: (ObjId, Version)| ov.1 == INITIAL_VERSION as nat),
             txns: Set::empty(),
             requests: Set::empty(),

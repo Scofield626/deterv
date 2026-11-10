@@ -46,6 +46,7 @@ pub proof fn complete_run_exists() -> (s: Cluster::State<int, Option<int>>)
         coordinator: Coordinator::init(),
         proxies: Seq::new(2, |p: int| Proxy::init(log)),
         sent: Set::empty(),
+        executed: Map::empty(),
     };
     Cluster::show::initialize(s0, log, 2);
 
@@ -88,6 +89,7 @@ pub proof fn complete_run_exists() -> (s: Cluster::State<int, Option<int>>)
     let s5 = Cluster::State {
         proxies: s4.proxies.update(0, s4.proxies[0].execute(txn0, inputs0)),
         sent: s4.sent.insert(result0),
+        executed: s4.executed.insert(0, inputs0),
         ..s4
     };
     Cluster::show::execute(s4, s5, txn0, inputs0);
@@ -115,6 +117,7 @@ pub proof fn complete_run_exists() -> (s: Cluster::State<int, Option<int>>)
     let s9 = Cluster::State {
         proxies: s8.proxies.update(1, s8.proxies[1].execute(txn1, inputs1)),
         sent: s8.sent.insert(result1),
+        executed: s8.executed.insert(1, inputs1),
         ..s8
     };
     Cluster::show::execute(s8, s9, txn1, inputs1);

@@ -2,7 +2,7 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -107,14 +107,7 @@
+@@ -95,14 +95,7 @@
          let access_set = log.transactions[self.next as int].access_set;
          Coordinator {
              next: self.next + 1,

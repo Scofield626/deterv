@@ -1,8 +1,8 @@
-# expect: distributed/protocol/machine.rs: could not show invariant `stores_serial` on the `post` state
+# expect: distributed/protocol/machine.rs: could not show invariant `stores_ok` on the `post` state
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -254,7 +254,10 @@
+@@ -239,7 +239,10 @@
      /// Update `reply.object` to the received version, and signal it ready.
      pub open spec fn handle_reply(self, reply: Reply<V>) -> Self {
          Proxy {

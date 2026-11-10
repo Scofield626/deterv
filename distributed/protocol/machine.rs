@@ -4,7 +4,8 @@
 //! transaction waits until each input version is ready: produced by the proxy, or fetched from
 //! the proxy the coordinator names.
 //! The invariant has one conjunct per kind of item: the coordinator's versions, a sent packet, a
-//! waiting transaction, a proxy's object. Every state of every behavior satisfies it.
+//! waiting transaction, a proxy's object, an execution record. Every state of every behavior
+//! satisfies it.
 #![allow(non_snake_case)]
 use super::host::*;
 use super::proof::*;
@@ -23,6 +24,8 @@ state_machine! {
             /// Every packet a host has sent. Receiving a packet leaves it here, so it can be
             /// received any number of times, in any order.
             pub sent: Set<Packet<V, R>>,
+            /// `executed[i]`: the inputs transaction `i` first ran on.
+            pub executed: Map<nat, IMap<ObjId, V>>,
         }
 
         init! {
@@ -32,6 +35,7 @@ state_machine! {
                 init coordinator = Coordinator::init();
                 init proxies = Seq::new(proxy_count, |p: int| Proxy::init(log));
                 init sent = Set::empty();
+                init executed = Map::empty();
             }
         }
 
@@ -104,6 +108,11 @@ state_machine! {
                 require(proxy.can_execute(txn, inputs));
                 update proxies = pre.proxies.update(txn.proxy as int, proxy.execute(txn, inputs));
                 update sent = pre.sent.insert(Packet::Result(Proxy::result(txn, inputs)));
+                update executed = if pre.executed.contains_key(txn.index) {
+                    pre.executed
+                } else {
+                    pre.executed.insert(txn.index, inputs)
+                };
             }
         }
 
@@ -126,23 +135,20 @@ state_machine! {
             }
         }
 
-        /// Each forwarded transaction is a log entry with its task and serial input versions; each
-        /// reply carries a serial copy. A result's index `i` is in the log; if the transactions
-        /// before `i` respect their access sets, it shows that `i` does too, and is `i`'s serial
-        /// result.
+        /// Each forwarded transaction is a log entry with its task and input versions; each reply
+        /// carries a written copy; each result is the result of a recorded execution.
         #[invariant]
-        pub fn packets_serial(&self) -> bool {
-            let log = self.log;
+        pub fn packets_ok(&self) -> bool {
+            let (log, executed) = (self.log, self.executed);
             forall|packet: Packet<V, R>| #[trigger] self.sent.contains(packet) ==> match packet {
                 Packet::Txn(txn) => txn.is_log_entry(log),
                 Packet::Request(_) => true,
-                Packet::Reply(reply) => is_serial_copy(log, reply.object, reply.copy),
+                Packet::Reply(reply) => is_written_copy(log, executed, reply.object, reply.copy),
                 Packet::Result(execution) => {
-                    &&& execution.index < log.transactions.len()
-                    &&& prefix_respects_access(log, execution.index) ==> {
-                        &&& prefix_respects_access(log, execution.index + 1)
-                        &&& execution.result == serial_outputs(log)[execution.index as int].result
-                    }
+                    &&& executed.contains_key(execution.index)
+                    &&& execution.result == (log.tasks[execution.index as int])(
+                        executed[execution.index],
+                    ).result
                 },
             }
         }
@@ -155,23 +161,26 @@ state_machine! {
                     ==> txn.is_log_entry(self.log)
         }
 
-        /// Each proxy's copy of each object is a serial copy.
+        /// Each proxy's copy of each object is a written copy.
         #[invariant]
-        pub fn stores_serial(&self) -> bool {
+        pub fn stores_ok(&self) -> bool {
             forall|p: int, o: ObjId|
-                0 <= p < self.proxies.len() ==> is_serial_copy(
+                0 <= p < self.proxies.len() ==> is_written_copy(
                     self.log,
+                    self.executed,
                     o,
                     #[trigger] self.proxies[p].store[o],
                 )
         }
 
-        #[inductive(initialize)]
-        pub fn initialize_inductive(post: Self, log: Log<V, R>, proxy_count: nat) {
-            // Every copy is the initial copy: the serial copy before the first transaction.
-            assert forall|p: int, o: ObjId| 0 <= p < post.proxies.len() implies
-                #[trigger] post.proxies[p].store[o] == copy_after(log, 0, o) by {}
+        /// Each recorded transaction ran on written copies at its input versions.
+        #[invariant]
+        pub fn executed_ok(&self) -> bool {
+            executed_ok(self.log, self.executed)
         }
+
+        #[inductive(initialize)]
+        pub fn initialize_inductive(post: Self, log: Log<V, R>, proxy_count: nat) { }
 
         #[inductive(assign_versions)]
         pub fn assign_versions_inductive(pre: Self, post: Self) {
@@ -197,29 +206,49 @@ state_machine! {
         #[inductive(handle_request)]
         pub fn handle_request_inductive(pre: Self, post: Self, request: Request) { }
 
-        /// The reply's version is serial by `stores_serial`.
+        /// The reply's copy is written by `stores_ok`.
         #[inductive(send_reply)]
         pub fn send_reply_inductive(pre: Self, post: Self, request: Request) { }
 
-        /// The updated version is serial by `packets_serial`.
+        /// The updated copy is written by `packets_ok`.
         #[inductive(handle_reply)]
         pub fn handle_reply_inductive(pre: Self, post: Self, reply: Reply<V>) { }
 
-        /// `txn` is log entry `i` by `packets_serial`, and its inputs are serial by `stores_serial`.
+        /// `txn` is log entry `i` by `txns_serial`, and its inputs are written copies by
+        /// `stores_ok`. If `i` ran before, it ran on the same inputs, so it writes the same copies.
         #[inductive(execute)]
         pub fn execute_inductive(pre: Self, post: Self, txn: DistributedTxn<V, R>, inputs: IMap<ObjId, V>) {
             let (log, i) = (pre.log, txn.index);
             let (access_set, proxy) = (txn.transaction.access_set, pre.proxies[txn.proxy as int]);
-            if prefix_respects_access(log, i) {
-                assert forall|o: ObjId| #[trigger] access_set.contains(o) implies state_after(log, i).get(o)
+            if pre.executed.contains_key(i) {
+                let recorded = pre.executed[i];
+                assert forall|o: ObjId| #[trigger] access_set.contains(o) implies recorded.get(o)
                     == inputs.get(o) by {
-                    lemma_serial_copy_value(log, o, proxy.store[o], i);
+                    let input = ObjectCopy { version: version_after(log, i, o), value: recorded.get(o) };
+                    lemma_one_copy_per_version(log, pre.executed, o, input, proxy.store[o]);
                 }
-                lemma_output_is_serial(log, i, inputs);
+                lemma_agreeing_inputs(log, i, recorded, inputs);
             }
-            lemma_version_step(log, i);
-            assert forall|o: ObjId| #[trigger] access_set.contains(o) implies version_after(log, i + 1, o)
-                == copy_after(log, i + 1, o).version by {}
+            // Recorded inputs stay, so written copies stay written, and `i` wrote the new copies.
+            assert forall|o: ObjId, copy: ObjectCopy<V>|
+                is_written_copy(log, pre.executed, o, copy) implies #[trigger] is_written_copy(
+                log,
+                post.executed,
+                o,
+                copy,
+            ) by {
+                if copy != initial_copy(log, o) {
+                    let j = choose|j: nat| wrote_copy(log, pre.executed, j, o, copy);
+                    assert(wrote_copy(log, post.executed, j, o, copy));
+                }
+            }
+            assert forall|o: ObjId| #[trigger] access_set.contains(o) implies wrote_copy(
+                log,
+                post.executed,
+                i,
+                o,
+                post.proxies[txn.proxy as int].store[o],
+            ) by {}
         }
     }
 }

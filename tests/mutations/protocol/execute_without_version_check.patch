@@ -1,8 +1,8 @@
-# expect: distributed/protocol/machine.rs: precondition not satisfied
+# expect: distributed/protocol/machine.rs: could not show invariant `executed_ok` on the `post` state
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -267,10 +267,7 @@
+@@ -252,10 +252,7 @@
          &&& forall|o: ObjId| #[trigger]
              txn.transaction.access_set.contains(o) ==> {
                  &&& self.ready.contains((o, txn.input_versions[o]))

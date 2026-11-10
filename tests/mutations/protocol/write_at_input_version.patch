@@ -1,8 +1,8 @@
-# expect: distributed/protocol/machine.rs: could not show invariant `stores_serial` on the `post` state
+# expect: distributed/protocol/machine.rs: assertion failed
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -285,7 +285,7 @@
+@@ -270,7 +270,7 @@
              store: IMap::total(
                  |o: ObjId|
                      if access_set.contains(o) {

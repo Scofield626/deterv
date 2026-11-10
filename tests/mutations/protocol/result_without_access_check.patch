@@ -1,8 +1,8 @@
-# expect: distributed/protocol/machine.rs: could not show invariant `packets_serial` on the `post` state
+# expect: distributed/protocol/machine.rs: could not show invariant `executed_ok` on the `post` state
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -272,7 +272,6 @@
+@@ -257,7 +257,6 @@
                      value: inputs.get(o),
                  }
              }

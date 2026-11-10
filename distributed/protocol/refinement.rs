@@ -1,10 +1,11 @@
-//! The results of a log prefix whose transactions all have results are serial, and so is every
-//! copy at an object's final version once the whole log has results.
+//! Once the first `n` transactions have results, the cluster's execution records are valid
+//! executions of them. So, by the framework's value refinement, their results and the copies at
+//! the versions after them are those of running the `n` transactions one at a time.
 use super::host::*;
 use super::machine::*;
 use super::proof::*;
 use super::spec::*;
-use crate::framework::proof::task::lemma_sequential_output_at;
+use crate::framework::proof::task::lemma_task_value_refinement;
 use crate::framework::spec::task::*;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
@@ -28,67 +29,79 @@ pub open spec fn has_copy<V, R>(s: Cluster::State<V, R>, o: ObjId, copy: ObjectC
     ||| exists|to: ProxyId| #[trigger] s.sent.contains(Packet::Reply(Reply { to, object: o, copy }))
 }
 
-/// A reachable state satisfies the invariant, and the transactions of a prefix that has results
-/// respect their access sets: each result shows that its own transaction does.
-proof fn lemma_prefix_respects_access<V, R>(s: Cluster::State<V, R>, n: nat)
+/// The outputs of running the first `n` transactions one at a time.
+pub open spec fn serial_outputs<V, R>(log: Log<V, R>, n: nat) -> Seq<TaskOutput<V, R>> {
+    sequential_outputs(log.initial, log.tasks.take(n as int))
+}
+
+/// A reachable state satisfies the invariant. Once the first `n` transactions have results, they
+/// are recorded, and their records' outputs are the serial outputs.
+proof fn lemma_records_serial<V, R>(s: Cluster::State<V, R>, n: nat)
     requires
         reachable(s),
+        n <= s.log.transactions.len(),
         prefix_has_results(s, n),
     ensures
         s.invariant(),
-        prefix_respects_access(s.log, n),
-    decreases n,
+        forall|i: nat| i < n ==> s.executed.contains_key(i),
+        execution_outputs(executions(s.log, s.executed, n)) == serial_outputs(s.log, n),
 {
     let b = choose|b: Seq<Cluster::State<V, R>>| is_behavior(b) && b.last() == s;
     lemma_invariant_always(b, b.len() - 1);
-    if n > 0 {
-        lemma_prefix_respects_access(s, (n - 1) as nat);
-        assert(has_result(s, (n - 1) as nat));
+    assert forall|i: nat| i < n implies s.executed.contains_key(i) by {
+        assert(has_result(s, i));
     }
+    lemma_valid_executions(s.log, s.executed, n);
+    lemma_task_value_refinement(
+        s.log.initial,
+        s.log.tasks.take(n as int),
+        executions(s.log, s.executed, n),
+    );
 }
 
-/// Once every transaction before `i` has a result, every result of `i` is log entry `i`'s result
-/// in the serial run of the log.
-pub proof fn theorem_results_serial<V, R>(s: Cluster::State<V, R>, i: nat, result: R)
+/// Once the first `n` transactions have results, every result of each of them is its result when
+/// the `n` run one at a time.
+pub proof fn theorem_results_serial<V, R>(s: Cluster::State<V, R>, n: nat, i: nat, result: R)
     requires
         reachable(s),
-        prefix_has_results(s, i),
+        i < n <= s.log.transactions.len(),
+        prefix_has_results(s, n),
         s.sent.contains(Packet::Result(ExecutionResult { index: i, result })),
     ensures
-        i < s.log.transactions.len(),
-        result == serial_outputs(s.log)[i as int].result,
+        result == serial_outputs(s.log, n)[i as int].result,
 {
-    lemma_prefix_respects_access(s, i);
+    lemma_records_serial(s, n);
 }
 
-/// Once every transaction has a result, every copy that is at an object's final version holds
-/// the object's value after the serial run of the log. This does not say that such a copy exists.
-pub proof fn theorem_final_values_serial<V, R>(
+/// Once the first `n` transactions have results, every copy at an object's version after them
+/// holds the object's value after the `n` run one at a time. This does not say that such a copy
+/// exists.
+pub proof fn theorem_values_serial<V, R>(
     s: Cluster::State<V, R>,
+    n: nat,
     o: ObjId,
     copy: ObjectCopy<V>,
 )
     requires
         reachable(s),
-        prefix_has_results(s, s.log.transactions.len()),
+        n <= s.log.transactions.len(),
+        prefix_has_results(s, n),
         has_copy(s, o, copy),
-        copy.version == version_after(s.log, s.log.transactions.len(), o),
+        copy.version == version_after(s.log, n, o),
     ensures
-        copy.value == values_after(s.log.initial, serial_outputs(s.log)).get(o),
+        copy.value == values_after(s.log.initial, serial_outputs(s.log, n)).get(o),
 {
-    let (log, len) = (s.log, s.log.transactions.len());
-    lemma_prefix_respects_access(s, len);
-    lemma_serial_copy_value(log, o, copy, len);
-    lemma_sequential_output_at(log.initial, log.tasks, 0);
-    assert(serial_outputs(log).take(len as int) =~= serial_outputs(log));
+    lemma_records_serial(s, n);
+    lemma_written_copy_value(s.log, s.executed, n, n, o, copy);
+    assert(executions(s.log, s.executed, n).take(n as int) =~= executions(s.log, s.executed, n));
 }
 
-/// Two clusters with the same log send the same result of transaction `i` once every
-/// transaction before `i` has a result in both, whatever their proxy counts, placements, and
-/// schedules.
+/// Two clusters with the same log send the same result of transaction `i` once the first `n`
+/// transactions have results in both, whatever their proxy counts, placements, and schedules.
 pub proof fn theorem_deployment_independent<V, R>(
     s1: Cluster::State<V, R>,
     s2: Cluster::State<V, R>,
+    n: nat,
     i: nat,
     result1: R,
     result2: R,
@@ -97,15 +110,16 @@ pub proof fn theorem_deployment_independent<V, R>(
         reachable(s1),
         reachable(s2),
         s1.log == s2.log,
-        prefix_has_results(s1, i),
-        prefix_has_results(s2, i),
+        i < n <= s1.log.transactions.len(),
+        prefix_has_results(s1, n),
+        prefix_has_results(s2, n),
         s1.sent.contains(Packet::Result(ExecutionResult { index: i, result: result1 })),
         s2.sent.contains(Packet::Result(ExecutionResult { index: i, result: result2 })),
     ensures
         result1 == result2,
 {
-    theorem_results_serial(s1, i, result1);
-    theorem_results_serial(s2, i, result2);
+    theorem_results_serial(s1, n, i, result1);
+    theorem_results_serial(s2, n, i, result2);
 }
 
 } // verus!
