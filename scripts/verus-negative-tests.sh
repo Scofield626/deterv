@@ -39,5 +39,9 @@ task_semantics
 task_semantics reject_wrong_body_task $post
 task_semantics reject_foreign_store $assert
 optimistic_contract
+fetch_facts
+fetch_facts reject_unproven_reply $pre
+fetch_facts reject_unchecked_version $pre
+fetch_facts reject_unknown_version $assert
 EOF
 wait_jobs

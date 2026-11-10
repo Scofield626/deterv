@@ -42,3 +42,7 @@ pub mod verified_optimistic_rt;
 
 // Top-level theorems over both runtimes
 pub mod theorems;
+
+// Remora's location-independent fact model (the Rust networking remains unverified).
+#[path = "distributed/facts/mod.rs"]
+pub mod fetch_facts;
