@@ -1,6 +1,6 @@
 //! Verified Deterministic Execution
 //!
-//! Four parts:
+//! Five parts:
 //!   1. Framework (framework/, shared by both runtimes)
 //!      - types              — ObjId, SeqNum, TaskId
 //!      - store              — trusted runtime store abstraction
@@ -30,6 +30,10 @@
 //!   4. Theorems (theorems.rs)
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
 //!
+//!   5. Distributed protocol (distributed/protocol/, specs and proofs only)
+//!      - spec           — transactions, object copies, and the serial reference functions
+//!      - proof          — lemmas about the serial reference functions
+//!
 //! Files marked `verus::trusted` hold the trusted code.
 // Framework
 pub mod framework;
@@ -42,3 +46,8 @@ pub mod verified_optimistic_rt;
 
 // Top-level theorems over both runtimes
 pub mod theorems;
+
+// Distributed protocol (the serial reference over framework::spec::task; no exec code)
+pub mod distributed {
+    pub mod protocol;
+}
