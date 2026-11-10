@@ -7,8 +7,6 @@ use vstd::prelude::*;
 
 verus! {
 
-pub type ProxyId = nat;
-
 /// An object's version: the initial version plus the number of transactions that declared it.
 pub type Version = nat;
 

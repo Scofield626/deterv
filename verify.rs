@@ -47,7 +47,7 @@ pub mod verified_optimistic_rt;
 // Top-level theorems over both runtimes
 pub mod theorems;
 
-// Distributed protocol (the serial reference over framework::spec::task; no exec code)
+// Distributed protocol (the serial reference over framework::spec; no exec code)
 pub mod distributed {
     pub mod protocol;
 }
