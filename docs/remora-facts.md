@@ -1,96 +1,85 @@
-# Remora: facts on the wire, permits on writes
+# Remora verification with a fixed unverified implementation
 
-This adoption keeps **per-object +1**. A version is the genesis version plus
-that object's access count in the fixed consensus log G. The primary,
-dependency controller, and executor retain their existing `SeqNum::next` rule.
-It is not a Lamport timestamp or a transaction index.
+**Do not modify unverified code. Keep per-object +1.** These PRs add only a
+specification, proofs, proof tests, verification wiring, and this design note.
+The handlers, scheduler, store, networking, and `unverified_rt` remain unchanged.
 
-## What a fact means
+## Stable facts
 
-`value(G, object, version)` is the value in sequential execution at any prefix
-with that version. `lemma_same_version` proves the choice of prefix irrelevant:
-if the version did not change, no intervening task accessed the object, and
-well-formed tasks write only their declared objects. `known_version` excludes
-labels that never occur in G, including labels beyond its end.
+G is a fixed consensus log. An object's version is the genesis version plus its
+access count in G. `value(G, object, version)` is its sequential value at any
+prefix carrying that version. `lemma_same_version` proves the choice of prefix
+irrelevant: unchanged access count means no intervening write to the object.
+`known_version` excludes labels that never occur in G.
 
-A store or reply contains only facts. Export filters a snapshot by the requested
-version. Import copies an existing fact. A task checks each input's assigned
-version and retains those values in a snapshot; its semantics then creates
-facts at per-object +1. The snapshot may be gathered across different physical
-times: each checked value independently names the correct sequential input.
+A fact identifies an object by the wire-map key and carries its version/value.
+Export filters the store snapshot by requested version. Import unconditionally
+replaces a slot, matching the existing handler. Replacing a fact with another
+fact preserves `store_inv`, even when the incoming version is older.
 
-Signals do not appear in this value argument. Owner hints do not appear either.
-A wrong hint may consume the wrong wait slot or strand a request, but it cannot
-justify using a value at a different version. Transport must not forge facts.
-Plain TCP and deserialization do not prove authenticity or value correctness.
+Checked input snapshots give the key composition step. Each value is copied
+once and compared to the primary's assigned version; later slot writes cannot
+alter that snapshot. The snapshot can contain values collected at different
+physical times: each one independently names the correct sequential input.
+Task semantics then produce facts at each input's version +1.
 
-## The runtime change
+Signals and owner hints are absent from this value proof. They can affect
+whether a transaction executes. They cannot justify using a different version.
+Transport must preserve provenance; TCP and deserialization do not themselves
+prove value correctness or authenticity.
 
-The primary-side processor inserts a pending `(object, version)` before sending
-a fetch request. Both processors share that pending map. The reply handler:
+## What is proved
 
-1. Removes the exact pending key; absent keys are dropped.
-2. Installs the object only if its version is strictly newer than the stored
-   version, with comparison and replacement under one DashMap entry lock.
-3. Signals exactly the installed version, after its write.
-
-An empty reply does nothing. A mixed-version reply handles each object
-independently. A late reply consumes its permit even when it cannot advance the
-slot. An equal-version copy does not republish a consumed notification. Failed
-real executions do not signal outputs they never wrote.
-
-The import permit is one-shot **per issuance**. Scheduling another request can
-reinsert a key. The strictly-newer check prevents duplicate import writes while
-the stored version is equal or newer. Ordinary transaction commits still use
-the existing unconditional store API; this patch does not prove all writes
-monotonic or provide transaction write permits.
-
-## Verified model and its limits
-
-| Component | Established property |
+| Component | Property |
 | --- | --- |
-| `spec.rs` and `proof.rs` | Version/value uniqueness, export and import fact preservation, checked-input agreement, execution facts, completed-prefix result refinement |
-| `boundaries.rs` | One-shot receive per issuance, exact signal label, sent-fact closure and receive provenance, final-state projection |
-| Rust regression tests | Empty, mixed, unsolicited, duplicate, wrong-version, equal-version and late replies; registration before blocked send; no signal after failed execution; cluster results across placements |
+| `spec.rs`, `proof.rs` | Version/value uniqueness; exact-version export; unconditional import preserves facts; checked inputs agree with the sequential prefix; execution produces facts; completed-prefix results refine sequential execution |
+| `boundaries.rs` | Repeating an import without an intervening write is idempotent; sent-fact closure; receive preservation assuming prior-send provenance; final-state projection |
+| Proof tests | Concrete nonempty log, live/absent final objects, rejection of unproven replies, unchecked versions, unknown labels, monotonic-import claims, and incomplete final-state coverage |
 
-The proofs are checked by `scripts/verus-check.sh`. The positive and negative
-caller tests run through `scripts/verus-negative-tests.sh`. No new `assume`,
-`admit`, `external_body`, axiom, or trusted implementation wrapper is introduced.
+Run `scripts/verus-check.sh` and `scripts/verus-negative-tests.sh` with the pinned
+Verus toolchain. No new `assume`, `admit`, axiom, `external_body`, or trusted
+implementation wrapper is introduced.
 
-`lemma_cluster_results` concerns a completed prefix in consensus order, not
-arrival order. `lemma_final_state` interprets selected final-version copies
-across workers. Completion must supply every final live object. It is not a
-claim that every worker's one-slot store equals the global final state; stale
-copies may remain elsewhere. Fetch handlers do not add execution records, so
-they are stutter steps for that abstract history, while changing replica state.
+`lemma_cluster_results` concerns a completed prefix sorted by consensus index,
+not result arrival order. `lemma_final_state` selects copies at the final
+versions across workers and requires coverage of every final live object.
+Stale replicas may remain. Neither theorem says that every worker's physical
+store equals the sequential final state. Fetch does not add transaction records,
+so it stutters in that abstract execution history while changing replica state.
 
-These are model proofs. Rust handlers, registration, networking, and the store
-are still under `distributed/unverified`. The missing implementation refinement
-must connect actual events and snapshots to these predicates. In particular:
+## Facts do not establish write permits
 
-- Genesis and execution must establish facts; imports must inherit facts from
-  prior sends. Authentication alone is not a value proof.
-- The coordinator's assigned versions must equal the access-count function.
-- Actual callback behavior and reads must satisfy the existing task contract.
-- A no-overflow bound must connect mathematical versions to Rust's `u64`.
-- Local exclusivity must prevent competing writers from replacing a required
-  version before it is checked if **every pre-execution check must succeed**.
-  A pending-import map alone does not establish that invariant.
-- Completion needs correct routing, unique dispatch, adequate notification
-  discipline, transport/worker progress, and failures handled by an explicit
-  recovery design. Arbitrary hints and lossy links allow incomplete executions.
+The existing reply handler has no pending-import guard. A late reply can replace
+version 5 with version 3. Both may be correct facts, yet a consumer expecting 5
+can now fail its version check. The proof tests include this counterexample and
+reject a monotonic-store conclusion. Repeating a reply after an intervening
+write is therefore not an idempotent operation on the concrete store.
 
-## Next implementation refinement
+The brief's one-shot import permits are not present in the fixed implementation.
+We do not insert a pending map, suppress signals, add version guards, or silently
+model those proposed changes as existing behavior. A ghost permission proof
+must explain why competing writes cannot occur in the admitted traces; it
+cannot remove executable behavior by assumption without stating that boundary.
 
-Reuse the single-host authority/permission boundary for real transaction writes.
-Give each local object slot one write authority, and establish which successor
-owns it at dispatch. An import needs the local authority as well as its immutable
-remote value fact. Relate each concrete map removal and commit to that authority
-under the same synchronization boundary. Prove input-slot stability until the
-checked snapshot is captured, then use `lemma_checked_inputs` and
-`lemma_execute`. Do not replace this exclusivity obligation with an assumption
-that a fired notification implies the expected version is still stored.
+## Remaining implementation correspondence
 
-The current successful-result proof deliberately tolerates failed checks. The
-stronger no-failure/completion theorem is separate, substantial work; it is not
-claimed by these PRs.
+These are model proofs, not verified Rust handlers. Connecting the unchanged
+implementation to the model still requires:
+
+- Genesis facts, actual task-output contracts, and receive provenance.
+- Coordinator assignments equal to the access-count version function.
+- Actual checked snapshots linked to the model's input maps and read sets.
+- A no-overflow bound connecting mathematical versions to `u64` arithmetic.
+- A local exclusivity invariant if every `pre_execute_check` must succeed.
+- Completion and coverage of final-version copies, under explicit dispatch,
+  routing, notification, transport, worker-fairness, and recovery assumptions.
+
+The single-host authority/permission design is the place to attempt the local
+exclusivity proof. Account for each real writer, each import, and each export
+consumer of a notification; preserve authority until the checked input snapshot
+is captured. A notification firing is not evidence that the version remains in
+the slot. If the unchanged implementation admits a conflicting trace, record
+that limitation rather than changing the unverified code or admitting a lemma.
+
+The delivered theorem covers successful results under fact and task contracts.
+No-failure and unconditional completion are stronger obligations and remain open.

@@ -44,7 +44,7 @@ fetch_facts reject_unproven_reply $pre
 fetch_facts reject_unchecked_version $pre
 fetch_facts reject_unknown_version $assert
 fetch_boundaries
-fetch_boundaries reject_duplicate_signal $assert
+fetch_boundaries reject_monotonic_import $assert
 fetch_boundaries reject_missing_final_object $pre
 EOF
 wait_jobs

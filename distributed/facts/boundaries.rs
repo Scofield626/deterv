@@ -1,63 +1,27 @@
-//! Local import permits, network provenance, and the completed cluster's interpretation.
-//! These model operations do not verify DashMap, TCP, or the runtime's task scheduler.
+//! Network fact preservation and the completed cluster's interpretation.
+//! The unverified runtime is fixed: imports may overwrite newer local copies.
 use super::{proof::*, spec::*};
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
 
-pub type Slot = (ObjId, nat);
-
-pub ghost struct Imports<V> {
-    pub pending: Set<Slot>,
-    pub store: Map<ObjId, Copy<V>>,
-}
-
-/// Issued locally before send. A new request may reissue a consumed slot; one-shot
-/// means once per issuance, not once for the entire lifetime of an object/version.
-pub open spec fn request<V>(local: Imports<V>, slot: Slot) -> Imports<V> {
-    Imports { pending: local.pending.insert(slot), store: local.store }
-}
-
-/// Mirrors handle_stateful_reply for one object. Only a successful store advance
-/// yields a signal; stale replies still consume their pending permit.
-pub open spec fn receive<V>(local: Imports<V>, o: ObjId, copy: Copy<V>) -> (
-    Imports<V>,
-    Option<Slot>,
-) {
-    let slot = (o, copy.version);
-    if !local.pending.contains(slot) {
-        (local, None)
-    } else {
-        let advance = !local.store.contains_key(o) || local.store[o].version < copy.version;
-        (
-            Imports { pending: local.pending.remove(slot), store: install(local.store, o, copy) },
-            if advance {
-                Some(slot)
-            } else {
-                None
-            },
-        )
-    }
-}
-
-/// One accepted delivery exhausts the permit. Without another request, every
-/// duplicate stutters and cannot re-publish a signal.
-pub proof fn lemma_receive_once<V, R>(log: Log<V, R>, local: Imports<V>, o: ObjId, copy: Copy<V>)
+/// Repeating a copy with no intervening write is idempotent. An interleaved
+/// newer write can still be rolled back; facts do not supply write exclusivity.
+pub proof fn lemma_duplicate_import<V, R>(
+    log: Log<V, R>,
+    store: Map<ObjId, Copy<V>>,
+    o: ObjId,
+    copy: Copy<V>,
+)
     requires
-        store_inv(log, local.store),
+        store_inv(log, store),
         fact(log, o, copy),
     ensures
-        store_inv(log, receive(local, o, copy).0.store),
-        !receive(local, o, copy).0.pending.contains((o, copy.version)),
-        receive(receive(local, o, copy).0, o, copy) == (receive(local, o, copy).0, None),
-        receive(local, o, copy).1.is_some() ==> {
-            &&& local.pending.contains((o, copy.version))
-            &&& receive(local, o, copy).1 == Some((o, copy.version))
-            &&& receive(local, o, copy).0.store[o] == copy
-        },
+        store_inv(log, install(store, o, copy)),
+        install(install(store, o, copy), o, copy) == install(store, o, copy),
 {
-    lemma_import(log, local.store, o, copy);
+    lemma_import(log, store, o, copy);
 }
 
 /// Facts in all previously sent packets. Retaining the history permits arbitrary
@@ -79,18 +43,18 @@ pub proof fn lemma_send<V, R>(log: Log<V, R>, sent: Set<(ObjId, Copy<V>)>, o: Ob
 pub proof fn lemma_receive_from_wire<V, R>(
     log: Log<V, R>,
     sent: Set<(ObjId, Copy<V>)>,
-    local: Imports<V>,
+    store: Map<ObjId, Copy<V>>,
     o: ObjId,
     copy: Copy<V>,
 )
     requires
         sent_facts(log, sent),
         sent.contains((o, copy)),
-        store_inv(log, local.store),
+        store_inv(log, store),
     ensures
-        store_inv(log, receive(local, o, copy).0.store),
+        store_inv(log, install(store, o, copy)),
 {
-    lemma_receive_once(log, local, o, copy);
+    lemma_import(log, store, o, copy);
 }
 
 /// Interpret one selected copy per object, dropping explicit absence values.
