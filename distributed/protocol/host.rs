@@ -54,18 +54,6 @@ pub ghost struct ExecutionResult<R> {
     pub result: R,
 }
 
-impl<R> ExecutionResult<R> {
-    /// Its index `i` is in the log. If the transactions before `i` respect their access sets,
-    /// so does `i`, and this is `i`'s result in the serial run.
-    pub open spec fn is_serial<V>(self, log: Log<V, R>) -> bool {
-        &&& self.index < log.transactions.len()
-        &&& prefix_respects_access(log, self.index) ==> {
-            &&& prefix_respects_access(log, self.index + 1)
-            &&& self.result == serial_outputs(log)[self.index as int].result
-        }
-    }
-}
-
 /// A packet sent by the coordinator (`Txn`) or by a proxy.
 #[verifier::reject_recursive_types(V)]
 pub ghost enum Packet<V, R> {

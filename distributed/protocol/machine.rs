@@ -127,7 +127,9 @@ state_machine! {
         }
 
         /// Each forwarded transaction is a log entry with its task and serial input versions; each
-        /// reply carries a serial copy; each result is serial.
+        /// reply carries a serial copy. A result's index `i` is in the log; if the transactions
+        /// before `i` respect their access sets, it shows that `i` does too, and is `i`'s serial
+        /// result.
         #[invariant]
         pub fn packets_serial(&self) -> bool {
             let log = self.log;
@@ -135,7 +137,13 @@ state_machine! {
                 Packet::Txn(txn) => txn.is_log_entry(log),
                 Packet::Request(_) => true,
                 Packet::Reply(reply) => is_serial_copy(log, reply.object, reply.copy),
-                Packet::Result(execution) => execution.is_serial(log),
+                Packet::Result(execution) => {
+                    &&& execution.index < log.transactions.len()
+                    &&& prefix_respects_access(log, execution.index) ==> {
+                        &&& prefix_respects_access(log, execution.index + 1)
+                        &&& execution.result == serial_outputs(log)[execution.index as int].result
+                    }
+                },
             }
         }
 

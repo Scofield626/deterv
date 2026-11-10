@@ -39,5 +39,6 @@ task_semantics
 task_semantics reject_wrong_body_task $post
 task_semantics reject_foreign_store $assert
 optimistic_contract
+protocol
 EOF
 wait_jobs
