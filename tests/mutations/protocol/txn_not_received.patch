@@ -2,7 +2,7 @@
 diff --git a/distributed/protocol/machine.rs b/distributed/protocol/machine.rs
 --- a/distributed/protocol/machine.rs
 +++ b/distributed/protocol/machine.rs
-@@ -45,7 +45,6 @@
+@@ -54,7 +54,6 @@
  
          transition! {
              handle_txn(txn: DistributedTxn<V, R>) {

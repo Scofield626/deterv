@@ -1,5 +1,7 @@
-//! The results of a log prefix whose transactions all have results are serial, and so is every
-//! copy at an object's final version once the whole log has results.
+//! The cluster refines `Serial`, the specification: `execute` sends a serial result, and every
+//! other step sends none. So the results of a log prefix whose transactions all have results
+//! are serial, and so is every copy at an object's final version once the whole log has results.
+#![allow(non_snake_case)]
 use super::host::*;
 use super::machine::*;
 use super::proof::*;
@@ -8,9 +10,94 @@ use crate::framework::proof::task::lemma_sequential_output_at;
 use crate::framework::spec::sequential::Transaction;
 use crate::framework::spec::task::*;
 use crate::framework::types::ObjId;
+use verus_state_machines_macros::{case_on_init, case_on_next, state_machine};
 use vstd::prelude::*;
 
+// The specification: the serial results of a log, sent in any order.
+state_machine! {
+    #[verifier::reject_recursive_types(V)]
+    #[verifier::reject_recursive_types(R)]
+    Serial<V, R> {
+        fields {
+            pub log: Log<V, R>,
+            pub results: ISet<ExecutionResult<R>>,
+        }
+
+        init! {
+            initialize(log: Log<V, R>) {
+                require(log.wf());
+                init log = log;
+                init results = ISet::empty();
+            }
+        }
+
+        transition! {
+            send_result(execution: ExecutionResult<R>) {
+                require(execution.is_serial(pre.log));
+                update results = pre.results.insert(execution);
+            }
+        }
+    }
+}
+
 verus! {
+
+/// The cluster's log, and the results its proxies have sent.
+pub open spec fn interp<V, R>(s: Cluster::State<V, R>) -> Serial::State<V, R> {
+    Serial::State {
+        log: s.log,
+        results: ISet::new(
+            |execution: ExecutionResult<R>| s.sent.contains(Packet::Result(execution)),
+        ),
+    }
+}
+
+/// An initial cluster is an initial state of the specification.
+pub proof fn theorem_init_refines<V, R>(s: Cluster::State<V, R>)
+    requires
+        Cluster::State::init(s),
+    ensures
+        Serial::State::init(interp(s)),
+{
+    case_on_init!{s, Cluster::<V, R> => {
+        initialize(log, proxy_count) => {
+            assert(interp(s).results =~= ISet::empty());
+            Serial::show::initialize(interp(s), log);
+        }
+    }}
+}
+
+/// `execute` is a step of the specification; no other step changes the specification's state.
+pub proof fn theorem_next_refines<V, R>(pre: Cluster::State<V, R>, post: Cluster::State<V, R>)
+    requires
+        pre.invariant(),
+        Cluster::State::next(pre, post),
+    ensures
+        Serial::State::next(interp(pre), interp(post)) || interp(pre) == interp(post),
+{
+    case_on_next!{pre, post, Cluster::<V, R> => {
+        assign_versions() => {}
+        forward_txn(index, proxy) => {
+            assert(interp(pre).results =~= interp(post).results);
+        }
+        handle_txn(txn) => {}
+        send_request(txn, object) => {
+            assert(interp(pre).results =~= interp(post).results);
+        }
+        handle_request(request) => {}
+        send_reply(request) => {
+            assert(interp(pre).results =~= interp(post).results);
+        }
+        handle_reply(reply) => {}
+        execute(txn, inputs) => {
+            Cluster::State::execute_inductive(pre, post, txn, inputs);
+            let execution = Proxy::result(txn, inputs);
+            assert(post.sent.contains(Packet::Result(execution)));
+            assert(interp(post).results =~= interp(pre).results.insert(execution));
+            Serial::show::send_result(interp(pre), interp(post), execution);
+        }
+    }}
+}
 
 /// Some proxy has sent a result of transaction `i`.
 pub open spec fn has_result<V, R>(s: Cluster::State<V, R>, i: nat) -> bool {
@@ -143,22 +230,26 @@ pub proof fn lemma_complete_run_exists() -> (s: Cluster::State<int, Option<int>>
     };
     Cluster::show::initialize(s0, log, 2);
 
-    // The coordinator forwards transaction 0 to proxy 0, and transaction 1 to proxy 1, naming
-    // proxy 0 as the source of `a`.
-    let txn0 = s0.coordinator.forward_txn(log, 0);
+    // The coordinator assigns both transactions their versions, then forwards transaction 0 to
+    // proxy 0, and transaction 1 to proxy 1, naming proxy 0 as the source of `a`.
+    let a1 = Cluster::State { coordinator: s0.coordinator.assign_versions(log), ..s0 };
+    Cluster::show::assign_versions(s0, a1);
+    let a2 = Cluster::State { coordinator: a1.coordinator.assign_versions(log), ..a1 };
+    Cluster::show::assign_versions(a1, a2);
+    let txn0 = a2.coordinator.forward_txn(log, 0, 0);
     let s1 = Cluster::State {
-        coordinator: s0.coordinator.assign_versions(log, 0),
-        sent: s0.sent.insert(Packet::Txn(txn0)),
-        ..s0
+        coordinator: a2.coordinator.record_owner(log, 0, 0),
+        sent: a2.sent.insert(Packet::Txn(txn0)),
+        ..a2
     };
-    Cluster::show::forward_txn(s0, s1, 0);
-    let txn1 = s1.coordinator.forward_txn(log, 1);
+    Cluster::show::forward_txn(a2, s1, 0, 0);
+    let txn1 = s1.coordinator.forward_txn(log, 1, 1);
     let s2 = Cluster::State {
-        coordinator: s1.coordinator.assign_versions(log, 1),
+        coordinator: s1.coordinator.record_owner(log, 1, 1),
         sent: s1.sent.insert(Packet::Txn(txn1)),
         ..s1
     };
-    Cluster::show::forward_txn(s1, s2, 1);
+    Cluster::show::forward_txn(s1, s2, 1, 1);
 
     // Proxy 0 waits on its own `a`; proxy 1 asks proxy 0 for it.
     let s3 = Cluster::State { proxies: s2.proxies.update(0, s2.proxies[0].handle_txn(txn0)), ..s2 };
@@ -209,7 +300,7 @@ pub proof fn lemma_complete_run_exists() -> (s: Cluster::State<int, Option<int>>
     };
     Cluster::show::execute(s8, s9, txn1, inputs1);
 
-    let b = seq![s0, s1, s2, s3, s3b, s4, s5, s6, s7, s8, s9];
+    let b = seq![s0, a1, a2, s1, s2, s3, s3b, s4, s5, s6, s7, s8, s9];
     assert(is_behavior(b) && b.last() == s9);
     assert(s9.sent.contains(result0) && s9.sent.contains(result1));
     lemma_version_step(log, 0);

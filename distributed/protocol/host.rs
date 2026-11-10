@@ -54,6 +54,18 @@ pub ghost struct ExecutionResult<R> {
     pub result: R,
 }
 
+impl<R> ExecutionResult<R> {
+    /// Its index `i` is in the log. If the transactions before `i` respect their access sets,
+    /// so does `i`, and this is `i`'s result in the serial run.
+    pub open spec fn is_serial<V>(self, log: Log<V, R>) -> bool {
+        &&& self.index < log.transactions.len()
+        &&& prefix_respects_access(log, self.index) ==> {
+            &&& prefix_respects_access(log, self.index + 1)
+            &&& self.result == serial_outputs(log)[self.index as int].result
+        }
+    }
+}
+
 /// A packet sent by the coordinator (`Txn`) or by a proxy.
 #[verifier::reject_recursive_types(V)]
 pub ghost enum Packet<V, R> {
@@ -63,12 +75,15 @@ pub ghost enum Packet<V, R> {
     Result(ExecutionResult<R>),
 }
 
-/// The coordinator: it assigns versions and forwards transactions in log order.
+/// The coordinator: it assigns versions in log order, and forwards a transaction once the
+/// producers of its inputs are forwarded.
 pub ghost struct Coordinator {
-    /// The number of transactions forwarded.
+    /// The number of transactions with assigned versions.
     pub next: nat,
     /// `versions[o]`: the version the next transaction declaring `o` reads.
     pub versions: IMap<ObjId, Version>,
+    /// `input_versions[i]`: the versions assigned to transaction `i`'s inputs.
+    pub input_versions: Map<nat, IMap<ObjId, Version>>,
     /// `owner[(o, v)]`: the proxy that will hold `o` at version `v`.
     pub owner: IMap<(ObjId, Version), Option<ProxyId>>,
 }
@@ -78,6 +93,7 @@ impl Coordinator {
         Coordinator {
             next: 0,
             versions: IMap::total(|o: ObjId| INITIAL_VERSION as nat),
+            input_versions: Map::empty(),
             owner: IMap::total(|ov: (ObjId, Version)| None),
         }
     }
@@ -86,30 +102,8 @@ impl Coordinator {
         self.next < log.transactions.len()
     }
 
-    /// The next transaction, for `proxy`, with the owner of each input another proxy will hold.
-    pub open spec fn forward_txn<V, R>(self, log: Log<V, R>, proxy: ProxyId) -> DistributedTxn<
-        V,
-        R,
-    > {
-        let access_set = log.transactions[self.next as int].access_set;
-        DistributedTxn {
-            proxy,
-            index: self.next,
-            transaction: log.transactions[self.next as int],
-            task: log.tasks[self.next as int],
-            input_versions: self.versions.restrict(access_set),
-            sources: IMap::total(
-                |o: ObjId|
-                    match self.owner[(o, self.versions[o])] {
-                        Some(q) if access_set.contains(o) && q != proxy => Some(q),
-                        _ => None,
-                    },
-            ),
-        }
-    }
-
-    /// Advance each declared object's version, and record `proxy` as the owner of the new versions.
-    pub open spec fn assign_versions<V, R>(self, log: Log<V, R>, proxy: ProxyId) -> Self {
+    /// Assign the next transaction its inputs' versions, and advance each of them.
+    pub open spec fn assign_versions<V, R>(self, log: Log<V, R>) -> Self {
         let access_set = log.transactions[self.next as int].access_set;
         Coordinator {
             next: self.next + 1,
@@ -121,14 +115,68 @@ impl Coordinator {
                         self.versions[o]
                     },
             ),
+            input_versions: self.input_versions.insert(
+                self.next,
+                self.versions.restrict(access_set),
+            ),
+            ..self
+        }
+    }
+
+    /// Transaction `index` has its versions, and each input above the initial version has an
+    /// owner: its producer is forwarded.
+    pub open spec fn can_forward_txn<V, R>(self, log: Log<V, R>, index: nat) -> bool {
+        &&& self.input_versions.contains_key(index)
+        &&& forall|o: ObjId| #[trigger]
+            log.transactions[index as int].access_set.contains(o) ==> {
+                let version = self.input_versions[index][o];
+                version == INITIAL_VERSION as nat || self.owner[(o, version)] is Some
+            }
+    }
+
+    /// Transaction `index`, for `proxy`, with the owner of each input another proxy will hold.
+    pub open spec fn forward_txn<V, R>(
+        self,
+        log: Log<V, R>,
+        index: nat,
+        proxy: ProxyId,
+    ) -> DistributedTxn<V, R> {
+        let (access_set, versions) = (
+            log.transactions[index as int].access_set,
+            self.input_versions[index],
+        );
+        DistributedTxn {
+            proxy,
+            index,
+            transaction: log.transactions[index as int],
+            task: log.tasks[index as int],
+            input_versions: versions,
+            sources: IMap::total(
+                |o: ObjId|
+                    match self.owner[(o, versions[o])] {
+                        Some(q) if access_set.contains(o) && q != proxy => Some(q),
+                        _ => None,
+                    },
+            ),
+        }
+    }
+
+    /// Record `proxy` as the owner of the versions transaction `index` produces.
+    pub open spec fn record_owner<V, R>(self, log: Log<V, R>, index: nat, proxy: ProxyId) -> Self {
+        let (access_set, versions) = (
+            log.transactions[index as int].access_set,
+            self.input_versions[index],
+        );
+        Coordinator {
             owner: IMap::total(
                 |ov: (ObjId, Version)|
-                    if access_set.contains(ov.0) && ov.1 == self.versions[ov.0] + 1 {
+                    if access_set.contains(ov.0) && ov.1 == versions[ov.0] + 1 {
                         Some(proxy)
                     } else {
                         self.owner[ov]
                     },
             ),
+            ..self
         }
     }
 }

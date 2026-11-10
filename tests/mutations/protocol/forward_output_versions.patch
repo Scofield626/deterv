@@ -2,12 +2,12 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -97,7 +97,7 @@
-             index: self.next,
-             transaction: log.transactions[self.next as int],
-             task: log.tasks[self.next as int],
--            input_versions: self.versions.restrict(access_set),
-+            input_versions: IMap::total(|o: ObjId| self.versions[o] + 1).restrict(access_set),
+@@ -150,7 +150,7 @@
+             index,
+             transaction: log.transactions[index as int],
+             task: log.tasks[index as int],
+-            input_versions: versions,
++            input_versions: IMap::total(|o: ObjId| versions[o] + 1).restrict(access_set),
              sources: IMap::total(
                  |o: ObjId|
-                     match self.owner[(o, self.versions[o])] {
+                     match self.owner[(o, versions[o])] {

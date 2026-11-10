@@ -2,7 +2,7 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -193,12 +193,12 @@
+@@ -238,12 +238,12 @@
      pub open spec fn can_reply(self, request: Request) -> bool {
          &&& self.requests.contains(request)
          &&& self.ready.contains((request.object, request.version))

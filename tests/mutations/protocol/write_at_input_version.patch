@@ -2,7 +2,7 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -240,7 +240,7 @@
+@@ -285,7 +285,7 @@
              store: IMap::total(
                  |o: ObjId|
                      if access_set.contains(o) {

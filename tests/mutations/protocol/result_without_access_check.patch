@@ -2,7 +2,7 @@
 diff --git a/distributed/protocol/host.rs b/distributed/protocol/host.rs
 --- a/distributed/protocol/host.rs
 +++ b/distributed/protocol/host.rs
-@@ -227,7 +227,6 @@
+@@ -272,7 +272,6 @@
                      value: inputs.get(o),
                  }
              }

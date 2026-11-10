@@ -1,6 +1,8 @@
 //! The protocol as one state machine: a coordinator, proxies, and the packets they have sent.
-//! Each transition is one atomic operation of one host. A proxy's transaction waits until each
-//! input version is ready: produced by the proxy, or fetched from the proxy the coordinator names.
+//! Each transition is one atomic operation of one host. The coordinator assigns versions in log
+//! order, and forwards a transaction once the producers of its inputs are forwarded. A proxy's
+//! transaction waits until each input version is ready: produced by the proxy, or fetched from
+//! the proxy the coordinator names.
 //! The invariant has one conjunct per kind of item: the coordinator's versions, a sent packet, a
 //! waiting transaction, a proxy's object. Every state of every behavior satisfies it.
 #![allow(non_snake_case)]
@@ -34,11 +36,18 @@ state_machine! {
         }
 
         transition! {
-            forward_txn(proxy: ProxyId) {
+            assign_versions() {
                 require(pre.coordinator.can_assign_versions(pre.log));
+                update coordinator = pre.coordinator.assign_versions(pre.log);
+            }
+        }
+
+        transition! {
+            forward_txn(index: nat, proxy: ProxyId) {
+                require(pre.coordinator.can_forward_txn(pre.log, index));
                 require(proxy < pre.proxies.len());
-                let txn = pre.coordinator.forward_txn(pre.log, proxy);
-                update coordinator = pre.coordinator.assign_versions(pre.log, proxy);
+                let txn = pre.coordinator.forward_txn(pre.log, index, proxy);
+                update coordinator = pre.coordinator.record_owner(pre.log, index, proxy);
                 update sent = pre.sent.insert(Packet::Txn(txn));
             }
         }
@@ -105,17 +114,20 @@ state_machine! {
         }
 
         /// The coordinator's versions are the serial versions after the transactions it has
-        /// forwarded.
+        /// assigned, and each assigned transaction has its serial input versions.
         #[invariant]
         pub fn coordinator_serial(&self) -> bool {
-            &&& self.coordinator.next <= self.log.transactions.len()
-            &&& self.coordinator.versions =~= versions_after(self.log, self.coordinator.next)
+            let (log, coordinator) = (self.log, self.coordinator);
+            &&& coordinator.next <= log.transactions.len()
+            &&& coordinator.versions =~= versions_after(log, coordinator.next)
+            &&& forall|i: nat| #[trigger] coordinator.input_versions.contains_key(i) ==> {
+                &&& i < log.transactions.len()
+                &&& coordinator.input_versions[i] == input_versions(log, i)
+            }
         }
 
         /// Each forwarded transaction is a log entry with its task and serial input versions; each
-        /// reply carries a serial copy. A result's index `i` is in the log; if the transactions
-        /// before `i` respect their access sets, it shows that `i` does too, and is `i`'s serial
-        /// result.
+        /// reply carries a serial copy; each result is serial.
         #[invariant]
         pub fn packets_serial(&self) -> bool {
             let log = self.log;
@@ -123,13 +135,7 @@ state_machine! {
                 Packet::Txn(txn) => txn.is_log_entry(log),
                 Packet::Request(_) => true,
                 Packet::Reply(reply) => is_serial_copy(log, reply.object, reply.copy),
-                Packet::Result(execution) => {
-                    &&& execution.index < log.transactions.len()
-                    &&& prefix_respects_access(log, execution.index) ==> {
-                        &&& prefix_respects_access(log, execution.index + 1)
-                        &&& execution.result == serial_outputs(log)[execution.index as int].result
-                    }
-                },
+                Packet::Result(execution) => execution.is_serial(log),
             }
         }
 
@@ -159,10 +165,14 @@ state_machine! {
                 #[trigger] post.proxies[p].store[o] == copy_after(log, 0, o) by {}
         }
 
-        #[inductive(forward_txn)]
-        pub fn forward_txn_inductive(pre: Self, post: Self, proxy: ProxyId) {
+        #[inductive(assign_versions)]
+        pub fn assign_versions_inductive(pre: Self, post: Self) {
             lemma_version_step(pre.log, pre.coordinator.next);
         }
+
+        /// The forwarded transaction is a log entry by `coordinator_serial`.
+        #[inductive(forward_txn)]
+        pub fn forward_txn_inductive(pre: Self, post: Self, index: nat, proxy: ProxyId) { }
 
         #[inductive(handle_txn)]
         pub fn handle_txn_inductive(pre: Self, post: Self, txn: DistributedTxn<V, R>) { }
@@ -239,8 +249,11 @@ pub proof fn lemma_invariant_always<V, R>(b: Seq<Cluster::State<V, R>>, k: int)
         lemma_invariant_always(b, k - 1);
         let (pre, post) = (b[k - 1], b[k]);
         case_on_next!{pre, post, Cluster::<V, R> => {
-            forward_txn(proxy) => {
-                Cluster::State::forward_txn_inductive(pre, post, proxy);
+            assign_versions() => {
+                Cluster::State::assign_versions_inductive(pre, post);
+            }
+            forward_txn(index, proxy) => {
+                Cluster::State::forward_txn_inductive(pre, post, index, proxy);
             }
             handle_txn(txn) => {
                 Cluster::State::handle_txn_inductive(pre, post, txn);
