@@ -148,14 +148,14 @@ pub proof fn lemma_complete_run_exists() -> (s: Cluster::State<int, Option<int>>
     let txn0 = s0.coordinator.forward_txn(log, 0);
     let s1 = Cluster::State {
         coordinator: s0.coordinator.assign_versions(log, 0),
-        sent: s0.sent.insert(Packet::DistributedTxn(txn0)),
+        sent: s0.sent.insert(Packet::Txn(txn0)),
         ..s0
     };
     Cluster::show::forward_txn(s0, s1, 0);
     let txn1 = s1.coordinator.forward_txn(log, 1);
     let s2 = Cluster::State {
         coordinator: s1.coordinator.assign_versions(log, 1),
-        sent: s1.sent.insert(Packet::DistributedTxn(txn1)),
+        sent: s1.sent.insert(Packet::Txn(txn1)),
         ..s1
     };
     Cluster::show::forward_txn(s1, s2, 1);

@@ -54,10 +54,10 @@ pub ghost struct ExecutionResult<R> {
     pub result: R,
 }
 
-/// A packet sent by the coordinator (`DistributedTxn`) or by a proxy.
+/// A packet sent by the coordinator (`Txn`) or by a proxy.
 #[verifier::reject_recursive_types(V)]
 pub ghost enum Packet<V, R> {
-    DistributedTxn(DistributedTxn<V, R>),
+    Txn(DistributedTxn<V, R>),
     Request(Request),
     Reply(Reply<V>),
     Result(ExecutionResult<R>),

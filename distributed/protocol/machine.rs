@@ -40,13 +40,13 @@ state_machine! {
                 require(proxy < pre.proxies.len());
                 let txn = pre.coordinator.forward_txn(pre.log, proxy);
                 update coordinator = pre.coordinator.assign_versions(pre.log, proxy);
-                update sent = pre.sent.insert(Packet::DistributedTxn(txn));
+                update sent = pre.sent.insert(Packet::Txn(txn));
             }
         }
 
         transition! {
             handle_txn(txn: DistributedTxn<V, R>) {
-                require(pre.sent.contains(Packet::DistributedTxn(txn)));
+                require(pre.sent.contains(Packet::Txn(txn)));
                 require(txn.proxy < pre.proxies.len());
                 let received = pre.proxies[txn.proxy as int].handle_txn(txn);
                 update proxies = pre.proxies.update(txn.proxy as int, received);
@@ -114,7 +114,7 @@ state_machine! {
         pub fn packets_serial(&self) -> bool {
             let log = self.log;
             forall|packet: Packet<V, R>| #[trigger] self.sent.contains(packet) ==> match packet {
-                Packet::DistributedTxn(txn) => txn.is_log_entry(log),
+                Packet::Txn(txn) => txn.is_log_entry(log),
                 Packet::Request(_) => true,
                 Packet::Reply(reply) => is_serial_copy(log, reply.object, reply.copy),
                 Packet::Result(execution) => {

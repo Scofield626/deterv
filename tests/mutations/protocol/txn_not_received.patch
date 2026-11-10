@@ -6,7 +6,7 @@ diff --git a/distributed/protocol/machine.rs b/distributed/protocol/machine.rs
  
          transition! {
              handle_txn(txn: DistributedTxn<V, R>) {
--                require(pre.sent.contains(Packet::DistributedTxn(txn)));
+-                require(pre.sent.contains(Packet::Txn(txn)));
                  require(txn.proxy < pre.proxies.len());
                  let received = pre.proxies[txn.proxy as int].handle_txn(txn);
                  update proxies = pre.proxies.update(txn.proxy as int, received);
