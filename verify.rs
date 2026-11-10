@@ -31,7 +31,7 @@
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
 //!
 //!   5. Distributed protocol (distributed/protocol/, specs and proofs only)
-//!      - spec           — transactions, object copies, and the serial reference functions
+//!      - spec           — the log, object copies, and the serial reference functions
 //!      - proof          — lemmas about the serial reference functions
 //!
 //! Files marked `verus::trusted` hold the trusted code.

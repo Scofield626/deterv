@@ -27,6 +27,41 @@ pub proof fn lemma_task_value_refinement<V, R>(
     }
 }
 
+/// Each task has one sequential output: its semantics on the values that the outputs before it
+/// leave, and its writes give the values after it.
+pub proof fn lemma_sequential_output_at<V, R>(
+    initial: IMap<ObjId, V>,
+    tasks: Seq<TaskSemantics<V, R>>,
+    i: int,
+)
+    ensures
+        sequential_outputs(initial, tasks).len() == tasks.len(),
+        0 <= i < tasks.len() ==> {
+            let outputs = sequential_outputs(initial, tasks);
+            let before = values_after(initial, outputs.take(i));
+            &&& outputs[i] == tasks[i](before)
+            &&& values_after(initial, outputs.take(i + 1)) == apply_writes(
+                before,
+                outputs[i].writes,
+            )
+        },
+    decreases tasks.len(),
+{
+    if tasks.len() > 0 {
+        let prefix = sequential_outputs(initial, tasks.drop_last());
+        lemma_sequential_output_at(initial, tasks.drop_last(), i);
+        if 0 <= i < tasks.len() {
+            let outputs = sequential_outputs(initial, tasks);
+            assert(outputs.take(i + 1).drop_last() =~= outputs.take(i));
+            if i < tasks.len() - 1 {
+                assert(outputs.take(i) =~= prefix.take(i));
+            } else {
+                assert(outputs.take(i) =~= prefix);
+            }
+        }
+    }
+}
+
 /// After `writes`, `obj` holds its last write, or its old value if unwritten.
 pub proof fn lemma_apply_writes_get<V>(values: IMap<ObjId, V>, writes: Seq<(ObjId, V)>, obj: ObjId)
     ensures

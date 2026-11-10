@@ -1,100 +1,90 @@
 //! Lemmas about the serial reference functions; none mentions protocol state.
 use super::spec::*;
-use crate::framework::proof::task::lemma_apply_writes_get;
+use crate::framework::proof::sequential::lemma_access_count_take;
+use crate::framework::proof::task::{lemma_apply_writes_get, lemma_sequential_output_at};
 use crate::framework::spec::task::*;
 use crate::framework::types::ObjId;
 use vstd::prelude::*;
 
 verus! {
 
-/// The serial run has one output per transaction. Transaction `i`'s output is its semantics on
-/// the state before it, and its writes give the state after it.
-pub proof fn lemma_serial_output_at<V, R>(c: Constants<V, R>, i: nat)
+/// Transaction `n` advances the version of each object it declares, and of no other.
+pub proof fn lemma_version_step<V, R>(log: Log<V, R>, n: nat)
+    requires
+        n < log.transactions.len(),
     ensures
-        serial_outputs(c).len() == c.log.len(),
-        i < c.log.len() ==> {
-            let output = serial_outputs(c)[i as int];
-            &&& output == (c.log[i as int].semantics)(state_after(c, i))
-            &&& state_after(c, i + 1) == apply_writes(state_after(c, i), output.writes)
-        },
-    decreases c.log.len(),
-{
-    if c.log.len() > 0 {
-        let prefix = Constants { log: c.log.drop_last(), ..c };
-        lemma_serial_output_at(prefix, i);
-        let semantics = c.log.map_values(|t: Transaction<V, R>| t.semantics);
-        assert(semantics.drop_last() =~= prefix.log.map_values(|t: Transaction<V, R>| t.semantics));
-        if i < c.log.len() {
-            let outputs = serial_outputs(c);
-            assert(outputs.take(i as int + 1).drop_last() =~= outputs.take(i as int));
-            if i < prefix.log.len() {
-                assert(outputs.take(i as int) =~= serial_outputs(prefix).take(i as int));
+        forall|o: ObjId| #[trigger]
+            version_after(log, n + 1, o) == if log.transactions[n as int].access_set.contains(o) {
+                version_after(log, n, o) + 1
             } else {
-                assert(outputs.take(i as int) =~= serial_outputs(prefix));
-            }
-        }
-    }
+                version_after(log, n, o)
+            },
+{
+    assert(log.transactions.take(n as int + 1).drop_last() =~= log.transactions.take(n as int));
 }
 
 /// An object's version never decreases along the log.
-proof fn lemma_version_monotone<V, R>(c: Constants<V, R>, n1: nat, n2: nat, o: ObjId)
+proof fn lemma_version_monotone<V, R>(log: Log<V, R>, n1: nat, n2: nat, o: ObjId)
     requires
-        n1 <= n2,
+        n1 <= n2 <= log.transactions.len(),
     ensures
-        version_after(c, n1, o) <= version_after(c, n2, o),
-    decreases n2,
+        version_after(log, n1, o) <= version_after(log, n2, o),
 {
-    if n1 < n2 {
-        lemma_version_monotone(c, n1, (n2 - 1) as nat, o);
-    }
+    let prefix = log.transactions.take(n2 as int);
+    lemma_access_count_take(prefix, n1 as int, o);
+    assert(prefix.take(n1 as int) =~= log.transactions.take(n1 as int));
 }
 
 /// An object's copies after two log prefixes are equal if their versions are, and the longer
 /// prefix respects its access sets.
-proof fn lemma_same_version_same_value<V, R>(c: Constants<V, R>, n1: nat, n2: nat, o: ObjId)
+proof fn lemma_same_version_same_value<V, R>(log: Log<V, R>, n1: nat, n2: nat, o: ObjId)
     requires
-        n1 <= n2 <= c.log.len(),
-        prefix_respects_access(c, n2),
-        copy_after(c, n1, o).version == copy_after(c, n2, o).version,
+        log.wf(),
+        n1 <= n2 <= log.transactions.len(),
+        prefix_respects_access(log, n2),
+        copy_after(log, n1, o).version == copy_after(log, n2, o).version,
     ensures
-        copy_after(c, n1, o) == copy_after(c, n2, o),
+        copy_after(log, n1, o) == copy_after(log, n2, o),
     decreases n2,
 {
     if n1 < n2 {
         let n = (n2 - 1) as nat;
-        lemma_version_monotone(c, n1, n, o);
-        lemma_same_version_same_value(c, n1, n, o);
-        lemma_serial_output_at(c, n);
-        lemma_apply_writes_get(state_after(c, n), serial_outputs(c)[n as int].writes, o);
+        lemma_version_monotone(log, n1, n, o);
+        lemma_version_step(log, n);
+        assert(version_after(log, n + 1, o) == version_after(log, n2, o));
+        lemma_same_version_same_value(log, n1, n, o);
+        lemma_sequential_output_at(log.initial, log.tasks, n as int);
+        lemma_apply_writes_get(state_after(log, n), serial_outputs(log)[n as int].writes, o);
     }
 }
 
 /// A serial copy of `o` at `o`'s version after the first `m` transactions holds `o`'s value
 /// after them, if they respect their access sets and `m` is the whole log or transaction `m`
 /// declares `o`.
-pub proof fn lemma_serial_copy_value<V, R>(
-    c: Constants<V, R>,
-    o: ObjId,
-    copy: ObjectCopy<V>,
-    m: nat,
-)
+pub proof fn lemma_serial_copy_value<V, R>(log: Log<V, R>, o: ObjId, copy: ObjectCopy<V>, m: nat)
     requires
-        m == c.log.len() || (m < c.log.len() && c.log[m as int].access_set.contains(o)),
-        prefix_respects_access(c, m),
-        is_serial_copy(c, o, copy),
-        copy.version == version_after(c, m, o),
+        log.wf(),
+        m == log.transactions.len() || (m < log.transactions.len()
+            && log.transactions[m as int].access_set.contains(o)),
+        prefix_respects_access(log, m),
+        is_serial_copy(log, o, copy),
+        copy.version == version_after(log, m, o),
     ensures
-        copy.value == state_after(c, m).get(o),
+        copy.value == state_after(log, m).get(o),
 {
     // A prefix that leaves `o` at the copy's version has at most `m` transactions, because an
     // access by transaction `m` advances the version; it leaves `o` as the first `m` do.
     assert forall|n: nat|
-        n <= c.log.len() && copy.version == #[trigger] copy_after(c, n, o).version implies n <= m
-        && copy_after(c, n, o) == copy_after(c, m, o) by {
+        n <= log.transactions.len() && copy.version == #[trigger] copy_after(
+            log,
+            n,
+            o,
+        ).version implies n <= m && copy_after(log, n, o) == copy_after(log, m, o) by {
         if n > m {
-            lemma_version_monotone(c, m + 1, n, o);
+            lemma_version_step(log, m);
+            lemma_version_monotone(log, m + 1, n, o);
         }
-        lemma_same_version_same_value(c, n, m, o);
+        lemma_same_version_same_value(log, n, m, o);
     }
 }
 
@@ -102,35 +92,47 @@ pub proof fn lemma_serial_copy_value<V, R>(
 /// respects its access set on `inputs`, it does on that state. If it does on that state, it
 /// produces its serial output on `inputs`, and its writes leave its declared objects at their
 /// values after `i`.
-pub proof fn lemma_output_is_serial<V, R>(c: Constants<V, R>, i: nat, inputs: IMap<ObjId, V>)
+pub proof fn lemma_output_is_serial<V, R>(log: Log<V, R>, i: nat, inputs: IMap<ObjId, V>)
     requires
-        i < c.log.len(),
-        values_agree_on(state_after(c, i), inputs, c.log[i as int].access_set),
+        log.wf(),
+        i < log.transactions.len(),
+        values_agree_on(state_after(log, i), inputs, log.transactions[i as int].access_set),
     ensures
-        respects_access(c.log[i as int], inputs) ==> respects_access(
-            c.log[i as int],
-            state_after(c, i),
+        respects_access(log.tasks[i as int], log.transactions[i as int].access_set, inputs)
+            ==> respects_access(
+            log.tasks[i as int],
+            log.transactions[i as int].access_set,
+            state_after(log, i),
         ),
-        respects_access(c.log[i as int], state_after(c, i)) ==> {
-            &&& (c.log[i as int].semantics)(inputs) == serial_outputs(c)[i as int]
+        respects_access(
+            log.tasks[i as int],
+            log.transactions[i as int].access_set,
+            state_after(log, i),
+        ) ==> {
+            &&& (log.tasks[i as int])(inputs) == serial_outputs(log)[i as int]
             &&& values_agree_on(
-                state_after(c, i + 1),
-                apply_writes(inputs, serial_outputs(c)[i as int].writes),
-                c.log[i as int].access_set,
+                state_after(log, i + 1),
+                apply_writes(inputs, serial_outputs(log)[i as int].writes),
+                log.transactions[i as int].access_set,
             )
         },
 {
-    let (t, state) = (c.log[i as int], state_after(c, i));
-    if respects_access(t, inputs) {
-        assert(values_agree_on(inputs, state, t.access_set));
-        assert forall|other: IMap<ObjId, V>| values_agree_on(state, other, t.access_set) implies (
-        t.semantics)(state) == (t.semantics)(other) by {
-            assert(values_agree_on(inputs, other, t.access_set));
+    let (task, access_set, state) = (
+        log.tasks[i as int],
+        log.transactions[i as int].access_set,
+        state_after(log, i),
+    );
+    if respects_access(task, access_set, inputs) {
+        assert(values_agree_on(inputs, state, access_set));
+        assert forall|other: IMap<ObjId, V>| values_agree_on(state, other, access_set) implies task(
+            state,
+        ) == task(other) by {
+            assert(values_agree_on(inputs, other, access_set));
         }
     }
-    lemma_serial_output_at(c, i);
-    let writes = serial_outputs(c)[i as int].writes;
-    assert forall|o: ObjId| #[trigger] t.access_set.contains(o) implies state_after(c, i + 1).get(o)
+    lemma_sequential_output_at(log.initial, log.tasks, i as int);
+    let writes = serial_outputs(log)[i as int].writes;
+    assert forall|o: ObjId| #[trigger] access_set.contains(o) implies state_after(log, i + 1).get(o)
         == apply_writes(inputs, writes).get(o) by {
         lemma_apply_writes_get(inputs, writes, o);
         lemma_apply_writes_get(state, writes, o);
