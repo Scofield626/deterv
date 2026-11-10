@@ -456,6 +456,37 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn failed_execution_does_not_publish_output() {
+        let controller = Arc::new(VersionedDependencyController::new());
+        let (_, outputs) = controller.get_prior_dependency_and_update(
+            controller.next_task_id(),
+            vec![(ObjId::new(1), SeqNum::new(INITIAL_VERSION))],
+            true,
+            false,
+        );
+        let (tx_results, mut rx_results) = channel(1);
+        let primary = PrimaryMessageProcessor {
+            id: 0,
+            store: Arc::default(),
+            tx_results,
+            tx_inter_proxy_replies: Arc::default(),
+            stateful_controller: controller,
+            pending_imports: Arc::default(),
+        };
+        let PrimaryToProxyMessage::CombinedTxn(transaction, required) =
+            txn(0, INITIAL_VERSION, None);
+        primary.spawn_stateful_txn(transaction, required);
+        drop(primary);
+        // Closing the last results sender synchronizes with the failed task's exit.
+        assert!(timeout(Duration::from_secs(1), rx_results.recv())
+            .await
+            .unwrap()
+            .is_none());
+        let mut notified = Box::pin(outputs[0].notified());
+        assert!(futures::poll!(notified.as_mut()).is_pending());
+    }
+
+    #[tokio::test]
     async fn version_mismatch_records_no_result() {
         let store = Arc::new(StateStore::default());
         store.commit_objects(&state(5, 3));
