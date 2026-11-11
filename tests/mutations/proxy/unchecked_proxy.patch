@@ -1,0 +1,14 @@
+# expect: distributed/proxy/mod.rs: precondition not satisfied
+diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
+--- a/distributed/proxy/mod.rs
++++ b/distributed/proxy/mod.rs
+@@ -218,9 +218,6 @@
+             final(self).store_view() == old(self).store_view(),
+             final(self).auth_ids() == old(self).auth_ids(),
+     {
+-        if request.from >= self.links.len() {
+-            return;
+-        }
+         let Some((cell, cap)) = self.slots.claim_take(
+             (request.obj, request.version),
+             self.auth_ids,

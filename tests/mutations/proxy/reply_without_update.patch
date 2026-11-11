@@ -1,0 +1,13 @@
+# expect: distributed/proxy/mod.rs: precondition not satisfied
+diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
+--- a/distributed/proxy/mod.rs
++++ b/distributed/proxy/mod.rs
+@@ -265,7 +265,7 @@
+             version: message.version,
+             authority: Tracked(self.authorities.borrow().handles.tracked_borrow(message.obj)),
+         };
+-        relay(&slot, message, &*cell, cap, &*self.store);
++        cell.publish_permit(cap, message.permit);
+     }
+ 
+     /// The event's own condition: it names no slot of the table and no earlier event.

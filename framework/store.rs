@@ -94,8 +94,8 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     pub uninterp spec fn id(&self) -> int;
 
     /// Trusted wrap of the instance a run starts on: its bytes are every object's initial value.
-    /// A run's authorities are used only at the instances of this store; `instance` wraps every
-    /// other one.
+    /// A run's authorities are used only at the instances of this store; `instance` and `genesis`
+    /// wrap every other one.
     #[verifier::external_body]
     pub fn new(store: S) -> (h: Self)
         ensures
@@ -111,6 +111,26 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         ensures
             forall|auth_id: AuthorityId, obj: ObjId, version: SeqNum| #[trigger]
                 h.value_at(auth_id, obj, version) == self.value_at(auth_id, obj, version),
+    {
+        StoreHandle { inner: store, _mode: std::marker::PhantomData }
+    }
+
+    /// Trusted wrap of another instance that starts with the bytes of this one, which `new` made:
+    /// it has this instance's values and holds the initial version of each object under its
+    /// authority in `auth_ids`. The bytes stay equal until that authority first writes the object.
+    #[verifier::external_body]
+    pub fn genesis(&self, store: S, Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>) -> (h: Self)
+        requires
+            holds_initial(self.id()),
+        ensures
+            forall|auth_id: AuthorityId, obj: ObjId, version: SeqNum| #[trigger]
+                h.value_at(auth_id, obj, version) == self.value_at(auth_id, obj, version),
+            forall|obj: ObjId| #[trigger]
+                auth_ids.contains_key(obj) ==> holds(
+                    h.id(),
+                    (obj, SeqNum { value: INITIAL_VERSION }),
+                    auth_ids[obj],
+                ),
     {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }

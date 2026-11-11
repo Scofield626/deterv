@@ -1,0 +1,12 @@
+# expect: distributed/proxy/mod.rs: precondition not satisfied
+diff --git a/distributed/proxy/spec.rs b/distributed/proxy/spec.rs
+--- a/distributed/proxy/spec.rs
++++ b/distributed/proxy/spec.rs
+@@ -95,7 +95,6 @@
+ ) -> bool {
+     &&& forall|obj: ObjId| #[trigger]
+         auth_ids.contains_key(obj) ==> {
+-            &&& holds(store.id(), (obj, SeqNum { value: INITIAL_VERSION }), auth_ids[obj])
+             &&& authorities.handles.contains_key(obj)
+             &&& authorities.handles[obj].constant() == (obj, auth_ids[obj])
+         }

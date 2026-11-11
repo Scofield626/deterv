@@ -1,0 +1,18 @@
+# expect: distributed/proxy/slots.rs: postcondition not satisfied
+diff --git a/distributed/proxy/slots.rs b/distributed/proxy/slots.rs
+--- a/distributed/proxy/slots.rs
++++ b/distributed/proxy/slots.rs
+@@ -128,9 +128,10 @@
+         proof {
+             use_type_invariant(&entry);
+         }
+-        let Entry { cell, publish, take } = entry;
+-        self.put(slot, Entry { cell: cell.clone(), publish, take: None });
+-        Some((cell, take?))
++        let (cell, publish, cap) = AuthorityCell::new(slot.0, slot.1, Ghost(auth_ids@[slot.0]), instance_id);
++        let cell = Arc::new(cell);
++        self.put(slot, Entry { cell: cell.clone(), publish: Some(publish), take: None });
++        Some((cell, cap))
+     }
+ 
+     /// Claim the publish capability of the slot's cell; a second claim gets nothing.

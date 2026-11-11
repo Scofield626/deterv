@@ -1,0 +1,13 @@
+# expect: distributed/proxy/mod.rs: precondition not satisfied
+diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
+--- a/distributed/proxy/mod.rs
++++ b/distributed/proxy/mod.rs
+@@ -376,7 +376,7 @@
+     let slot = RemoteSlot::<S> {
+         link: &links[request.from],
+         obj: request.obj,
+-        version: request.version,
++        version: SeqNum { value: 0 },
+         authority: Tracked(authority.borrow()),
+     };
+     relay(&*cell, ready, &slot, (), &*store);

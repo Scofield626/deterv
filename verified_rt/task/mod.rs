@@ -20,6 +20,7 @@ mod spawn;
 mod spec;
 
 pub use completion::TaskCompletion;
+pub(crate) use spawn::{collect_authority_handles, run_registered_task};
 pub(super) use spawn::{spawn_task_impl, Spawned};
 pub use spec::committed;
 use spec::successor_slots;

@@ -44,5 +44,17 @@ versioned_dependency reject_unheld_read holds\(self.id\(\), \(\*obj, permit.vers
 versioned_dependency reject_release_before_update holds\(store.id\(\), self.slot\(\), self.auth_id\(\)\)
 versioned_dependency reject_relay_across_stores b.can_release\(store, cap\)
 versioned_dependency reject_relabeled_permit authority.constant\(\) == \(obj, permit.auth_id\)
+genesis
+genesis reject_relabeled_read holds\(self.id\(\), \(\*obj, permit.version\(\)\), permit.auth_id\)
+genesis reject_later_authority holds\(self.id\(\), \(\*obj, permit.version\(\)\), permit.auth_id\)
+genesis reject_chained_genesis holds_initial\(self.id\(\)\)
+genesis reject_stale_read holds\(self.id\(\), \(\*obj, permit.version\(\)\), permit.auth_id\)
+genesis reject_stale_value $assert
+genesis reject_contradiction $assert
+proxy
+proxy reject_missing_initial_permit has_initial_permits\(spec.view\(\), initial@, old\(self\).auth_ids\(\)\)
+proxy reject_unknown_object old\(self\).auth_ids\(\).contains_key\(request.obj\)
+proxy reject_other_value carries\(old\(self\).store_view\(\), old\(self\).auth_ids\(\), message\)
+proxy reject_instance_without_genesis setup_ok\(\*store, requests@, links@, authorities@, auth_ids@\)
 EOF
 wait_jobs

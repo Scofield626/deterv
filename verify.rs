@@ -1,6 +1,6 @@
 //! Verified Deterministic Execution
 //!
-//! Five parts:
+//! Six parts:
 //!   1. Framework (framework/, shared by both runtimes)
 //!      - types              — ObjId, SeqNum, TaskId
 //!      - store              — trusted runtime store abstraction; which store holds a version
@@ -33,7 +33,12 @@
 //!      - link           — trusted channel between nodes
 //!      - RemoteSlot     — VersionedDependency of one (object, version) slot over a link
 //!
-//!   5. Theorems (theorems.rs)
+//!   5. Proxy (distributed/proxy/)
+//!      - Proxy          — one store instance that runs forwarded transactions with the
+//!                         pessimistic worker; inputs arrive through remote slots
+//!      - slots          — one cell per (object, version), with its unclaimed capabilities
+//!
+//!   6. Theorems (theorems.rs)
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
 //!
 //! Files marked `verus::trusted` hold the trusted code.
@@ -46,8 +51,9 @@ pub mod verified_rt;
 // Optimistic runtime (Verus-world, speculative epochs)
 pub mod verified_optimistic_rt;
 
-// Versioned dependency between the stores of two nodes
+// Versioned dependency between the stores of two nodes, and the proxy
 pub mod distributed {
+    pub mod proxy;
     pub mod versioned_dependency;
 }
 

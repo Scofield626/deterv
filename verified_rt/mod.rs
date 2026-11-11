@@ -82,6 +82,7 @@ pub mod vdc;
 pub use liveness::frontier;
 pub use pool::{PoolHandle, TrustedPool};
 pub use runtime::Runtime;
+pub(crate) use spec::Authorities;
 pub use store::InMemoryStore;
 pub use task::{TaskCompletion, TaskHandle};
 pub use vdc::{TaskSpec, VTaskId, VdcState};

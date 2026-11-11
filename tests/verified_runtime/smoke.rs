@@ -36,6 +36,7 @@ pub fn run_smoke_cli() {
         ("store_visibility", smoke_store_visibility()),
         ("access_rejection", smoke_access_rejection()),
         ("refinement_e2e", super::refinement::run_refinement_e2e()),
+        ("proxy_e2e", super::proxy_e2e::run_proxy_e2e()),
     ];
 
     let mut passed = 0usize;

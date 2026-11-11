@@ -28,7 +28,7 @@ use vstd::seq::Seq;
 verus! {
 
 /// Verified projection: clone task-local `Arc` handles into positional order.
-proof fn collect_authority_handles(
+pub(crate) proof fn collect_authority_handles(
     obj_versions: Seq<(ObjId, SeqNum)>,
     tracked authority_handles: &IMap<ObjId, Arc<ObjInvariant>>,
 ) -> (tracked result: Seq<Arc<ObjInvariant>>)
@@ -171,7 +171,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     }
 }
 
-async fn run_registered_task<
+pub(crate) async fn run_registered_task<
     S: CommitStore + 'static,
     R: Send + 'static,
     T: Task<S::Value, Output = R> + Send + 'static,

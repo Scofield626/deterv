@@ -2,7 +2,7 @@
 
 DeterV has separate Cargo and Verus build entry points.
 `lib.rs` exposes the unverified Tokio runtime to Cargo.
-`verify.rs` verifies the shared framework, async dependency runtime, optimistic runtime, versioned dependency between stores, and the top-level theorems with Verus.
+`verify.rs` verifies the shared framework, async dependency runtime, optimistic runtime, versioned dependency between stores, the proxy, and the top-level theorems with Verus.
 Test and benchmark binaries include those same source modules; they do not contain another implementation of the runtime.
 
 ## Code ownership
@@ -50,6 +50,9 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value entry per object |
 | `distributed/versioned_dependency/mod.rs` | `RemoteSlot`, the `VersionedDependency` of one version between two stores over a link |
 | `distributed/versioned_dependency/link.rs` | Trusted channel between nodes |
+| `distributed/proxy/mod.rs` | `Proxy`: one store instance that runs forwarded transactions with the pessimistic worker, asks other proxies for inputs, and relays slots to and from them |
+| `distributed/proxy/slots.rs` | The slot table: one cell per (object, version) of an instance, with its unclaimed capabilities |
+| `distributed/proxy/spec.rs` | What a proxy accepts and what it promises: requests, slot messages, initial permits, events, and a transaction's committed result |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/commit_store.rs` | `CommitStore` and `OptimisticCommitStore` traits shared by the runtimes |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
@@ -78,8 +81,9 @@ A file-level `verus::trusted` attribute classifies wholly trusted files instead;
 | `tests/verified_runtime/suite.rs`, `smoke.rs` | Verified runtime entry point and dependency-runtime tests | `scripts/verus-test.sh` |
 | `tests/verified_runtime/optimistic.rs` | Validation, retries, ordered commits, and epoch completion | Included in the smoke suite |
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
+| `tests/verified_runtime/proxy_e2e.rs` | Two proxies in one process: a transaction's input arrives through a remote slot, in each arrival order | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
-| `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, completion, or versioned dependency | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
+| `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, completion, versioned dependency, or the proxy | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
 | `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
 | `benches/compare.rs` | Offered-load comparison of verified and unverified pessimistic and optimistic runtimes, and Block-STM | `scripts/verus-compare.sh` |
 | `benches/support/optimistic.rs` | Epoch and Block-STM block adapters for the existing generated accesses, arrival schedule, and timing | Included by the comparison benchmark |

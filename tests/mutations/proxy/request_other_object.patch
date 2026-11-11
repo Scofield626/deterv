@@ -1,0 +1,13 @@
+# expect: distributed/proxy/mod.rs: precondition not satisfied
+diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
+--- a/distributed/proxy/mod.rs
++++ b/distributed/proxy/mod.rs
+@@ -152,7 +152,7 @@
+                 };
+                 if let Some(Some(to)) = hints.get(i) {
+                     if *to < self.requests.len() {
+-                        self.requests[*to].send(Request { obj, version, from: self.id });
++                        self.requests[*to].send(Request { obj: ObjId { id: 0 }, version, from: self.id });
+                     }
+                 }
+                 proof {
