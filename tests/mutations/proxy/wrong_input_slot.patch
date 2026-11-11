@@ -2,7 +2,7 @@
 diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
 --- a/distributed/proxy/mod.rs
 +++ b/distributed/proxy/mod.rs
-@@ -144,7 +144,7 @@
+@@ -140,7 +140,7 @@
                  }
              } else {
                  let Some((cell, Tracked(cap))) = self.slots.claim_take(

@@ -2,7 +2,7 @@
 //! T2 reads 11 and leaves 22, with the pessimistic worker on both instances.
 use std::sync::Arc;
 
-use crate::framework::permissions::{init_obj_invariant, Permit};
+use crate::framework::permissions::Permit;
 use crate::framework::spec::task::{Task, TaskOutput, TaskView};
 use crate::framework::store::{holds_initial, CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
@@ -47,9 +47,7 @@ impl Task<u64> for Step {
         } else {
             read + 1
         };
-        let mut writes = Vec::new();
-        writes.push((self.x, next));
-        (read, writes)
+        (read, vec![(self.x, next)])
     }
 }
 
@@ -57,9 +55,9 @@ impl Task<u64> for Step {
 /// links, and x's initial permit.
 #[verifier::reject_recursive_types(S)]
 pub struct TwoProxies<S: CommitStore> {
-    pub a: Proxy<S>,
-    pub b: Proxy<S>,
-    pub store_b: Arc<StoreHandle<S, ReadWrite>>,
+    pub pa: Proxy<S>,
+    pub pb: Proxy<S>,
+    pub b: Arc<StoreHandle<S, ReadWrite>>,
     pub requests: Arc<Vec<Link<Request>>>,
     pub links: Arc<Vec<Link<Message<S::Value>>>>,
     pub initial: Tracked<IMap<ObjId, Permit>>,
@@ -70,55 +68,46 @@ pub fn setup<S: CommitStore>(a: Arc<StoreHandle<S, ReadWrite>>, other: S, x: Obj
     requires
         holds_initial(a.id()),
     ensures
-        out.a.wf(),
-        out.b.wf(),
-        out.a.store_view() == *a,
-        out.b.store_view() == *out.store_b,
-        out.a.auth_ids() == out.b.auth_ids(),
-        out.a.auth_ids().contains_key(x),
+        out.pa.wf(),
+        out.pb.wf(),
+        out.pa.store_view() == *a,
+        out.pb.store_view() == *out.b,
+        out.pa.auth_ids() == out.pb.auth_ids(),
+        out.pa.auth_ids().contains_key(x),
         out.requests.len() == out.links.len() == 2,
         has_initial_permits(
             seq![(x, SeqNum { value: INITIAL_VERSION })],
             out.initial@,
-            out.a.auth_ids(),
+            out.pa.auth_ids(),
         ),
         forall|request: Request| #[trigger]
-            out.requests[0].predicate(request) ==> out.a.auth_ids().contains_key(request.obj),
+            out.requests[0].predicate(request) ==> out.pa.auth_ids().contains_key(request.obj),
         forall|message: Message<S::Value>| #[trigger]
-            out.links[1].predicate(message) ==> carries(*out.store_b, out.b.auth_ids(), message),
+            out.links[1].predicate(message) ==> carries(*out.b, out.pb.auth_ids(), message),
         forall|auth_id: AuthorityId, obj: ObjId, version: SeqNum| #[trigger]
-            out.store_b.value_at(auth_id, obj, version) == a.value_at(auth_id, obj, version),
+            out.b.value_at(auth_id, obj, version) == a.value_at(auth_id, obj, version),
 {
-    let tracked (authority, permit) = init_obj_invariant(x, SeqNum { value: INITIAL_VERSION }, 0);
-    let ghost auth_ids = IMap::<ObjId, AuthorityId>::empty().insert(x, permit.auth_id);
-    let tracked mut authorities = Authorities { handles: IMap::tracked_empty() };
-    let tracked mut initial = IMap::<ObjId, Permit>::tracked_empty();
-    proof {
-        authorities.handles.tracked_insert(x, Arc::new(authority));
-        initial.tracked_insert(x, permit);
-    }
-    let store_b = Arc::new(a.genesis(other, Ghost(auth_ids)));
-    let mut requests = Vec::new();
-    requests.push(Link::new(Ghost(|request: Request| auth_ids.contains_key(request.obj))));
-    requests.push(Link::new(Ghost(|request: Request| auth_ids.contains_key(request.obj))));
-    let mut links = Vec::new();
-    links.push(Link::new(Ghost(|message: Message<S::Value>| carries(*a, auth_ids, message))));
-    links.push(Link::new(Ghost(|message: Message<S::Value>| carries(*a, auth_ids, message))));
-    let (requests, links) = (Arc::new(requests), Arc::new(links));
+    let tracked (authorities, initial) = Authorities::new(ISet::empty().insert(x));
+    let ghost auth_ids = initial.map_values(|permit: Permit| permit.auth_id);
+    let b = Arc::new(a.genesis(other, Ghost(auth_ids)));
+    let for_requests = Ghost(|request: Request| auth_ids.contains_key(request.obj));
+    let for_messages = Ghost(|message: Message<S::Value>| carries(*a, auth_ids, message));
+    let requests = Arc::new(vec![Link::new(for_requests), Link::new(for_requests)]);
+    let links = Arc::new(vec![Link::new(for_messages), Link::new(for_messages)]);
     let authorities: Arc<Tracked<Authorities>> = Arc::new(Tracked(authorities));
     let ids = Ghost(auth_ids);
     let pa = Proxy::new(0, a, requests.clone(), links.clone(), authorities.clone(), ids);
-    let pb = Proxy::new(1, store_b.clone(), requests.clone(), links.clone(), authorities, ids);
-    TwoProxies { a: pa, b: pb, store_b, requests, links, initial: Tracked(initial) }
+    let pb = Proxy::new(1, b.clone(), requests.clone(), links.clone(), authorities, ids);
+    TwoProxies { pa, pb, b, requests, links, initial: Tracked(initial) }
 }
 
-fn access(x: ObjId, version: u64) -> (spec: Option<TaskSpec>)
+fn access(x: ObjId, version: u64) -> (spec: TaskSpec)
+    requires
+        version < MAX_VERSION,
     ensures
-        spec matches Some(spec) ==> spec.view() == seq![(x, SeqNum { value: version })],
+        spec.view() == seq![(x, SeqNum { value: version })],
 {
-    let mut access = Vec::new();
-    access.push((x, SeqNum { value: version }));
-    TaskSpec::try_new(access)
+    TaskSpec::try_new(vec![(x, SeqNum { value: version })]).unwrap()
 }
 
 /// T2 arrives first with the hint that proxy 0 has its input, then its request, T1, and the reply.
@@ -139,25 +128,14 @@ pub fn t1_then_t2<S: CommitStore<Value = u64> + 'static>(
             SeqNum { value: (INITIAL_VERSION + 2) as u64 },
         ) == Some(22u64),
 {
-    let TwoProxies { a: mut pa, b: mut pb, store_b: b, requests, links, initial } = setup(
-        a,
-        other,
-        x,
-    );
+    let TwoProxies { mut pa, mut pb, b, requests, links, initial } = setup(a, other, x);
     let ghost auth_ids = pa.auth_ids();
-    let (Some(first), Some(second)) = (
-        access(x, INITIAL_VERSION),
-        access(x, INITIAL_VERSION + 1),
-    ) else {
-        return None;
-    };
-    let mut hints = Vec::new();
-    hints.push(Some(0));
+    let (first, second) = (access(x, INITIAL_VERSION), access(x, INITIAL_VERSION + 1));
     let Some(h2) = pb.run(
         pool,
         2,
         second,
-        hints,
+        vec![Some(0)],
         Step { x, doubles: true },
         Tracked(IMap::tracked_empty()),
     ) else {
@@ -198,10 +176,8 @@ pub fn second_claimant<S: CommitStore<Value = u64> + 'static>(
     requires
         holds_initial(a.id()),
 {
-    let TwoProxies { b: mut pb, .. } = setup(a, other, x);
-    let Some(second) = access(x, INITIAL_VERSION + 1) else {
-        return false;
-    };
+    let TwoProxies { mut pb, .. } = setup(a, other, x);
+    let second = access(x, INITIAL_VERSION + 1);
     pb.request(pool, Request { obj: x, version: SeqNum { value: INITIAL_VERSION + 1 }, from: 0 });
     pb.run(
         pool,
@@ -233,11 +209,7 @@ fn start(x: ObjId) -> (
 fn arrive(batches: &[&[u8]]) -> bool {
     let x = ObjId { id: 1 };
     let (pool, a, other) = start(x);
-    let TwoProxies { a: mut pa, b: mut pb, store_b: b, requests, links, initial } = setup(
-        a.clone(),
-        other,
-        x,
-    );
+    let TwoProxies { mut pa, mut pb, b, requests, links, initial } = setup(a.clone(), other, x);
     let mut initial = Some(initial);
     let mut handles = [None, None];
     for batch in batches {
@@ -247,14 +219,14 @@ fn arrive(batches: &[&[u8]]) -> bool {
                 match event {
                     0 => Event::Transaction {
                         task_id: 1,
-                        spec: access(x, INITIAL_VERSION).unwrap(),
+                        spec: access(x, INITIAL_VERSION),
                         hints: vec![None],
                         body: Step { x, doubles: false },
                         initial: initial.take().unwrap(),
                     },
                     1 => Event::Transaction {
                         task_id: 2,
-                        spec: access(x, INITIAL_VERSION + 1).unwrap(),
+                        spec: access(x, INITIAL_VERSION + 1),
                         hints: vec![Some(0)],
                         body: Step { x, doubles: true },
                         initial: Tracked(IMap::tracked_empty()),

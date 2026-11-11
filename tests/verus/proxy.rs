@@ -36,7 +36,6 @@ pub fn callers<S: CommitStore + 'static, T: Task<S::Value> + Send + 'static>(
     requires
         old(proxy).wf(),
         has_initial_permits(spec.view(), initial@, old(proxy).auth_ids()),
-        spec.view().len() > 0 && spec.view()[0].1.value == INITIAL_VERSION,
         carries(old(proxy).store_view(), old(proxy).auth_ids(), message),
         old(proxy).auth_ids().contains_key(request.obj),
 {
@@ -64,13 +63,11 @@ pub fn another_proxy<S: CommitStore>(
     links: Arc<Vec<Link<Message<S::Value>>>>,
     authorities: Arc<Tracked<Authorities>>,
     auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
-) -> (proxy: Proxy<S>)
+) -> Proxy<S>
     requires
         holds_initial(a.id()),
         links.len() > 0,
         setup_ok(*a, requests@, links@, authorities@, auth_ids@),
-    ensures
-        proxy.wf(),
 {
     // An instance that holds nothing cannot give a transaction its initial versions.
     #[cfg(reject_instance_without_genesis)]

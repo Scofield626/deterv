@@ -2,7 +2,7 @@
 diff --git a/distributed/proxy/slots.rs b/distributed/proxy/slots.rs
 --- a/distributed/proxy/slots.rs
 +++ b/distributed/proxy/slots.rs
-@@ -128,9 +128,10 @@
+@@ -126,9 +126,10 @@
          proof {
              use_type_invariant(&entry);
          }

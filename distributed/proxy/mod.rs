@@ -80,9 +80,8 @@ impl<S: CommitStore> Proxy<S> {
         Proxy { id, store, slots: SlotTable::new(), requests, links, authorities, auth_ids }
     }
 
-    /// Run a forwarded transaction with the single-node worker. Its inputs are cells of this
-    /// instance and the initial permits it carries; `hints[i]` names a proxy to ask for input `i`.
-    /// If another claimant has one of its capabilities, it stops.
+    /// Run a forwarded transaction with the single-node worker; `hints[i]` names a proxy to ask for
+    /// input `i`. If another claimant has one of its capabilities, it stops.
     pub fn run<T: Task<S::Value> + Send + 'static>(
         &mut self,
         pool: &TrustedPool,
@@ -126,15 +125,12 @@ impl<S: CommitStore> Proxy<S> {
             next_publish_caps: Tracked(Seq::tracked_empty()),
         };
         let ghost mut ids = IMap::<ObjKey, InstanceId>::empty();
-        let mut i = 0;
-        while i < inputs.len()
+        for i in 0..inputs.len()
             invariant
-                i <= inputs.len(),
                 task_spec_well_formed(inputs@),
                 self.wf(),
                 has_initial_permits(inputs@, initial@, self.auth_ids@),
                 cells.matches(inputs@.take(i as int), self.auth_ids@, ids, self.store.id()),
-            decreases inputs.len() - i,
         {
             let (obj, version) = inputs[i];
             if version.value == INITIAL_VERSION {
@@ -172,7 +168,6 @@ impl<S: CommitStore> Proxy<S> {
             proof {
                 cells.next_publish_caps.borrow_mut().tracked_push(cap);
             }
-            i += 1;
         }
         let tracked handles = collect_authority_handles(
             inputs@,
@@ -232,12 +227,10 @@ impl<S: CommitStore> Proxy<S> {
         let tracked authority = self.authorities.borrow().handles.tracked_borrow(
             request.obj,
         ).clone();
-        let job = move || -> (future: LocalFuture<()>)
-            {
-                LocalFuture::new(
-                    send_slot(store, cell, cap, links, Tracked(authority), request, auth_ids),
-                )
-            };
+        let job = move ||
+            LocalFuture::new(
+                send_slot(store, cell, cap, links, Tracked(authority), request, auth_ids),
+            );
         pool.submit_detached(job);
     }
 
@@ -281,7 +274,7 @@ impl<S: CommitStore> Proxy<S> {
         }
     }
 
-    /// Handle `events` in their arrival order. Each transaction that gets a handle commits.
+    /// Handle `events` in their arrival order.
     pub fn deliver<T: Task<S::Value> + Send + 'static>(
         &mut self,
         pool: &TrustedPool,
@@ -327,32 +320,26 @@ impl<S: CommitStore> Proxy<S> {
                         body,
                     )),
         {
-            handles.push(
-                match event {
-                    Event::Transaction { task_id, spec, hints, body, initial } => self.run(
-                        pool,
-                        task_id,
-                        spec,
-                        hints,
-                        body,
-                        initial,
-                    ),
-                    Event::Request(request) => {
-                        self.request(pool, request);
-                        None
-                    },
-                    Event::Reply(message) => {
-                        self.reply(message);
-                        None
-                    },
+            let handle = match event {
+                Event::Transaction { task_id, spec, hints, body, initial } => {
+                    self.run(pool, task_id, spec, hints, body, initial)
                 },
-            );
+                Event::Request(request) => {
+                    self.request(pool, request);
+                    None
+                },
+                Event::Reply(message) => {
+                    self.reply(message);
+                    None
+                },
+            };
+            handles.push(handle);
         }
         handles
     }
 }
 
-/// Wait for the cell's permit, then relay it to the proxy that asked. An absent value sends nothing.
+/// Wait for the cell's permit, then relay it to the proxy that asked.
 async fn send_slot<S: CommitStore>(
     store: Arc<StoreHandle<S, ReadWrite>>,
     cell: Arc<AuthorityCell>,

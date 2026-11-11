@@ -46,8 +46,7 @@ pub fn clients<S: CommitStore<Value = u64>>(
     }
 
     // Write 11 to x at `a`, which advances x's permit.
-    let mut writes = Vec::new();
-    writes.push((x, 11));
+    let writes = vec![(x, 11)];
     let tracked mut authorities = Seq::tracked_empty();
     let tracked mut held = Seq::tracked_empty();
     proof {

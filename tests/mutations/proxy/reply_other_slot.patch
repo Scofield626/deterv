@@ -2,7 +2,7 @@
 diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
 --- a/distributed/proxy/mod.rs
 +++ b/distributed/proxy/mod.rs
-@@ -253,7 +253,7 @@
+@@ -246,7 +246,7 @@
              final(self).auth_ids() == old(self).auth_ids(),
      {
          let Some((cell, cap)) = self.slots.claim_publish(

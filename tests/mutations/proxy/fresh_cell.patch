@@ -2,7 +2,7 @@
 diff --git a/distributed/proxy/slots.rs b/distributed/proxy/slots.rs
 --- a/distributed/proxy/slots.rs
 +++ b/distributed/proxy/slots.rs
-@@ -129,8 +129,9 @@
+@@ -127,8 +127,9 @@
              use_type_invariant(&entry);
          }
          let Entry { cell, publish, take } = entry;

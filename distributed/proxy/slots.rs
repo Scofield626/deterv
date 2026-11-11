@@ -97,7 +97,6 @@ impl SlotTable {
         }
     }
 
-    /// Put the touched entry back.
     fn put(&mut self, slot: ObjKey, entry: Entry)
         ensures
             final(self).cells() == old(self).cells().insert(slot, entry.cell),
@@ -109,7 +108,6 @@ impl SlotTable {
     }
 
     /// Claim the take capability of the slot's cell; a second claim gets nothing.
-    /// A slot keeps its cell.
     pub fn claim_take(
         &mut self,
         slot: ObjKey,

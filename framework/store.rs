@@ -115,9 +115,8 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
 
-    /// Trusted wrap of another instance that starts with the bytes of this one, which `new` made:
-    /// it has this instance's values and holds the initial version of each object under its
-    /// authority in `auth_ids`. The bytes stay equal until that authority first writes the object.
+    /// Trusted wrap of another instance that starts with the bytes of this one, which `new` made;
+    /// they stay equal until an object's authority in `auth_ids` first writes it.
     #[verifier::external_body]
     pub fn genesis(&self, store: S, Ghost(auth_ids): Ghost<IMap<ObjId, AuthorityId>>) -> (h: Self)
         requires

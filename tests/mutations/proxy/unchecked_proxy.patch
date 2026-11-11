@@ -2,7 +2,7 @@
 diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
 --- a/distributed/proxy/mod.rs
 +++ b/distributed/proxy/mod.rs
-@@ -218,9 +218,6 @@
+@@ -213,9 +213,6 @@
              final(self).store_view() == old(self).store_view(),
              final(self).auth_ids() == old(self).auth_ids(),
      {

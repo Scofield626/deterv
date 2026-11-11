@@ -2,7 +2,7 @@
 diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
 --- a/distributed/proxy/mod.rs
 +++ b/distributed/proxy/mod.rs
-@@ -265,7 +265,7 @@
+@@ -258,7 +258,7 @@
              version: message.version,
              authority: Tracked(self.authorities.borrow().handles.tracked_borrow(message.obj)),
          };

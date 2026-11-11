@@ -106,12 +106,10 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
 
 - `StoreHandle<S, ReadWrite>::genesis` (`external_body`)
   Trusted predicate: the new handle has the same `value_at` as this one and holds the initial version of each object under its authority in `auth_ids`.
-  It requires `holds_initial` of this instance, which only `new` ensures, so it copies only the instance a run starts on.
-  Assumption: the wrapped store is another physical store with no other handle, and its bytes for each object of `auth_ids` equal that `new` instance's from the call until the object's authority in `auth_ids` first writes it at either instance.
-  The copy holds nothing for an authority outside `auth_ids`, and it cannot be copied again.
+  It requires `holds_initial` of this instance, which only `new` ensures, so it copies only a `new` instance.
+  Assumption: the wrapped store is another physical store with no other handle; at the call, its bytes for each object of `auth_ids` equal that `new` instance's, and the object's authority in `auth_ids` has not written it at any instance; they stay equal until that authority first writes it.
   After the run writes an object at the `new` instance, a later run's authority starts on those bytes there, while the copy still has the first ones.
-  If the copy held that authority's initial version, or could be copied under it, Verus would prove equal two reads that return different bytes.
-  `tests/verus/genesis.rs` rejects both, and a read at the copy under an advanced or a relabeled permit.
+  If the copy held that authority's initial version, or could be copied under it, Verus would prove equal two reads that return different bytes; `tests/verus/genesis.rs` rejects both.
   Downstream callers: the setup of every proxy but the first, whose instance `new` wraps; either gives the `holds` clause of `setup_ok`, which `Proxy::new` requires.
 
 - `StoreHandle<S, ReadWrite>::apply` (`external_body`)
@@ -169,7 +167,7 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
   It also requires a well-formed permit and the object's authority handle, whose constant names the object and the permit's authority; `commit_one` has the same requirement.
   A permit's `obj` field is a ghost label, so without the handle a permit of another object, relabeled, would write this object's bytes.
   Justification: `CommitStore::store_apply` with one write is an external runtime effect.
-  No task performs the write, so the store receives `TaskId::MAX`, the one task id that `Vdc::next_task_id` never allocates and `Proxy::run` refuses.
+  No task performs the write, so the store receives `TaskId::MAX`, the one task id that `Vdc::next_task_id` never allocates and `Proxy::run` refuses; no contract observes that refusal.
   Downstream callers: `RemoteSlot::take` in `distributed/versioned_dependency/`.
 
 - `StoreHandle<S, Optimistic>` operations (`external_body`) and `values` (`uninterp spec`)
@@ -464,7 +462,7 @@ A remote dependency is two relays, from the producer's cell into the remote slot
   A second receive of one sent message would give a second permit and lets Verus prove false; the queue blocks it, and a network transport must suppress duplicates.
   Messages may be delayed, reordered, or never received: the predicate is a fact about the message alone, so it holds at any later time, and a lost message only makes its consumer wait.
   Justification: the channel is a Crossbeam queue inside one process; a link between machines must keep the same assumptions.
-  Over TCP, the transport must deliver only messages that were sent on this link, and each at most once, also across a reconnect: a sender that resends a message whose acknowledgment was lost would duplicate its permit.
+  Over TCP, they must also hold across a reconnect: a sender that resends a message whose acknowledgment was lost would duplicate its permit.
   Downstream callers: `RemoteSlot::release` sends, and the destination node receives before it relays.
   A proxy also sends requests on a `Link<Request>`, whose messages have no tracked value; several proxies send on one link.
 
@@ -479,20 +477,15 @@ A `Proxy` owns one store instance and runs forwarded transactions on it with the
 No `requires` of `run` mentions `hints`, and `event_ok`, which `deliver` requires of each event, names no slot and no other event, so the claim holds for any hints and any arrival order.
 A wrong hint, a second claimant of a capability, or an absent value leaves a transaction waiting or stops it; none gives it a wrong value.
 
-The slot table keeps one cell per (object, version) with its unclaimed capabilities.
-Each claim returns the table's cell for the slot and keeps every other cell (`contains_pair`, `submap_of`), and a cell's protocol instance has one take and one publish capability, so a second claim of one kind gets nothing.
+Each claim returns the slot table's cell for the slot and keeps every other cell (`contains_pair`, `submap_of`), and the table holds each cell's only take and publish capability until its claim, so no claim can return a second one; no contract states that a second claim returns `None`.
 A transaction that stops drops the capabilities it claimed and the permits it carried, so later transactions on those slots wait; entries are never removed.
-`run` refuses `TaskId::MAX`, which `update_with_fetched` writes with; no contract observes that test, so no mutation covers it.
 
 - `assume(obeys_key_model::<ObjKey>())` in `SlotTable::touch` and `put`, in `slots.rs`
   Assumption: hashing is deterministic, runtime and logical equality agree, and cloning preserves the value, for the pair of `ObjId` and `SeqNum`; both derive `Hash`, `Eq`, and `Clone` over one `u64` field.
   The table uses the standard library's default hasher, which vstd specifies, so it needs no hasher assumption.
 
-The shell that receives messages and calls `deliver` is outside this module, and no node loop exists yet.
-A verified shell proves `event_ok` of each event; an unverified one is trusted to pass only a request that `requests[id].receive()` returned, a reply that `links[id].receive()` returned, and a transaction with its initial permits.
+No node loop exists yet; an unverified shell that calls `deliver` is trusted to pass only a request that `requests[id].receive()` returned, a reply that `links[id].receive()` returned, and a transaction with its initial permits.
 The claim does not cover liveness, crashes, duplicate delivery, the coordinator's version assignment, or the cluster's `DeterministicRuntime`.
-
-`tests/verus/proxy.rs` and the `proxy` mutations name the obligation each fails in `scripts/verus-negative-tests.sh` and in each patch's `# expect:` line.
 
 ### Test and benchmark harnesses
 
@@ -511,8 +504,7 @@ The refinement loop is a verified integration test: it spawns tasks accessing bo
 It also includes a task with no accesses, whose completion must still be recorded; the harness separately exercises a run with no tasks.
 The resulting agreement covers registered versions, completed task IDs, and serial results and stored values; the value part rests on the [task contract and storage assumptions](task-semantics.md).
 
-`tests/verified_runtime/proxy_e2e.rs` runs T1 on one proxy and T2 on another, with T2's input arriving through a remote slot.
-`setup`, `t1_then_t2`, and `second_claimant` are verified: Verus checks every handler precondition in them, and that T2 reads 11 and leaves 22 if x starts at 10.
+In `tests/verified_runtime/proxy_e2e.rs`, `setup`, `t1_then_t2`, and `second_claimant` are verified: Verus checks every handler precondition in them, and that T2 reads 11 and leaves 22 if x starts at 10.
 `start`, `arrive`, and `run_proxy_e2e` are `external_body`: they build the pool and both stores, choose the arrival orders, and compare results, and nothing checks that the stores they pass start with x = 10.
 
 Unverified closures become tasks through `Unchecked<F>` in `tests/support/runtime.rs`, the harness's one task adapter.

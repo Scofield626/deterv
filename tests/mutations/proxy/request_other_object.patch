@@ -2,7 +2,7 @@
 diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
 --- a/distributed/proxy/mod.rs
 +++ b/distributed/proxy/mod.rs
-@@ -152,7 +152,7 @@
+@@ -148,7 +148,7 @@
                  };
                  if let Some(Some(to)) = hints.get(i) {
                      if *to < self.requests.len() {
