@@ -67,7 +67,7 @@ An auditor reads these items as well:
 - `verified_optimistic_rt/speculation/spec.rs`: `invoked_as`, the view definition, and the `no_panic` assumption.
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` state and read views that `invoked_as` names.
 - `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
-- `distributed/proxy/`: `ends_committed`, `carries`, `has_initial_permits`, `setup_ok`, and `event_ok`, the views `store_view` and `auth_ids`, and the contracts of `Proxy::new`, `run`, `request`, `reply`, and `deliver`, which state what a proxy accepts and that each transaction it runs commits.
+- `distributed/proxy/`: `ends_committed`, `carries`, `has_initial_permits`, `setup_ok`, and `event_ok`, the views `store_view` and `auth_ids`, and the contracts of `Proxy::new`, `run`, `request`, `reply`, and `deliver`, which state what a proxy accepts and what a join of a transaction's handle returns.
 
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
 
