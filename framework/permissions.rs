@@ -52,6 +52,14 @@ impl Permit {
     }
 }
 
+/// The permit is well formed and carries the slot's object, version, and authority.
+pub open spec fn permit_for(p: Permit, slot: (ObjId, SeqNum), auth_id: AuthorityId) -> bool {
+    &&& p.wf()
+    &&& p.obj == slot.0
+    &&& p.version() == slot.1
+    &&& p.auth_id == auth_id
+}
+
 /// Create an object's shared invariant and its matching permit at the supplied version.
 ///
 /// The namespace controls which invariants a proof may open together.

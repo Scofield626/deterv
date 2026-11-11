@@ -1,9 +1,9 @@
 //! Store handles for exec-level `commit_effects` and optimistic epochs.
 use std::vec::Vec;
 
-use super::permissions::{Permit, PermitList};
+use super::permissions::{ObjInvariant, Permit, PermitList};
 use super::spec::task::{apply_writes, TaskView};
-use super::types::{AuthorityId, ObjId, SeqNum, TaskId};
+use super::types::{AuthorityId, ObjId, SeqNum, TaskId, INITIAL_VERSION};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
@@ -90,10 +90,27 @@ pub struct StoreHandle<S, Mode> {
 }
 
 impl<S: CommitStore> StoreHandle<S, ReadWrite> {
-    /// Stable handle identity; this does not describe mutable store contents.
+    /// Stable identity of the wrapped store; this does not describe mutable store contents.
     pub uninterp spec fn id(&self) -> int;
 
-    pub fn new(store: S) -> (h: Self) {
+    /// Trusted wrap of the store a run starts on: its bytes are every object's initial value.
+    #[verifier::external_body]
+    pub fn new(store: S) -> (h: Self)
+        ensures
+            forall|auth_id: AuthorityId, obj: ObjId| #[trigger]
+                holds(h.id(), auth_id, obj, SeqNum { value: INITIAL_VERSION }),
+    {
+        StoreHandle { inner: store, _mode: std::marker::PhantomData }
+    }
+
+    /// Trusted wrap of another node's store: it has this store's values and holds none of them
+    /// until `install` writes one.
+    #[verifier::external_body]
+    pub fn replica(&self, store: S) -> (h: Self)
+        ensures
+            forall|auth_id: AuthorityId, obj: ObjId, version: SeqNum| #[trigger]
+                h.value_at(auth_id, obj, version) == self.value_at(auth_id, obj, version),
+    {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
 
@@ -112,6 +129,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     /// Duplicated keys have no stored-value guarantee in the witness.
     /// Each held object's next version holds the task's last write to it,
     /// or its old value if unwritten; see `holds_writes`.
+    /// An unwritten object keeps its bytes, so the store must hold every permit's version.
     /// Two applications at one permit version would contradict that claim, so `apply` is visible
     /// only in `framework`, whose one call, in `commit_effects`, consumes the permits.
     #[verifier::external_body]
@@ -125,6 +143,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
             permits@.wf(),
             permits@.no_overflow(),
             objs_of(writes@).subset_of(permits@.objs()),
+            holds_all(self.id(), permits@.view()),
         ensures
             witness@.matches(self.id(), task_id, writes@),
             witness@.input_permits() == *permits@,
@@ -140,8 +159,9 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         Tracked::assume_new()
     }
 
-    /// The value an object holds at a version of its authority; `None` when absent.
+    /// The value an object has at a version of its authority; `None` when absent.
     /// The authority separates runs on one store, whose versions restart.
+    /// A store and its replicas have the same values; `holds` says whose bytes show one.
     pub uninterp spec fn value_at(
         &self,
         auth_id: AuthorityId,
@@ -149,8 +169,8 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         version: SeqNum,
     ) -> Option<S::Value>;
 
-    /// Faithful storage: at each permit's next version, its object holds its last write in
-    /// `writes`, or, if `writes` skips it, its value at the permit's version.
+    /// Faithful storage: at each permit's next version, the store holds its object, whose value
+    /// is its last write in `writes`, or, if `writes` skips it, its value at the permit's version.
     pub open spec fn holds_writes(
         &self,
         permits: Seq<Permit>,
@@ -160,7 +180,8 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
             0 <= i < permits.len() ==> {
                 let permit = #[trigger] permits[i];
                 let next = self.value_at(permit.auth_id, permit.obj, permit.version().next_spec());
-                next == if objs_of(writes).contains(permit.obj) {
+                &&& holds(self.id(), permit.auth_id, permit.obj, permit.version().next_spec())
+                &&& next == if objs_of(writes).contains(permit.obj) {
                     apply_writes(IMap::empty(), writes).get(permit.obj)
                 } else {
                     self.value_at(permit.auth_id, permit.obj, permit.version())
@@ -191,7 +212,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         self.inner.store_read(obj)
     }
 
-    /// Trusted read under a held permit.
+    /// Trusted read under a held permit, at a store that holds the permit's version.
     /// The exclusive permit fixes the version, so the value cannot change while it is held.
     #[verifier::external_body]
     pub fn read_held(&self, obj: &ObjId, Tracked(permit): Tracked<&Permit>) -> (result: Option<
@@ -199,11 +220,51 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     >)
         requires
             permit.obj == *obj,
+            holds(self.id(), permit.auth_id, *obj, permit.version()),
         ensures
             result == self.value_at(permit.auth_id, *obj, permit.version()),
     {
         self.inner.store_read(obj)
     }
+
+    /// Trusted write of a value received from another store, under the object's permit at the
+    /// value's version. The authority handle shows that the permit is this object's; the permit's
+    /// `obj` field is only a label.
+    /// The value is the object's value at that version, so only this store's bytes change.
+    /// No task writes it, so the store sees the one task id that no run allocates.
+    #[verifier::external_body]
+    pub fn install(
+        &self,
+        obj: ObjId,
+        value: S::Value,
+        Tracked(authority): Tracked<&ObjInvariant>,
+        Tracked(permit): Tracked<&Permit>,
+    )
+        requires
+            permit.wf(),
+            authority.constant() == (obj, permit.auth_id),
+            self.value_at(permit.auth_id, obj, permit.version()) == Some(value),
+        ensures
+            holds(self.id(), permit.auth_id, obj, permit.version()),
+    {
+        self.inner.store_apply(TaskId::MAX, &[(obj, value)]);
+    }
+}
+
+/// The store with identity `store` has, as its bytes for `obj`, the object's value at `version`
+/// of its authority. Only the holder of the permit at that version writes those bytes, so the
+/// fact lasts as long as that permit does.
+pub uninterp spec fn holds(store: int, auth_id: AuthorityId, obj: ObjId, version: SeqNum) -> bool;
+
+/// The store holds each permit's object at the permit's version.
+pub open spec fn holds_all(store: int, permits: Seq<Permit>) -> bool {
+    forall|i: int|
+        0 <= i < permits.len() ==> holds(
+            store,
+            (#[trigger] permits[i]).auth_id,
+            permits[i].obj,
+            permits[i].version(),
+        )
 }
 
 /// Optimistic storage operations; the `external_body` ones are trusted like `read` and `apply`.
@@ -286,7 +347,8 @@ pub struct TaskStore<'a, S: CommitStore> {
 impl<'a, S: CommitStore> TaskStore<'a, S> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
-        held_permits(*self.permits@, self.access@, self.auth_ids@, self.versions@)
+        &&& held_permits(*self.permits@, self.access@, self.auth_ids@, self.versions@)
+        &&& holds_all(self.store.id(), *self.permits@)
     }
 
     pub(crate) fn new(
@@ -298,6 +360,7 @@ impl<'a, S: CommitStore> TaskStore<'a, S> {
     ) -> (view: Self)
         requires
             held_permits(*permits@, access@, auth_ids@, versions@),
+            holds_all(store.id(), *permits@),
         ensures
             view.state() == store.values_at(auth_ids@, versions@),
     {

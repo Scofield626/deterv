@@ -167,6 +167,8 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         -> Tracked<StoreWitness<S::Value>>;
     fn read(&self, obj: &ObjId) -> Option<S::Value>;
     fn read_held(&self, obj: &ObjId, permit: Tracked<&Permit>) -> Option<S::Value>;
+    fn install(&self, obj: ObjId, value: S::Value, authority: Tracked<&ObjInvariant>,
+        permit: Tracked<&Permit>); // a value received from another store
 }
 ```
 

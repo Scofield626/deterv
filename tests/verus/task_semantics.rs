@@ -6,7 +6,7 @@ use framework::commit::{commit_effects, permits_match_invariants};
 use framework::permissions::{ObjInvariant, Permit, PermitList};
 use framework::proof::task::lemma_task_value_refinement;
 use framework::spec::task::*;
-use framework::store::{CommitStore, ReadWrite, StoreHandle, StoreWitness};
+use framework::store::{holds, holds_all, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use framework::types::{ObjId, TaskId};
 use std::sync::Arc;
 use vstd::prelude::*;
@@ -69,6 +69,8 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
 ) -> (out: (u64, Tracked<StoreWitness<u64>>, Ghost<TaskExecution<u64, u64>>))
     requires
         source_permit@.obj == task.source,
+        holds(store.id(), source_permit@.auth_id, task.source, source_permit@.version()),
+        holds_all(store.id(), permits.view()),
         permits.wf(),
         permits.objs().contains(task.destination),
         permits.no_overflow(),

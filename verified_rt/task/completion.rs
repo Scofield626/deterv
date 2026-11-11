@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use crate::framework::commit::CommittedEffects;
-use crate::framework::permissions::PermitList;
+use crate::framework::permissions::{permit_for, PermitList};
+use crate::framework::store::holds_all;
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, distinct_slots, AuthorityCell, Receipt};
-use crate::verified_rt::authority_protocol::{permit_for, AuthorityProtocol};
+use crate::verified_rt::authority_protocol::AuthorityProtocol;
 use vstd::imap::IMap;
 use vstd::prelude::*;
 use vstd::seq::Seq;
@@ -62,9 +63,11 @@ pub(super) fn publish_successor_cells<V>(
             0 <= i < cells.len() ==> publish_caps_in[i].instance_id() == cells@[i].inst_id(),
         forall|i: int|
             #![auto]
-            0 <= i < cells.len() ==> committed.permits().view()[i].obj == cells@[i].slot().0
+            0 <= i < cells.len() ==> cells@[i].store() == store_id
+                && committed.permits().view()[i].obj == cells@[i].slot().0
                 && committed.permits().view()[i].version() == cells@[i].slot().1
                 && committed.permits().view()[i].auth_id == cells@[i].auth_id(),
+        holds_all(store_id, committed.permits().view()),
         distinct_slots(cells@),
     ensures
         done@.task_id() == task_id,
@@ -98,7 +101,8 @@ pub(super) fn publish_successor_cells<V>(
                     permit_seq[j],
                     cells@[j].slot(),
                     cells@[j].auth_id(),
-                ),
+                ) && cells@[j].store() == store_id,
+            holds_all(store_id, permit_seq),
             distinct_slots(cells@),
             // Every published cell has its receipt, and every receipt has its cell.
             forall|j: int|

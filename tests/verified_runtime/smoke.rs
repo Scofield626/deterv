@@ -187,6 +187,7 @@ fn new_test_cell() -> (
         obj_id(0),
         seq_num(2),
         Ghost(permit.auth_id),
+        Ghost(0),
     );
     (cell, publish_cap, take_cap, Tracked(permit))
 }

@@ -23,7 +23,7 @@
 //! create permits. Scheduling and notification delivery are separate progress assumptions.
 use verus_state_machines_macros::tokenized_state_machine;
 
-use crate::framework::permissions::Permit;
+use crate::framework::permissions::{permit_for, Permit};
 use crate::framework::types::*;
 use vstd::prelude::*;
 
@@ -34,14 +34,6 @@ pub enum AuthorityPhase {
     Pending,
     Ready,
     Taken,
-}
-
-/// The permit is well formed and carries the slot's object, version, and authority.
-pub open spec fn permit_for(p: Permit, slot: (ObjId, SeqNum), auth_id: AuthorityId) -> bool {
-    &&& p.wf()
-    &&& p.obj == slot.0
-    &&& p.version() == slot.1
-    &&& p.auth_id == auth_id
 }
 
 } // verus!

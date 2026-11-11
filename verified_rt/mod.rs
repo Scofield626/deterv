@@ -41,6 +41,8 @@
 //! verified `publish` transition in the atomic store that sets the cell's ready bit, and
 //! `wait_and_take` runs the verified `take` transition in the atomic swap that clears it
 //! (its permit content proven from `wf_authority_content`, not from the wakeup).
+//! Every cell belongs to the runtime's store: publication requires the store to hold the
+//! slot, and a take returns that fact with the permit, so the worker's reads are justified.
 //! `publish_cap` / `take_cap` tokens come from the verified `AuthorityProtocol`
 //! state machine, which enforces the full `Pending -> Ready(Permit) -> Taken`
 //! lifecycle; the cell's atomic invariant holds the `phase` token.

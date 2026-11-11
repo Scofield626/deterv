@@ -1,0 +1,12 @@
+# expect: framework/handoff.rs: use of moved value
+diff --git a/framework/handoff.rs b/framework/handoff.rs
+--- a/framework/handoff.rs
++++ b/framework/handoff.rs
+@@ -76,6 +76,7 @@
+         a.destination() == store.id(),
+         b.source() == store.id(),
+ {
++    let _ = a.take(store, ready);
+     b.release(store, cap, a.take(store, ready))
+ }
+ 

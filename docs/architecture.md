@@ -2,7 +2,7 @@
 
 DeterV has separate Cargo and Verus build entry points.
 `lib.rs` exposes the unverified Tokio runtime to Cargo.
-`verify.rs` verifies the shared framework, async dependency runtime, optimistic runtime, and the top-level theorems with Verus.
+`verify.rs` verifies the shared framework, async dependency runtime, optimistic runtime, version handoff between stores, and the top-level theorems with Verus.
 Test and benchmark binaries include those same source modules; they do not contain another implementation of the runtime.
 
 ## Code ownership
@@ -20,8 +20,9 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/proof/history.rs` | The append lemma and the bridge from `replay` to `values_after` |
 | `framework/gsm.rs` | Object-version protocol |
 | `framework/permissions.rs` | Exclusive `Permit` ownership and per-object invariants |
+| `framework/handoff.rs` | `Handoff`, the contract for passing one version's permit from one store to another, and `relay` |
 | `framework/commit.rs` | Apply writes, advance permits, and bind application evidence |
-| `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, the access-checked `TaskStore` view, and local application witness |
+| `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, which store holds a version, the access-checked `TaskStore` view, and local application witness |
 | `verified_rt/spec.rs` | Shared authority handles, their agreement with the controller, and the views used by refinement |
 | `verified_rt/refinement.rs` | Derive sequential results and stored values from joined workers' proofs |
 | `verified_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` joins tasks under a frontier invariant, then applies `lemma_serial_values` |
@@ -35,7 +36,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_rt/vdc/task_spec.rs` | Task input validation |
 | `verified_rt/vdc/spec.rs` | Task-input and registered-view specifications; `VdcState` and its transitions |
 | `verified_rt/vdc/proof.rs` | Lemmas over task input, the registered view, and the registration log |
-| `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits |
+| `verified_rt/authority_protocol.rs`, `authority_cell.rs` | One-shot transfer of exact permits inside one store; the cell's `Handoff` implementation |
 | `verified_rt/pool.rs`, `signal.rs`, `store.rs` | Worker completion contracts, async signals, and shared store state |
 | `verified_optimistic_rt/mod.rs` | Public epoch output and the closed views over its private completion evidence |
 | `verified_optimistic_rt/spec.rs` | Committed-execution predicates and their history projection, shared by the validator and serial refinement |
@@ -47,6 +48,8 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `verified_optimistic_rt/runtime.rs` | One run handle: pool, shared store, epoch-local committed store, and the in-flight epoch; `submit` queues a task and, once the epoch reaches its size, seals it and returns its results; the `DeterministicRuntime` implementation, whose `finish` seals a partial epoch |
 | `verified_optimistic_rt/validation.rs` | Check that the epoch-local committed store holds no object in the read set |
 | `verified_optimistic_rt/store.rs` | Trusted sharded `HashMap` storage with one value entry per object |
+| `distributed/handoff/mod.rs` | `LinkSlot`, the `Handoff` of one version between two stores over a link |
+| `distributed/handoff/link.rs` | Trusted channel between nodes |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
 | `shared/commit_store.rs` | `CommitStore` and `OptimisticCommitStore` traits shared by the runtimes |
 | `shared/fxhash.rs` | One ordinary Rust hasher source shared by the runtimes |
@@ -76,7 +79,7 @@ A file-level `verus::trusted` attribute classifies wholly trusted files instead;
 | `tests/verified_runtime/optimistic.rs` | Validation, retries, ordered commits, and epoch completion | Included in the smoke suite |
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
-| `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, or completion | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
+| `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, completion, or link messages | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
 | `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
 | `benches/compare.rs` | Offered-load comparison of verified and unverified pessimistic and optimistic runtimes, and Block-STM | `scripts/verus-compare.sh` |
 | `benches/support/optimistic.rs` | Epoch and Block-STM block adapters for the existing generated accesses, arrival schedule, and timing | Included by the comparison benchmark |

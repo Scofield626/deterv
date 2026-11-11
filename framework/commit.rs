@@ -1,6 +1,6 @@
 //! Apply task writes and advance the permits that authorize them.
 use super::permissions::*;
-use super::store::{objs_of, CommitStore, ReadWrite, StoreHandle, StoreWitness};
+use super::store::{holds_all, objs_of, CommitStore, ReadWrite, StoreHandle, StoreWitness};
 use super::types::*;
 use std::sync::Arc;
 use std::vec::Vec;
@@ -54,7 +54,8 @@ impl<V> CommittedEffects<V> {
 
 /// Apply the task's writes, then advance every held permit by one version.
 ///
-/// The caller must hold a permit for every written object.
+/// The caller must hold a permit for every written object, and the store must hold every
+/// permit's version; it then holds every advanced version.
 /// Returned permits preserve their order, object identities, and authority identities.
 /// Each object advances separately; the task's commit is not one atomic operation.
 /// The storage implementation supplies trusted evidence for uniquely keyed writes.
@@ -70,6 +71,7 @@ pub fn commit_effects<S: CommitStore>(
         objs_of(writes@).subset_of(permits.objs()),
         permits.no_overflow(),
         permits_match_invariants(*invariants, permits),
+        holds_all(store.id(), permits.view()),
     ensures
         result.permits().advanced_from(permits),
         result.matches(store.id(), task_id, writes@),

@@ -1,7 +1,6 @@
 //! Verified loop driver: arbitrary-length two-object access chains plus an empty-footprint task.
 use std::sync::Arc;
 
-use super::runtime::DirectStore;
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::log_task_ids;
 use crate::framework::spec::task::{Task, TaskOutput, TaskView};
@@ -44,12 +43,13 @@ impl Task<u64> for Step {
 
 /// Construction only; carries no history, execution, or completion claims.
 #[verifier::external_body]
-fn e2e_pool_store(workers: usize) -> (TrustedPool, Arc<DirectStore>) {
-    (TrustedPool::new(workers), Arc::new(StoreHandle::new(InMemoryStore::new())))
+fn e2e_pool_store(workers: usize) -> (TrustedPool, InMemoryStore<u64>) {
+    (TrustedPool::new(workers), InMemoryStore::new())
 }
 
 pub fn run_refinement_e2e() -> bool {
     let (pool, store) = e2e_pool_store(1);
+    let store = Arc::new(StoreHandle::new(store));
     let mut rt = Runtime::<InMemoryStore<u64>, Step>::new(pool, store, &Vec::new());
     let results = rt.finish();
     results.len() == 0 && run_refinement_chain(3) && run_refinement_chain(0)
@@ -66,6 +66,7 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     let x = ObjId { id: 1 };
     let y = ObjId { id: 2 };
     let (pool, store) = e2e_pool_store(2);
+    let store = Arc::new(StoreHandle::new(store));
     let mut objects = Vec::new();
     objects.push(x);
     objects.push(y);

@@ -43,12 +43,13 @@ pub(crate) struct TaskCells {
 
 impl TaskCells {
     /// Positional agreement between task inputs, cells, and their owned capabilities.
-    /// `ids` holds the recorded cell of each slot.
+    /// `ids` holds the recorded cell of each slot, and every cell belongs to `store`.
     pub(crate) open spec fn matches(
         &self,
         inputs: Seq<ObjKey>,
         auth_ids: IMap<ObjId, AuthorityId>,
         ids: IMap<ObjKey, InstanceId>,
+        store: int,
     ) -> bool {
         &&& self.prior_cells.len() == inputs.len()
         &&& self.next_cells.len() == inputs.len()
@@ -68,37 +69,41 @@ impl TaskCells {
                     && self.prior_cells[i].accepts_input(
                     self.prior_take_caps@[i],
                     self.initial_permits@,
+                    store,
                 )
                 &&& self.next_cells[i].slot() == (inputs[i].0, inputs[i].1.next_spec())
                 &&& self.next_cells[i].auth_id() == auth_ids[inputs[i].0]
+                &&& self.next_cells[i].store() == store
                 &&& self.next_publish_caps@[i].instance_id() == self.next_cells[i].inst_id()
             }
     }
 }
 
 impl Vdc {
-    /// Register the task: claim each predecessor and create its successor, in task-input order,
-    /// then record the task and hand over the initial permits of the objects it registers first.
+    /// Register the task: claim each predecessor and create its successor in `store`, in task-input
+    /// order, then record the task and hand over the initial permits of the objects it registers first.
     pub(crate) fn register_task(
         &mut self,
         task: VTaskId,
         task_spec: &TaskSpec,
         Tracked(state): Tracked<&mut VdcState>,
+        store: Ghost<int>,
     ) -> (result: TaskCells)
         requires
-            old(self).cells_match(*old(state)),
+            old(self).cells_match(*old(state), store@),
             old(state).wf(),
             spawn_requires(*old(state), task.id(), task_spec.view()),
         ensures
-            self.cells_match(*state),
+            self.cells_match(*state, store@),
             self.next_id() == old(self).next_id(),
             registered_task(*old(state), *state, task.id(), task_spec.view()),
-            result.matches(task_spec.view(), old(state).auth_ids(), old(state).cells()),
+            result.matches(task_spec.view(), old(state).auth_ids(), old(state).cells(), store@),
             forall|i: int|
                 #![trigger result.prior_cells[i]]
                 0 <= i < result.prior_cells.len() ==> result.prior_cells[i].accepts_input(
                     result.prior_take_caps@[i],
                     result.initial_permits@,
+                    store@,
                 ),
             state.registered_outputs(task.id(), cell_ids(result.next_cells@)),
     {
@@ -130,11 +135,12 @@ impl Vdc {
                     #![auto]
                     objs_of(inputs@).contains(obj) ==> auth_ids.contains_key(obj),
                 self.next_id() == next_id,
-                cells.matches(inputs@.take(i as int), auth_ids, state.cells()),
+                cells.matches(inputs@.take(i as int), auth_ids, state.cells(), store@),
                 self.pending_matches(
                     registered_after(versions, inputs@.take(i as int)),
                     auth_ids,
                     state.cells().union_prefer_right(cell_ids(cells.next_cells@)),
+                    store@,
                 ),
             decreases inputs.len() - i,
         {
@@ -163,6 +169,7 @@ impl Vdc {
             let (cell, Tracked(publish_cap)) = self.create_successor(
                 successor,
                 Ghost(auth_ids[obj]),
+                store,
             );
             cells.next_cells.push(cell);
             proof {
@@ -183,6 +190,7 @@ impl Vdc {
                 0 <= i < cells.prior_cells.len() implies cells.prior_cells[i].accepts_input(
                 cells.prior_take_caps@[i],
                 initial,
+                store@,
             ) by {
                 lemma_registered_entry(versions, task_spec.view(), i);
                 if cells.prior_cells[i] is Initial {

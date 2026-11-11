@@ -1,0 +1,13 @@
+# expect: distributed/handoff/mod.rs: precondition not satisfied
+diff --git a/distributed/handoff/mod.rs b/distributed/handoff/mod.rs
+--- a/distributed/handoff/mod.rs
++++ b/distributed/handoff/mod.rs
+@@ -90,7 +90,7 @@
+     /// An absent object has no value to install, so nothing is sent.
+     fn release(&self, store: &StoreHandle<S, ReadWrite>, cap: (), permit: Tracked<Permit>) {
+         if let Some(value) = store.read_held(&self.obj, Tracked(permit.borrow())) {
+-            self.link.send(Message { obj: self.obj, version: self.version, value, permit });
++            self.link.send(Message { obj: self.obj, version: SeqNum { value: 0 }, value, permit });
+         }
+     }
+ 

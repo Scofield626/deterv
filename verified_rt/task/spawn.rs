@@ -6,15 +6,15 @@ use super::completion::{publish_successor_cells, TaskCompletion};
 use super::spec::committed;
 use super::TaskHandle;
 use crate::framework::commit::commit_effects;
-use crate::framework::permissions::{ObjInvariant, Permit, PermitList};
+use crate::framework::permissions::{permit_for, ObjInvariant, Permit, PermitList};
 use crate::framework::proof::task::lemma_apply_writes_get;
 use crate::framework::spec::task::{apply_writes, reads_determine_output, Task};
 use crate::framework::store::{
-    objs_of, reject_access, writes_within_access, CommitStore, ReadWrite, StoreHandle, TaskStore,
+    holds_all, objs_of, reject_access, writes_within_access, CommitStore, ReadWrite, StoreHandle,
+    TaskStore,
 };
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, PriorCell};
-use crate::verified_rt::authority_protocol::permit_for;
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
 use crate::verified_rt::spec::{agrees, Authorities};
 use crate::verified_rt::vdc::{
@@ -81,10 +81,10 @@ pub(in crate::verified_rt) fn spawn_task_impl<
 ) -> (result: Spawned<S, T>)
     requires
         old(vdc_state).wf(),
-        agrees(*old(vdc), *old(vdc_state), *authorities),
+        agrees(*old(vdc), *old(vdc_state), *authorities, store.id()),
         spawn_requires(*old(vdc_state), task.id(), task_spec.view()),
     ensures
-        agrees(*vdc, *vdc_state, *authorities),
+        agrees(*vdc, *vdc_state, *authorities, store.id()),
         registered_task(*old(vdc_state), *vdc_state, task.id(), task_spec.view()),
         // Both branches submit the worker, so the registered task can run.
         match result {
@@ -103,7 +103,7 @@ pub(in crate::verified_rt) fn spawn_task_impl<
     proof {
         use_type_invariant(&task_spec);
     }
-    let cells = vdc.register_task(task, &task_spec, Tracked(vdc_state));
+    let cells = vdc.register_task(task, &task_spec, Tracked(vdc_state), Ghost(store.id()));
     let tracked authority_handles = collect_authority_handles(
         task_spec.view(),
         &authorities.handles,
@@ -185,7 +185,7 @@ async fn run_registered_task<
 ) -> (result: (R, Tracked<TaskCompletion>))
     requires
         task_spec_well_formed(obj_versions@),
-        cells.matches(obj_versions@, auth_ids@, ids@),
+        cells.matches(obj_versions@, auth_ids@, ids@, store.id()),
         authority_handles@.len() == obj_versions.len(),
         forall|i: int|
             #![trigger authority_handles@[i].constant()]
@@ -200,6 +200,7 @@ async fn run_registered_task<
             0 <= i < cells.prior_cells.len() ==> cells.prior_cells[i].accepts_input(
                 cells.prior_take_caps@[i],
                 cells.initial_permits@,
+                store.id(),
             ),
     ensures
         result.1@.task_id() == task_id,
@@ -239,6 +240,7 @@ async fn run_registered_task<
                 0 <= k < take_caps.len() ==> prior_cells@[k].accepts_input(
                     take_caps[k],
                     initial_permits,
+                    store.id(),
                 ),
             // Dependency slots stay fixed while their permits are acquired.
             forall|k: int|
@@ -252,6 +254,7 @@ async fn run_registered_task<
                     obj_versions@[remaining as int + k],
                     prior_cells@[remaining as int + k].auth_id(),
                 ),
+            holds_all(store.id(), prior_permits),
         decreases remaining,
     {
         let tracked cap = take_caps.tracked_pop();
@@ -271,6 +274,7 @@ async fn run_registered_task<
                 0 <= k < remaining - 1 implies prior_cells@[k].accepts_input(
                 take_caps[k],
                 initial_permits,
+                store.id(),
             ) by {
                 assert(prior_cells@[k].slot().0 != prior_cells@[remaining - 1].slot().0);
             }

@@ -1,9 +1,9 @@
 //! Verified Deterministic Execution
 //!
-//! Four parts:
+//! Five parts:
 //!   1. Framework (framework/, shared by both runtimes)
 //!      - types              — ObjId, SeqNum, TaskId
-//!      - store              — trusted runtime store abstraction
+//!      - store              — trusted runtime store abstraction; which store holds a version
 //!      - spec::sequential   — Transaction, access counts
 //!      - spec::task         — task value semantics and sequential outputs
 //!      - spec::history      — sequential transaction histories
@@ -11,6 +11,7 @@
 //!      - gsm                — object-version protocol
 //!      - permissions / commit
 //!                           — per-object concurrent commit API
+//!      - handoff            — Handoff, the contract for passing one version's permit, and relay
 //!      - proof              — model lemmas and value refinement
 //!
 //!   2. Pessimistic runtime (verified_rt/)
@@ -27,7 +28,11 @@
 //!      - spec / refinement — committed-execution predicates and serial results
 //!      - runtime        — Runtime (submitted tasks sealed into epochs by size) and its finish
 //!
-//!   4. Theorems (theorems.rs)
+//!   4. Version handoff between the stores of two nodes (distributed/handoff/)
+//!      - link           — trusted channel between nodes
+//!      - LinkSlot       — Handoff of one (object, version) slot over a link
+//!
+//!   5. Theorems (theorems.rs)
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
 //!
 //! Files marked `verus::trusted` hold the trusted code.
@@ -39,6 +44,11 @@ pub mod verified_rt;
 
 // Optimistic runtime (Verus-world, speculative epochs)
 pub mod verified_optimistic_rt;
+
+// Version handoff between the stores of two nodes
+pub mod distributed {
+    pub mod handoff;
+}
 
 // Top-level theorems over both runtimes
 pub mod theorems;

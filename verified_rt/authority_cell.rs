@@ -2,14 +2,17 @@
 //!
 //! `AuthorityCell` holds a bare `AuthorityProtocol::Instance` and an atomic ready bit.
 //! The bit's atomic invariant owns the instance's single `phase` token: the bit is set exactly when the phase is `Ready`.
+//! A cell belongs to one store, which holds the slot while the bit is set.
 //!
 //! Publication is one atomic store that runs the publish transition and deposits the permit.
 //! Consumption is one atomic swap; only a set bit lets it run the take transition.
 //! Tokio wakeups grant no authority.
-use super::authority_protocol::{permit_for, AuthorityProtocol};
+use super::authority_protocol::AuthorityProtocol;
 pub(crate) use super::signal::Receipt;
 use super::signal::{lost_wakeup, Wakeup};
-use crate::framework::permissions::Permit;
+use crate::framework::handoff::Handoff;
+use crate::framework::permissions::{permit_for, Permit};
+use crate::framework::store::{holds, CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use std::sync::Arc;
 use vstd::atomic_ghost::*;
@@ -17,13 +20,18 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The ready bit is set exactly when the resident phase token is `Ready`.
+/// The cell's instance and the store the cell belongs to.
+type CellKey = (AuthorityProtocol::Instance, int);
+
+/// The ready bit is set exactly when the resident phase token is `Ready`, and the cell's store
+/// then holds the slot.
 struct PhasePredicate;
 
-impl AtomicInvariantPredicate<InstanceId, bool, AuthorityProtocol::phase> for PhasePredicate {
-    open spec fn atomic_inv(id: InstanceId, ready: bool, phase: AuthorityProtocol::phase) -> bool {
-        &&& phase.instance_id() == id
+impl AtomicInvariantPredicate<CellKey, bool, AuthorityProtocol::phase> for PhasePredicate {
+    open spec fn atomic_inv(key: CellKey, ready: bool, phase: AuthorityProtocol::phase) -> bool {
+        &&& phase.instance_id() == key.0.id()
         &&& ready == phase.value() is Ready
+        &&& ready ==> holds(key.1, key.0.auth_id(), key.0.slot().0, key.0.slot().1)
     }
 }
 
@@ -69,7 +77,7 @@ pub proof fn lemma_cell_ids_push(cells: Seq<Arc<AuthorityCell>>, cell: Arc<Autho
 
 /// Per-slot one-shot authority-transfer cell.
 pub struct AuthorityCell {
-    ready: AtomicBool<InstanceId, AuthorityProtocol::phase, PhasePredicate>,
+    ready: AtomicBool<CellKey, AuthorityProtocol::phase, PhasePredicate>,
     wakeup: Wakeup,
     /// Proof-level SM instance handle (zero exec cost).  Duplicable/constant;
     /// queried for the slot, auth id, and instance id.
@@ -92,11 +100,16 @@ impl AuthorityCell {
         self.inst@.auth_id()
     }
 
+    /// The store this cell belongs to: publication needs it to hold the slot, and a take finds it so.
+    pub closed spec fn store(&self) -> int {
+        self.ready.constant().1
+    }
+
     /// The atomic invariant holds this instance's phase token, and the wakeup serves this instance.
     #[verifier::type_invariant]
     closed spec fn wf(&self) -> bool {
         &&& self.ready.well_formed()
-        &&& self.ready.constant() == self.inst@.id()
+        &&& self.ready.constant().0 == self.inst@
         &&& self.wakeup.id() == self.inst@.id()
     }
 
@@ -108,7 +121,12 @@ impl AuthorityCell {
     ///
     /// Token linearity (enforced by the SM) prevents any duplicate publish or
     /// take for the same slot.
-    pub fn new(obj: ObjId, seq_num: SeqNum, Ghost(auth_id): Ghost<AuthorityId>) -> (result: (
+    pub fn new(
+        obj: ObjId,
+        seq_num: SeqNum,
+        Ghost(auth_id): Ghost<AuthorityId>,
+        Ghost(store): Ghost<int>,
+    ) -> (result: (
         Self,
         Tracked<AuthorityProtocol::publish_cap>,
         Tracked<AuthorityProtocol::take_cap>,
@@ -116,6 +134,7 @@ impl AuthorityCell {
         ensures
             result.0.slot() == (obj, seq_num),
             result.0.auth_id() == auth_id,
+            result.0.store() == store,
             result.1@.instance_id() == result.0.inst_id(),
             result.2@.instance_id() == result.0.inst_id(),
             result.2@.value(),
@@ -129,7 +148,7 @@ impl AuthorityCell {
             Tracked(_wait_ticket),
             Tracked(wakeup_cap),
         ) = AuthorityProtocol::Instance::new((obj, seq_num), auth_id, None);
-        let ready = AtomicBool::new(Ghost(inst.id()), false, Tracked(phase));
+        let ready = AtomicBool::new(Ghost((inst, store)), false, Tracked(phase));
         let cell = AuthorityCell {
             ready,
             wakeup: Wakeup::new(Tracked(wakeup_cap.tracked_unwrap())),
@@ -148,6 +167,7 @@ impl AuthorityCell {
         requires
             publish_cap.instance_id() == self.inst_id(),
             permit_for(permit, self.slot(), self.auth_id()),
+            holds(self.store(), self.auth_id(), self.slot().0, self.slot().1),
         ensures
             receipt@.inst_id() == self.inst_id(),
     {
@@ -170,6 +190,23 @@ impl AuthorityCell {
             take_cap@.value(),
         ensures
             permit_for(result@, self.slot(), self.auth_id()),
+            holds(self.store(), self.auth_id(), self.slot().0, self.slot().1),
+    {
+        let (cap, Tracked(published)) = self.wait(take_cap).await ;
+        self.take_published(cap, Tracked(&published))
+    }
+
+    /// Await the predecessor publication once; the result lets `take_published` withdraw the permit.
+    pub async fn wait(&self, take_cap: Tracked<AuthorityProtocol::take_cap>) -> (ready: (
+        Tracked<AuthorityProtocol::take_cap>,
+        Tracked<AuthorityProtocol::published>,
+    ))
+        requires
+            take_cap@.instance_id() == self.inst_id(),
+            take_cap@.value(),
+        ensures
+            ready.0@.instance_id() == self.inst_id(),
+            ready.1@.instance_id() == self.inst_id(),
     {
         let Tracked(cap) = take_cap;
         proof {
@@ -177,7 +214,7 @@ impl AuthorityCell {
         }
         let tracked (Tracked(cap), Tracked(ticket)) = self.inst.borrow().begin_wait(cap);
         let Tracked(published) = self.wakeup.wait(Tracked(ticket)).await ;
-        self.take_published(Tracked(cap), Tracked(&published))
+        (Tracked(cap), Tracked(published))
     }
 
     /// Withdraw a published permit with one atomic swap.
@@ -193,6 +230,7 @@ impl AuthorityCell {
             published.instance_id() == self.inst_id(),
         ensures
             permit_for(result@, self.slot(), self.auth_id()),
+            holds(self.store(), self.auth_id(), self.slot().0, self.slot().1),
     {
         proof {
             use_type_invariant(self);
@@ -210,6 +248,59 @@ impl AuthorityCell {
             lost_wakeup();
         }
         Tracked(permit.tracked_unwrap())
+    }
+}
+
+/// A handoff between threads of one store, through the atomic ready bit and the Tokio wakeup.
+/// `AuthorityCell::wait` is its wait.
+/// Declared in a module that precedes this one, it makes Verus reject `publish_permit` and
+/// `take_published`, which then lose the definition of `PhasePredicate`.
+impl<S: CommitStore> Handoff<S> for AuthorityCell {
+    type ReleaseCap = Tracked<AuthorityProtocol::publish_cap>;
+
+    type Ready = (Tracked<AuthorityProtocol::take_cap>, Tracked<AuthorityProtocol::published>);
+
+    open spec fn slot(&self) -> ObjKey {
+        AuthorityCell::slot(self)
+    }
+
+    open spec fn auth_id(&self) -> AuthorityId {
+        AuthorityCell::auth_id(self)
+    }
+
+    open spec fn source(&self) -> int {
+        self.store()
+    }
+
+    open spec fn destination(&self) -> int {
+        self.store()
+    }
+
+    open spec fn can_release(
+        &self,
+        store: &StoreHandle<S, ReadWrite>,
+        cap: Self::ReleaseCap,
+    ) -> bool {
+        cap@.instance_id() == self.inst_id()
+    }
+
+    open spec fn can_take(&self, store: &StoreHandle<S, ReadWrite>, ready: Self::Ready) -> bool {
+        ready.0@.instance_id() == self.inst_id() && ready.1@.instance_id() == self.inst_id()
+    }
+
+    fn release(
+        &self,
+        store: &StoreHandle<S, ReadWrite>,
+        cap: Self::ReleaseCap,
+        permit: Tracked<Permit>,
+    ) {
+        let _ = self.publish_permit(cap, permit);
+    }
+
+    fn take(&self, store: &StoreHandle<S, ReadWrite>, ready: Self::Ready) -> (permit: Tracked<
+        Permit,
+    >) {
+        self.take_published(ready.0, Tracked(ready.1.borrow()))
     }
 }
 
@@ -234,20 +325,22 @@ impl PriorCell {
         }
     }
 
-    /// The worker holds this cell's take capability, or the initial permit for its object.
+    /// The worker holds this cell's take capability, or the initial permit for its object, and
+    /// `store` holds the slot once the worker has its permit.
     pub(crate) open spec fn accepts_input(
         &self,
         cap: Option<AuthorityProtocol::take_cap>,
         initial: vstd::imap::IMap<ObjId, Permit>,
+        store: int,
     ) -> bool {
         match self {
             Self::Initial(ids) => initial.contains_key(ids@.0) && permit_for(
                 initial[ids@.0],
                 self.slot(),
                 ids@.1,
-            ),
+            ) && holds(store, ids@.1, ids@.0, self.slot().1),
             Self::Predecessor(cell) => cap is Some && cap->Some_0.instance_id() == cell.inst_id()
-                && cap->Some_0.value(),
+                && cap->Some_0.value() && cell.store() == store,
         }
     }
 }

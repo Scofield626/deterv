@@ -20,9 +20,14 @@ pub tracked struct Authorities {
     pub tracked handles: IMap<ObjId, Arc<ObjInvariant>>,
 }
 
-/// The controller and the setup authorities agree with the run's history.
-pub(crate) open spec fn agrees(vdc: Vdc, st: VdcState, authorities: Authorities) -> bool {
-    &&& vdc.cells_match(st)
+/// The controller and the setup authorities agree with the run's history, on the run's store.
+pub(crate) open spec fn agrees(
+    vdc: Vdc,
+    st: VdcState,
+    authorities: Authorities,
+    store: int,
+) -> bool {
+    &&& vdc.cells_match(st, store)
     &&& vdc.allocations_wf(st)
     &&& forall|obj: ObjId| #[trigger]
         st.auth_ids().contains_key(obj) ==> authorities.handles.contains_key(obj)

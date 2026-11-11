@@ -13,7 +13,7 @@ use super::vdc::{registered_task, spawn_requires, TaskSpec, VTaskId, Vdc, VdcSta
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::Transaction;
 use crate::framework::spec::task::Task;
-use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
+use crate::framework::store::{holds, CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -57,7 +57,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
     }
 
     pub open(super) spec fn agrees(&self) -> bool {
-        agrees(self.vdc, self.state@, self.authorities@)
+        agrees(self.vdc, self.state@, self.authorities@, self.store.id())
     }
 
     /// Handle `i` joins log entry `i`, whose worker reads this store under this run's authorities.
@@ -75,9 +75,13 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
             }
     }
 
-    /// Start a run whose objects begin at the initial version, each with a fresh authority.
+    /// Start a run whose objects begin at the initial version, each with a fresh authority,
+    /// on a store that holds every object's initial version.
     pub fn new(pool: TrustedPool, store: Arc<StoreHandle<S, ReadWrite>>, objects: &Vec<ObjId>) -> (rt:
         Self)
+        requires
+            forall|auth_id: AuthorityId, obj: ObjId|
+                holds(store.id(), auth_id, obj, SeqNum { value: INITIAL_VERSION }),
         ensures
             rt.wf(),
             rt.tasks() == Seq::<T>::empty(),
