@@ -266,24 +266,17 @@ impl<S: CommitStore> Handoff<S> for AuthorityCell {
         AuthorityCell::auth_id(self)
     }
 
-    open spec fn source(&self) -> int {
-        self.store_id()
-    }
-
-    open spec fn destination(&self) -> int {
-        self.store_id()
-    }
-
     open spec fn can_release(
         &self,
         store: &StoreHandle<S, ReadWrite>,
         cap: Self::ReleaseCap,
     ) -> bool {
-        cap@.instance_id() == self.inst_id()
+        cap@.instance_id() == self.inst_id() && store.id() == self.store_id()
     }
 
     open spec fn can_take(&self, store: &StoreHandle<S, ReadWrite>, ready: Self::Ready) -> bool {
         ready.0@.instance_id() == self.inst_id() && ready.1@.instance_id() == self.inst_id()
+            && store.id() == self.store_id()
     }
 
     fn release(

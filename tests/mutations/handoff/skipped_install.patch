@@ -3,7 +3,7 @@
 diff --git a/distributed/handoff/mod.rs b/distributed/handoff/mod.rs
 --- a/distributed/handoff/mod.rs
 +++ b/distributed/handoff/mod.rs
-@@ -96,12 +96,6 @@
+@@ -86,12 +86,6 @@
      fn take(&self, store: &StoreHandle<S, ReadWrite>, ready: Message<S::Value>) -> (permit: Tracked<
          Permit,
      >) {

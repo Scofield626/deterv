@@ -2,7 +2,7 @@
 diff --git a/distributed/handoff/mod.rs b/distributed/handoff/mod.rs
 --- a/distributed/handoff/mod.rs
 +++ b/distributed/handoff/mod.rs
-@@ -89,7 +89,7 @@
+@@ -79,7 +79,7 @@
      /// Read the slot's value and send it with the permit.
      fn release(&self, store: &StoreHandle<S, ReadWrite>, cap: (), permit: Tracked<Permit>) {
          let value = store.read_held(&self.obj, Tracked(permit.borrow())).unwrap();

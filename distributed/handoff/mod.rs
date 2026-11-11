@@ -36,8 +36,6 @@ pub struct LinkSlot<'a, S: CommitStore> {
     pub obj: ObjId,
     pub version: SeqNum,
     pub authority: Tracked<&'a ObjInvariant>,
-    pub source: Ghost<int>,
-    pub destination: Ghost<int>,
 }
 
 impl<'a, S: CommitStore> Handoff<S> for LinkSlot<'a, S> {
@@ -51,14 +49,6 @@ impl<'a, S: CommitStore> Handoff<S> for LinkSlot<'a, S> {
 
     open spec fn auth_id(&self) -> AuthorityId {
         self.authority@.constant().1
-    }
-
-    open spec fn source(&self) -> int {
-        self.source@
-    }
-
-    open spec fn destination(&self) -> int {
-        self.destination@
     }
 
     /// `store` has a value for the slot, and the link carries this slot's permit with that value.

@@ -41,8 +41,8 @@ task_semantics reject_foreign_store $assert
 optimistic_contract
 handoff
 handoff reject_unheld_read holds\(self.id\(\), \(\*obj, permit.version\(\)\), permit.auth_id\)
-handoff reject_release_before_install holds\(self.source\(\)
-handoff reject_relay_across_stores b.source\(\) == store.id\(\)
+handoff reject_release_before_install holds\(store.id\(\), self.slot\(\), self.auth_id\(\)\)
+handoff reject_relay_across_stores b.can_release\(store, cap\)
 handoff reject_relabeled_permit authority.constant\(\) == \(obj, permit.auth_id\)
 EOF
 wait_jobs

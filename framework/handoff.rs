@@ -7,7 +7,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// One slot's permit: released at `source`, taken at `destination`.
+/// One slot's permit: released at a store that holds the slot, taken at a store that then holds it.
 /// A take follows a wait, which each implementation provides and which yields a `Ready`.
 pub trait Handoff<S: CommitStore> {
     /// The one-shot right to release.
@@ -20,19 +20,13 @@ pub trait Handoff<S: CommitStore> {
 
     spec fn auth_id(&self) -> AuthorityId;
 
-    /// The identity of the store that releases the permit.
-    spec fn source(&self) -> int;
-
-    /// The identity of the store that takes the permit.
-    spec fn destination(&self) -> int;
-
     /// `cap` releases this handoff from `store`.
     spec fn can_release(&self, store: &StoreHandle<S, ReadWrite>, cap: Self::ReleaseCap) -> bool;
 
     /// `ready` lets `store` take this handoff.
     spec fn can_take(&self, store: &StoreHandle<S, ReadWrite>, ready: Self::Ready) -> bool;
 
-    /// Give up the slot's permit at the source, which holds the slot.
+    /// Give up the slot's permit at `store`, which holds the slot.
     fn release(
         &self,
         store: &StoreHandle<S, ReadWrite>,
@@ -40,22 +34,20 @@ pub trait Handoff<S: CommitStore> {
         permit: Tracked<Permit>,
     )
         requires
-            store.id() == self.source(),
             self.can_release(store, cap),
             permit_for(permit@, self.slot(), self.auth_id()),
-            holds(self.source(), self.slot(), self.auth_id()),
+            holds(store.id(), self.slot(), self.auth_id()),
     ;
 
-    /// Receive the slot's permit at the destination, which then holds the slot.
+    /// Receive the slot's permit at `store`, which then holds the slot.
     fn take(&self, store: &StoreHandle<S, ReadWrite>, ready: Self::Ready) -> (permit: Tracked<
         Permit,
     >)
         requires
-            store.id() == self.destination(),
             self.can_take(store, ready),
         ensures
             permit_for(permit@, self.slot(), self.auth_id()),
-            holds(self.destination(), self.slot(), self.auth_id()),
+            holds(store.id(), self.slot(), self.auth_id()),
     ;
 }
 
@@ -73,8 +65,6 @@ pub fn relay<S: CommitStore, A: Handoff<S>, B: Handoff<S>>(
         b.can_release(store, cap),
         a.slot() == b.slot(),
         a.auth_id() == b.auth_id(),
-        a.destination() == store.id(),
-        b.source() == store.id(),
 {
     b.release(store, cap, a.take(store, ready))
 }

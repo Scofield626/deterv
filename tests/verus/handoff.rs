@@ -194,8 +194,6 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
         obj: x,
         version: next,
         authority: Tracked(authority.borrow().tracked_borrow(0)),
-        source: Ghost(a.id()),
-        destination: Ghost(b.id()),
     };
 
     let (_, permit) = run(a, 1, x, false, authority, permit);

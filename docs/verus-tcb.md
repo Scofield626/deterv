@@ -448,12 +448,13 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 
 ### `framework/handoff.rs` and `distributed/handoff/`
 
-`Handoff` in `framework/handoff.rs` is the contract for passing one slot's permit from a source store to a destination store.
-`release` requires the slot's permit and a source that holds the slot; `take` returns the permit and ensures that the destination holds the slot.
+`Handoff` in `framework/handoff.rs` is the contract for passing one slot's permit from the store that releases it to the store that takes it.
+`release` requires the slot's permit and that the store it runs at holds the slot; `take` returns the permit and ensures that the store it runs at holds the slot.
+`can_release` and `can_take` say which stores a handoff accepts: a cell accepts its own store, and a link slot accepts a store that has the slot's value.
 Both implementations are verified against it, so the trait adds no trust entry.
 `AuthorityCell` implements it inside one store.
 `LinkSlot` in `distributed/handoff/mod.rs` implements it between two stores: `release` reads the value with `read_held` and sends it with the permit, labeled with the object and version for routing; `take` calls `install` with the object's authority handle, which the slot holds.
-`relay` takes from one handoff and releases into another; it requires that both name the same slot and authority and that the store it runs at is the first one's destination and the second one's source.
+`relay` takes from one handoff and releases into another at one store; it requires that both name the same slot and authority and that both accept that store.
 A remote handoff is two relays, from the producer's cell into the link slot and from the link slot into the consumer's cell.
 The consumer takes from a cell of its own store, so the worker and `lemma_serial_values` need no store argument.
 `LinkSlot::can_release` requires the source to have a value for the slot, because `install` cannot write an absent value; the caller proves the value present before a slot crosses a link.
@@ -469,7 +470,7 @@ The consumer takes from a cell of its own store, so the worker and `lemma_serial
 
 `tests/verus/handoff.rs` runs two tasks on one object, first on one store and then on a store and its replica, with a relay at each store; the second task reads the first one's write in both.
 Its four rejected callers read at the replica before the value is installed, release the received permit into the replica's cell without installing the value, relay between the two stores' cells directly, and install an object under another object's relabeled permit.
-Verus rejects them at the `holds` precondition of `read_held`, at the `holds` precondition of `Handoff::release`, at the store precondition of `relay`, and at the authority precondition of `install`.
+Verus rejects them at the `holds` precondition of `read_held`, at the `holds` precondition of `Handoff::release`, at the `can_release` precondition of `relay`, and at the authority precondition of `install`.
 The `handoff` mutations send another version label, send a value read without the permit, skip the install in `LinkSlot::take`, and take from the first handoff twice in `relay`.
 Verus rejects the first two at the link predicate that `send` requires and the third at the `holds` postcondition of `Handoff::take`.
 Rust's move check rejects the last: a single take rests on `Ready` not being copyable, together with the link's trusted at-most-once receipt.
