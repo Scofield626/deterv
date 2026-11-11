@@ -68,6 +68,7 @@ pub fn copy_and_commit<S: CommitStore<Value = u64>>(
     permits: PermitList,
 ) -> (out: (u64, Tracked<StoreWitness<u64>>, Ghost<TaskExecution<u64, u64>>))
     requires
+        source_permit@.wf(),
         source_permit@.obj == task.source,
         holds(store.id(), (task.source, source_permit@.version()), source_permit@.auth_id),
         holds_all(store.id(), permits.view()),

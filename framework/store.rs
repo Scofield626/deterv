@@ -109,7 +109,6 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     #[verifier::external_body]
     pub fn replica(&self, store: S) -> (h: Self)
         ensures
-            h.id() != self.id(),
             forall|auth_id: AuthorityId, obj: ObjId, version: SeqNum| #[trigger]
                 h.value_at(auth_id, obj, version) == self.value_at(auth_id, obj, version),
     {
@@ -221,6 +220,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         S::Value,
     >)
         requires
+            permit.wf(),
             permit.obj == *obj,
             holds(self.id(), (*obj, permit.version()), permit.auth_id),
         ensures
@@ -421,6 +421,7 @@ pub open spec fn held_permits(
     &&& forall|i: int|
         #![trigger access[i]]
         0 <= i < access.len() ==> {
+            &&& permits[i].wf()
             &&& permits[i].obj == access[i].0
             &&& permits[i].version() == access[i].1
             &&& auth_ids.contains_key(access[i].0)
