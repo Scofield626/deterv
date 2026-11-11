@@ -1,8 +1,8 @@
-# expect: distributed/handoff/mod.rs: precondition not satisfied
-diff --git a/distributed/handoff/mod.rs b/distributed/handoff/mod.rs
---- a/distributed/handoff/mod.rs
-+++ b/distributed/handoff/mod.rs
-@@ -78,8 +78,9 @@
+# expect: distributed/versioned_dependency/mod.rs: precondition not satisfied
+diff --git a/distributed/versioned_dependency/mod.rs b/distributed/versioned_dependency/mod.rs
+--- a/distributed/versioned_dependency/mod.rs
++++ b/distributed/versioned_dependency/mod.rs
+@@ -76,8 +76,9 @@
  
      /// Read the slot's value and send it with the permit.
      fn release(&self, store: &StoreHandle<S, ReadWrite>, cap: (), permit: Tracked<Permit>) {
@@ -13,4 +13,4 @@ diff --git a/distributed/handoff/mod.rs b/distributed/handoff/mod.rs
 +        }
      }
  
-     /// Install the received value.
+     /// Update the store with the fetched value.

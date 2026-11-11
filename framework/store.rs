@@ -90,12 +90,12 @@ pub struct StoreHandle<S, Mode> {
 }
 
 impl<S: CommitStore> StoreHandle<S, ReadWrite> {
-    /// Stable identity of the wrapped store; this does not describe mutable store contents.
+    /// Stable identity of the wrapped instance; this does not describe mutable store contents.
     pub uninterp spec fn id(&self) -> int;
 
-    /// Trusted wrap of the store a run starts on: its bytes are every object's initial value.
-    /// A run's authorities are used only at this store and its replicas; a cluster wraps every
-    /// other node's store with `replica`.
+    /// Trusted wrap of the instance a run starts on: its bytes are every object's initial value.
+    /// A run's authorities are used only at the instances of this store; `instance` wraps every
+    /// other one.
     #[verifier::external_body]
     pub fn new(store: S) -> (h: Self)
         ensures
@@ -104,10 +104,10 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
 
-    /// Trusted wrap of another node's store: it has this store's values and holds none of them
-    /// until `install` writes one.
+    /// Trusted wrap of another instance of this store, on the same machine or another: it has
+    /// this instance's values and holds none of them until `update_with_fetched` writes one.
     #[verifier::external_body]
-    pub fn replica(&self, store: S) -> (h: Self)
+    pub fn instance(&self, store: S) -> (h: Self)
         ensures
             forall|auth_id: AuthorityId, obj: ObjId, version: SeqNum| #[trigger]
                 h.value_at(auth_id, obj, version) == self.value_at(auth_id, obj, version),
@@ -162,7 +162,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
 
     /// The value an object has at a version of its authority; `None` when absent.
     /// The authority separates runs on one store, whose versions restart.
-    /// A store and its replicas have the same values; `holds` says whose bytes show one.
+    /// The instances of a store have the same values; `holds` says whose bytes show one.
     pub uninterp spec fn value_at(
         &self,
         auth_id: AuthorityId,
@@ -229,13 +229,13 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         self.inner.store_read(obj)
     }
 
-    /// Trusted write of a value received from another store, under the object's permit at the
+    /// Trusted write of a value fetched from another instance, under the object's permit at the
     /// value's version. The authority handle shows that the permit is this object's; the permit's
     /// `obj` field is only a label.
-    /// The value is the object's value at that version, so only this store's bytes change.
+    /// The value is the object's value at that version, so only this instance's bytes change.
     /// No task writes it, so the store sees the one task id that no run allocates.
     #[verifier::external_body]
-    pub fn install(
+    pub fn update_with_fetched(
         &self,
         obj: ObjId,
         value: S::Value,
@@ -253,23 +253,23 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     }
 }
 
-/// The store with identity `store_id` has, as its bytes for the slot's object, the object's value
-/// at the slot's version of its authority. One authority per object writes a store at a time, and
-/// only the holder of its permit at that version writes those bytes, so the fact lasts as long as
-/// that permit does.
-pub uninterp spec fn holds(store_id: int, slot: ObjKey, auth_id: AuthorityId) -> bool;
+/// The instance with identity `instance_id` has, as its bytes for the slot's object, the object's
+/// value at the slot's version of its authority. One authority per object writes a store at a time,
+/// and only the holder of its permit at that version writes those bytes, so the fact lasts as long
+/// as that permit does.
+pub uninterp spec fn holds(instance_id: int, slot: ObjKey, auth_id: AuthorityId) -> bool;
 
-/// The store holds every object's initial version, for every authority.
-pub open spec fn holds_initial(store_id: int) -> bool {
+/// The instance holds every object's initial version, for every authority.
+pub open spec fn holds_initial(instance_id: int) -> bool {
     forall|auth_id: AuthorityId, obj: ObjId| #[trigger]
-        holds(store_id, (obj, SeqNum { value: INITIAL_VERSION }), auth_id)
+        holds(instance_id, (obj, SeqNum { value: INITIAL_VERSION }), auth_id)
 }
 
-/// The store holds each permit's object at the permit's version.
-pub open spec fn holds_all(store_id: int, permits: Seq<Permit>) -> bool {
+/// The instance holds each permit's object at the permit's version.
+pub open spec fn holds_all(instance_id: int, permits: Seq<Permit>) -> bool {
     forall|i: int|
         0 <= i < permits.len() ==> holds(
-            store_id,
+            instance_id,
             ((#[trigger] permits[i]).obj, permits[i].version()),
             permits[i].auth_id,
         )

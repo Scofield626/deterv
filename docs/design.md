@@ -167,13 +167,13 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
         -> Tracked<StoreWitness<S::Value>>;
     fn read(&self, obj: &ObjId) -> Option<S::Value>;
     fn read_held(&self, obj: &ObjId, permit: Tracked<&Permit>) -> Option<S::Value>;
-    fn install(&self, obj: ObjId, value: S::Value, authority: Tracked<&ObjInvariant>,
-        permit: Tracked<&Permit>); // a value received from another store
-    fn replica(&self, store: S) -> Self; // same value_at, holds nothing until install
+    fn update_with_fetched(&self, obj: ObjId, value: S::Value, authority: Tracked<&ObjInvariant>,
+        permit: Tracked<&Permit>); // a value fetched from another instance
+    fn instance(&self, store: S) -> Self; // another instance: same value_at, holds nothing until updated
 }
 ```
 
-`read_held` and `apply` require that the store `holds` the permit's version; a store wrapped with `new` holds every initial version.
+`read_held` and `apply` require that the store `holds` the permit's version; the instance wrapped with `new` holds every initial version.
 A task reads only through the `TaskView` it is given, which exposes reads but no `apply` method.
 The worker constructs this borrowed view and invokes the task; the former `ReadOnly` cast and trusted wrapper have been removed.
 `TaskStore::get` rejects undeclared reads before reading shared store state through `StoreHandle`.

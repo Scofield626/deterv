@@ -10,17 +10,17 @@
 use super::authority_protocol::AuthorityProtocol;
 pub(crate) use super::signal::Receipt;
 use super::signal::{lost_wakeup, Wakeup};
-use crate::framework::handoff::Handoff;
 use crate::framework::permissions::{permit_for, Permit};
 use crate::framework::store::{holds, CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
+use crate::framework::versioned_dependency::VersionedDependency;
 use std::sync::Arc;
 use vstd::atomic_ghost::*;
 use vstd::prelude::*;
 
 verus! {
 
-/// The cell's instance and the store the cell belongs to.
+/// The cell's protocol instance and the identity of the store instance the cell belongs to.
 type CellKey = (AuthorityProtocol::Instance, int);
 
 /// The ready bit is set exactly when the resident phase token is `Ready`, and the cell's store
@@ -100,8 +100,9 @@ impl AuthorityCell {
         self.inst@.auth_id()
     }
 
-    /// The identity of this cell's store: publication needs it to hold the slot, and a take finds it so.
-    pub closed spec fn store_id(&self) -> int {
+    /// The identity of this cell's store instance: publication needs it to hold the slot, and a
+    /// take finds it so.
+    pub closed spec fn instance_id(&self) -> int {
         self.ready.constant().1
     }
 
@@ -113,7 +114,7 @@ impl AuthorityCell {
         &&& self.wakeup.id() == self.inst@.id()
     }
 
-    /// Create a fresh cell of store `store_id` and return its two linear capabilities.
+    /// Create a fresh cell of store instance `instance_id` and return its two linear capabilities.
     ///
     /// The caller must distribute them exactly:
     /// * `publish_cap` → to whoever calls `publish_permit`
@@ -125,7 +126,7 @@ impl AuthorityCell {
         obj: ObjId,
         seq_num: SeqNum,
         Ghost(auth_id): Ghost<AuthorityId>,
-        Ghost(store_id): Ghost<int>,
+        Ghost(instance_id): Ghost<int>,
     ) -> (result: (
         Self,
         Tracked<AuthorityProtocol::publish_cap>,
@@ -134,7 +135,7 @@ impl AuthorityCell {
         ensures
             result.0.slot() == (obj, seq_num),
             result.0.auth_id() == auth_id,
-            result.0.store_id() == store_id,
+            result.0.instance_id() == instance_id,
             result.1@.instance_id() == result.0.inst_id(),
             result.2@.instance_id() == result.0.inst_id(),
             result.2@.value(),
@@ -148,7 +149,7 @@ impl AuthorityCell {
             Tracked(_wait_ticket),
             Tracked(wakeup_cap),
         ) = AuthorityProtocol::Instance::new((obj, seq_num), auth_id, None);
-        let ready = AtomicBool::new(Ghost((inst, store_id)), false, Tracked(phase));
+        let ready = AtomicBool::new(Ghost((inst, instance_id)), false, Tracked(phase));
         let cell = AuthorityCell {
             ready,
             wakeup: Wakeup::new(Tracked(wakeup_cap.tracked_unwrap())),
@@ -167,7 +168,7 @@ impl AuthorityCell {
         requires
             publish_cap.instance_id() == self.inst_id(),
             permit_for(permit, self.slot(), self.auth_id()),
-            holds(self.store_id(), self.slot(), self.auth_id()),
+            holds(self.instance_id(), self.slot(), self.auth_id()),
         ensures
             receipt@.inst_id() == self.inst_id(),
     {
@@ -190,7 +191,7 @@ impl AuthorityCell {
             take_cap@.value(),
         ensures
             permit_for(result@, self.slot(), self.auth_id()),
-            holds(self.store_id(), self.slot(), self.auth_id()),
+            holds(self.instance_id(), self.slot(), self.auth_id()),
     {
         let (cap, Tracked(published)) = self.wait(take_cap).await ;
         self.take_published(cap, Tracked(&published))
@@ -230,7 +231,7 @@ impl AuthorityCell {
             published.instance_id() == self.inst_id(),
         ensures
             permit_for(result@, self.slot(), self.auth_id()),
-            holds(self.store_id(), self.slot(), self.auth_id()),
+            holds(self.instance_id(), self.slot(), self.auth_id()),
     {
         proof {
             use_type_invariant(self);
@@ -251,9 +252,10 @@ impl AuthorityCell {
     }
 }
 
-/// A handoff between threads of one store, through the atomic ready bit and the Tokio wakeup.
+/// A versioned dependency between threads of one store, through the atomic ready bit and the
+/// Tokio wakeup.
 /// `AuthorityCell::wait` is its wait.
-impl<S: CommitStore> Handoff<S> for AuthorityCell {
+impl<S: CommitStore> VersionedDependency<S> for AuthorityCell {
     type ReleaseCap = Tracked<AuthorityProtocol::publish_cap>;
 
     type Ready = (Tracked<AuthorityProtocol::take_cap>, Tracked<AuthorityProtocol::published>);
@@ -271,12 +273,12 @@ impl<S: CommitStore> Handoff<S> for AuthorityCell {
         store: &StoreHandle<S, ReadWrite>,
         cap: Self::ReleaseCap,
     ) -> bool {
-        cap@.instance_id() == self.inst_id() && store.id() == self.store_id()
+        cap@.instance_id() == self.inst_id() && store.id() == self.instance_id()
     }
 
     open spec fn can_take(&self, store: &StoreHandle<S, ReadWrite>, ready: Self::Ready) -> bool {
         ready.0@.instance_id() == self.inst_id() && ready.1@.instance_id() == self.inst_id()
-            && store.id() == self.store_id()
+            && store.id() == self.instance_id()
     }
 
     fn release(
@@ -317,21 +319,21 @@ impl PriorCell {
     }
 
     /// The worker holds this cell's take capability, or the initial permit for its object, and
-    /// store `store_id` holds the slot once the worker has its permit.
+    /// store instance `instance_id` holds the slot once the worker has its permit.
     pub(crate) open spec fn accepts_input(
         &self,
         cap: Option<AuthorityProtocol::take_cap>,
         initial: vstd::imap::IMap<ObjId, Permit>,
-        store_id: int,
+        instance_id: int,
     ) -> bool {
         match self {
             Self::Initial(ids) => initial.contains_key(ids@.0) && permit_for(
                 initial[ids@.0],
                 self.slot(),
                 ids@.1,
-            ) && holds(store_id, self.slot(), ids@.1),
+            ) && holds(instance_id, self.slot(), ids@.1),
             Self::Predecessor(cell) => cap is Some && cap->Some_0.instance_id() == cell.inst_id()
-                && cap->Some_0.value() && cell.store_id() == store_id,
+                && cap->Some_0.value() && cell.instance_id() == instance_id,
         }
     }
 }

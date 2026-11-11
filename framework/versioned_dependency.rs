@@ -1,5 +1,5 @@
-//! The version handoff contract: one slot's permit moves from the store that releases it to the
-//! store that takes it, and the taking store then holds the slot.
+//! The versioned dependency contract: one slot's permit moves from the store that releases it to
+//! the store that takes it, and the taking store then holds the slot.
 use super::permissions::{permit_for, Permit};
 use super::store::{holds, CommitStore, ReadWrite, StoreHandle};
 use super::types::*;
@@ -9,7 +9,7 @@ verus! {
 
 /// One slot's permit: released at a store that holds the slot, taken at a store that then holds it.
 /// A take follows a wait, which each implementation provides and which yields a `Ready`.
-pub trait Handoff<S: CommitStore> {
+pub trait VersionedDependency<S: CommitStore> {
     /// The one-shot right to release.
     type ReleaseCap;
 
@@ -20,10 +20,10 @@ pub trait Handoff<S: CommitStore> {
 
     spec fn auth_id(&self) -> AuthorityId;
 
-    /// `cap` releases this handoff from `store`.
+    /// `cap` releases this dependency from `store`.
     spec fn can_release(&self, store: &StoreHandle<S, ReadWrite>, cap: Self::ReleaseCap) -> bool;
 
-    /// `ready` lets `store` take this handoff.
+    /// `ready` lets `store` take this dependency.
     spec fn can_take(&self, store: &StoreHandle<S, ReadWrite>, ready: Self::Ready) -> bool;
 
     /// Give up the slot's permit at `store`, which holds the slot.
@@ -51,9 +51,9 @@ pub trait Handoff<S: CommitStore> {
     ;
 }
 
-/// Move a slot's permit from handoff `a` into handoff `b`, at the store where `a` ends and `b`
-/// starts.
-pub fn relay<S: CommitStore, A: Handoff<S>, B: Handoff<S>>(
+/// Move a slot's permit from dependency `a` into dependency `b`, at the store where `a` ends and
+/// `b` starts.
+pub fn relay<S: CommitStore, A: VersionedDependency<S>, B: VersionedDependency<S>>(
     a: &A,
     ready: A::Ready,
     b: &B,

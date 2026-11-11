@@ -1,0 +1,12 @@
+# expect: framework/versioned_dependency.rs: use of moved value
+diff --git a/framework/versioned_dependency.rs b/framework/versioned_dependency.rs
+--- a/framework/versioned_dependency.rs
++++ b/framework/versioned_dependency.rs
+@@ -66,6 +66,7 @@
+         a.slot() == b.slot(),
+         a.auth_id() == b.auth_id(),
+ {
++    let _ = a.take(store, ready);
+     b.release(store, cap, a.take(store, ready))
+ }
+ 

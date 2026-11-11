@@ -11,7 +11,7 @@
 -                cells.prior_cells.push(PriorCell::Predecessor(cell));
 +                let AuthorityCellEntry { cell: _claimed, take_cap: Tracked(_claimed_cap) } =
 +                    self.claim_consumer((obj, version));
-+                let (cell, _unused, Tracked(cap)) = AuthorityCell::new(obj, version, Ghost(auth_ids[obj]), store_id);
++                let (cell, _unused, Tracked(cap)) = AuthorityCell::new(obj, version, Ghost(auth_ids[obj]), instance_id);
 +                cells.prior_cells.push(PriorCell::Predecessor(Arc::new(cell)));
                  proof {
                      cells.prior_take_caps.borrow_mut().tracked_push(Some(cap));

@@ -67,12 +67,12 @@ printf 'pub mod framework;\n' >"$baseline/probe.rs"
 verify_baseline probe.rs
 expect_rejections probe.rs application/*.patch
 
-# Verify both runtimes and the link slot before changing their storage, scheduling, or handoff operations.
+# Verify both runtimes and the remote slot before changing their storage, scheduling, or dependency operations.
 cp -R "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$baseline/"
 mkdir "$baseline/distributed"
-cp -R "$ROOT/distributed/handoff" "$baseline/distributed/"
-printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt; pub mod distributed { pub mod handoff; }\n' >"$baseline/probe.rs"
+cp -R "$ROOT/distributed/versioned_dependency" "$baseline/distributed/"
+printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt; pub mod distributed { pub mod versioned_dependency; }\n' >"$baseline/probe.rs"
 verify_baseline probe.rs
-expect_rejections probe.rs {signal,allocation,cells,registration,optimistic,liveness,caller,completion,handoff}/*.patch
+expect_rejections probe.rs {signal,allocation,cells,registration,optimistic,liveness,caller,completion,versioned_dependency}/*.patch
 
 wait_jobs

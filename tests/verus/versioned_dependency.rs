@@ -1,21 +1,22 @@
-//! One version handoff inside one store and between two: x starts at 10, T1 adds one, T2 doubles.
+//! One versioned dependency inside one instance of a store and between two: x starts at 10, T1 adds
+//! one, T2 doubles.
 //! T2 reads 11 and leaves 22 wherever T1 ran.
 #[path = "../../framework/mod.rs"]
 pub mod framework;
-#[path = "../../distributed/handoff/mod.rs"]
-pub mod handoff;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
+#[path = "../../distributed/versioned_dependency/mod.rs"]
+pub mod versioned_dependency;
 
 use framework::commit::commit_effects;
-use framework::handoff::{relay, Handoff};
 use framework::permissions::{permit_for, ObjInvariant, Permit, PermitList};
 use framework::store::{holds, CommitStore, ReadWrite, StoreHandle};
 use framework::types::*;
-use handoff::link::Link;
-use handoff::{LinkSlot, Message};
+use framework::versioned_dependency::{relay, VersionedDependency};
 use std::sync::Arc;
 use verified_rt::authority_cell::AuthorityCell;
+use versioned_dependency::link::Link;
+use versioned_dependency::{Message, RemoteSlot};
 use vstd::prelude::*;
 
 verus! {
@@ -100,9 +101,10 @@ fn run<S: CommitStore<Value = u64>>(
     (value, Tracked(advanced.tracked_pop()))
 }
 
-/// A permit of another object, relabeled as x, cannot install x: `install` takes x's own authority.
+/// A permit of another object, relabeled as x, cannot update x: `update_with_fetched` takes x's own
+/// authority.
 #[cfg(reject_relabeled_permit)]
-pub fn relabeled_install<S: CommitStore<Value = u64>>(
+pub fn relabeled_update<S: CommitStore<Value = u64>>(
     store: &StoreHandle<S, ReadWrite>,
     x: ObjId,
     value: u64,
@@ -117,7 +119,7 @@ pub fn relabeled_install<S: CommitStore<Value = u64>>(
 {
     let tracked Permit { obj: _, auth_id, token } = permit;
     let tracked relabeled = Permit { obj: x, auth_id, token };
-    store.install(x, value, Tracked(authority), Tracked(&relabeled));
+    store.update_with_fetched(x, value, Tracked(authority), Tracked(&relabeled));
 }
 
 /// T1 and T2 on one store: T1 releases x's next version into the cell that T2 takes from.
@@ -148,8 +150,8 @@ pub async fn one_store<S: CommitStore<Value = u64>>(
     run(store, 2, x, true, authority, permit).0
 }
 
-/// T1 on `a` and T2 on a replica: x's next version goes from `a`'s cell into the link slot, and
-/// from the link slot into the replica's cell that T2 takes from.
+/// T1 on `a` and T2 on another instance: x's next version goes from `a`'s cell into the remote
+/// slot, and from the remote slot into the other instance's cell that T2 takes from.
 pub async fn two_stores<S: CommitStore<Value = u64>>(
     a: &StoreHandle<S, ReadWrite>,
     other: S,
@@ -165,7 +167,7 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
 {
     let ghost auth_id = permit@.auth_id;
     let next = SeqNum { value: INITIAL_VERSION + 1 };
-    let b = a.replica(other);
+    let b = a.instance(other);
     let (source, publish_source, take_source) = AuthorityCell::new(
         x,
         next,
@@ -186,7 +188,7 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
                     == Some(message.value),
         ),
     );
-    let slot = LinkSlot::<S> {
+    let slot = RemoteSlot::<S> {
         link: &link,
         obj: x,
         version: next,
@@ -196,7 +198,7 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
     let (_, permit) = run(a, 1, x, false, authority, permit);
     source.release(a, publish_source, permit);
 
-    // At `a`: from its cell into the link slot.
+    // At `a`: from its cell into the remote slot.
     let ready = source.wait(take_source).await ;
     // The two cells belong to different stores, so no relay joins them directly.
     #[cfg(reject_relay_across_stores)]
@@ -205,14 +207,14 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
     relay(&source, ready, &slot, (), a);
 
     let message = link.receive();
-    // The replica does not hold the version before its value is installed, so it can neither
-    // read it nor release its permit into the cell.
+    // The other instance does not hold the version before it is updated with the fetched value,
+    // so it can neither read it nor release its permit into the cell.
     #[cfg(reject_unheld_read)]
     let _ = b.read_held(&x, Tracked(message.permit.borrow()));
-    #[cfg(reject_release_before_install)]
+    #[cfg(reject_release_before_update)]
     destination.release(&b, publish_destination, message.permit);
-    // At the replica: from the link slot into its cell.
-    #[cfg(not(any(reject_relay_across_stores, reject_release_before_install)))]
+    // At the other instance: from the remote slot into its cell.
+    #[cfg(not(any(reject_relay_across_stores, reject_release_before_update)))]
     relay(&slot, message, &destination, publish_destination, &b);
 
     let permit = destination.wait_and_take(take_destination).await ;

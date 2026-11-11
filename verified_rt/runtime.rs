@@ -77,7 +77,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
 
     /// Start a run whose objects begin at the initial version, each with a fresh authority,
     /// on a store that holds every object's initial version.
-    /// Assumed, not checked: no other run uses the store or its replicas until this one finishes,
+    /// Assumed, not checked: no other run uses any instance of the store until this one finishes,
     /// so one authority per object writes a store at a time.
     pub fn new(pool: TrustedPool, store: Arc<StoreHandle<S, ReadWrite>>, objects: &Vec<ObjId>) -> (rt:
         Self)

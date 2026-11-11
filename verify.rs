@@ -11,7 +11,8 @@
 //!      - gsm                — object-version protocol
 //!      - permissions / commit
 //!                           — per-object concurrent commit API
-//!      - handoff            — Handoff, the contract for passing one version's permit, and relay
+//!      - versioned_dependency — VersionedDependency, the contract for passing one version's
+//!                               permit, and relay
 //!      - proof              — model lemmas and value refinement
 //!
 //!   2. Pessimistic runtime (verified_rt/)
@@ -28,9 +29,9 @@
 //!      - spec / refinement — committed-execution predicates and serial results
 //!      - runtime        — Runtime (submitted tasks sealed into epochs by size) and its finish
 //!
-//!   4. Version handoff between the stores of two nodes (distributed/handoff/)
+//!   4. Versioned dependency between the stores of two nodes (distributed/versioned_dependency/)
 //!      - link           — trusted channel between nodes
-//!      - LinkSlot       — Handoff of one (object, version) slot over a link
+//!      - RemoteSlot     — VersionedDependency of one (object, version) slot over a link
 //!
 //!   5. Theorems (theorems.rs)
 //!      - both runtimes implement framework::spec::runtime::DeterministicRuntime
@@ -45,9 +46,9 @@ pub mod verified_rt;
 // Optimistic runtime (Verus-world, speculative epochs)
 pub mod verified_optimistic_rt;
 
-// Version handoff between the stores of two nodes
+// Versioned dependency between the stores of two nodes
 pub mod distributed {
-    pub mod handoff;
+    pub mod versioned_dependency;
 }
 
 // Top-level theorems over both runtimes

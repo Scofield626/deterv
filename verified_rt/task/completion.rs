@@ -63,7 +63,7 @@ pub(super) fn publish_successor_cells<V>(
             0 <= i < cells.len() ==> publish_caps_in[i].instance_id() == cells@[i].inst_id(),
         forall|i: int|
             #![auto]
-            0 <= i < cells.len() ==> cells@[i].store_id() == store_id
+            0 <= i < cells.len() ==> cells@[i].instance_id() == store_id
                 && committed.permits().view()[i].obj == cells@[i].slot().0
                 && committed.permits().view()[i].version() == cells@[i].slot().1
                 && committed.permits().view()[i].auth_id == cells@[i].auth_id(),
@@ -101,7 +101,7 @@ pub(super) fn publish_successor_cells<V>(
                     permit_seq[j],
                     cells@[j].slot(),
                     cells@[j].auth_id(),
-                ) && cells@[j].store_id() == store_id,
+                ) && cells@[j].instance_id() == store_id,
             holds_all(store_id, permit_seq),
             distinct_slots(cells@),
             // Every published cell has its receipt, and every receipt has its cell.
