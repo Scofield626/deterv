@@ -2,12 +2,12 @@
 diff --git a/distributed/versioned_dependency/mod.rs b/distributed/versioned_dependency/mod.rs
 --- a/distributed/versioned_dependency/mod.rs
 +++ b/distributed/versioned_dependency/mod.rs
-@@ -77,7 +77,7 @@
-     /// Read the slot's value and send it with the permit.
+@@ -76,7 +76,7 @@
+ 
      fn release(&self, store: &StoreHandle<S, ReadWrite>, cap: (), permit: Tracked<Permit>) {
          let value = store.read_held(&self.obj, Tracked(permit.borrow())).unwrap();
 -        self.link.send(Message { obj: self.obj, version: self.version, value, permit });
 +        self.link.send(Message { obj: self.obj, version: SeqNum { value: 0 }, value, permit });
      }
  
-     /// Update the store with the fetched value.
+     fn take(&self, store: &StoreHandle<S, ReadWrite>, ready: Message<S::Value>) -> (permit: Tracked<

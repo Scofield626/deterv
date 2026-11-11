@@ -84,13 +84,9 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
 
 - `holds` (`uninterp spec`)
   Trusted predicate: `holds(instance_id, slot, auth_id)` states that the instance with that identity has, as its bytes for the slot's object, the object's `value_at` that authority and the slot's version.
-  `value_at` is the object's one value at a version; the instances of a store share it, and `holds` says which of them has it as bytes.
-  `new`, `apply`, and `update_with_fetched` establish it, and `read_held` and `apply` require it.
   No operation ensures its negation, so the fact is permanent in the logic; it describes the bytes only while the permit is at that version.
   Each use requires a permit at that version; the object's own permit is linear and its version only advances, so under it a stale fact has no use.
-  `update_with_fetched` and `commit_effects`, the one caller of `apply`, check the permit against the object's authority handle; `read_held` trusts the permit's `obj` label.
   Assumption: only `apply` and `update_with_fetched` under an object's permit write its bytes, and one run at a time uses the instances of a store; a second authority for the same object would write those bytes under its own permit.
-  `holds_all` is its conjunction over a permit sequence, and `holds_initial` over every object's initial version and every authority.
 
 - `StoreHandle<S, ReadWrite>::new` (`external_body`)
   Trusted predicate: the wrapped instance holds every object's initial version, for every authority (`holds_initial`).
@@ -103,8 +99,7 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
 
 - `StoreHandle<S, ReadWrite>::instance` (`external_body`)
   Trusted predicate: the new handle has the same `value_at` as this one.
-  Nothing relates its identity to this instance's, so no `holds` fact of this instance is provable of the new one.
-  It holds no version until `update_with_fetched` writes one, so it cannot be read at an initial version it never received.
+  Nothing relates its identity to this instance's, so it holds no version, not even an initial one, until `update_with_fetched` writes one.
   Assumption: the wrapped store is another physical store, with no other handle.
   Downstream callers: `tests/verus/versioned_dependency.rs`.
 
@@ -162,10 +157,8 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
   It requires the value to be the object's `value_at` that version, so it changes this instance's bytes and no value; two updates at one version write the same bytes.
   It also requires a well-formed permit and the object's authority handle, whose constant names the object and the permit's authority; `commit_one` has the same requirement.
   A permit's `obj` field is a ghost label, so without the handle a permit of another object, relabeled, would write this object's bytes.
-  The caller keeps the permit, and the version does not advance.
   Justification: `CommitStore::store_apply` with one write is an external runtime effect.
   No task performs the write, so the store receives `TaskId::MAX`, the one task id that `Vdc::next_task_id` never allocates.
-  The store interface has no removal, so no update can write an absent value.
   Downstream callers: `RemoteSlot::take` in `distributed/versioned_dependency/`.
 
 - `StoreHandle<S, Optimistic>` operations (`external_body`) and `values` (`uninterp spec`)
@@ -335,7 +328,6 @@ These are safety contracts for completed runs, not verified scheduling or recove
 The bit's atomic invariant owns the instance's `phase` token, and the bit is set exactly when the phase is `Ready`.
 Each cell belongs to one store, a constant of that invariant, which also states that the store holds the slot while the bit is set.
 `publish_permit` requires the store to hold the slot when it sets the bit; `take_published` reads the fact from the invariant in the swap that clears the bit and returns it with the permit.
-Every cell of a single-node run belongs to the runtime's store.
 Publication is one atomic store that runs the publish transition and deposits the permit.
 Consumption is one atomic swap; only a set bit lets it run the take transition and withdraw the permit.
 A wakeup without a set bit cannot produce a permit.
@@ -346,7 +338,6 @@ A receipt records that the cell was published and its taker was signaled; it can
 The taker awaits once: in `wait`, `begin_wait` issues the cell's single wait ticket, and `Wakeup::wait` consumes it.
 `take_published` then swaps the bit; a set bit runs the take transition, and a clear bit calls `lost_wakeup`.
 `wait_and_take` is `wait` followed by `take_published`.
-The cell implements `VersionedDependency` from `framework/versioned_dependency.rs`: `release` is `publish_permit`, and `take` is `take_published` on the result of `wait`.
 No verified function opts out of termination checking; `scripts/verus-check.sh` rejects `exec_allows_no_decreases_clause` and `assume_termination` in Rust sources outside `target/` and `third_party/`.
 
 ### `verified_rt/vdc/`
@@ -392,10 +383,8 @@ Their contracts establish the exact insertion or removal in the map's cell view.
 An entry's type invariant binds its owned take capability to its cell's TSM instance.
 Creation retains that capability and returns the publish capability.
 Claiming removes the entry and transfers the existing capability, without creating a replacement.
-`Vdc::cells_match` connects the concrete map to registered versions, setup authorities, and each pending cell's recorded identity and store.
-It also states `holds_initial` of that store.
-Registration receives the store instance's identity as a ghost argument and creates every cell for it.
-`Runtime::new` establishes this invariant from a controller with no pending cell and its store's `holds_initial`; registration preserves it.
+`Vdc::cells_match` connects the concrete map to registered versions, setup authorities, and each pending cell's recorded identity and store, and states `holds_initial` of that store.
+`Runtime::new` establishes this invariant; registration, which creates every cell for that store, preserves it.
 
 ### `verified_rt/refinement.rs`
 
@@ -417,7 +406,6 @@ Callers supply input versions matching the controller's registered versions when
 `Runtime<S, T>` owns the pool, the store, the controller, its `VdcState`, the setup `Authorities`, and one handle per spawned task, which holds the task.
 No caller passes a controller, its state, authorities, or handles.
 `is_open()` is `state().wf()`, an open controller, and `agrees()`: `Vdc::cells_match` for the runtime's store, `Vdc::allocations_wf`, and agreement between each recorded authority ID and its object's handle.
-`new` requires `holds_initial` of its store, which `StoreHandle::new` provides.
 `wf()` adds `handles_match_log()`: one handle per logged task, carrying the run's store and authorities and the task's registered successor cells.
 `new` establishes `wf()`; `spawn` and `next_task_id` preserve it, and `spawn` appends its task to `tasks()` without changing `init_state()`.
 `spawn_detached` keeps only `is_open()`: its task has no handle, so `finish` is unavailable afterwards.
@@ -451,16 +439,12 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 
 ### `framework/versioned_dependency.rs` and `distributed/versioned_dependency/`
 
-`VersionedDependency` in `framework/versioned_dependency.rs` is the contract for passing one slot's permit from the store that releases it to the store that takes it.
-`release` requires the slot's permit and that the store it runs at holds the slot; `take` returns the permit and ensures that the store it runs at holds the slot.
+`VersionedDependency` in `framework/versioned_dependency.rs` is the contract for passing one slot's permit from the store that releases it to the store that takes it; both implementations and `relay` are verified against it, so it adds no trust entry.
 `can_release` and `can_take` say which stores a dependency accepts: a cell accepts its own store, and a remote slot accepts a store that has the slot's value.
-Both implementations are verified against it, so the trait adds no trust entry.
-`AuthorityCell` implements it inside one store.
-`RemoteSlot` in `distributed/versioned_dependency/mod.rs` implements it between two stores: `release` reads the value with `read_held` and sends it with the permit, labeled with the object and version for routing; `take` calls `update_with_fetched` with the object's authority handle, which the slot holds.
-`relay` takes from one dependency and releases into another at one store; it requires that both name the same slot and authority and that both accept that store.
-A remote dependency is two relays, from the producer's cell into the remote slot and from the remote slot into the consumer's cell.
-The consumer takes from a cell of its own store, so the worker and `lemma_serial_values` need no store argument.
-`RemoteSlot::can_release` requires the source to have a value for the slot, because `update_with_fetched` cannot write an absent value; the caller proves the value present before a slot crosses a link.
+`AuthorityCell` implements it inside one store: `release` is `publish_permit`, and `take` is `take_published` on the result of `wait`.
+`RemoteSlot` in `distributed/versioned_dependency/mod.rs` implements it between two stores: `release` sends the value that `read_held` returns with the permit, and `take` calls `update_with_fetched` with the object's authority handle, which the slot holds.
+A remote dependency is two relays, from the producer's cell into the remote slot and from the remote slot into the consumer's cell, so the consumer takes from a cell of its own store and the worker and `lemma_serial_values` need no store argument.
+`RemoteSlot::can_release` requires the source to have a value for the slot, because `update_with_fetched` cannot write an absent value.
 
 - `Link<T>` (`external_body` struct), `predicate` (`uninterp spec`), and `new`/`send`/`receive` (`external_body`), in `distributed/versioned_dependency/link.rs`
   Trusted predicate: `new` fixes the link's predicate; `send` requires it of the message, and `receive` returns a message that satisfies it.
@@ -472,11 +456,8 @@ The consumer takes from a cell of its own store, so the worker and `lemma_serial
   Downstream callers: `RemoteSlot::release` sends, and the destination node receives before it relays.
 
 `tests/verus/versioned_dependency.rs` runs two tasks on one object, first on one instance of a store and then on two, with a relay at each instance; the second task reads the first one's write in both.
-Its four rejected callers read at the second instance before it is updated with the fetched value, release the received permit into the second instance's cell without that update, relay between the two instances' cells directly, and update an object under another object's relabeled permit.
-Verus rejects them at the `holds` precondition of `read_held`, at the `holds` precondition of `VersionedDependency::release`, at the `can_release` precondition of `relay`, and at the authority precondition of `update_with_fetched`.
-The `versioned_dependency` mutations send another version label, send a value read without the permit, skip the update in `RemoteSlot::take`, and take from the first dependency twice in `relay`.
-Verus rejects the first two at the link predicate that `send` requires and the third at the `holds` postcondition of `VersionedDependency::take`.
-Rust's move check rejects the last: a single take rests on `Ready` not being copyable, together with the link's trusted at-most-once receipt.
+Its rejected callers and the `versioned_dependency` mutations name the obligation each fails in `scripts/verus-negative-tests.sh` and in each patch's `# expect:` line.
+Rust's move check rejects the `second_take` mutation: a single take rests on `Ready` not being copyable, together with the link's trusted at-most-once receipt.
 
 ### Test and benchmark harnesses
 

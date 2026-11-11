@@ -137,15 +137,10 @@ pub async fn one_store<S: CommitStore<Value = u64>>(
 {
     let ghost auth_id = permit@.auth_id;
     let next = SeqNum { value: INITIAL_VERSION + 1 };
-    let (cell, publish_cap, take_cap) = AuthorityCell::new(
-        x,
-        next,
-        Ghost(auth_id),
-        Ghost(store.id()),
-    );
+    let (cell, publish, take) = AuthorityCell::new(x, next, Ghost(auth_id), Ghost(store.id()));
     let (_, permit) = run(store, 1, x, false, authority, permit);
-    cell.release(store, publish_cap, permit);
-    let ready = cell.wait(take_cap).await ;
+    cell.release(store, publish, permit);
+    let ready = cell.wait(take).await ;
     let permit = cell.take(store, ready);
     run(store, 2, x, true, authority, permit).0
 }
@@ -168,19 +163,8 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
     let ghost auth_id = permit@.auth_id;
     let next = SeqNum { value: INITIAL_VERSION + 1 };
     let b = a.instance(other);
-    let (source, publish_source, take_source) = AuthorityCell::new(
-        x,
-        next,
-        Ghost(auth_id),
-        Ghost(a.id()),
-    );
-    let (destination, publish_destination, take_destination) = AuthorityCell::new(
-        x,
-        next,
-        Ghost(auth_id),
-        Ghost(b.id()),
-    );
-    // Every message carries the permit and the value of x's next version.
+    let (cell_a, publish_a, take_a) = AuthorityCell::new(x, next, Ghost(auth_id), Ghost(a.id()));
+    let (cell_b, publish_b, take_b) = AuthorityCell::new(x, next, Ghost(auth_id), Ghost(b.id()));
     let link = Link::new(
         Ghost(
             |message: Message<u64>|
@@ -196,15 +180,14 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
     };
 
     let (_, permit) = run(a, 1, x, false, authority, permit);
-    source.release(a, publish_source, permit);
+    cell_a.release(a, publish_a, permit);
 
-    // At `a`: from its cell into the remote slot.
-    let ready = source.wait(take_source).await ;
+    let ready = cell_a.wait(take_a).await ;
     // The two cells belong to different stores, so no relay joins them directly.
     #[cfg(reject_relay_across_stores)]
-    relay(&source, ready, &destination, publish_destination, a);
+    relay(&cell_a, ready, &cell_b, publish_b, a);
     #[cfg(not(reject_relay_across_stores))]
-    relay(&source, ready, &slot, (), a);
+    relay(&cell_a, ready, &slot, (), a);
 
     let message = link.receive();
     // The other instance does not hold the version before it is updated with the fetched value,
@@ -212,12 +195,11 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
     #[cfg(reject_unheld_read)]
     let _ = b.read_held(&x, Tracked(message.permit.borrow()));
     #[cfg(reject_release_before_update)]
-    destination.release(&b, publish_destination, message.permit);
-    // At the other instance: from the remote slot into its cell.
+    cell_b.release(&b, publish_b, message.permit);
     #[cfg(not(any(reject_relay_across_stores, reject_release_before_update)))]
-    relay(&slot, message, &destination, publish_destination, &b);
+    relay(&slot, message, &cell_b, publish_b, &b);
 
-    let permit = destination.wait_and_take(take_destination).await ;
+    let permit = cell_b.wait_and_take(take_b).await ;
     let (read, _) = run(&b, 2, x, true, authority, permit);
     (read, b)
 }

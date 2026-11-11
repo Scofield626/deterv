@@ -43,8 +43,7 @@ pub(crate) struct TaskCells {
 
 impl TaskCells {
     /// Positional agreement between task inputs, cells, and their owned capabilities.
-    /// `ids` holds the recorded cell of each slot, and every cell belongs to store instance
-    /// `instance_id`.
+    /// `ids` holds the recorded cell of each slot.
     pub(crate) open spec fn matches(
         &self,
         inputs: Seq<ObjKey>,
@@ -81,9 +80,8 @@ impl TaskCells {
 }
 
 impl Vdc {
-    /// Register the task: claim each predecessor and create its successor in store instance
-    /// `instance_id`, in task-input order, then record the task and hand over the initial permits
-    /// of the objects it registers first.
+    /// Register the task: claim each predecessor and create its successor, in task-input order,
+    /// then record the task and hand over the initial permits of the objects it registers first.
     pub(crate) fn register_task(
         &mut self,
         task: VTaskId,

@@ -57,7 +57,8 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
     }
 
     pub open(super) spec fn agrees(&self) -> bool {
-        agrees(self.vdc, self.state@, self.authorities@, self.store.id())
+        &&& agrees(self.vdc, self.state@, self.authorities@)
+        &&& self.vdc.cells_match(self.state@, self.store.id())
     }
 
     /// Handle `i` joins log entry `i`, whose worker reads this store under this run's authorities.
@@ -75,8 +76,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
             }
     }
 
-    /// Start a run whose objects begin at the initial version, each with a fresh authority,
-    /// on a store that holds every object's initial version.
+    /// Start a run whose objects begin at the initial version, each with a fresh authority.
     /// Assumed, not checked: no other run uses any instance of the store until this one finishes,
     /// so one authority per object writes a store at a time.
     pub fn new(pool: TrustedPool, store: Arc<StoreHandle<S, ReadWrite>>, objects: &Vec<ObjId>) -> (rt:

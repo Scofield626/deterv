@@ -74,13 +74,11 @@ impl<'a, S: CommitStore> VersionedDependency<S> for RemoteSlot<'a, S> {
         &&& store.value_at(self.auth_id(), self.obj, self.version) == Some(ready.value)
     }
 
-    /// Read the slot's value and send it with the permit.
     fn release(&self, store: &StoreHandle<S, ReadWrite>, cap: (), permit: Tracked<Permit>) {
         let value = store.read_held(&self.obj, Tracked(permit.borrow())).unwrap();
         self.link.send(Message { obj: self.obj, version: self.version, value, permit });
     }
 
-    /// Update the store with the fetched value.
     fn take(&self, store: &StoreHandle<S, ReadWrite>, ready: Message<S::Value>) -> (permit: Tracked<
         Permit,
     >) {

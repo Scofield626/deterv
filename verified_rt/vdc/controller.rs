@@ -81,8 +81,7 @@ impl Vdc {
         entry
     }
 
-    /// Create one handoff of store instance `instance_id` and retain its consumer capability until
-    /// the next claim.
+    /// Create one handoff and retain its consumer capability until the next claim.
     pub(super) fn create_successor(
         &mut self,
         slot: ObjKey,
@@ -99,12 +98,7 @@ impl Vdc {
             result.0.auth_id() == auth_id@,
             result.1@.instance_id() == result.0.inst_id(),
     {
-        let (cell, publish_cap, take_cap) = AuthorityCell::new(
-            slot.0,
-            slot.1,
-            auth_id,
-            instance_id,
-        );
+        let (cell, cap, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id, instance_id);
         let cell = Arc::new(cell);
         proof {
             // Trust ObjId's derived Hash, Eq, and Clone, and FxBuildHasher's hashers.
@@ -112,11 +106,10 @@ impl Vdc {
             assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
         }
         self.map.insert(slot.0, AuthorityCellEntry { cell: cell.clone(), take_cap });
-        (cell, publish_cap)
+        (cell, cap)
     }
 
-    /// Exactly the latest unclaimed handoff for each registered object, with its recorded identity,
-    /// in a cell of store instance `instance_id`.
+    /// Exactly the latest unclaimed handoff for each registered object, with its recorded identity.
     pub open spec fn pending_matches(
         &self,
         versions: IMap<ObjId, SeqNum>,
@@ -139,8 +132,6 @@ impl Vdc {
             }
     }
 
-    /// The pending cells are the state's, in store instance `instance_id`, which holds every
-    /// initial version.
     pub open spec fn cells_match(&self, state: VdcState, instance_id: int) -> bool {
         &&& self.pending_matches(state.registered(), state.auth_ids(), state.cells(), instance_id)
         &&& holds_initial(instance_id)

@@ -81,10 +81,12 @@ pub(in crate::verified_rt) fn spawn_task_impl<
 ) -> (result: Spawned<S, T>)
     requires
         old(vdc_state).wf(),
-        agrees(*old(vdc), *old(vdc_state), *authorities, store.id()),
+        agrees(*old(vdc), *old(vdc_state), *authorities),
+        old(vdc).cells_match(*old(vdc_state), store.id()),
         spawn_requires(*old(vdc_state), task.id(), task_spec.view()),
     ensures
-        agrees(*vdc, *vdc_state, *authorities, store.id()),
+        agrees(*vdc, *vdc_state, *authorities),
+        vdc.cells_match(*vdc_state, store.id()),
         registered_task(*old(vdc_state), *vdc_state, task.id(), task_spec.view()),
         // Both branches submit the worker, so the registered task can run.
         match result {

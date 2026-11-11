@@ -100,8 +100,7 @@ impl AuthorityCell {
         self.inst@.auth_id()
     }
 
-    /// The identity of this cell's store instance: publication needs it to hold the slot, and a
-    /// take finds it so.
+    /// The identity of the store instance this cell belongs to.
     pub closed spec fn instance_id(&self) -> int {
         self.ready.constant().1
     }
@@ -252,9 +251,7 @@ impl AuthorityCell {
     }
 }
 
-/// A versioned dependency between threads of one store, through the atomic ready bit and the
-/// Tokio wakeup.
-/// `AuthorityCell::wait` is its wait.
+/// A versioned dependency between threads of one store; `AuthorityCell::wait` is its wait.
 impl<S: CommitStore> VersionedDependency<S> for AuthorityCell {
     type ReleaseCap = Tracked<AuthorityProtocol::publish_cap>;
 

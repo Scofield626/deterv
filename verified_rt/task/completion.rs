@@ -5,7 +5,7 @@ use std::vec::Vec;
 
 use crate::framework::commit::CommittedEffects;
 use crate::framework::permissions::{permit_for, PermitList};
-use crate::framework::store::holds_all;
+use crate::framework::store::{holds, holds_all};
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, distinct_slots, AuthorityCell, Receipt};
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
@@ -101,8 +101,7 @@ pub(super) fn publish_successor_cells<V>(
                     permit_seq[j],
                     cells@[j].slot(),
                     cells@[j].auth_id(),
-                ) && cells@[j].instance_id() == store_id,
-            holds_all(store_id, permit_seq),
+                ) && holds(cells@[j].instance_id(), cells@[j].slot(), cells@[j].auth_id()),
             distinct_slots(cells@),
             // Every published cell has its receipt, and every receipt has its cell.
             forall|j: int|

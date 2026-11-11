@@ -7,13 +7,11 @@ use vstd::prelude::*;
 
 verus! {
 
-/// One slot's permit: released at a store that holds the slot, taken at a store that then holds it.
 /// A take follows a wait, which each implementation provides and which yields a `Ready`.
 pub trait VersionedDependency<S: CommitStore> {
     /// The one-shot right to release.
     type ReleaseCap;
 
-    /// What a completed wait yields.
     type Ready;
 
     spec fn slot(&self) -> ObjKey;
