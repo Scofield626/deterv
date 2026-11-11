@@ -3,7 +3,7 @@
 diff --git a/distributed/versioned_dependency/mod.rs b/distributed/versioned_dependency/mod.rs
 --- a/distributed/versioned_dependency/mod.rs
 +++ b/distributed/versioned_dependency/mod.rs
-@@ -84,12 +84,6 @@
+@@ -85,12 +85,6 @@
      fn take(&self, store: &StoreHandle<S, ReadWrite>, ready: Message<S::Value>) -> (permit: Tracked<
          Permit,
      >) {

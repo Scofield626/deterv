@@ -2,12 +2,12 @@
 diff --git a/distributed/versioned_dependency/mod.rs b/distributed/versioned_dependency/mod.rs
 --- a/distributed/versioned_dependency/mod.rs
 +++ b/distributed/versioned_dependency/mod.rs
-@@ -76,7 +76,7 @@
+@@ -78,7 +78,7 @@
  
      fn release(&self, store: &StoreHandle<S, ReadWrite>, cap: (), permit: Tracked<Permit>) {
-         let value = store.read_held(&self.obj, Tracked(permit.borrow())).unwrap();
--        self.link.send(Message { obj: self.obj, version: self.version, value, permit });
-+        self.link.send(Message { obj: self.obj, version: SeqNum { value: 0 }, value, permit });
+         if let Some(value) = store.read_held(&self.obj, Tracked(permit.borrow())) {
+-            self.link.send(Message { obj: self.obj, version: self.version, value, permit });
++            self.link.send(Message { obj: self.obj, version: SeqNum { value: 0 }, value, permit });
+         }
      }
  
-     fn take(&self, store: &StoreHandle<S, ReadWrite>, ready: Message<S::Value>) -> (permit: Tracked<

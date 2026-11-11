@@ -440,11 +440,11 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 ### `framework/versioned_dependency.rs` and `distributed/versioned_dependency/`
 
 `VersionedDependency` in `framework/versioned_dependency.rs` is the contract for passing one slot's permit from the store that releases it to the store that takes it; both implementations and `relay` are verified against it, so it adds no trust entry.
-`can_release` and `can_take` say which stores a dependency accepts: a cell accepts its own store, and a remote slot accepts a store that has the slot's value.
+`can_release` and `can_take` say which stores a dependency accepts: a cell accepts its own store, and a remote slot accepts a store whose value for the slot is the one its link carries.
 `AuthorityCell` implements it inside one store: `release` is `publish_permit`, and `take` is `take_published` on the result of `wait`.
 `RemoteSlot` in `distributed/versioned_dependency/mod.rs` implements it between two stores: `release` sends the value that `read_held` returns with the permit, and `take` calls `update_with_fetched` with the object's authority handle, which the slot holds.
 A remote dependency is two relays, from the producer's cell into the remote slot and from the remote slot into the consumer's cell, so the consumer takes from a cell of its own store and the worker and `lemma_serial_values` need no store argument.
-`RemoteSlot::can_release` requires the source to have a value for the slot, because `update_with_fetched` cannot write an absent value.
+`update_with_fetched` cannot write an absent value, so a remote slot cannot carry one: its release sends nothing for an absent value, and its consumer waits.
 
 - `Link<T>` (`external_body` struct), `predicate` (`uninterp spec`), and `new`/`send`/`receive` (`external_body`), in `distributed/versioned_dependency/link.rs`
   Trusted predicate: `new` fixes the link's predicate; `send` requires it of the message, and `receive` returns a message that satisfies it.

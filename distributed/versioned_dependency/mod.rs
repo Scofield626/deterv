@@ -52,13 +52,15 @@ impl<'a, S: CommitStore> VersionedDependency<S> for RemoteSlot<'a, S> {
         self.authority@.constant().1
     }
 
-    /// `store` has a value for the slot, and the link carries this slot's permit with that value.
+    /// The link carries this slot's permit with the value `store` has for the slot, if it has one.
     open spec fn can_release(&self, store: &StoreHandle<S, ReadWrite>, cap: ()) -> bool {
-        let value = store.value_at(self.auth_id(), self.obj, self.version);
-        &&& value is Some
-        &&& forall|permit: Tracked<Permit>|
-            permit_for(permit@, self.slot(), self.auth_id()) ==> #[trigger] self.link.predicate(
-                Message { obj: self.obj, version: self.version, value: value->Some_0, permit },
+        forall|value: S::Value, permit: Tracked<Permit>|
+            store.value_at(self.auth_id(), self.obj, self.version) == Some(value) && permit_for(
+                permit@,
+                self.slot(),
+                self.auth_id(),
+            ) ==> #[trigger] self.link.predicate(
+                Message { obj: self.obj, version: self.version, value, permit },
             )
     }
 
@@ -75,8 +77,9 @@ impl<'a, S: CommitStore> VersionedDependency<S> for RemoteSlot<'a, S> {
     }
 
     fn release(&self, store: &StoreHandle<S, ReadWrite>, cap: (), permit: Tracked<Permit>) {
-        let value = store.read_held(&self.obj, Tracked(permit.borrow())).unwrap();
-        self.link.send(Message { obj: self.obj, version: self.version, value, permit });
+        if let Some(value) = store.read_held(&self.obj, Tracked(permit.borrow())) {
+            self.link.send(Message { obj: self.obj, version: self.version, value, permit });
+        }
     }
 
     fn take(&self, store: &StoreHandle<S, ReadWrite>, ready: Message<S::Value>) -> (permit: Tracked<
