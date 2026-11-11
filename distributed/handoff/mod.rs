@@ -53,14 +53,11 @@ impl<'a, S: CommitStore> Handoff<S> for LinkSlot<'a, S> {
 
     /// `store` has a value for the slot, and the link carries this slot's permit with that value.
     open spec fn can_release(&self, store: &StoreHandle<S, ReadWrite>, cap: ()) -> bool {
-        &&& store.value_at(self.auth_id(), self.obj, self.version) is Some
-        &&& forall|value: S::Value, permit: Tracked<Permit>|
-            permit_for(permit@, self.slot(), self.auth_id()) && store.value_at(
-                self.auth_id(),
-                self.obj,
-                self.version,
-            ) == Some(value) ==> #[trigger] self.link.predicate(
-                Message { obj: self.obj, version: self.version, value, permit },
+        let value = store.value_at(self.auth_id(), self.obj, self.version);
+        &&& value is Some
+        &&& forall|permit: Tracked<Permit>|
+            permit_for(permit@, self.slot(), self.auth_id()) ==> #[trigger] self.link.predicate(
+                Message { obj: self.obj, version: self.version, value: value->Some_0, permit },
             )
     }
 

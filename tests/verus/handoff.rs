@@ -178,15 +178,12 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
         Ghost(auth_id),
         Ghost(b.id()),
     );
-    // Every message is x's next version: its name, its permit, and its value.
+    // Every message carries the permit and the value of x's next version.
     let link = Link::new(
         Ghost(
             |message: Message<u64>|
-                (message.obj, message.version) == (x, next) && permit_for(
-                    message.permit@,
-                    (x, next),
-                    auth_id,
-                ) && a.value_at(auth_id, x, next) == Some(message.value),
+                permit_for(message.permit@, (x, next), auth_id) && a.value_at(auth_id, x, next)
+                    == Some(message.value),
         ),
     );
     let slot = LinkSlot::<S> {

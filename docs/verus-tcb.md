@@ -87,7 +87,8 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
   `value_at` is the object's one value at a version; a store and its replicas share it, and `holds` says which of them has it as bytes.
   `new`, `apply`, and `install` establish it, and `read_held` and `apply` require it.
   No operation ensures its negation, so the fact is permanent in the logic; it describes the bytes only while the permit is at that version.
-  Every use requires the permit at that version, the permit is linear, and its version only advances, so a stale fact has no use.
+  Each use requires a permit at that version; the object's own permit is linear and its version only advances, so under it a stale fact has no use.
+  `install` and `commit_effects`, the one caller of `apply`, check the permit against the object's authority handle; `read_held` trusts the permit's `obj` label.
   Assumption: only `apply` and `install` under an object's permit write its bytes, and one run at a time uses a store and its replicas; a second authority for the same object would write those bytes under its own permit.
   `holds` names a store by `StoreHandle::id`.
   `holds_all` is its conjunction over a permit sequence, and `holds_initial` over every object's initial version and every authority.
@@ -149,6 +150,8 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
   Trusted predicate: under a held permit, at a store that holds the permit's version, `read_held` returns the object's value at that permit's authority and version.
   Without the `holds` precondition, a replica that never received the version would return its own bytes as that value.
   The exclusive permit fixes the version while it is held, so repeated reads agree.
+  `read_held` checks the permit's `obj` label, not the object's authority handle; callers pass permits whose label `init_obj_invariant` set and `commit_one` kept.
+  Another object's initial permit, relabeled, would meet the `holds` precondition at a `new` store and read this object's bytes, which change when the object's own permit commits.
   The authority distinguishes runs on one store, whose versions restart.
   `holds_writes`, which `apply` ensures, relates each version's value to the previous one.
   Justification: `CommitStore::store_read` is an external runtime effect.
