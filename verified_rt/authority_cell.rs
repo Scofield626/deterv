@@ -31,7 +31,7 @@ impl AtomicInvariantPredicate<CellKey, bool, AuthorityProtocol::phase> for Phase
     open spec fn atomic_inv(key: CellKey, ready: bool, phase: AuthorityProtocol::phase) -> bool {
         &&& phase.instance_id() == key.0.id()
         &&& ready == phase.value() is Ready
-        &&& ready ==> holds(key.1, key.0.auth_id(), key.0.slot().0, key.0.slot().1)
+        &&& ready ==> holds(key.1, key.0.slot(), key.0.auth_id())
     }
 }
 
@@ -100,8 +100,8 @@ impl AuthorityCell {
         self.inst@.auth_id()
     }
 
-    /// The store this cell belongs to: publication needs it to hold the slot, and a take finds it so.
-    pub closed spec fn store(&self) -> int {
+    /// The identity of this cell's store: publication needs it to hold the slot, and a take finds it so.
+    pub closed spec fn store_id(&self) -> int {
         self.ready.constant().1
     }
 
@@ -113,11 +113,11 @@ impl AuthorityCell {
         &&& self.wakeup.id() == self.inst@.id()
     }
 
-    /// Create a fresh cell and return its two linear capabilities.
+    /// Create a fresh cell of store `store_id` and return its two linear capabilities.
     ///
     /// The caller must distribute them exactly:
     /// * `publish_cap` → to whoever calls `publish_permit`
-    /// * `take_cap`    → to whoever calls `wait_and_take` or `take_published`
+    /// * `take_cap`    → to whoever calls `wait` (or `wait_and_take`)
     ///
     /// Token linearity (enforced by the SM) prevents any duplicate publish or
     /// take for the same slot.
@@ -125,7 +125,7 @@ impl AuthorityCell {
         obj: ObjId,
         seq_num: SeqNum,
         Ghost(auth_id): Ghost<AuthorityId>,
-        Ghost(store): Ghost<int>,
+        Ghost(store_id): Ghost<int>,
     ) -> (result: (
         Self,
         Tracked<AuthorityProtocol::publish_cap>,
@@ -134,7 +134,7 @@ impl AuthorityCell {
         ensures
             result.0.slot() == (obj, seq_num),
             result.0.auth_id() == auth_id,
-            result.0.store() == store,
+            result.0.store_id() == store_id,
             result.1@.instance_id() == result.0.inst_id(),
             result.2@.instance_id() == result.0.inst_id(),
             result.2@.value(),
@@ -148,7 +148,7 @@ impl AuthorityCell {
             Tracked(_wait_ticket),
             Tracked(wakeup_cap),
         ) = AuthorityProtocol::Instance::new((obj, seq_num), auth_id, None);
-        let ready = AtomicBool::new(Ghost((inst, store)), false, Tracked(phase));
+        let ready = AtomicBool::new(Ghost((inst, store_id)), false, Tracked(phase));
         let cell = AuthorityCell {
             ready,
             wakeup: Wakeup::new(Tracked(wakeup_cap.tracked_unwrap())),
@@ -167,7 +167,7 @@ impl AuthorityCell {
         requires
             publish_cap.instance_id() == self.inst_id(),
             permit_for(permit, self.slot(), self.auth_id()),
-            holds(self.store(), self.auth_id(), self.slot().0, self.slot().1),
+            holds(self.store_id(), self.slot(), self.auth_id()),
         ensures
             receipt@.inst_id() == self.inst_id(),
     {
@@ -190,7 +190,7 @@ impl AuthorityCell {
             take_cap@.value(),
         ensures
             permit_for(result@, self.slot(), self.auth_id()),
-            holds(self.store(), self.auth_id(), self.slot().0, self.slot().1),
+            holds(self.store_id(), self.slot(), self.auth_id()),
     {
         let (cap, Tracked(published)) = self.wait(take_cap).await ;
         self.take_published(cap, Tracked(&published))
@@ -230,7 +230,7 @@ impl AuthorityCell {
             published.instance_id() == self.inst_id(),
         ensures
             permit_for(result@, self.slot(), self.auth_id()),
-            holds(self.store(), self.auth_id(), self.slot().0, self.slot().1),
+            holds(self.store_id(), self.slot(), self.auth_id()),
     {
         proof {
             use_type_invariant(self);
@@ -253,8 +253,6 @@ impl AuthorityCell {
 
 /// A handoff between threads of one store, through the atomic ready bit and the Tokio wakeup.
 /// `AuthorityCell::wait` is its wait.
-/// Declared in a module that precedes this one, it makes Verus reject `publish_permit` and
-/// `take_published`, which then lose the definition of `PhasePredicate`.
 impl<S: CommitStore> Handoff<S> for AuthorityCell {
     type ReleaseCap = Tracked<AuthorityProtocol::publish_cap>;
 
@@ -269,11 +267,11 @@ impl<S: CommitStore> Handoff<S> for AuthorityCell {
     }
 
     open spec fn source(&self) -> int {
-        self.store()
+        self.store_id()
     }
 
     open spec fn destination(&self) -> int {
-        self.store()
+        self.store_id()
     }
 
     open spec fn can_release(
@@ -326,21 +324,21 @@ impl PriorCell {
     }
 
     /// The worker holds this cell's take capability, or the initial permit for its object, and
-    /// `store` holds the slot once the worker has its permit.
+    /// store `store_id` holds the slot once the worker has its permit.
     pub(crate) open spec fn accepts_input(
         &self,
         cap: Option<AuthorityProtocol::take_cap>,
         initial: vstd::imap::IMap<ObjId, Permit>,
-        store: int,
+        store_id: int,
     ) -> bool {
         match self {
             Self::Initial(ids) => initial.contains_key(ids@.0) && permit_for(
                 initial[ids@.0],
                 self.slot(),
                 ids@.1,
-            ) && holds(store, ids@.1, ids@.0, self.slot().1),
+            ) && holds(store_id, self.slot(), ids@.1),
             Self::Predecessor(cell) => cap is Some && cap->Some_0.instance_id() == cell.inst_id()
-                && cap->Some_0.value() && cell.store() == store,
+                && cap->Some_0.value() && cell.store_id() == store_id,
         }
     }
 }

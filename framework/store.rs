@@ -3,7 +3,7 @@ use std::vec::Vec;
 
 use super::permissions::{ObjInvariant, Permit, PermitList};
 use super::spec::task::{apply_writes, TaskView};
-use super::types::{AuthorityId, ObjId, SeqNum, TaskId, INITIAL_VERSION};
+use super::types::{AuthorityId, ObjId, ObjKey, SeqNum, TaskId, INITIAL_VERSION};
 use vstd::imap::IMap;
 use vstd::iset::ISet;
 use vstd::prelude::*;
@@ -94,11 +94,12 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     pub uninterp spec fn id(&self) -> int;
 
     /// Trusted wrap of the store a run starts on: its bytes are every object's initial value.
+    /// A run's authorities are used only at this store and its replicas; a cluster wraps every
+    /// other node's store with `replica`.
     #[verifier::external_body]
     pub fn new(store: S) -> (h: Self)
         ensures
-            forall|auth_id: AuthorityId, obj: ObjId| #[trigger]
-                holds(h.id(), auth_id, obj, SeqNum { value: INITIAL_VERSION }),
+            holds_initial(h.id()),
     {
         StoreHandle { inner: store, _mode: std::marker::PhantomData }
     }
@@ -108,6 +109,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     #[verifier::external_body]
     pub fn replica(&self, store: S) -> (h: Self)
         ensures
+            h.id() != self.id(),
             forall|auth_id: AuthorityId, obj: ObjId, version: SeqNum| #[trigger]
                 h.value_at(auth_id, obj, version) == self.value_at(auth_id, obj, version),
     {
@@ -180,7 +182,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
             0 <= i < permits.len() ==> {
                 let permit = #[trigger] permits[i];
                 let next = self.value_at(permit.auth_id, permit.obj, permit.version().next_spec());
-                &&& holds(self.id(), permit.auth_id, permit.obj, permit.version().next_spec())
+                &&& holds(self.id(), (permit.obj, permit.version().next_spec()), permit.auth_id)
                 &&& next == if objs_of(writes).contains(permit.obj) {
                     apply_writes(IMap::empty(), writes).get(permit.obj)
                 } else {
@@ -220,7 +222,7 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
     >)
         requires
             permit.obj == *obj,
-            holds(self.id(), permit.auth_id, *obj, permit.version()),
+            holds(self.id(), (*obj, permit.version()), permit.auth_id),
         ensures
             result == self.value_at(permit.auth_id, *obj, permit.version()),
     {
@@ -245,25 +247,31 @@ impl<S: CommitStore> StoreHandle<S, ReadWrite> {
             authority.constant() == (obj, permit.auth_id),
             self.value_at(permit.auth_id, obj, permit.version()) == Some(value),
         ensures
-            holds(self.id(), permit.auth_id, obj, permit.version()),
+            holds(self.id(), (obj, permit.version()), permit.auth_id),
     {
         self.inner.store_apply(TaskId::MAX, &[(obj, value)]);
     }
 }
 
-/// The store with identity `store` has, as its bytes for `obj`, the object's value at `version`
-/// of its authority. Only the holder of the permit at that version writes those bytes, so the
-/// fact lasts as long as that permit does.
-pub uninterp spec fn holds(store: int, auth_id: AuthorityId, obj: ObjId, version: SeqNum) -> bool;
+/// The store with identity `store_id` has, as its bytes for the slot's object, the object's value
+/// at the slot's version of its authority. One authority per object writes a store at a time, and
+/// only the holder of its permit at that version writes those bytes, so the fact lasts as long as
+/// that permit does.
+pub uninterp spec fn holds(store_id: int, slot: ObjKey, auth_id: AuthorityId) -> bool;
+
+/// The store holds every object's initial version, for every authority.
+pub open spec fn holds_initial(store_id: int) -> bool {
+    forall|auth_id: AuthorityId, obj: ObjId| #[trigger]
+        holds(store_id, (obj, SeqNum { value: INITIAL_VERSION }), auth_id)
+}
 
 /// The store holds each permit's object at the permit's version.
-pub open spec fn holds_all(store: int, permits: Seq<Permit>) -> bool {
+pub open spec fn holds_all(store_id: int, permits: Seq<Permit>) -> bool {
     forall|i: int|
         0 <= i < permits.len() ==> holds(
-            store,
-            (#[trigger] permits[i]).auth_id,
-            permits[i].obj,
-            permits[i].version(),
+            store_id,
+            ((#[trigger] permits[i]).obj, permits[i].version()),
+            permits[i].auth_id,
         )
 }
 

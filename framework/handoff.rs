@@ -43,7 +43,7 @@ pub trait Handoff<S: CommitStore> {
             store.id() == self.source(),
             self.can_release(store, cap),
             permit_for(permit@, self.slot(), self.auth_id()),
-            holds(self.source(), self.auth_id(), self.slot().0, self.slot().1),
+            holds(self.source(), self.slot(), self.auth_id()),
     ;
 
     /// Receive the slot's permit at the destination, which then holds the slot.
@@ -55,7 +55,7 @@ pub trait Handoff<S: CommitStore> {
             self.can_take(store, ready),
         ensures
             permit_for(permit@, self.slot(), self.auth_id()),
-            holds(self.destination(), self.auth_id(), self.slot().0, self.slot().1),
+            holds(self.destination(), self.slot(), self.auth_id()),
     ;
 }
 

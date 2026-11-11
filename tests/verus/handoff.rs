@@ -21,7 +21,7 @@ use vstd::prelude::*;
 verus! {
 
 /// `store` holds x at its initial version with value 10, and the caller has x's permit and authority.
-pub open spec fn starts_at_ten<S: CommitStore<Value = u64>>(
+pub open spec fn starts_at_10<S: CommitStore<Value = u64>>(
     store: StoreHandle<S, ReadWrite>,
     x: ObjId,
     authority: Seq<Arc<ObjInvariant>>,
@@ -29,7 +29,7 @@ pub open spec fn starts_at_ten<S: CommitStore<Value = u64>>(
 ) -> bool {
     &&& permit_for(permit, (x, SeqNum { value: INITIAL_VERSION }), permit.auth_id)
     &&& authority.len() == 1 && authority[0].constant() == (x, permit.auth_id)
-    &&& holds(store.id(), permit.auth_id, x, permit.version())
+    &&& holds(store.id(), (x, permit.version()), permit.auth_id)
     &&& store.value_at(permit.auth_id, x, permit.version()) == Some(10u64)
 }
 
@@ -40,7 +40,7 @@ pub open spec fn ends_at_22<S: CommitStore<Value = u64>>(
     auth_id: AuthorityId,
 ) -> bool {
     let last = SeqNum { value: (INITIAL_VERSION + 2) as u64 };
-    holds(store.id(), auth_id, x, last) && store.value_at(auth_id, x, last) == Some(22u64)
+    holds(store.id(), (x, last), auth_id) && store.value_at(auth_id, x, last) == Some(22u64)
 }
 
 /// One task as store operations: read x under its permit, write its next value, and advance the permit.
@@ -56,13 +56,13 @@ fn run<S: CommitStore<Value = u64>>(
         permit_for(permit, (x, permit.version()), permit.auth_id),
         permit.version().can_advance(),
         authority.len() == 1 && authority[0].constant() == (x, permit.auth_id),
-        holds(store.id(), permit.auth_id, x, permit.version()),
+        holds(store.id(), (x, permit.version()), permit.auth_id),
         store.value_at(permit.auth_id, x, permit.version()) is Some,
         store.value_at(permit.auth_id, x, permit.version())->Some_0 < 100,
     ensures
         Some(out.0) == store.value_at(permit.auth_id, x, permit.version()),
         permit_for(out.1@, (x, permit.version().next_spec()), permit.auth_id),
-        holds(store.id(), permit.auth_id, x, permit.version().next_spec()),
+        holds(store.id(), (x, permit.version().next_spec()), permit.auth_id),
         store.value_at(permit.auth_id, x, permit.version().next_spec()) == Some(
             if doubles {
                 (2 * out.0) as u64
@@ -128,7 +128,7 @@ pub async fn one_store<S: CommitStore<Value = u64>>(
     permit: Tracked<Permit>,
 ) -> (read: u64)
     requires
-        starts_at_ten(*store, x, *authority@, permit@),
+        starts_at_10(*store, x, *authority@, permit@),
     ensures
         read == 11,
         ends_at_22(*store, x, permit@.auth_id),
@@ -158,7 +158,7 @@ pub async fn two_stores<S: CommitStore<Value = u64>>(
     permit: Tracked<Permit>,
 ) -> (out: (u64, StoreHandle<S, ReadWrite>))
     requires
-        starts_at_ten(*a, x, *authority@, permit@),
+        starts_at_10(*a, x, *authority@, permit@),
     ensures
         out.0 == 11,
         ends_at_22(out.1, x, permit@.auth_id),

@@ -52,7 +52,7 @@ The script fails when a `#[verifier::external]` item sits outside a trusted file
 Some trusted spec still lives in files that also hold verified code, so the count omits it.
 An auditor reads these items as well:
 
-- `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, the store identity and value views, `holds` and `holds_all`, and `holds_writes`, which `apply` ensures.
+- `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, the store identity and value views, `holds`, `holds_all`, and `holds_initial`, and `holds_writes`, which `apply` ensures.
 - `verified_rt/spec.rs`: `state_after` and `tasks_of`, which the pessimistic `init_state`, `final_state`, and `tasks` name.
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
 - `verified_rt/runtime.rs`: `is_open`, `state`, `store_view`, and `spawned_tasks`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, and `store`, which define the log and its tasks.
@@ -83,25 +83,26 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
   Application witnesses preserve this identity until release checks the intended store, and `holds` names a store by it.
 
 - `holds` (`uninterp spec`)
-  Trusted predicate: `holds(store, auth_id, obj, version)` states that the store with that identity has, as its bytes for `obj`, the object's `value_at` that authority and version.
+  Trusted predicate: `holds(store_id, slot, auth_id)` states that the store with that identity has, as its bytes for the slot's object, the object's `value_at` that authority and the slot's version.
   `value_at` is the object's one value at a version; a store and its replicas share it, and `holds` says which of them has it as bytes.
   `new`, `apply`, and `install` establish it, and `read_held` and `apply` require it.
   No operation ensures its negation, so the fact is permanent in the logic; it describes the bytes only while the permit is at that version.
   Every use requires the permit at that version, the permit is linear, and its version only advances, so a stale fact has no use.
   Assumption: only `apply` and `install` under an object's permit write its bytes, and one run at a time uses a store and its replicas; a second authority for the same object would write those bytes under its own permit.
-  The predicate names a store by its identity, and `value_at` belongs to a handle; Verus can equate two identities only for one handle value, because no contract relates the identities of two handles.
-  `holds_all` is its conjunction over a permit sequence.
+  `holds` names a store by `StoreHandle::id`.
+  `holds_all` is its conjunction over a permit sequence, and `holds_initial` over every object's initial version and every authority.
 
 - `StoreHandle<S, ReadWrite>::new` (`external_body`)
-  Trusted predicate: the wrapped store holds every object's initial version, for every authority.
+  Trusted predicate: the wrapped store holds every object's initial version, for every authority (`holds_initial`).
   The store a run starts on defines the initial values: `value_at` an authority's initial version is that store's bytes when the run first uses the object.
-  Each `new` handle has its own `value_at`, so two stores that both start runs make no claim about each other.
+  Each `new` handle has its own `value_at` and holds every authority's initial versions, so one permit read at two `new` stores gets two values that no contract relates.
+  Assumption: a run's authorities are used only at the one `new` store the run starts on and at its replicas; a cluster creates every other node's store with `replica`.
   After a run leaves an object's last version at a replica, this store's bytes for it are an earlier version, and a later run on this store starts from them.
   Justification: the body only wraps the store; the claim is the definition of the run's initial state.
   Downstream callers: `Runtime::new`, which requires it of its store.
 
 - `StoreHandle<S, ReadWrite>::replica` (`external_body`)
-  Trusted predicate: the new handle has the same `value_at` as this one.
+  Trusted predicate: the new handle has the same `value_at` as this one and a different identity, so no `holds` fact of this store is the replica's.
   It holds no version until `install` writes one, so a replica cannot be read at an initial version it never received.
   Assumption: the wrapped store is another physical store, with no other handle.
   Downstream callers: `tests/verus/handoff.rs`.
@@ -332,7 +333,6 @@ The bit's atomic invariant owns the instance's `phase` token, and the bit is set
 Each cell belongs to one store, a constant of that invariant, which also states that the store holds the slot while the bit is set.
 `publish_permit` requires the store to hold the slot when it sets the bit; `take_published` reads the fact from the invariant in the swap that clears the bit and returns it with the permit.
 Every cell of a single-node run belongs to the runtime's store.
-The TSM is unchanged.
 Publication is one atomic store that runs the publish transition and deposits the permit.
 Consumption is one atomic swap; only a set bit lets it run the take transition and withdraw the permit.
 A wakeup without a set bit cannot produce a permit.
@@ -390,7 +390,7 @@ An entry's type invariant binds its owned take capability to its cell's TSM inst
 Creation retains that capability and returns the publish capability.
 Claiming removes the entry and transfers the existing capability, without creating a replacement.
 `Vdc::cells_match` connects the concrete map to registered versions, setup authorities, and each pending cell's recorded identity and store.
-It also states that this store holds the initial version of each object with an authority.
+It also states `holds_initial` of that store.
 Registration receives the store's identity as a ghost argument and creates every cell for it.
 Construction establishes this invariant; registration preserves it.
 
@@ -414,7 +414,7 @@ Callers supply input versions matching the controller's registered versions when
 `Runtime<S, T>` owns the pool, the store, the controller, its `VdcState`, the setup `Authorities`, and one handle per spawned task, which holds the task.
 No caller passes a controller, its state, authorities, or handles.
 `is_open()` is `state().wf()`, an open controller, and `agrees()`: `Vdc::cells_match` for the runtime's store, `Vdc::allocations_wf`, and agreement between each recorded authority ID and its object's handle.
-`new` requires a store that holds every object's initial version, which `StoreHandle::new` provides.
+`new` requires `holds_initial` of its store, which `StoreHandle::new` provides.
 `wf()` adds `handles_match_log()`: one handle per logged task, carrying the run's store and authorities and the task's registered successor cells.
 `new` establishes `wf()`; `spawn` and `next_task_id` preserve it, and `spawn` appends its task to `tasks()` without changing `init_state()`.
 `spawn_detached` keeps only `is_open()`: its task has no handle, so `finish` is unavailable afterwards.
@@ -452,27 +452,27 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 `release` requires the slot's permit and a source that holds the slot; `take` returns the permit and ensures that the destination holds the slot.
 Both implementations are verified against it, so the trait adds no trust entry.
 `AuthorityCell` implements it inside one store.
-`LinkSlot` in `distributed/handoff/mod.rs` implements it between two stores: `release` reads the value with `read_held` and sends object, version, value, and permit; `take` calls `install` with the object's authority handle, which the slot holds.
+`LinkSlot` in `distributed/handoff/mod.rs` implements it between two stores: `release` reads the value with `read_held` and sends it with the permit, labeled with the object and version for routing; `take` calls `install` with the object's authority handle, which the slot holds.
 `relay` takes from one handoff and releases into another; it requires that both name the same slot and authority and that the store it runs at is the first one's destination and the second one's source.
 A remote handoff is two relays, from the producer's cell into the link slot and from the link slot into the consumer's cell.
-The consumer takes from a cell of its own store under the cell's unchanged contract, so the worker lifecycle and `lemma_serial_values` do not change.
-`LinkSlot::release` sends nothing for an absent object, because `install` cannot write an absent value; that consumer waits.
-
-`Handoff::can_release` and `Handoff::can_take` take the store as an argument.
-`value_at` belongs to a handle, and an equal store identity does not give Verus an equal handle, so the link slot states its two facts about the handle it is called with: the link accepts the value this store has, and the message carries the value this store has.
+The consumer takes from a cell of its own store, so the worker and `lemma_serial_values` need no store argument.
+`LinkSlot::can_release` requires the source to have a value for the slot, because `install` cannot write an absent value; the caller proves the value present before a slot crosses a link.
 
 - `Link<T>` (`external_body` struct), `predicate` (`uninterp spec`), and `new`/`send`/`receive` (`external_body`), in `distributed/handoff/link.rs`
   Trusted predicate: `new` fixes the link's predicate; `send` requires it of the message, and `receive` returns a message that satisfies it.
   A message may contain tracked values, as a pool result contains a `TaskCompletion`; a link slot's messages contain a `Permit`.
   Assumptions: a received message was sent on this link; a sent message is received at most once, so its tracked values are not duplicated; neither node crashes.
+  A second receive of one sent message would give a second permit and lets Verus prove false; the queue blocks it, and a network transport must suppress duplicates.
   Messages may be delayed, reordered, or never received: the predicate is a fact about the message alone, so it holds at any later time, and a lost message only makes its consumer wait.
-  Justification: the channel is a Crossbeam queue inside one process; a link between machines must keep the same assumptions, with duplicate suppression in the trusted transport.
+  Justification: the channel is a Crossbeam queue inside one process; a link between machines must keep the same assumptions.
   Downstream callers: `LinkSlot::release` sends, and the destination node receives before it relays.
 
 `tests/verus/handoff.rs` runs two tasks on one object, first on one store and then on a store and its replica, with a relay at each store; the second task reads the first one's write in both.
 Its four rejected callers read at the replica before the value is installed, release the received permit into the replica's cell without installing the value, relay between the two stores' cells directly, and install an object under another object's relabeled permit.
 Verus rejects them at the `holds` precondition of `read_held`, at the `holds` precondition of `Handoff::release`, at the store precondition of `relay`, and at the authority precondition of `install`.
-The `handoff` mutations send another version, send a value read without the permit, and take from the first handoff twice in `relay`; Verus rejects the first two at `send`, and Rust's ownership check rejects the last.
+The `handoff` mutations send another version label, send a value read without the permit, skip the install in `LinkSlot::take`, and take from the first handoff twice in `relay`.
+Verus rejects the first two at the link predicate that `send` requires and the third at the `holds` postcondition of `Handoff::take`.
+Rust's move check rejects the last: a single take rests on `Ready` not being copyable, together with the link's trusted at-most-once receipt.
 
 ### Test and benchmark harnesses
 
@@ -686,7 +686,6 @@ Controller routing and token transfer are verified against vstd collection and a
 Those foundational specifications, the `ObjId` key model, runtime scheduling, notification delivery, and reads and writes to shared store state remain trusted.
 Both runtimes' value theorems rest on the task and storage assumptions; for the pessimistic runtime, faithful storage is the `holds_writes` postcondition of `StoreHandle::apply`.
 That `apply` runs once per permit version rests on its visibility and its one call in `commit_effects`, as the `StoreHandle::apply` entry argues; a points-to style `apply` that updates a value carried by each permit would remove that argument.
-Such a permit would also record which store has its value as bytes, replacing `holds` and its assumption about who writes an object's bytes.
 
 ## Verification evidence
 

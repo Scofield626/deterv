@@ -79,7 +79,7 @@ A file-level `verus::trusted` attribute classifies wholly trusted files instead;
 | `tests/verified_runtime/optimistic.rs` | Validation, retries, ordered commits, and epoch completion | Included in the smoke suite |
 | `tests/verified_runtime/refinement.rs` | Verified two-object refinement integration test, including a task with no accesses | Included in the smoke suite |
 | `tests/verus/` | Valid controls and intentionally rejected callers | `scripts/verus-negative-tests.sh` |
-| `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, completion, or link messages | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
+| `tests/mutations/` | Source patches that break application evidence, storage, ownership, read tracking, retries, completion, or version handoff | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
 | `benches/throughput.rs` | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
 | `benches/compare.rs` | Offered-load comparison of verified and unverified pessimistic and optimistic runtimes, and Block-STM | `scripts/verus-compare.sh` |
 | `benches/support/optimistic.rs` | Epoch and Block-STM block adapters for the existing generated accesses, arrival schedule, and timing | Included by the comparison benchmark |

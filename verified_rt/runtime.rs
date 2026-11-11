@@ -13,7 +13,7 @@ use super::vdc::{registered_task, spawn_requires, TaskSpec, VTaskId, Vdc, VdcSta
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::Transaction;
 use crate::framework::spec::task::Task;
-use crate::framework::store::{holds, CommitStore, ReadWrite, StoreHandle};
+use crate::framework::store::{holds_initial, CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -77,11 +77,12 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
 
     /// Start a run whose objects begin at the initial version, each with a fresh authority,
     /// on a store that holds every object's initial version.
+    /// Assumed, not checked: no other run uses the store or its replicas until this one finishes,
+    /// so one authority per object writes a store at a time.
     pub fn new(pool: TrustedPool, store: Arc<StoreHandle<S, ReadWrite>>, objects: &Vec<ObjId>) -> (rt:
         Self)
         requires
-            forall|auth_id: AuthorityId, obj: ObjId|
-                holds(store.id(), auth_id, obj, SeqNum { value: INITIAL_VERSION }),
+            holds_initial(store.id()),
         ensures
             rt.wf(),
             rt.tasks() == Seq::<T>::empty(),

@@ -21,7 +21,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// What a link carries for one slot: the slot, its value, and its permit.
+/// What a link carries for one slot: its value and its permit.
+/// `obj` and `version` are routing labels: the receiving node finds the slot's handoff by them.
 pub struct Message<V> {
     pub obj: ObjId,
     pub version: SeqNum,
@@ -30,7 +31,6 @@ pub struct Message<V> {
 }
 
 /// A handoff between two stores over a link. `Link::receive` is its wait.
-#[verifier::reject_recursive_types(S)]
 pub struct LinkSlot<'a, S: CommitStore> {
     pub link: &'a Link<Message<S::Value>>,
     pub obj: ObjId,
@@ -61,9 +61,10 @@ impl<'a, S: CommitStore> Handoff<S> for LinkSlot<'a, S> {
         self.destination@
     }
 
-    /// The link carries this slot's permit with the value `store` has for the slot.
+    /// `store` has a value for the slot, and the link carries this slot's permit with that value.
     open spec fn can_release(&self, store: &StoreHandle<S, ReadWrite>, cap: ()) -> bool {
-        forall|value: S::Value, permit: Tracked<Permit>|
+        &&& store.value_at(self.auth_id(), self.obj, self.version) is Some
+        &&& forall|value: S::Value, permit: Tracked<Permit>|
             permit_for(permit@, self.slot(), self.auth_id()) && store.value_at(
                 self.auth_id(),
                 self.obj,
@@ -73,25 +74,22 @@ impl<'a, S: CommitStore> Handoff<S> for LinkSlot<'a, S> {
             )
     }
 
-    /// The message names this slot and has its permit and the value `store` has for it, and the
-    /// slot's authority is the object's.
+    /// The message has this slot's permit and the value `store` has for it, and the slot's
+    /// authority is the object's.
     open spec fn can_take(
         &self,
         store: &StoreHandle<S, ReadWrite>,
         ready: Message<S::Value>,
     ) -> bool {
         &&& self.authority@.constant().0 == self.obj
-        &&& (ready.obj, ready.version) == self.slot()
         &&& permit_for(ready.permit@, self.slot(), self.auth_id())
         &&& store.value_at(self.auth_id(), self.obj, self.version) == Some(ready.value)
     }
 
     /// Read the slot's value and send it with the permit.
-    /// An absent object has no value to install, so nothing is sent.
     fn release(&self, store: &StoreHandle<S, ReadWrite>, cap: (), permit: Tracked<Permit>) {
-        if let Some(value) = store.read_held(&self.obj, Tracked(permit.borrow())) {
-            self.link.send(Message { obj: self.obj, version: self.version, value, permit });
-        }
+        let value = store.read_held(&self.obj, Tracked(permit.borrow())).unwrap();
+        self.link.send(Message { obj: self.obj, version: self.version, value, permit });
     }
 
     /// Install the received value.

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::cells::AuthorityCellEntry;
 use super::spec::{VdcState, VdcView};
 use crate::framework::spec::sequential::Transaction;
-use crate::framework::store::holds;
+use crate::framework::store::holds_initial;
 use crate::framework::types::*;
 use vstd::imap::IMap;
 use vstd::iset::ISet;
@@ -81,12 +81,12 @@ impl Vdc {
         entry
     }
 
-    /// Create one handoff of `store` and retain its consumer capability until the next claim.
+    /// Create one handoff of store `store_id` and retain its consumer capability until the next claim.
     pub(super) fn create_successor(
         &mut self,
         slot: ObjKey,
         auth_id: Ghost<AuthorityId>,
-        store: Ghost<int>,
+        store_id: Ghost<int>,
     ) -> (result: (Arc<AuthorityCell>, Tracked<AuthorityProtocol::publish_cap>))
         requires
             !old(self).pending().contains_key(slot.0),
@@ -94,11 +94,11 @@ impl Vdc {
             self.next_id() == old(self).next_id(),
             self.pending() == old(self).pending().insert(slot.0, result.0),
             result.0.slot() == slot,
-            result.0.store() == store@,
+            result.0.store_id() == store_id@,
             result.0.auth_id() == auth_id@,
             result.1@.instance_id() == result.0.inst_id(),
     {
-        let (cell, publish_cap, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id, store);
+        let (cell, publish_cap, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id, store_id);
         let cell = Arc::new(cell);
         proof {
             // Trust ObjId's derived Hash, Eq, and Clone, and FxBuildHasher's hashers.
@@ -110,13 +110,13 @@ impl Vdc {
     }
 
     /// Exactly the latest unclaimed handoff for each registered object, with its recorded identity,
-    /// in a cell of `store`.
+    /// in a cell of store `store_id`.
     pub open spec fn pending_matches(
         &self,
         versions: IMap<ObjId, SeqNum>,
         auth_ids: IMap<ObjId, AuthorityId>,
         ids: IMap<ObjKey, InstanceId>,
-        store: int,
+        store_id: int,
     ) -> bool {
         forall|obj: ObjId|
             #![trigger self.pending().contains_key(obj)]
@@ -126,23 +126,17 @@ impl Vdc {
                     &&& auth_ids.contains_key(obj)
                     &&& self.pending()[obj].slot() == (obj, versions[obj])
                     &&& self.pending()[obj].auth_id() == auth_ids[obj]
-                    &&& self.pending()[obj].store() == store
+                    &&& self.pending()[obj].store_id() == store_id
                     &&& ids.contains_key((obj, versions[obj]))
                     &&& self.pending()[obj].inst_id() == ids[(obj, versions[obj])]
                 }
             }
     }
 
-    /// The pending cells are the state's, in `store`, which holds each object's initial version.
-    pub open spec fn cells_match(&self, state: VdcState, store: int) -> bool {
-        &&& self.pending_matches(state.registered(), state.auth_ids(), state.cells(), store)
-        &&& forall|obj: ObjId| #[trigger]
-            state.auth_ids().contains_key(obj) ==> holds(
-                store,
-                state.auth_ids()[obj],
-                obj,
-                SeqNum { value: INITIAL_VERSION },
-            )
+    /// The pending cells are the state's, in store `store_id`, which holds every initial version.
+    pub open spec fn cells_match(&self, state: VdcState, store_id: int) -> bool {
+        &&& self.pending_matches(state.registered(), state.auth_ids(), state.cells(), store_id)
+        &&& holds_initial(store_id)
     }
 
     /// Concrete entries projected to their shared handoff cells.

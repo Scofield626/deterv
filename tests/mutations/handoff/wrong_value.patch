@@ -2,12 +2,15 @@
 diff --git a/distributed/handoff/mod.rs b/distributed/handoff/mod.rs
 --- a/distributed/handoff/mod.rs
 +++ b/distributed/handoff/mod.rs
-@@ -89,7 +89,7 @@
+@@ -88,8 +88,9 @@
+ 
      /// Read the slot's value and send it with the permit.
-     /// An absent object has no value to install, so nothing is sent.
      fn release(&self, store: &StoreHandle<S, ReadWrite>, cap: (), permit: Tracked<Permit>) {
--        if let Some(value) = store.read_held(&self.obj, Tracked(permit.borrow())) {
+-        let value = store.read_held(&self.obj, Tracked(permit.borrow())).unwrap();
+-        self.link.send(Message { obj: self.obj, version: self.version, value, permit });
 +        if let Some(value) = store.read(&self.obj) {
-             self.link.send(Message { obj: self.obj, version: self.version, value, permit });
-         }
++            self.link.send(Message { obj: self.obj, version: self.version, value, permit });
++        }
      }
+ 
+     /// Install the received value.
