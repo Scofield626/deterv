@@ -3,8 +3,7 @@ use crate::store::ResidentStore;
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
 use crate::{
     AssignedTask, CommitStore, CommittedTask, Completion, DeterRt, DeterTask, Error, ExecutedTask,
-    ObjId, ObjectVersion, Planner, ReadyTask, TaskHandle, TaskPlan, Worker, WorkerId,
-    INITIAL_VERSION,
+    ObjId, ObjectVersion, Planner, ReadyTask, TaskHandle, Worker, WorkerId, INITIAL_VERSION,
 };
 use std::sync::Arc;
 
@@ -53,12 +52,6 @@ where
     type Store = S;
     type Handle = TaskHandle<T>;
 
-    fn worker_id(worker: &Self::Worker) -> WorkerId {
-        worker.id
-    }
-    fn handle_plan(handle: &Self::Handle) -> &TaskPlan {
-        handle.plan()
-    }
     fn register(
         planner: &mut Planner,
         task: T,
@@ -76,15 +69,12 @@ where
     ) -> Result<ReadyTask<S, T>, Error> {
         worker.acquire(job).await
     }
-    fn commit(
-        worker: &Self::Worker,
-        executed: ExecutedTask<S, T>,
-    ) -> Result<CommittedTask<S, T>, Error> {
+    fn commit(worker: &Self::Worker, executed: ExecutedTask<T>) -> Result<CommittedTask<T>, Error> {
         worker.commit(executed)
     }
     fn publish(
         worker: &Self::Worker,
-        committed: CommittedTask<S, T>,
+        committed: CommittedTask<T>,
     ) -> Result<Completion<T::Output>, Error> {
         worker.publish(committed)
     }

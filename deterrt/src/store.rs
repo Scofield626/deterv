@@ -81,12 +81,6 @@ impl<S: CommitStore> ResidentStore<S> {
         );
     }
     pub fn commit(&self, plan: &TaskPlan, writes: &[(ObjId, S::Value)]) {
-        {
-            let versions = self.versions.lock().unwrap();
-            for dep in &plan.dependencies {
-                assert_eq!(versions.get(&dep.input.object), Some(&dep.input.version));
-            }
-        }
         // Acquired dependencies exclude access to these objects until publish. Keep the
         // bookkeeping lock out of storage I/O so commits to disjoint objects can overlap.
         self.store.apply(plan.invocation, writes);

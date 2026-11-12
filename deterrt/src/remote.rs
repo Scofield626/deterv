@@ -8,8 +8,7 @@ use crate::{
     ObjectVersion, Planner, ReadyTask, TaskHandle, TaskPlan, TransferStore, Worker, WorkerId,
     INITIAL_VERSION,
 };
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -29,19 +28,19 @@ pub struct RemoteVdp<S: TransferStore> {
     id: WorkerId,
     local: LocalVdp,
     resident: Arc<ResidentStore<S>>,
-    sources: Mutex<HashMap<ObjectVersion, WorkerId>>,
     network: Arc<Vec<UnboundedSender<Message<S::Value>>>>,
 }
 
 impl<S: TransferStore> RemoteVdp<S> {
     fn route(&self, plan: &TaskPlan) {
-        let mut sources = self.sources.lock().unwrap();
         for dep in &plan.dependencies {
             if dep.source != self.id {
-                assert!(
-                    sources.insert(dep.input, dep.source).is_none(),
-                    "input already assigned"
-                );
+                self.network[dep.source]
+                    .send(Message::Fetch {
+                        dependency: dep.input,
+                        destination: self.id,
+                    })
+                    .unwrap_or_else(|_| panic!("source worker stopped"));
             }
         }
     }
@@ -63,15 +62,6 @@ impl<S: TransferStore> RemoteVdp<S> {
 
 impl<S: TransferStore> VersionedDependencyPassing for RemoteVdp<S> {
     async fn wait(&self, dependency: ObjectVersion) {
-        let source = self.sources.lock().unwrap().remove(&dependency);
-        if let Some(source) = source {
-            self.network[source]
-                .send(Message::Fetch {
-                    dependency,
-                    destination: self.id,
-                })
-                .unwrap_or_else(|_| panic!("source worker stopped"));
-        }
         self.local.wait(dependency).await;
     }
     fn signal(&self, dependency: ObjectVersion) {
@@ -113,7 +103,6 @@ impl<S: TransferStore> Remote<S> {
                 id,
                 local,
                 resident: resident.clone(),
-                sources: Mutex::new(HashMap::new()),
                 network: network.clone(),
             };
             workers.push(Arc::new(Worker {
@@ -178,12 +167,6 @@ where
     type Store = S;
     type Handle = TaskHandle<T>;
 
-    fn worker_id(worker: &Self::Worker) -> WorkerId {
-        worker.id
-    }
-    fn handle_plan(handle: &Self::Handle) -> &TaskPlan {
-        handle.plan()
-    }
     fn register(
         planner: &mut Planner,
         task: T,
@@ -209,15 +192,12 @@ where
         worker.dependencies.route(job.plan());
         worker.acquire(job).await
     }
-    fn commit(
-        worker: &Self::Worker,
-        executed: ExecutedTask<S, T>,
-    ) -> Result<CommittedTask<S, T>, Error> {
+    fn commit(worker: &Self::Worker, executed: ExecutedTask<T>) -> Result<CommittedTask<T>, Error> {
         worker.commit(executed)
     }
     fn publish(
         worker: &Self::Worker,
-        committed: CommittedTask<S, T>,
+        committed: CommittedTask<T>,
     ) -> Result<Completion<T::Output>, Error> {
         worker.publish(committed)
     }

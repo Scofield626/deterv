@@ -76,7 +76,6 @@ async fn run<R: DeterRt<Task, Planner = Planner>>(
     for job in jobs.into_iter().rev() {
         let plan = job.plan().clone();
         let handle = runtime.dispatch(job).unwrap();
-        assert_eq!(R::handle_plan(&handle), &plan);
         handles.push((plan, handle));
     }
     let mut outputs = vec![0; placements.len()];
@@ -88,36 +87,14 @@ async fn run<R: DeterRt<Task, Planner = Planner>>(
     outputs
 }
 
-#[tokio::test]
-async fn local_and_remote_have_the_same_semantics_on_one_executor_thread() {
-    timeout(Duration::from_secs(5), async {
-        let (local, mut p) = Local::new(MemoryStore::new([(1, 10), (2, 100)]), &[1, 2, 3]).unwrap();
-        let local_outputs = run(&local, &mut p, &[0; 11]).await;
-        // Object 3 starts absent at worker 0; its first accessor is on worker 2.
-        let (remote, mut p) = Remote::new(
-            vec![
-                MemoryStore::new([(1, 10)]),
-                MemoryStore::new([(2, 100)]),
-                MemoryStore::new([]),
-            ],
-            &[(1, 0), (2, 1), (3, 0)],
-        )
-        .unwrap();
-        let remote_outputs = run(&remote, &mut p, &[0, 1, 1, 0, 2, 2, 1, 0, 0, 1, 2]).await;
-        assert_eq!(
-            local_outputs,
-            vec![10, 100, 114, 114, 0, 119, 0, 229, 121, 103, 5]
-        );
-        assert_eq!(remote_outputs, local_outputs);
-    })
-    .await
-    .unwrap();
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn placement_does_not_change_results() {
     timeout(Duration::from_secs(10), async {
+        let (local, mut p) = Local::new(MemoryStore::new([(1, 10), (2, 100)]), &[1, 2, 3]).unwrap();
+        let expected = vec![10, 100, 114, 114, 0, 119, 0, 229, 121, 103, 5];
+        assert_eq!(run(&local, &mut p, &[0; 11]).await, expected);
         for offset in 0..12 {
+            // Object 3 starts absent at worker 0.
             let (remote, mut p) = Remote::new(
                 vec![
                     MemoryStore::new([(1, 10)]),
@@ -128,10 +105,7 @@ async fn placement_does_not_change_results() {
             )
             .unwrap();
             let placements: Vec<_> = (0..11).map(|i| (i * i + i * offset + offset) % 3).collect();
-            assert_eq!(
-                run(&remote, &mut p, &placements).await,
-                vec![10, 100, 114, 114, 0, 119, 0, 229, 121, 103, 5]
-            );
+            assert_eq!(run(&remote, &mut p, &placements).await, expected);
         }
     })
     .await

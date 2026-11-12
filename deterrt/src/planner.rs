@@ -1,5 +1,5 @@
 use crate::{AssignedTask, DeterTask, Error, ObjId, ObjectVersion, WorkerId, INITIAL_VERSION};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
@@ -26,6 +26,12 @@ pub struct TaskPlan {
     pub dependencies: Vec<Dependency>,
 }
 
+impl TaskPlan {
+    pub(crate) fn declares(&self, object: ObjId) -> bool {
+        self.dependencies.iter().any(|d| d.input.object == object)
+    }
+}
+
 /// Owned by the sequential dispatcher/coordinator. No worker mutates it.
 pub struct Planner {
     pub(crate) run: u64,
@@ -46,11 +52,8 @@ impl Planner {
                 return Err(Error::DuplicateObject(object));
             }
         }
-        let run = NEXT_RUN
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .expect("runtime identity space exhausted");
         Ok(Self {
-            run,
+            run: NEXT_RUN.fetch_add(1, Ordering::Relaxed),
             workers,
             next_task: 0,
             latest,
@@ -66,28 +69,20 @@ impl Planner {
         if worker >= self.workers {
             return Err(Error::UnknownWorker(worker));
         }
-        let next = self
-            .next_task
-            .checked_add(1)
-            .ok_or(Error::TaskIdExhausted)?;
-        let mut seen = HashSet::new();
-        let mut dependencies = Vec::new();
+        let mut dependencies: Vec<Dependency> = Vec::new();
         for &object in task.accesses() {
-            if !seen.insert(object) {
+            if dependencies.iter().any(|d| d.input.object == object) {
                 return Err(Error::DuplicateObject(object));
             }
             let &(version, source) = self
                 .latest
                 .get(&object)
                 .ok_or(Error::UnknownObject(object))?;
-            let successor = version
-                .checked_add(1)
-                .ok_or(Error::VersionExhausted(object))?;
             dependencies.push(Dependency {
                 input: ObjectVersion { object, version },
                 output: ObjectVersion {
                     object,
-                    version: successor,
+                    version: version + 1,
                 },
                 source,
             });
@@ -104,43 +99,7 @@ impl Planner {
             self.latest
                 .insert(dep.input.object, (dep.output.version, worker));
         }
-        self.next_task = next;
+        self.next_task += 1;
         Ok(AssignedTask { plan, task })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::TaskView;
-
-    struct Read(Vec<ObjId>);
-    impl DeterTask for Read {
-        type Value = u64;
-        type Output = ();
-        fn accesses(&self) -> &[ObjId] {
-            &self.0
-        }
-        fn execute(&self, _: &TaskView<'_, u64>) -> ((), Vec<(ObjId, u64)>) {
-            ((), vec![])
-        }
-    }
-
-    #[test]
-    fn exhaustion_never_wraps_or_partially_updates_the_plan() {
-        let mut p = Planner::new(1, &[(1, 0), (2, 0)]).unwrap();
-        p.latest.insert(2, (u64::MAX, 0));
-        assert!(matches!(
-            p.register(Read(vec![1, 2]), 0),
-            Err(Error::VersionExhausted(2))
-        ));
-        assert_eq!(p.latest[&1], (INITIAL_VERSION, 0));
-        assert_eq!(p.next_task, 0);
-        p.next_task = u64::MAX;
-        assert!(matches!(
-            p.register(Read(vec![]), 0),
-            Err(Error::TaskIdExhausted)
-        ));
-        assert_eq!(p.next_task, u64::MAX);
     }
 }

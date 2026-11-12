@@ -34,34 +34,21 @@ pub enum Error {
     UnknownWorker(WorkerId),
     UnknownObject(ObjId),
     DuplicateObject(ObjId),
-    VersionExhausted(ObjId),
-    TaskIdExhausted,
     WrongRuntime,
     WrongWorker,
     UndeclaredAccess(ObjId),
     TaskFailed(String),
 }
 
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl std::error::Error for Error {}
-
 /// One planner fixes the order and placement; workers independently execute assigned jobs.
 ///
 /// Stages consume their input. An assigned invocation is not cloneable, and only publication
 /// can construct a completion. This API models failure-free execution, not retry or recovery.
-pub trait DeterRt<T: DeterTask>: Send + Sync + 'static {
+pub trait DeterRt<T: DeterTask>: 'static {
     type Planner;
     type Worker: Send + Sync + 'static;
     type Store: CommitStore<Value = T::Value>;
     type Handle: Send;
-
-    fn worker_id(worker: &Self::Worker) -> WorkerId;
-    fn handle_plan(handle: &Self::Handle) -> &TaskPlan;
 
     /// Assign predecessor and successor versions, without starting execution.
     fn register(
@@ -80,15 +67,12 @@ pub trait DeterRt<T: DeterTask>: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ReadyTask<Self::Store, T>, Error>> + Send;
 
     /// Apply writes, then advance every declared object's version by one, including readers.
-    fn commit(
-        worker: &Self::Worker,
-        executed: ExecutedTask<Self::Store, T>,
-    ) -> Result<CommittedTask<Self::Store, T>, Error>;
+    fn commit(worker: &Self::Worker, executed: ExecutedTask<T>) -> Result<CommittedTask<T>, Error>;
 
     /// Signal all successors and relinquish this invocation's access to the store.
     fn publish(
         worker: &Self::Worker,
-        committed: CommittedTask<Self::Store, T>,
+        committed: CommittedTask<T>,
     ) -> Result<Completion<T::Output>, Error>;
 
     fn join(

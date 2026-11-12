@@ -63,7 +63,8 @@ including readers. Versions are per object, not transaction-wide maxima. A
 failed registration leaves the planner unchanged. The task's complete footprint
 is fixed at registration, and reads/writes outside it are rejected before commit.
 
-Remote VDP wraps local VDP exactly as in the PDF. Fetch handlers run independently
+Remote VDP wraps local VDP: acquisition requests every input held at another
+worker, then waits locally. Fetch handlers run independently
 so a request can wait for a future producer without blocking incoming deliveries.
 The source consumes readiness before removing state; the destination installs
 state before signaling the same version. An absent value transfers as `None`.
