@@ -2,9 +2,10 @@
 //! waiter at a worker, and either may arrive first.
 pub use crate::remote::RemoteVdp;
 use crate::{ObjId, ObjectVersion, INITIAL_VERSION};
-use std::collections::HashMap;
+use dashmap::DashMap;
+use rustc_hash::FxBuildHasher;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::Notify;
 
 pub trait VersionedDependencyPassing: Send + Sync + 'static {
@@ -15,7 +16,7 @@ pub trait VersionedDependencyPassing: Send + Sync + 'static {
 
 #[derive(Default)]
 pub struct LocalVdp {
-    signals: Mutex<HashMap<ObjectVersion, Arc<Notify>>>,
+    signals: DashMap<ObjectVersion, Arc<Notify>, FxBuildHasher>,
 }
 
 impl LocalVdp {
@@ -32,19 +33,14 @@ impl LocalVdp {
     }
 
     fn notification(&self, dependency: ObjectVersion) -> Arc<Notify> {
-        self.signals
-            .lock()
-            .unwrap()
-            .entry(dependency)
-            .or_default()
-            .clone()
+        self.signals.entry(dependency).or_default().clone()
     }
 }
 
 impl VersionedDependencyPassing for LocalVdp {
     async fn wait(&self, dependency: ObjectVersion) {
         self.notification(dependency).notified().await;
-        self.signals.lock().unwrap().remove(&dependency);
+        self.signals.remove(&dependency);
     }
     fn signal(&self, dependency: ObjectVersion) {
         self.notification(dependency).notify_one();

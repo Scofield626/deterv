@@ -1,8 +1,10 @@
 use crate::{AssignedTask, DeterTask, Error, ObjId, ObjectVersion, WorkerId, INITIAL_VERSION};
+use dashmap::DashMap;
+use rustc_hash::FxBuildHasher;
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, Mutex,
+    Arc,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,9 +19,10 @@ pub struct Dependency {
     pub output: ObjectVersion,
 }
 
-/// For each input whose consumer runs on another worker: the worker that produces it, or
-/// that holds the initial version. The planner adds entries; the consumer's `wait` takes them.
-pub(crate) type Sources = Arc<Mutex<HashMap<ObjectVersion, WorkerId>>>;
+/// One map per consumer worker. For each of its inputs produced on another worker: the worker
+/// that produces it, or that holds the initial version. The planner's insert stands for sending
+/// the entry with the task; the consumer's `wait` takes it.
+pub(crate) type Sources = Arc<Vec<DashMap<ObjectVersion, WorkerId, FxBuildHasher>>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskPlan {
@@ -34,7 +37,7 @@ impl TaskPlan {
     }
 }
 
-/// Owned by the sequential dispatcher/coordinator. Workers only take entries from `sources`.
+/// Owned by the sequential dispatcher/coordinator. A worker only takes its entries of `sources`.
 pub struct Planner {
     pub(crate) run: u64,
     workers: usize,
@@ -60,12 +63,12 @@ impl Planner {
             workers,
             next_task: 0,
             latest,
-            sources: Sources::default(),
+            sources: Arc::new((0..workers).map(|_| DashMap::default()).collect()),
         })
     }
 
     /// Validation precedes mutation: rejected registration leaves the planner unchanged.
-    pub(crate) fn register<T: DeterTask>(
+    pub fn register<T: DeterTask>(
         &mut self,
         task: T,
         worker: WorkerId,
@@ -99,15 +102,13 @@ impl Planner {
             worker,
             dependencies,
         });
-        let mut sources = self.sources.lock().unwrap();
         for dep in &plan.dependencies {
             let latest = (dep.output.version, worker);
             let previous = self.latest.insert(dep.input.object, latest);
             if let Some((_, source)) = previous.filter(|p| p.1 != worker) {
-                sources.insert(dep.input, source);
+                self.sources[worker].insert(dep.input, source);
             }
         }
-        drop(sources);
         self.next_task += 1;
         Ok(AssignedTask { plan, task })
     }

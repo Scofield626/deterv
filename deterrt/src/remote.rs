@@ -1,14 +1,13 @@
 //! Remote execution over independent stores and queued Fetch/Deliver messages. The transport in
 //! this standalone prototype is in-process; no existing Remora networking is wired here.
+use crate::lifecycle::Worker;
 use crate::planner::Sources;
 use crate::store::ResidentStore;
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
-use crate::{
-    DeterRt, DeterTask, Error, ObjId, ObjectVersion, Planner, TransferStore, Worker, WorkerId,
-};
+use crate::{DeterRt, Error, ObjId, ObjectVersion, Planner, TransferStore, WorkerId};
 use std::sync::Arc;
 use tokio::sync::mpsc::{self, UnboundedSender};
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::JoinSet;
 
 enum Message<V> {
     Fetch {
@@ -53,8 +52,7 @@ impl<S: TransferStore> RemoteVdp<S> {
 
 impl<S: TransferStore> VersionedDependencyPassing for RemoteVdp<S> {
     async fn wait(&self, dependency: ObjectVersion) {
-        let source = self.sources.lock().unwrap().remove(&dependency);
-        if let Some(source) = source {
+        if let Some((_, source)) = self.sources[self.id].remove(&dependency) {
             let destination = self.id;
             self.send(
                 source,
@@ -72,10 +70,7 @@ impl<S: TransferStore> VersionedDependencyPassing for RemoteVdp<S> {
 }
 
 /// One independent store per worker. An input held elsewhere is fetched before it is ready.
-pub struct Remote<S: TransferStore> {
-    workers: Vec<Arc<Worker<S, RemoteVdp<S>>>>,
-    handlers: Vec<JoinHandle<()>>,
-}
+pub type Remote<S> = DeterRt<S, RemoteVdp<S>>;
 
 impl<S: TransferStore> Remote<S> {
     /// Worker IDs are store indices. `owners` includes every declared object, including absent
@@ -98,8 +93,6 @@ impl<S: TransferStore> Remote<S> {
                 network: network.clone(),
             };
             workers.push(Arc::new(Worker {
-                id,
-                run: planner.run,
                 resident,
                 dependencies,
             }));
@@ -125,23 +118,11 @@ impl<S: TransferStore> Remote<S> {
                 }
             }));
         }
-        Ok((Self { workers, handlers }, planner))
-    }
-}
-
-impl<S: TransferStore> Drop for Remote<S> {
-    fn drop(&mut self) {
-        // Drop only after joining dispatched work. Aborting a receiver also drops its JoinSet.
-        for handler in &self.handlers {
-            handler.abort();
-        }
-    }
-}
-
-impl<S: TransferStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Remote<S> {
-    type Store = S;
-    type Vdp = RemoteVdp<S>;
-    fn workers(&self) -> &[Arc<Worker<S, RemoteVdp<S>>>] {
-        &self.workers
+        let runtime = Self {
+            run: planner.run,
+            workers,
+            handlers,
+        };
+        Ok((runtime, planner))
     }
 }

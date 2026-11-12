@@ -1,4 +1,7 @@
-use deterrt::{DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, Planner, Remote, TaskView};
+use deterrt::vdp::VersionedDependencyPassing;
+use deterrt::{
+    CommitStore, DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, Planner, Remote, TaskView,
+};
 
 struct Add(i64);
 
@@ -14,15 +17,15 @@ impl DeterTask for Add {
     }
 }
 
-async fn chain<R: DeterRt<Add>>(
-    runtime: &R,
+async fn chain<S: CommitStore<Value = i64>, D: VersionedDependencyPassing>(
+    runtime: &DeterRt<S, D>,
     mut planner: Planner,
     workers: [usize; 3],
 ) -> Result<Vec<i64>, Error> {
     let jobs = [Add(1), Add(2), Add(0)]
         .into_iter()
         .zip(workers)
-        .map(|(task, worker)| R::register(&mut planner, task, worker))
+        .map(|(task, worker)| planner.register(task, worker))
         .collect::<Result<Vec<_>, _>>()?;
     // The last consumer may start waiting before either producer is dispatched.
     let handles = jobs
@@ -32,7 +35,7 @@ async fn chain<R: DeterRt<Add>>(
         .collect::<Result<Vec<_>, _>>()?;
     let mut outputs = Vec::new();
     for handle in handles.into_iter().rev() {
-        outputs.push(runtime.join(handle).await?.output);
+        outputs.push(handle.join().await?.output);
     }
     Ok(outputs)
 }

@@ -60,7 +60,8 @@ impl<V: Clone + Send + 'static> TransferStore for MemoryStore<V> {
 }
 
 /// Records ownership even for absent objects. Protected by the surrounding wait/commit/signal
-/// protocol; the short mutex sections also check that an exact version is being used.
+/// protocol. Debug builds also check that an exact version is being used; release builds keep
+/// `versions` empty and never lock it.
 pub(crate) struct ResidentStore<S: CommitStore> {
     pub store: S,
     versions: Mutex<HashMap<ObjId, u64>>,
@@ -68,44 +69,44 @@ pub(crate) struct ResidentStore<S: CommitStore> {
 
 impl<S: CommitStore> ResidentStore<S> {
     pub fn new(store: S, objects: &[ObjId]) -> Self {
+        let held = objects.iter().filter(|_| cfg!(debug_assertions));
         Self {
             store,
-            versions: Mutex::new(objects.iter().map(|&o| (o, INITIAL_VERSION)).collect()),
+            versions: Mutex::new(held.map(|&o| (o, INITIAL_VERSION)).collect()),
         }
     }
     pub fn check(&self, d: ObjectVersion) {
-        assert_eq!(
+        debug_assert_eq!(
             self.versions.lock().unwrap().get(&d.object),
             Some(&d.version),
             "dependency signaled before its exact version was installed"
         );
     }
     pub fn commit(&self, plan: &TaskPlan, writes: &[(ObjId, S::Value)]) {
-        // Acquired dependencies exclude access to these objects until publish. Keep the
-        // bookkeeping lock out of storage I/O so commits to disjoint objects can overlap.
         self.store.apply(plan.invocation, writes);
-        let mut versions = self.versions.lock().unwrap();
-        for dep in &plan.dependencies {
-            versions.insert(dep.output.object, dep.output.version);
+        if cfg!(debug_assertions) {
+            let mut versions = self.versions.lock().unwrap();
+            for dep in &plan.dependencies {
+                versions.insert(dep.output.object, dep.output.version);
+            }
         }
     }
 }
 
 impl<S: TransferStore> ResidentStore<S> {
     pub fn take(&self, d: ObjectVersion) -> Option<S::Value> {
-        let mut versions = self.versions.lock().unwrap();
-        assert_eq!(versions.get(&d.object), Some(&d.version));
-        let value = self.store.remove(d.object);
-        versions.remove(&d.object);
-        value
+        debug_assert_eq!(
+            self.versions.lock().unwrap().remove(&d.object),
+            Some(d.version)
+        );
+        self.store.remove(d.object)
     }
     pub fn install(&self, d: ObjectVersion, value: Option<S::Value>) {
-        let mut versions = self.versions.lock().unwrap();
-        assert!(
-            !versions.contains_key(&d.object),
+        self.store.install(d.object, value);
+        debug_assert_eq!(
+            self.versions.lock().unwrap().insert(d.object, d.version),
+            None,
             "cannot overwrite a held object"
         );
-        self.store.install(d.object, value);
-        versions.insert(d.object, d.version);
     }
 }

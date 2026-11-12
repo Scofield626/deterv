@@ -1,7 +1,7 @@
 # DeterRt lifecycle prototype
 
-A standalone Rust crate for the common PES lifecycle: the `DeterRt` trait, a local
-and a remote implementation, and the payload-free VDP interface they differ in.
+A standalone Rust crate for the common PES lifecycle: the `DeterRt<S, D>` runtime,
+its local and remote instances, and the payload-free VDP interface they differ in.
 There are no model traits, ghost state, Verus changes, or connections to the
 existing runtimes.
 
@@ -10,26 +10,27 @@ planner.register(task, worker) -> AssignedTask
 runtime.dispatch(job)          -> TaskHandle
     worker path, run_task:
     await_deps -> run -> signal
-runtime.join(handle)           -> Completion
+handle.join()                  -> Completion
 ```
 
-`register`, `dispatch`, `run_task`, and `join` are provided by `DeterRt<T>`. An
-implementation supplies its workers and two types: `Store` and `Vdp`.
-The planner owns the order and version assignment; it never waits for execution.
-`dispatch` moves the assigned invocation into its selected worker's `run_task`,
-and the caller retains only the handle. `run_task` is the same for every backend:
+`DeterRt<S, D>` is one struct, generic over the store `S` and the VDP backend `D`.
+`Local<S>` and `Remote<S>` are aliases that fix `D`; a backend cannot replace a
+lifecycle step. The planner owns the order and version assignment; it never waits
+for execution. `dispatch` moves the assigned invocation into its selected worker's
+`run_task`, and the caller retains only the handle. `run_task` is private and the
+same for every backend:
 
-- `await_deps` calls `Vdp::wait` for each input version;
+- `await_deps` starts `D::wait` for every input version, then awaits them all;
 - `run` executes the body against a restricted read view, applies its writes, and
   advances every declared version;
-- `signal` calls `Vdp::signal` for each successor version.
+- `signal` calls `D::signal` for each successor version.
 
-An assigned task is not cloneable and carries one immutable plan. A handle names
-both the runtime instance and invocation, including tasks with no accesses.
+An assigned task is not cloneable and carries one immutable plan. `dispatch`
+rejects a task assigned by another runtime's planner.
 
 ## Interfaces
 
-- [DeterRt](src/lib.rs): `Store`, `Vdp`, `workers`, and the provided lifecycle.
+- [DeterRt](src/lib.rs): the runtime struct and `dispatch`.
 - [DeterTask and Worker](src/lifecycle.rs): declared accesses, task execution, and
   the three worker steps.
 - [VersionedDependencyPassing](src/vdp.rs): only `wait(d)` and `signal(d)`.
@@ -39,18 +40,18 @@ both the runtime instance and invocation, including tasks with no accesses.
 
 Async trait operations return `impl Future + Send` so a generic worker can use
 Tokio's executor without an async-trait dependency. Errors cover invalid
-registration, wrong runtime/worker, undeclared writes, and worker task failure.
+registration, wrong runtime, undeclared writes, and worker task failure.
 
 ## Same semantics, different placement
 
-Both backends use one planner and one `run_task`; only `Vdp` differs.
+Both backends use one planner and one `run_task`; only `D` differs.
 
 | | Local | Remote |
 |---|---|---|
 | Planner | Sequential registration | Same sequential registration |
 | Worker | One store shared by executor threads | One independent store per worker |
-| `Vdp::wait` | Local notification | Request the input if the planner placed its source elsewhere, then wait locally |
-| `Vdp::signal` | Signal local successors | Signal local successors |
+| `D::wait` | Local notification | Request the input if the planner placed its source elsewhere, then wait locally |
+| `D::signal` | Signal local successors | Signal local successors |
 | Transfer | Unnecessary | Wait at source, remove value, deliver, install, signal destination |
 
 A worker is a store/readiness domain, not an individual executor thread. The
@@ -66,9 +67,10 @@ is fixed at registration. A body that returns a write outside it fails with
 and its successors proceed. A read outside it panics.
 
 Remote VDP wraps local VDP: `wait` requests an input whose source the planner
-recorded as another worker, then waits locally. Inputs are requested one at a
-time. Fetch handlers run independently so a request can wait for a future
-producer without blocking incoming deliveries.
+recorded as another worker, then waits locally. The planner records sources in
+one map per consumer worker, standing for an entry sent with the task. A task's
+inputs are requested together. Fetch handlers run independently so a request can
+wait for a future producer without blocking incoming deliveries.
 The source consumes readiness before removing state; the destination installs
 state before signaling the same version. An absent value transfers as `None`.
 Producer completion alone never makes another worker ready.
@@ -76,6 +78,8 @@ Producer completion alone never makes another worker ready.
 The remote prototype uses queued messages **between independent stores in one
 process**. It exercises the remote protocol without adding a network framework
 or wiring Remora TCP. Serialization and cross-process execution are later work.
+Values move without encoding and all workers share one Tokio runtime, so Remote
+timings are not comparable to Remora's.
 
 ## Run
 
@@ -87,7 +91,7 @@ cargo run --manifest-path deterrt/Cargo.toml --example chain
 The [example](examples/chain.rs) runs one generic caller against both backends.
 Construct `Remote` and dispatch tasks inside a Tokio runtime.
 Tests compare results across placements and reversed dispatch, exercise requests
-before production and both notification orders, and cover absent objects, readers,
+before production, inputs requested together, both notification orders, and cover absent objects, readers,
 empty footprints, undeclared writes, and invalid invocations.
 
 This is a failure-free protocol prototype. Tasks must be deterministic, stores
