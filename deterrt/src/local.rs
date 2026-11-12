@@ -1,4 +1,4 @@
-use crate::planner::{Placement, Planner};
+use crate::planner::Planner;
 use crate::task::{Assigned, DeterTask, TaskHandle, TaskPlanStaged};
 use crate::vdp::LocalVdp;
 use crate::{CommitStore, DeterRt, Error, Node, Worker};
@@ -15,7 +15,7 @@ impl<S: CommitStore> Local<S> {
     pub fn new(store: Arc<S>) -> Self {
         let vdp = LocalVdp::default();
         Self {
-            planner: Planner::new(1, Placement::RoundRobin),
+            planner: Planner::default(),
             worker: Arc::new(Node { store, vdp }),
         }
     }
@@ -25,7 +25,8 @@ impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Local<S> {
     type Worker = Node<S, LocalVdp>;
 
     fn assign_versions(&mut self, task: &T) -> Result<TaskPlanStaged<Assigned>, Error> {
-        self.planner.assign_versions(task.accesses())
+        let plan = self.planner.assign_versions(task.accesses())?;
+        Ok(TaskPlanStaged::new(plan))
     }
 
     /// Spawn the task on Tokio.

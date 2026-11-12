@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod local;
+mod placement;
 mod planner;
 mod remote;
 mod store;
@@ -14,7 +15,7 @@ pub mod vdp;
 
 use futures_util::future::join_all;
 pub use local::Local;
-pub use planner::Placement;
+pub use placement::Placement;
 pub use remote::Remote;
 use std::future::Future;
 use std::sync::Arc;

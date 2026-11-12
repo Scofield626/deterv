@@ -54,7 +54,9 @@ and a VDP. Every worker runs a task through `run_task`:
 - [Task types](src/task.rs): `DeterTask` and its read view, the `TaskPlan` the
   planner fixes, its staged form `TaskPlanStaged`, and what `dispatch` and
   `join` return.
-- [Planner](src/planner.rs): versions, placement, and each input's source.
+- [Planner](src/planner.rs): log positions and versions, for both backends.
+- [Placement](src/placement.rs): for `Remote` only, each task's worker and each
+  input's source.
 - [VersionedDependencyPassing](src/vdp.rs): only `wait(d)` and `signal(d)`.
   No object value or serialized payload crosses this interface.
 - [CommitStore](src/store.rs): each object's value with its version. `read`
@@ -67,11 +69,11 @@ general.
 
 ## Same semantics, different placement
 
-Both backends use one planner and one `run_task`; `dispatch` and the VDP differ.
+Both backends use one planner and one `run_task`; `send` and the VDP differ.
 
 | | Local | Remote |
 |---|---|---|
-| Planner | Log order, one worker | Log order, a worker chosen by `Placement` |
+| Planner | Log position and versions | The same, then a worker chosen by `Placement` |
 | Worker | One store | One independent store per worker |
 | `dispatch` | Spawn the task | Send the task and its plan to the worker, which spawns it |
 | `wait` | Local notification | Request the input if another worker produces it, then wait locally |

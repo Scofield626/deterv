@@ -1,12 +1,14 @@
 //! Remote execution over independent stores: a dispatcher, as Remora's primary, and one worker
 //! per store, as a Remora proxy. Messages go over in-process Tokio channels: no TCP and no
 //! serialization.
-use crate::planner::{Placement, Planner};
+use crate::placement::{Placement, Placer};
+use crate::planner::Planner;
 use crate::task::{Assigned, Completion, DeterTask, Sent, TaskHandle, TaskPlanStaged};
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
 use crate::{CommitStore, DeterRt, Error, Node, ObjectVersion, Worker, WorkerId};
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use tokio::sync::mpsc::{self, Receiver, Sender, UnboundedReceiver, UnboundedSender};
@@ -19,6 +21,7 @@ const CHANNEL_SIZE: usize = 100_000;
 /// tasks before dropping it: dropping stops the workers' handlers.
 pub struct Remote<S, T: DeterTask> {
     planner: Planner,
+    placer: Placer,
     /// Each worker's queue of dispatched tasks, in log order.
     tasks: Vec<UnboundedSender<Dispatched<T>>>,
     handlers: Vec<JoinHandle<()>>,
@@ -31,7 +34,11 @@ impl<S: CommitStore<Value = T::Value>, T: DeterTask> Remote<S, T> {
     /// out-of-band writes. Call inside a Tokio runtime; this starts the workers' handlers.
     pub fn new(stores: Vec<Arc<S>>, placement: Placement) -> Self {
         assert!(!stores.is_empty(), "a remote runtime needs a worker");
-        let planner = Planner::new(stores.len(), placement);
+        let placer = Placer {
+            workers: stores.len(),
+            policy: placement,
+            producers: HashMap::new(),
+        };
         let (network, inboxes): (Vec<_>, Vec<_>) =
             stores.iter().map(|_| mpsc::channel(CHANNEL_SIZE)).unzip();
         let network = Arc::new(network);
@@ -42,7 +49,8 @@ impl<S: CommitStore<Value = T::Value>, T: DeterTask> Remote<S, T> {
             handlers.extend(serve(id, store, network.clone(), dispatched, inbox));
         }
         Self {
-            planner,
+            planner: Planner::default(),
+            placer,
             tasks,
             handlers,
             stores: PhantomData,
@@ -54,7 +62,9 @@ impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Remote<S, T>
     type Worker = Node<S, RemoteVdp<S::Value>>;
 
     fn assign_versions(&mut self, task: &T) -> Result<TaskPlanStaged<Assigned>, Error> {
-        self.planner.assign_versions(task.accesses())
+        let mut plan = self.planner.assign_versions(task.accesses())?;
+        self.placer.place(&mut plan);
+        Ok(TaskPlanStaged::new(plan))
     }
 
     /// Put the task and its plan on its worker's queue.

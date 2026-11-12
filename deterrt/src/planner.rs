@@ -1,89 +1,47 @@
 use crate::task::{Assigned, Dependency, Sent, TaskPlan, TaskPlanStaged};
-use crate::{Error, ObjId, ObjectVersion, WorkerId, INITIAL_VERSION};
+use crate::{Error, ObjId, ObjectVersion, INITIAL_VERSION};
 use std::collections::HashMap;
 
-/// How the planner picks a task's worker.
-#[derive(Clone, Copy, Debug)]
-pub enum Placement {
-    /// The worker that produced the most of the task's inputs; ties go round robin. A task
-    /// with no inputs goes to worker 0.
-    MostInputs,
-    RoundRobin,
-}
-
-/// Assigns each task, in log order, its versions and its worker. It shares no state with the
-/// workers.
+/// Assigns each task, in log order, its position and its versions. Both backends use it; it
+/// shares no state with the workers.
+#[derive(Default)]
 pub(crate) struct Planner {
-    workers: usize,
-    placement: Placement,
     next_task: u64,
     /// How many plans were sent.
     sent: u64,
-    /// Each accessed object's latest version and the worker that produces it.
-    latest: HashMap<ObjId, (u64, WorkerId)>,
+    /// Each accessed object's latest version.
+    latest: HashMap<ObjId, u64>,
 }
 
 impl Planner {
-    pub(crate) fn new(workers: usize, placement: Placement) -> Self {
-        Self {
-            workers,
-            placement,
-            next_task: 0,
-            sent: 0,
-            latest: HashMap::new(),
-        }
-    }
-
-    /// Validation precedes mutation: rejected registration leaves the planner unchanged.
-    pub(crate) fn assign_versions(
-        &mut self,
-        accesses: &[ObjId],
-    ) -> Result<TaskPlanStaged<Assigned>, Error> {
+    /// The plan names worker 0 and no sources, which is complete for one worker. Validation
+    /// precedes mutation: a rejected task leaves the planner unchanged.
+    pub(crate) fn assign_versions(&mut self, accesses: &[ObjId]) -> Result<TaskPlan, Error> {
         let mut dependencies: Vec<Dependency> = Vec::new();
-        let mut produced = vec![0; self.workers];
         for &object in accesses {
             if dependencies.iter().any(|d| d.input.object == object) {
                 return Err(Error::DuplicateObject(object));
             }
-            let latest = self.latest.get(&object).copied();
-            let version = latest.map_or(INITIAL_VERSION, |(version, _)| version);
-            let source = latest.map(|(_, worker)| worker);
-            if let Some(source) = source {
-                produced[source] += 1;
-            }
+            let version = self.latest.get(&object).map_or(INITIAL_VERSION, |v| *v);
             dependencies.push(Dependency {
                 input: ObjectVersion { object, version },
                 output: ObjectVersion {
                     object,
                     version: version + 1,
                 },
-                source,
+                source: None,
             });
         }
-        let turn = self.next_task as usize;
-        let worker = match self.placement {
-            Placement::RoundRobin => turn % self.workers,
-            Placement::MostInputs if dependencies.is_empty() => 0,
-            Placement::MostInputs => {
-                let most = produced.iter().max();
-                let best: Vec<_> = (0..self.workers)
-                    .filter(|&worker| Some(&produced[worker]) == most)
-                    .collect();
-                best[turn % best.len()]
-            }
-        };
-        for dep in &mut dependencies {
-            dep.source = dep.source.filter(|&source| source != worker);
-            self.latest
-                .insert(dep.input.object, (dep.output.version, worker));
+        for dep in &dependencies {
+            self.latest.insert(dep.input.object, dep.output.version);
         }
         let plan = TaskPlan {
             invocation: self.next_task,
-            worker,
+            worker: 0,
             dependencies,
         };
         self.next_task += 1;
-        Ok(TaskPlanStaged::new(plan))
+        Ok(plan)
     }
 
     /// Plans are sent in log order: `plan` must be the earliest one not sent yet.
