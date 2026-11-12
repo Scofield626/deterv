@@ -1,5 +1,5 @@
 use crate::task::Object;
-use crate::{ObjId, INITIAL_VERSION};
+use crate::{ObjId, Version, INITIAL_VERSION};
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
 
@@ -8,13 +8,13 @@ use rustc_hash::FxBuildHasher;
 pub trait CommitStore: Send + Sync + 'static {
     type Value: Send + 'static;
     /// An object never committed is absent at the initial version.
-    fn read(&self, object: ObjId) -> (u64, Option<Self::Value>);
+    fn read(&self, object: ObjId) -> (Version, Option<Self::Value>);
     /// Store each object's value at its version.
     fn commit(&self, objects: &[Object<Self::Value>]);
 }
 
 pub struct MemoryStore<V> {
-    objects: DashMap<ObjId, (u64, Option<V>), FxBuildHasher>,
+    objects: DashMap<ObjId, (Version, Option<V>), FxBuildHasher>,
 }
 
 impl<V> MemoryStore<V> {
@@ -29,7 +29,7 @@ impl<V> MemoryStore<V> {
 
 impl<V: Clone + Send + Sync + 'static> CommitStore for MemoryStore<V> {
     type Value = V;
-    fn read(&self, object: ObjId) -> (u64, Option<V>) {
+    fn read(&self, object: ObjId) -> (Version, Option<V>) {
         let stored = self.objects.get(&object);
         stored.map_or((INITIAL_VERSION, None), |stored| stored.clone())
     }

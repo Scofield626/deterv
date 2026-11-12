@@ -120,8 +120,8 @@ and no serialization, and all workers share one Tokio runtime, so Remote timings
 are not comparable to Remora's. The task queue is unbounded because `dispatch`
 does not wait.
 
-A worker is started by one function, `serve`, from its store and its channel
-ends, and every message is data. Remora's ported networking
+A remote worker is built from its store and started from its channel ends
+(`Node::remote`, then `start`), and every message is data. Remora's ported networking
 (`distributed/unverified/networking`) connects such channel ends over TCP. Two
 things would change to use it: a task message carries the oneshot sender its
 completion returns on, and that layer takes bounded channels.

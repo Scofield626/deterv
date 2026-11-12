@@ -20,19 +20,22 @@ pub use remote::Remote;
 use std::future::Future;
 use std::sync::Arc;
 pub use store::{CommitStore, MemoryStore};
+use task::Object;
 pub use task::{Completion, Dependency, DeterTask, TaskHandle, TaskPlan, TaskView};
 use vdp::VersionedDependencyPassing;
 
 pub type ObjId = u64;
 pub type WorkerId = usize;
+/// How many times an object has been accessed, counted from `INITIAL_VERSION`.
+pub type Version = u64;
 /// Every object's version before its first access; never waited for.
-pub const INITIAL_VERSION: u64 = 2;
+pub const INITIAL_VERSION: Version = 2;
 
 /// Global dependency name; readiness for this name is local to a worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ObjectVersion {
     pub object: ObjId,
-    pub version: u64,
+    pub version: Version,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -93,24 +96,12 @@ pub trait Worker<T: DeterTask> {
     /// Step 4. Read every input, run the body on them, and commit every declared object at its
     /// output version. An object the body does not write keeps its value.
     fn run(&self, plan: &Arc<TaskPlan>, task: &T) -> Result<Completion<T>, Error> {
-        let mut objects = Vec::with_capacity(plan.dependencies.len());
-        for dep in &plan.dependencies {
-            let (version, value) = self.store().read(dep.input.object);
-            if version != dep.input.version {
-                return Err(Error::MissingInput(dep.input));
-            }
-            objects.push((dep.output, value));
-        }
+        let mut objects = read_inputs(self.store(), plan)?;
         let (output, writes) = task.execute(&TaskView(&objects));
-        let deps = &plan.dependencies;
-        let slot = |object| deps.iter().position(|dep| dep.input.object == object);
-        if let Some(&(object, _)) = writes.iter().find(|(object, _)| slot(*object).is_none()) {
+        if let Err(rejected) = apply_writes(plan, &mut objects, writes) {
             // Commit the inputs unchanged, so that successors find their versions.
             self.store().commit(&objects);
-            return Err(Error::UndeclaredAccess(object));
-        }
-        for (object, value) in writes {
-            objects[slot(object).unwrap()].1 = Some(value);
+            return Err(rejected);
         }
         self.store().commit(&objects);
         Ok(Completion {
@@ -141,6 +132,37 @@ pub trait Worker<T: DeterTask> {
             completion
         }
     }
+}
+
+/// Each declared object as the store holds it, under its output version. Fails if the store
+/// holds an input at another version than the plan assigns.
+fn read_inputs<S: CommitStore>(store: &S, plan: &TaskPlan) -> Result<Vec<Object<S::Value>>, Error> {
+    let mut objects = Vec::with_capacity(plan.dependencies.len());
+    for dep in &plan.dependencies {
+        let (version, value) = store.read(dep.input.object);
+        if version != dep.input.version {
+            return Err(Error::MissingInput(dep.input));
+        }
+        objects.push((dep.output, value));
+    }
+    Ok(objects)
+}
+
+/// Give each written object its new value. A write to an undeclared object rejects them all.
+fn apply_writes<V>(
+    plan: &TaskPlan,
+    objects: &mut [Object<V>],
+    writes: Vec<(ObjId, V)>,
+) -> Result<(), Error> {
+    let deps = &plan.dependencies;
+    let slot = |object| deps.iter().position(|dep| dep.input.object == object);
+    if let Some(&(object, _)) = writes.iter().find(|(object, _)| slot(*object).is_none()) {
+        return Err(Error::UndeclaredAccess(object));
+    }
+    for (object, value) in writes {
+        objects[slot(object).unwrap()].1 = Some(value);
+    }
+    Ok(())
 }
 
 /// The worker of both backends: one address space with a store and a VDP.

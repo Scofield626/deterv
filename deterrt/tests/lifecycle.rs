@@ -1,6 +1,6 @@
 use deterrt::{
     CommitStore, Completion, DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, ObjectVersion,
-    Placement, Remote, TaskHandle, TaskView, INITIAL_VERSION,
+    Placement, Remote, TaskHandle, TaskView, Version, INITIAL_VERSION,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,7 +57,7 @@ fn genesis() -> Arc<MemoryStore<i64>> {
     Arc::new(MemoryStore::new([(1, 10), (2, 100)]))
 }
 
-fn at(object: ObjId, version: u64) -> ObjectVersion {
+fn at(object: ObjId, version: Version) -> ObjectVersion {
     ObjectVersion { object, version }
 }
 
@@ -271,7 +271,7 @@ struct ConcurrentStore {
 
 impl CommitStore for ConcurrentStore {
     type Value = i64;
-    fn read(&self, object: ObjId) -> (u64, Option<i64>) {
+    fn read(&self, object: ObjId) -> (Version, Option<i64>) {
         self.values.read(object)
     }
     fn commit(&self, objects: &[(ObjectVersion, Option<i64>)]) {

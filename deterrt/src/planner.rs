@@ -1,5 +1,5 @@
 use crate::task::{Dependency, TaskPlan};
-use crate::{Error, ObjId, ObjectVersion, INITIAL_VERSION};
+use crate::{Error, ObjId, ObjectVersion, Version, INITIAL_VERSION};
 use std::collections::HashMap;
 
 /// Assigns each task, in log order, its position and its versions. Both backends use it; it
@@ -10,7 +10,7 @@ pub(crate) struct Planner {
     /// How many plans were sent.
     sent: u64,
     /// Each accessed object's latest version.
-    latest: HashMap<ObjId, u64>,
+    latest: HashMap<ObjId, Version>,
 }
 
 impl Planner {
@@ -19,18 +19,10 @@ impl Planner {
     pub(crate) fn assign_versions(&mut self, accesses: &[ObjId]) -> Result<TaskPlan, Error> {
         let mut dependencies: Vec<Dependency> = Vec::new();
         for &object in accesses {
-            if dependencies.iter().any(|d| d.input.object == object) {
+            if dependencies.iter().any(|dep| dep.input.object == object) {
                 return Err(Error::DuplicateObject(object));
             }
-            let version = self.latest.get(&object).map_or(INITIAL_VERSION, |v| *v);
-            dependencies.push(Dependency {
-                input: ObjectVersion { object, version },
-                output: ObjectVersion {
-                    object,
-                    version: version + 1,
-                },
-                source: None,
-            });
+            dependencies.push(self.next_access(object));
         }
         for dep in &dependencies {
             self.latest.insert(dep.input.object, dep.output.version);
@@ -42,6 +34,17 @@ impl Planner {
         };
         self.next_task += 1;
         Ok(plan)
+    }
+
+    /// The object's latest version as the input, and the one after it as the output.
+    fn next_access(&self, object: ObjId) -> Dependency {
+        let version = self.latest.get(&object).map_or(INITIAL_VERSION, |v| *v);
+        let at = |version: Version| ObjectVersion { object, version };
+        Dependency {
+            input: at(version),
+            output: at(version + 1),
+            source: None,
+        }
     }
 
     /// Plans are sent in log order: `plan` must be the earliest one not sent yet.
