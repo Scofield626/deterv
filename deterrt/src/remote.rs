@@ -37,7 +37,12 @@ impl<S: CommitStore<Value = T::Value>, T: DeterTask> Remote<S, T> {
         let (mut tasks, mut handlers) = (Vec::new(), Vec::new());
         for ((id, store), inbox) in stores.into_iter().enumerate().zip(inboxes) {
             let (sender, dispatched) = mpsc::unbounded_channel();
-            let worker = Node::remote(id, store, network.clone());
+            let vdp = RemoteVdp {
+                id,
+                local: LocalVdp::default(),
+                network: network.clone(),
+            };
+            let worker = Arc::new(Node { store, vdp });
             tasks.push(sender);
             handlers.extend(worker.start(dispatched, inbox));
         }
@@ -101,15 +106,6 @@ enum Message<V> {
 /// A remote worker. Its VDP requests inputs from other workers; these methods receive the
 /// dispatcher's tasks and answer the other workers' requests.
 impl<S: CommitStore> Node<S, RemoteVdp<S::Value>> {
-    fn remote(id: WorkerId, store: Arc<S>, network: Network<S::Value>) -> Arc<Self> {
-        let vdp = RemoteVdp {
-            id,
-            local: LocalVdp::default(),
-            network,
-        };
-        Arc::new(Node { store, vdp })
-    }
-
     /// Start the worker's two loops, as a Remora proxy has: tasks from the dispatcher, and
     /// transfers from other workers.
     fn start<T: DeterTask<Value = S::Value>>(
