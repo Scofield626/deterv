@@ -20,10 +20,10 @@ its caller sees it, and names the `Worker` type it sends tasks to:
 | 3 to 5 | `run_task` | `Worker` | the trait |
 | 6 | `join` | `DeterRt` | the trait |
 
-**The order is in the types.** A task's plan moves through the steps as
-`Plan<Assigned>`, `Plan<Sent>`, `Plan<Ready>`, `Plan<Committed>`. Each step takes
-the plan at one stage and returns it at the next, and a plan cannot be copied.
-So `run` before `await_deps`, `signal` before `run`, a send without an
+**The order is in the types.** A task's plan is a `TaskExecutionPlan<Stage>`,
+and moves through the stages `Assigned`, `Sent`, `Ready`, `Committed`. Each step
+takes the plan at one stage and returns it at the next, and a plan cannot be
+copied. So `run` before `await_deps`, `signal` before `run`, a send without an
 assignment, or any step twice does not compile. Only the crate can build a plan
 or advance its stage, so an implementation outside it cannot replace steps 3 to
 5 with its own.
@@ -52,7 +52,8 @@ and a VDP. Every worker runs a task through `run_task`:
 
 - [DeterRt and Worker](src/lib.rs): the two traits, with every step of the lifecycle.
 - [Task types](src/task.rs): `DeterTask` and its read view, the `TaskPlan` the
-  planner fixes, its staged form `Plan`, and what `dispatch` and `join` return.
+  planner fixes, its staged form `TaskExecutionPlan`, and what `dispatch` and
+  `join` return.
 - [Planner](src/planner.rs): versions, placement, and each input's source.
 - [VersionedDependencyPassing](src/vdp.rs): only `wait(d)` and `signal(d)`.
   No object value or serialized payload crosses this interface.

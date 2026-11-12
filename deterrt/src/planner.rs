@@ -1,4 +1,4 @@
-use crate::task::{Assigned, Dependency, Plan, Sent, TaskPlan};
+use crate::task::{Assigned, Dependency, Sent, TaskExecutionPlan, TaskPlan};
 use crate::{Error, ObjId, ObjectVersion, WorkerId, INITIAL_VERSION};
 use std::collections::HashMap;
 
@@ -35,7 +35,10 @@ impl Planner {
     }
 
     /// Validation precedes mutation: rejected registration leaves the planner unchanged.
-    pub(crate) fn assign_versions(&mut self, accesses: &[ObjId]) -> Result<Plan<Assigned>, Error> {
+    pub(crate) fn assign_versions(
+        &mut self,
+        accesses: &[ObjId],
+    ) -> Result<TaskExecutionPlan<Assigned>, Error> {
         let mut dependencies: Vec<Dependency> = Vec::new();
         let mut produced = vec![0; self.workers];
         for &object in accesses {
@@ -80,11 +83,11 @@ impl Planner {
             dependencies,
         };
         self.next_task += 1;
-        Ok(Plan::new(plan))
+        Ok(TaskExecutionPlan::new(plan))
     }
 
     /// Plans are sent in log order: `plan` must be the earliest one not sent yet.
-    pub(crate) fn send(&mut self, plan: Plan<Assigned>) -> Plan<Sent> {
+    pub(crate) fn send(&mut self, plan: TaskExecutionPlan<Assigned>) -> TaskExecutionPlan<Sent> {
         assert_eq!(plan.invocation, self.sent, "tasks are sent in log order");
         self.sent += 1;
         plan.next()
