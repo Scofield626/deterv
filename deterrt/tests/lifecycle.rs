@@ -62,8 +62,11 @@ fn at(object: ObjId, version: u64) -> ObjectVersion {
 }
 
 /// A missing signal fails the test at this deadline instead of hanging it.
-async fn join<T: DeterTask>(handle: TaskHandle<T>) -> Result<Completion<T>, Error> {
-    let completion = timeout(Duration::from_secs(5), handle.join()).await;
+async fn join<T: DeterTask>(
+    runtime: &impl DeterRt<T>,
+    handle: TaskHandle<T>,
+) -> Result<Completion<T>, Error> {
+    let completion = timeout(Duration::from_secs(5), runtime.join(handle)).await;
     completion.expect("the task did not complete")
 }
 
@@ -88,7 +91,7 @@ async fn run<R: DeterRt<Task>>(runtime: &mut R) -> Vec<i64> {
         .collect();
     let mut outputs = vec![0; handles.len()];
     for (position, handle) in handles.into_iter().enumerate().rev() {
-        let completion = join(handle).await.unwrap();
+        let completion = join(&*runtime, handle).await.unwrap();
         assert_eq!(completion.plan.invocation, position as u64);
         outputs[position] = completion.output;
     }
@@ -112,13 +115,13 @@ async fn placement_does_not_change_results() {
 async fn versions_advance_per_object_and_a_rejected_task_takes_no_log_position() {
     let mut runtime = Local::new(genesis());
     let first = runtime.dispatch(Task::read(&[1])).unwrap();
-    assert_eq!(join(first).await.unwrap().plan.invocation, 0);
+    assert_eq!(join(&runtime, first).await.unwrap().plan.invocation, 0);
     assert!(matches!(
         runtime.dispatch(Task::read(&[1, 1])),
         Err(Error::DuplicateObject(1))
     ));
     let next = runtime.dispatch(Task::read(&[1, 2])).unwrap();
-    let next = join(next).await.unwrap();
+    let next = join(&runtime, next).await.unwrap();
     assert_eq!(next.plan.invocation, 1);
     let deps = &next.plan.dependencies;
     assert_eq!(
@@ -147,7 +150,8 @@ async fn round_robin_takes_turns_and_most_inputs_follows_the_producers() {
         ];
         let mut plans = Vec::new();
         for task in tasks {
-            let completion = join(runtime.dispatch(task).unwrap()).await.unwrap();
+            let handle = runtime.dispatch(task).unwrap();
+            let completion = join(&runtime, handle).await.unwrap();
             plans.push(completion.plan.clone());
         }
         assert_eq!(plans.iter().map(|p| p.worker).collect::<Vec<_>>(), expected);
@@ -178,8 +182,11 @@ async fn an_undeclared_write_applies_nothing_and_does_not_block_successors() {
     let mut runtime = Local::new(store.clone());
     let bad = runtime.dispatch(BadWrite).unwrap();
     let next = runtime.dispatch(Task::read(&[1])).unwrap();
-    assert!(matches!(join(bad).await, Err(Error::UndeclaredAccess(2))));
-    assert_eq!(join(next).await.unwrap().output, 10);
+    assert!(matches!(
+        join(&runtime, bad).await,
+        Err(Error::UndeclaredAccess(2))
+    ));
+    assert_eq!(join(&runtime, next).await.unwrap().output, 10);
     assert_eq!(store.read(1), (INITIAL_VERSION + 2, Some(10)));
     assert_eq!(store.read(2), (INITIAL_VERSION, Some(100)));
 }
@@ -192,9 +199,15 @@ async fn a_task_whose_input_version_is_not_stored_is_skipped() {
     let skipped = runtime.dispatch(Task::write(&[1], 1)).unwrap();
     let next = runtime.dispatch(Task::read(&[1])).unwrap();
     let missing = |version| Some(Error::MissingInput(at(1, version)));
-    assert_eq!(join(skipped).await.err(), missing(INITIAL_VERSION));
+    assert_eq!(
+        join(&runtime, skipped).await.err(),
+        missing(INITIAL_VERSION)
+    );
     // The skipped task still signals; its successor fails the same check.
-    assert_eq!(join(next).await.err(), missing(INITIAL_VERSION + 1));
+    assert_eq!(
+        join(&runtime, next).await.err(),
+        missing(INITIAL_VERSION + 1)
+    );
 }
 
 #[tokio::test]
@@ -203,8 +216,8 @@ async fn a_transfer_copies_the_object_with_its_version() {
     let mut runtime = Remote::new(vec![a.clone(), b.clone()], Placement::RoundRobin);
     let write = runtime.dispatch(Task::write(&[1], 1)).unwrap();
     let read = runtime.dispatch(Task::read(&[1])).unwrap();
-    assert_eq!(join(write).await.unwrap().output, 10);
-    let read = join(read).await.unwrap();
+    assert_eq!(join(&runtime, write).await.unwrap().output, 10);
+    let read = join(&runtime, read).await.unwrap();
     assert_eq!(read.output, 11);
     assert_eq!(read.new_state, [(at(1, INITIAL_VERSION + 2), Some(11))]);
     // The source keeps its copy; the reader's worker holds the next version.
@@ -234,9 +247,9 @@ async fn remote_inputs_are_requested_together_and_a_request_can_precede_producti
     timeout(Duration::from_secs(1), arrived).await.unwrap();
     assert_eq!(consumer_store.read(1).0, INITIAL_VERSION);
     release.send(()).unwrap();
-    join(producer).await.unwrap();
-    assert_eq!(join(other).await.unwrap().output, 100);
-    assert_eq!(join(consumer).await.unwrap().output, 11 + 101);
+    join(&runtime, producer).await.unwrap();
+    assert_eq!(join(&runtime, other).await.unwrap().output, 100);
+    assert_eq!(join(&runtime, consumer).await.unwrap().output, 11 + 101);
 }
 
 type Entered = Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>;
@@ -281,6 +294,6 @@ async fn disjoint_tasks_can_commit_concurrently_on_one_worker() {
             .unwrap(),
     );
     let b = runtime.dispatch(Task::write(&[2], 1)).unwrap();
-    assert_eq!(join(a).await.unwrap().output, 10);
-    assert_eq!(join(b).await.unwrap().output, 100);
+    assert_eq!(join(&runtime, a).await.unwrap().output, 10);
+    assert_eq!(join(&runtime, b).await.unwrap().output, 100);
 }

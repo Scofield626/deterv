@@ -54,12 +54,6 @@ impl<V: Clone> TaskView<'_, V> {
 /// execution.
 pub struct TaskHandle<T: DeterTask>(pub(crate) oneshot::Receiver<Result<Completion<T>, Error>>);
 
-impl<T: DeterTask> TaskHandle<T> {
-    pub async fn join(self) -> Result<Completion<T>, Error> {
-        self.0.await.map_err(|_| Error::TaskFailed)?
-    }
-}
-
 /// `join` returns it.
 pub struct Completion<T: DeterTask> {
     pub plan: Arc<TaskPlan>,

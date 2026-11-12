@@ -33,7 +33,7 @@ impl Planner {
     }
 
     /// Validation precedes mutation: rejected registration leaves the planner unchanged.
-    pub(crate) fn register(&mut self, accesses: &[ObjId]) -> Result<Arc<TaskPlan>, Error> {
+    pub(crate) fn assign_versions(&mut self, accesses: &[ObjId]) -> Result<Arc<TaskPlan>, Error> {
         let mut dependencies: Vec<Dependency> = Vec::new();
         let mut produced = vec![0; self.workers];
         for &object in accesses {

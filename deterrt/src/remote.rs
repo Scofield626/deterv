@@ -1,7 +1,6 @@
 //! Remote execution over independent stores: a dispatcher, as Remora's primary, and one worker
 //! per store, as a Remora proxy. Messages go over in-process Tokio channels: no TCP and no
 //! serialization.
-use crate::lifecycle::Worker;
 use crate::planner::{Placement, Planner};
 use crate::task::{Completion, DeterTask, TaskHandle, TaskPlan};
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
@@ -51,9 +50,15 @@ impl<T: DeterTask> Remote<T> {
 }
 
 impl<T: DeterTask> DeterRt<T> for Remote<T> {
+    type Vdp = RemoteVdp<T::Value>;
+
+    fn assign_versions(&mut self, task: &T) -> Result<Arc<TaskPlan>, Error> {
+        self.planner.assign_versions(task.accesses())
+    }
+
     /// Send the task and its plan to its worker.
     fn dispatch(&mut self, task: T) -> Result<TaskHandle<T>, Error> {
-        let plan = self.planner.register(task.accesses())?;
+        let plan = self.assign_versions(&task)?;
         let (done, completion) = oneshot::channel();
         let to = plan.worker;
         if self.tasks[to].send((plan, task, done)).is_err() {
@@ -95,24 +100,24 @@ fn serve<S: CommitStore, T: DeterTask<Value = S::Value>>(
     mut tasks: UnboundedReceiver<Dispatched<T>>,
     mut inbox: Receiver<Message<S::Value>>,
 ) -> [JoinHandle<()>; 2] {
-    let vdp = RemoteVdp {
+    let vdp = Arc::new(RemoteVdp {
         id,
         local: LocalVdp::default(),
         sources: DashMap::default(),
         network,
-    };
-    let worker = Arc::new(Worker { store, vdp });
-    let target = worker.clone();
+    });
+    let worker = (store.clone(), vdp.clone());
     // Record the plan's sources, then spawn the task.
     let tasks = tokio::spawn(async move {
         while let Some((plan, task, done)) = tasks.recv().await {
+            let (store, vdp) = worker.clone();
             for dep in &plan.dependencies {
                 if let Some(source) = dep.source {
-                    target.vdp.sources.insert(dep.input, source);
+                    vdp.sources.insert(dep.input, source);
                 }
             }
-            let worker = target.clone();
-            tokio::spawn(async move { done.send(worker.run_task(plan, task).await) });
+            let run = async move { Remote::run_task(&*store, &vdp, plan, task).await };
+            tokio::spawn(async move { done.send(run.await) });
         }
     });
     let transfers = tokio::spawn(async move {
@@ -122,20 +127,19 @@ fn serve<S: CommitStore, T: DeterTask<Value = S::Value>>(
                 // nothing if the store holds another version; the requester stays waiting. It
                 // runs as its own task, so it can wait for a producer that has not run yet.
                 Message::Fetch(from, dependency) => {
-                    let worker = worker.clone();
+                    let (store, vdp) = (store.clone(), vdp.clone());
                     tokio::spawn(async move {
-                        worker.vdp.local.wait(dependency).await;
-                        let (version, value) = worker.store.read(dependency.object);
+                        vdp.local.wait(dependency).await;
+                        let (version, value) = store.read(dependency.object);
                         if version == dependency.version {
-                            let copy = Message::Deliver(dependency, value);
-                            worker.vdp.send(from, copy).await;
+                            vdp.send(from, Message::Deliver(dependency, value)).await;
                         }
                     });
                 }
                 // At the requester: store the copy, then signal locally.
                 Message::Deliver(dependency, value) => {
-                    worker.store.commit(&[(dependency, value)]);
-                    worker.vdp.local.signal(dependency);
+                    store.commit(&[(dependency, value)]);
+                    vdp.local.signal(dependency);
                 }
             }
         }
@@ -145,7 +149,7 @@ fn serve<S: CommitStore, T: DeterTask<Value = S::Value>>(
 
 /// Requests an input produced at another worker, then waits locally. Object data never goes
 /// through wait/signal.
-pub(crate) struct RemoteVdp<V> {
+pub struct RemoteVdp<V> {
     id: WorkerId,
     local: LocalVdp,
     /// Inputs of this worker's tasks that another worker produces, as their plans arrived.

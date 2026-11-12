@@ -1,52 +1,58 @@
 # DeterRt lifecycle prototype
 
-A standalone Rust crate for the common lifecycle of pessimistic deterministic execution: the `DeterRt` trait, a local
-and a remote implementation, and the payload-free VDP interface they differ in.
-The remote implementation follows Remora's primary and proxy. There are no model
-traits, ghost state, Verus changes, or connections to the existing runtimes.
+A standalone Rust crate for the common lifecycle of pessimistic deterministic
+execution: the `DeterRt` trait, a local and a remote implementation, and the
+payload-free VDP interface they differ in. The remote implementation follows
+Remora's primary and proxy. There are no model traits, ghost state, Verus
+changes, or connections to the existing runtimes.
 
-```text
-runtime.dispatch(task) -> TaskHandle
-    planner:  next log position, versions, worker
-    worker:   run_task = await_deps -> run -> signal
-handle.join()          -> Completion
-```
+`DeterRt<T>` lists the steps of one task, in order:
 
-`DeterRt<T>` has one method, `dispatch`. It appends the task to the log
-and sends it to a worker in the same call, so tasks are sent in log order: the
-order of `dispatch` calls. Each runtime owns its planner, which assigns the
-versions and the worker and shares no state with the workers. A backend chooses
-two things:
+| Step | Method | Runs at | Written by |
+|---|---|---|---|
+| 1 | `assign_versions` | dispatcher | each backend, by calling its planner |
+| 2 | `dispatch` | dispatcher | each backend |
+| 3 | `await_deps` | worker | the trait |
+| 4 | `run` | worker | the trait |
+| 5 | `signal` | worker | the trait |
+| 3 to 5 | `run_task` | worker | the trait |
+| 6 | `join` | caller | the trait |
 
-- how a task reaches its worker and where it runs: `Local` spawns it; `Remote`
-  sends it with its plan to the worker's task queue, and the worker records the
-  plan's sources, spawns it, and returns the completion. All workers share one
-  Tokio runtime;
-- how an input becomes ready at a worker: its VDP type.
+`dispatch` assigns versions and sends the task to a worker in the same call, so
+tasks are sent in log order: the order of `dispatch` calls. Each runtime owns its
+planner, which shares no state with the workers. A backend chooses two things:
 
-Every worker then runs the task through the same private `run_task`, which no
-backend can replace:
+- `dispatch`, how a task reaches its worker and where it runs: `Local` spawns
+  it; `Remote` sends it with its plan to the worker's task queue, and the worker
+  records the plan's sources, spawns it, and returns the completion. All workers
+  share one Tokio runtime;
+- `Vdp`, how an input becomes ready at a worker.
+
+Every worker then runs the task through `run_task`:
 
 - `await_deps` starts `wait` for every input version, then awaits them all;
 - `run` reads every input, runs the body on them, and commits every declared
   object at its output version;
 - `signal` calls `signal` for each output version.
 
+Steps 3 to 6 have their bodies in the trait. Rust lets an implementation
+replace a provided method, so "the same for every backend" is a convention that
+`Local` and `Remote` follow, not something the compiler enforces.
+
 ## Interfaces
 
-- [DeterRt](src/lib.rs): the trait and its one method, `dispatch`.
+- [DeterRt](src/lib.rs): the trait, with every step of the lifecycle.
 - [Task types](src/task.rs): `DeterTask` and its read view, the `TaskPlan` the
   planner fixes, and what `dispatch` and `join` return.
 - [Planner](src/planner.rs): versions, placement, and each input's source.
-- [Worker](src/lifecycle.rs): one store, one VDP instance, and the three worker steps.
 - [VersionedDependencyPassing](src/vdp.rs): only `wait(d)` and `signal(d)`.
   No object value or serialized payload crosses this interface.
 - [CommitStore](src/store.rs): each object's value with its version. `read`
   returns both and `commit` stores both. A task execution and a transfer use the
   same two operations. `MemoryStore` implements it.
 
-`wait` returns `impl Future` without an async-trait dependency. Each backend
-spawns `run_task` with its own VDP type, so the future need not be `Send` in
+Async steps return `impl Future` without an async-trait dependency. Each backend
+spawns `run_task` with its own VDP type, so the futures need not be `Send` in
 general.
 
 ## Same semantics, different placement

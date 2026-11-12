@@ -22,7 +22,7 @@ async fn chain<R: DeterRt<Add>>(mut runtime: R) -> Result<Vec<i64>, Error> {
     }
     let mut outputs = Vec::new();
     for handle in handles {
-        outputs.push(handle.join().await?.output);
+        outputs.push(runtime.join(handle).await?.output);
     }
     Ok(outputs)
 }

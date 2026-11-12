@@ -1,5 +1,6 @@
 //! Payload-free dependency passing: only `wait` and `signal`. Each name has one signal and one
 //! waiter at a worker, and either may arrive first.
+pub use crate::remote::RemoteVdp;
 use crate::{ObjectVersion, INITIAL_VERSION};
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
