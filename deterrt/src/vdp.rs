@@ -8,8 +8,7 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 
 pub trait VersionedDependencyPassing: Send + Sync + 'static {
-    // Spelling out the returned future keeps it Send for generic Tokio worker code.
-    fn wait(&self, dependency: ObjectVersion) -> impl Future<Output = ()> + Send;
+    fn wait(&self, dependency: ObjectVersion) -> impl Future<Output = ()>;
     fn signal(&self, dependency: ObjectVersion);
 }
 

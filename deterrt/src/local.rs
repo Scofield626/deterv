@@ -26,11 +26,12 @@ impl<S: CommitStore> Local<S> {
 }
 
 impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Local<S> {
-    /// Spawn the task.
+    /// Spawn the task on Tokio.
     fn dispatch(&mut self, task: T) -> Result<TaskHandle<T>, Error> {
         let plan = self.planner.register(task.accesses())?;
         let (done, completion) = oneshot::channel();
-        self.worker.clone().spawn(plan, task, done);
+        let worker = self.worker.clone();
+        tokio::spawn(async move { done.send(worker.run_task(plan, task).await) });
         Ok(TaskHandle(completion))
     }
 }

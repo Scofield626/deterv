@@ -18,9 +18,10 @@ order of `dispatch` calls. Each runtime owns its planner, which assigns the
 versions and the worker and shares no state with the workers. A backend chooses
 two things:
 
-- how a task reaches its worker: `Local` spawns it; `Remote` sends it with its
-  plan to the worker's task queue, and the worker records the plan's sources,
-  spawns it, and returns the completion. All workers share one Tokio runtime;
+- how a task reaches its worker and where it runs: `Local` spawns it; `Remote`
+  sends it with its plan to the worker's task queue, and the worker records the
+  plan's sources, spawns it, and returns the completion. All workers share one
+  Tokio runtime;
 - how an input becomes ready at a worker: its VDP type.
 
 Every worker then runs the task through the same private `run_task`, which no
@@ -44,8 +45,9 @@ backend can replace:
   returns both and `commit` stores both. A task execution and a transfer use the
   same two operations. `MemoryStore` implements it.
 
-`wait` returns `impl Future + Send` so generic worker code can spawn it on Tokio
-without an async-trait dependency.
+`wait` returns `impl Future` without an async-trait dependency. Each backend
+spawns `run_task` with its own VDP type, so the future need not be `Send` in
+general.
 
 ## Same semantics, different placement
 
@@ -105,6 +107,12 @@ and no serialization, and all workers share one Tokio runtime, so Remote timings
 are not comparable to Remora's. The task queue is unbounded because `dispatch`
 does not wait.
 
+A worker is started by one function, `serve`, from its store and its channel
+ends, and every message is data. Remora's ported networking
+(`distributed/unverified/networking`) connects such channel ends over TCP. Two
+things would change to use it: a task message carries the oneshot sender its
+completion returns on, and that layer takes bounded channels.
+
 ## Run
 
 ```sh
@@ -114,7 +122,8 @@ cargo run --manifest-path deterrt/Cargo.toml --example chain
 
 Use Rust 1.85 or later. The [example](examples/chain.rs) runs one generic caller
 against both backends. Call `Remote::new` and `Local::dispatch` inside a Tokio
-runtime.
+runtime. A `Remote<T>` runs one task type `T`: its task queues carry the task
+itself, as a Remora primary sends a transaction.
 
 This is a failure-free protocol prototype. Tasks must be deterministic, stores
 must honor their contracts, and no external writer may bypass the runtime. VDP

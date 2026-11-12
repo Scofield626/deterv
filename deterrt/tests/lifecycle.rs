@@ -9,6 +9,8 @@ use tokio::time::timeout;
 struct Task {
     accesses: Vec<ObjId>,
     bump: Option<i64>,
+    /// The body runs once the test releases it.
+    hold: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 impl Task {
@@ -16,12 +18,13 @@ impl Task {
         Self {
             accesses: accesses.to_vec(),
             bump: Some(bump),
+            hold: None,
         }
     }
     fn read(accesses: &[ObjId]) -> Self {
         Self {
-            accesses: accesses.to_vec(),
             bump: None,
+            ..Self::write(accesses, 0)
         }
     }
 }
@@ -33,6 +36,9 @@ impl DeterTask for Task {
         &self.accesses
     }
     fn execute(&self, view: &TaskView<'_, i64>) -> (i64, Vec<(ObjId, i64)>) {
+        if let Some(hold) = &self.hold {
+            hold.recv().unwrap();
+        }
         let sum = self
             .accesses
             .iter()
@@ -206,27 +212,17 @@ async fn a_transfer_copies_the_object_with_its_version() {
     assert_eq!(b.read(1), (INITIAL_VERSION + 2, Some(11)));
 }
 
-/// Adds one to object 1 once the test releases it.
-struct Held(std::sync::mpsc::Receiver<()>);
-impl DeterTask for Held {
-    type Value = i64;
-    type Output = ();
-    fn accesses(&self) -> &[ObjId] {
-        &[1]
-    }
-    fn execute(&self, view: &TaskView<'_, i64>) -> ((), Vec<(ObjId, i64)>) {
-        self.0.recv().unwrap();
-        ((), vec![(1, view.get(1).unwrap() + 1)])
-    }
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn remote_inputs_are_requested_together_and_a_request_can_precede_production() {
     let stores = vec![genesis(), genesis(), genesis()];
     let consumer_store = stores[2].clone();
     let mut runtime = Remote::new(stores, Placement::RoundRobin);
-    let (release, held) = std::sync::mpsc::channel();
-    let producer = runtime.dispatch(Held(held)).unwrap();
+    let (release, hold) = std::sync::mpsc::channel();
+    let held = Task {
+        hold: Some(hold),
+        ..Task::write(&[1], 1)
+    };
+    let producer = runtime.dispatch(held).unwrap();
     let other = runtime.dispatch(Task::write(&[2], 1)).unwrap();
     let consumer = runtime.dispatch(Task::read(&[1, 2])).unwrap();
     // Object 2 arrives at the consumer's worker while object 1's producer is still running.
