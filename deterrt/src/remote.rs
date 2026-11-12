@@ -53,22 +53,18 @@ impl<S: TransferStore> RemoteVdp<S> {
         send(&self.network, to, Inbound::Transfer(self.id, message));
     }
 
-    /// Both ends of a transfer. Its only wait is `local.wait` and its only signal is
-    /// `local.signal`.
-    async fn handle(&self, from: WorkerId, message: Message<S::Value>) {
-        match message {
-            // Source: production precedes export. The request can precede its producer.
-            Message::Fetch(dependency) => {
-                self.local.wait(dependency).await;
-                let value = self.store.remove(dependency.object);
-                self.send(from, Message::Deliver(dependency, value));
-            }
-            // Destination: installation precedes readiness.
-            Message::Deliver(dependency, value) => {
-                self.store.install(dependency.object, value);
-                self.local.signal(dependency);
-            }
-        }
+    /// Source end of a transfer: production precedes export. The request can precede its
+    /// producer; this wait consumes source-side readiness.
+    async fn fetch(&self, from: WorkerId, dependency: ObjectVersion) {
+        self.local.wait(dependency).await;
+        let value = self.store.remove(dependency.object);
+        self.send(from, Message::Deliver(dependency, value));
+    }
+
+    /// Destination end of a transfer: installation precedes readiness.
+    fn deliver(&self, dependency: ObjectVersion, value: Option<S::Value>) {
+        self.store.install(dependency.object, value);
+        self.local.signal(dependency);
     }
 }
 
@@ -124,11 +120,14 @@ impl<S: TransferStore> Remote<S> {
                                 }
                                 spawn(worker.clone());
                             }
-                            // Each message runs as its own task: a Fetch may wait for a
-                            // producer that is not dispatched yet.
-                            Some(Inbound::Transfer(from, message)) => {
+                            // A Fetch may wait for a producer that is not dispatched yet, so
+                            // it runs as its own task; a Deliver never waits.
+                            Some(Inbound::Transfer(from, Message::Fetch(dependency))) => {
                                 let worker = worker.clone();
-                                transfers.spawn(async move { worker.vdp.handle(from, message).await });
+                                transfers.spawn(async move { worker.vdp.fetch(from, dependency).await });
+                            }
+                            Some(Inbound::Transfer(_, Message::Deliver(dependency, value))) => {
+                                worker.vdp.deliver(dependency, value)
                             }
                             None => break,
                         },

@@ -78,12 +78,12 @@ recorded as another worker, then waits locally. Each dependency in a plan names
 that source; the plan arrives with the dispatched task, and the worker records
 its sources before spawning it. A task's inputs are requested together.
 
-A transfer is one `handle` with two arms. The Fetch arm, at the source, waits
-locally, removes the object, and sends Deliver. The Deliver arm, at the
-destination, installs the object and then signals locally. Each message runs as
-its own task, so a Fetch can wait for a producer that is not dispatched yet
-without blocking incoming deliveries. An absent value transfers as `None`.
-Producer completion alone never makes another worker ready.
+A transfer has two ends. At the source, a Fetch waits locally, removes the
+object, and sends Deliver; it runs as its own task, so it can wait for a producer
+that is not dispatched yet without blocking the inbox. At the destination, a
+Deliver installs the object and then signals locally, inside the message loop.
+An absent value transfers as `None`. Producer completion alone never makes
+another worker ready.
 
 The remote prototype uses queued messages **between independent stores in one
 process**. It exercises the remote protocol without adding a network framework
