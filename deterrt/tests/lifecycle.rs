@@ -1,6 +1,6 @@
 use deterrt::{
-    CommitStore, DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, ObjectVersion, Placement,
-    Remote, TaskView, INITIAL_VERSION,
+    CommitStore, Completion, DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, ObjectVersion,
+    Placement, Remote, TaskHandle, TaskView, INITIAL_VERSION,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,12 +47,18 @@ impl DeterTask for Task {
 }
 
 /// Every store starts with these objects. Object 3 starts absent.
-fn genesis() -> MemoryStore<i64> {
-    MemoryStore::new([(1, 10), (2, 100)])
+fn genesis() -> Arc<MemoryStore<i64>> {
+    Arc::new(MemoryStore::new([(1, 10), (2, 100)]))
 }
 
 fn at(object: ObjId, version: u64) -> ObjectVersion {
     ObjectVersion { object, version }
+}
+
+/// A missing signal fails the test at this deadline instead of hanging it.
+async fn join<T: DeterTask>(handle: TaskHandle<T>) -> Result<Completion<T>, Error> {
+    let completion = timeout(Duration::from_secs(5), handle.join()).await;
+    completion.expect("the task did not complete")
 }
 
 /// One caller for both runtimes. Dispatch in log order and join consumers first.
@@ -76,8 +82,8 @@ async fn run<R: DeterRt<Task>>(runtime: &mut R) -> Vec<i64> {
         .collect();
     let mut outputs = vec![0; handles.len()];
     for (position, handle) in handles.into_iter().enumerate().rev() {
-        let completion = handle.join().await.unwrap();
-        assert_eq!(completion.plan().invocation, position as u64);
+        let completion = join(handle).await.unwrap();
+        assert_eq!(completion.plan.invocation, position as u64);
         outputs[position] = completion.output;
     }
     outputs
@@ -85,34 +91,30 @@ async fn run<R: DeterRt<Task>>(runtime: &mut R) -> Vec<i64> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn placement_does_not_change_results() {
-    timeout(Duration::from_secs(10), async {
-        let expected = vec![10, 100, 114, 114, 0, 119, 0, 229, 121, 103, 5];
-        assert_eq!(run(&mut Local::new(genesis())).await, expected);
-        for placement in [Placement::RoundRobin, Placement::MostInputs] {
-            for workers in 1..=4 {
-                let stores = (0..workers).map(|_| genesis()).collect();
-                let mut remote = Remote::new(stores, placement);
-                assert_eq!(run(&mut remote).await, expected);
-            }
+    let expected = vec![10, 100, 114, 114, 0, 119, 0, 229, 121, 103, 5];
+    assert_eq!(run(&mut Local::new(genesis())).await, expected);
+    for placement in [Placement::RoundRobin, Placement::MostInputs] {
+        for workers in 1..=4 {
+            let stores = (0..workers).map(|_| genesis()).collect();
+            let mut remote = Remote::new(stores, placement);
+            assert_eq!(run(&mut remote).await, expected);
         }
-    })
-    .await
-    .unwrap();
+    }
 }
 
 #[tokio::test]
 async fn versions_advance_per_object_and_a_rejected_task_takes_no_log_position() {
     let mut runtime = Local::new(genesis());
     let first = runtime.dispatch(Task::read(&[1])).unwrap();
-    assert_eq!(first.join().await.unwrap().plan().invocation, 0);
+    assert_eq!(join(first).await.unwrap().plan.invocation, 0);
     assert!(matches!(
         runtime.dispatch(Task::read(&[1, 1])),
         Err(Error::DuplicateObject(1))
     ));
     let next = runtime.dispatch(Task::read(&[1, 2])).unwrap();
-    let next = next.join().await.unwrap();
-    assert_eq!(next.plan().invocation, 1);
-    let deps = &next.plan().dependencies;
+    let next = join(next).await.unwrap();
+    assert_eq!(next.plan.invocation, 1);
+    let deps = &next.plan.dependencies;
     assert_eq!(
         (deps[0].input, deps[0].output),
         (at(1, INITIAL_VERSION + 1), at(1, INITIAL_VERSION + 2))
@@ -139,8 +141,8 @@ async fn round_robin_takes_turns_and_most_inputs_follows_the_producers() {
         ];
         let mut plans = Vec::new();
         for task in tasks {
-            let completion = runtime.dispatch(task).unwrap().join().await.unwrap();
-            plans.push(completion.plan().clone());
+            let completion = join(runtime.dispatch(task).unwrap()).await.unwrap();
+            plans.push(completion.plan.clone());
         }
         assert_eq!(plans.iter().map(|p| p.worker).collect::<Vec<_>>(), expected);
         // The fourth task names the worker that produced each input, unless it is its own.
@@ -164,32 +166,16 @@ impl DeterTask for BadWrite {
     }
 }
 
-#[derive(Clone)]
-struct ObservedStore(Arc<MemoryStore<i64>>);
-impl CommitStore for ObservedStore {
-    type Value = i64;
-    fn read(&self, object: ObjId) -> (Option<i64>, u64) {
-        self.0.read(object)
-    }
-    fn commit(&self, objects: &[(ObjectVersion, Option<i64>)]) {
-        self.0.commit(objects);
-    }
-}
-
-fn observed() -> ObservedStore {
-    ObservedStore(Arc::new(genesis()))
-}
-
 #[tokio::test]
 async fn an_undeclared_write_applies_nothing_and_does_not_block_successors() {
-    let store = observed();
+    let store = genesis();
     let mut runtime = Local::new(store.clone());
     let bad = runtime.dispatch(BadWrite).unwrap();
     let next = runtime.dispatch(Task::read(&[1])).unwrap();
-    assert!(matches!(bad.join().await, Err(Error::UndeclaredAccess(2))));
-    assert_eq!(next.join().await.unwrap().output, 10);
-    assert_eq!(store.read(1), (Some(10), INITIAL_VERSION + 2));
-    assert_eq!(store.read(2), (Some(100), INITIAL_VERSION));
+    assert!(matches!(join(bad).await, Err(Error::UndeclaredAccess(2))));
+    assert_eq!(join(next).await.unwrap().output, 10);
+    assert_eq!(store.read(1), (INITIAL_VERSION + 2, Some(10)));
+    assert_eq!(store.read(2), (INITIAL_VERSION, Some(100)));
 }
 
 #[tokio::test]
@@ -198,26 +184,26 @@ async fn a_task_whose_input_version_is_not_stored_is_skipped() {
     store.commit(&[(at(1, 9), Some(0))]);
     let mut runtime = Local::new(store);
     let skipped = runtime.dispatch(Task::write(&[1], 1)).unwrap();
-    let next = runtime.dispatch(Task::read(&[2])).unwrap();
-    let missing = Error::MissingInput(at(1, INITIAL_VERSION));
-    assert_eq!(skipped.join().await.err(), Some(missing));
-    assert_eq!(next.join().await.unwrap().output, 100);
+    let next = runtime.dispatch(Task::read(&[1])).unwrap();
+    let missing = |version| Some(Error::MissingInput(at(1, version)));
+    assert_eq!(join(skipped).await.err(), missing(INITIAL_VERSION));
+    // The skipped task still signals; its successor fails the same check.
+    assert_eq!(join(next).await.err(), missing(INITIAL_VERSION + 1));
 }
 
 #[tokio::test]
 async fn a_transfer_copies_the_object_with_its_version() {
-    let (a, b) = (observed(), observed());
+    let (a, b) = (genesis(), genesis());
     let mut runtime = Remote::new(vec![a.clone(), b.clone()], Placement::RoundRobin);
     let write = runtime.dispatch(Task::write(&[1], 1)).unwrap();
     let read = runtime.dispatch(Task::read(&[1])).unwrap();
-    assert_eq!(write.join().await.unwrap().output, 10);
-    let read = timeout(Duration::from_secs(1), read.join()).await.unwrap();
-    let read = read.unwrap();
+    assert_eq!(join(write).await.unwrap().output, 10);
+    let read = join(read).await.unwrap();
     assert_eq!(read.output, 11);
     assert_eq!(read.new_state, [(at(1, INITIAL_VERSION + 2), Some(11))]);
     // The source keeps its copy; the reader's worker holds the next version.
-    assert_eq!(a.read(1), (Some(11), INITIAL_VERSION + 1));
-    assert_eq!(b.read(1), (Some(11), INITIAL_VERSION + 2));
+    assert_eq!(a.read(1), (INITIAL_VERSION + 1, Some(11)));
+    assert_eq!(b.read(1), (INITIAL_VERSION + 2, Some(11)));
 }
 
 /// Adds one to object 1 once the test releases it.
@@ -236,7 +222,7 @@ impl DeterTask for Held {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn remote_inputs_are_requested_together_and_a_request_can_precede_production() {
-    let stores = vec![observed(), observed(), observed()];
+    let stores = vec![genesis(), genesis(), genesis()];
     let consumer_store = stores[2].clone();
     let mut runtime = Remote::new(stores, Placement::RoundRobin);
     let (release, held) = std::sync::mpsc::channel();
@@ -245,16 +231,16 @@ async fn remote_inputs_are_requested_together_and_a_request_can_precede_producti
     let consumer = runtime.dispatch(Task::read(&[1, 2])).unwrap();
     // Object 2 arrives at the consumer's worker while object 1's producer is still running.
     let arrived = async {
-        while consumer_store.read(2).1 == INITIAL_VERSION {
+        while consumer_store.read(2).0 == INITIAL_VERSION {
             tokio::task::yield_now().await;
         }
     };
     timeout(Duration::from_secs(1), arrived).await.unwrap();
-    assert_eq!(consumer_store.read(1).1, INITIAL_VERSION);
+    assert_eq!(consumer_store.read(1).0, INITIAL_VERSION);
     release.send(()).unwrap();
-    producer.join().await.unwrap();
-    assert_eq!(other.join().await.unwrap().output, 100);
-    assert_eq!(consumer.join().await.unwrap().output, 11 + 101);
+    join(producer).await.unwrap();
+    assert_eq!(join(other).await.unwrap().output, 100);
+    assert_eq!(join(consumer).await.unwrap().output, 11 + 101);
 }
 
 type Entered = Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>;
@@ -266,7 +252,7 @@ struct ConcurrentStore {
 
 impl CommitStore for ConcurrentStore {
     type Value = i64;
-    fn read(&self, object: ObjId) -> (Option<i64>, u64) {
+    fn read(&self, object: ObjId) -> (u64, Option<i64>) {
         self.values.read(object)
     }
     fn commit(&self, objects: &[(ObjectVersion, Option<i64>)]) {
@@ -286,10 +272,10 @@ impl CommitStore for ConcurrentStore {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disjoint_tasks_can_commit_concurrently_on_one_worker() {
     let entered = Entered::default();
-    let mut runtime = Local::new(ConcurrentStore {
-        values: genesis(),
+    let mut runtime = Local::new(Arc::new(ConcurrentStore {
+        values: MemoryStore::new([(1, 10), (2, 100)]),
         entered: entered.clone(),
-    });
+    }));
     let a = runtime.dispatch(Task::write(&[1], 1)).unwrap();
     // The second commit starts only while the first is inside `commit`.
     let (count, changed) = &*entered;
@@ -299,6 +285,6 @@ async fn disjoint_tasks_can_commit_concurrently_on_one_worker() {
             .unwrap(),
     );
     let b = runtime.dispatch(Task::write(&[2], 1)).unwrap();
-    assert_eq!(a.join().await.unwrap().output, 10);
-    assert_eq!(b.join().await.unwrap().output, 100);
+    assert_eq!(join(a).await.unwrap().output, 10);
+    assert_eq!(join(b).await.unwrap().output, 100);
 }

@@ -1,4 +1,5 @@
 use deterrt::{DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, Placement, Remote, TaskView};
+use std::sync::Arc;
 
 struct Add(i64);
 
@@ -28,7 +29,7 @@ async fn chain<R: DeterRt<Add>>(mut runtime: R) -> Result<Vec<i64>, Error> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Error> {
-    let genesis = || MemoryStore::new([(1, 10)]);
+    let genesis = || Arc::new(MemoryStore::new([(1, 10)]));
     println!("local:  {:?}", chain(Local::new(genesis())).await?);
     let remote = Remote::new(vec![genesis(), genesis()], Placement::RoundRobin);
     println!("remote: {:?}", chain(remote).await?);

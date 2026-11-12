@@ -1,4 +1,4 @@
-use crate::task::{AssignedTask, Dependency, DeterTask, TaskPlan};
+use crate::task::{Dependency, TaskPlan};
 use crate::{Error, ObjId, ObjectVersion, WorkerId, INITIAL_VERSION};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -6,7 +6,8 @@ use std::sync::Arc;
 /// How the planner picks a task's worker.
 #[derive(Clone, Copy, Debug)]
 pub enum Placement {
-    /// The worker that produced the most of the task's inputs; ties go round robin.
+    /// The worker that produced the most of the task's inputs; ties go round robin. A task
+    /// with no inputs goes to worker 0.
     MostInputs,
     RoundRobin,
 }
@@ -32,19 +33,19 @@ impl Planner {
     }
 
     /// Validation precedes mutation: rejected registration leaves the planner unchanged.
-    pub(crate) fn register<T: DeterTask>(&mut self, task: T) -> Result<AssignedTask<T>, Error> {
+    pub(crate) fn register(&mut self, accesses: &[ObjId]) -> Result<Arc<TaskPlan>, Error> {
         let mut dependencies: Vec<Dependency> = Vec::new();
         let mut produced = vec![0; self.workers];
-        for &object in task.accesses() {
+        for &object in accesses {
             if dependencies.iter().any(|d| d.input.object == object) {
                 return Err(Error::DuplicateObject(object));
             }
-            let latest = self.latest.get(&object);
-            let version = latest.map_or(INITIAL_VERSION, |latest| latest.0);
-            let source = latest.map(|latest| latest.1);
-            produced.iter_mut().zip(0..).for_each(|(count, worker)| {
-                *count += usize::from(source == Some(worker));
-            });
+            let latest = self.latest.get(&object).copied();
+            let version = latest.map_or(INITIAL_VERSION, |(version, _)| version);
+            let source = latest.map(|(_, worker)| worker);
+            if let Some(source) = source {
+                produced[source] += 1;
+            }
             dependencies.push(Dependency {
                 input: ObjectVersion { object, version },
                 output: ObjectVersion {
@@ -68,15 +69,15 @@ impl Planner {
         };
         for dep in &mut dependencies {
             dep.source = dep.source.filter(|&source| source != worker);
-            let latest = (dep.output.version, worker);
-            self.latest.insert(dep.input.object, latest);
+            self.latest
+                .insert(dep.input.object, (dep.output.version, worker));
         }
-        let plan = Arc::new(TaskPlan {
+        let plan = TaskPlan {
             invocation: self.next_task,
             worker,
             dependencies,
-        });
+        };
         self.next_task += 1;
-        Ok(AssignedTask { plan, task })
+        Ok(Arc::new(plan))
     }
 }

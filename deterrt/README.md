@@ -1,6 +1,6 @@
 # DeterRt lifecycle prototype
 
-A standalone Rust crate for the common PES lifecycle: the `DeterRt` trait, a local
+A standalone Rust crate for the common lifecycle of pessimistic deterministic execution: the `DeterRt` trait, a local
 and a remote implementation, and the payload-free VDP interface they differ in.
 The remote implementation follows Remora's primary and proxy. There are no model
 traits, ghost state, Verus changes, or connections to the existing runtimes.
@@ -12,15 +12,15 @@ runtime.dispatch(task) -> TaskHandle
 handle.join()          -> Completion
 ```
 
-`DeterRt<T>` has one required method, `dispatch`. It appends the task to the log
+`DeterRt<T>` has one method, `dispatch`. It appends the task to the log
 and sends it to a worker in the same call, so tasks are sent in log order: the
 order of `dispatch` calls. Each runtime owns its planner, which assigns the
 versions and the worker and shares no state with the workers. A backend chooses
 two things:
 
-- how a task reaches its worker: `Local` spawns it on the executor threads;
-  `Remote` sends it with its plan to the worker's task queue, and the worker
-  spawns it on its own executor threads and returns the completion;
+- how a task reaches its worker: `Local` spawns it; `Remote` sends it with its
+  plan to the worker's task queue, and the worker records the plan's sources,
+  spawns it, and returns the completion. All workers share one Tokio runtime;
 - how an input becomes ready at a worker: its VDP type.
 
 Every worker then runs the task through the same private `run_task`, which no
@@ -29,7 +29,7 @@ backend can replace:
 - `await_deps` starts `wait` for every input version, then awaits them all;
 - `run` reads every input, runs the body on them, and commits every declared
   object at its output version;
-- `signal` calls `signal` for each successor version.
+- `signal` calls `signal` for each output version.
 
 ## Interfaces
 
@@ -44,8 +44,8 @@ backend can replace:
   returns both and `commit` stores both. A task execution and a transfer use the
   same two operations. `MemoryStore` implements it.
 
-Async trait operations return `impl Future + Send` so a generic worker can use
-Tokio's executor without an async-trait dependency.
+`wait` returns `impl Future + Send` so generic worker code can spawn it on Tokio
+without an async-trait dependency.
 
 ## Same semantics, different placement
 
@@ -54,24 +54,23 @@ Both backends use one planner and one `run_task`; `dispatch` and the VDP differ.
 | | Local | Remote |
 |---|---|---|
 | Planner | Log order, one worker | Log order, a worker chosen by `Placement` |
-| Worker | One store shared by executor threads | One independent store per worker |
-| `dispatch` | Spawn on the executor threads | Send the task and its plan to the worker, which spawns it |
+| Worker | One store | One independent store per worker |
+| `dispatch` | Spawn the task | Send the task and its plan to the worker, which spawns it |
 | `wait` | Local notification | Request the input if another worker produces it, then wait locally |
-| `signal` | Signal local successors | Signal local successors |
 | Transfer | Unnecessary | Wait at source, read and send a copy, commit at destination, signal destination |
 
-A worker is a store/readiness domain, not an individual executor thread. The
-local runtime has one worker; remote worker IDs are store indices.
+A worker is a store and its readiness, not an executor thread. The local runtime
+has one worker; remote worker IDs are store indices.
 
 **Versions.** Objects are not declared up front. The planner starts an object at
-the repository's initial version `2` on its first access and assigns each access
-the predecessor `v` and successor `v + 1`. Every declared access advances once,
+`INITIAL_VERSION` (2) on its first access and assigns each access the input
+version `v` and the output version `v + 1`. Every declared access advances once,
 including readers. Versions are per object, not transaction-wide maxima. A task
 that declares an object twice is rejected and takes no log position.
 
 **Placement.** `Placement::MostInputs` picks the worker that produced the most of
-the task's inputs and breaks ties round robin; `Placement::RoundRobin` takes
-turns. Each dependency in the plan names the worker that produced its input,
+the task's inputs and breaks ties round robin; a task with no inputs goes to
+worker 0. `Placement::RoundRobin` takes turns. Each dependency in the plan names the worker that produced its input,
 unless that is the task's own worker.
 
 **Stores.** Every worker's store starts with the same objects at the initial
@@ -79,7 +78,9 @@ version, so the initial version is ready everywhere and is never waited for or
 fetched. An object never committed is absent at the initial version. Before the
 body runs, the worker checks that its store holds every input at its assigned
 version. If not, the task fails with `MissingInput`: the body does not run,
-nothing is committed, and its successors are signaled; they fail the same check.
+nothing is committed, and its successors are signaled. A successor on the same
+worker fails the same check; a successor on another worker waits forever,
+because the source's Fetch finds another version and sends nothing.
 A body that returns a write to an undeclared object fails with
 `UndeclaredAccess`: its writes are dropped, its inputs are committed unchanged at
 their output versions, and its successors proceed. A read outside the footprint
@@ -111,12 +112,9 @@ cargo test --manifest-path deterrt/Cargo.toml
 cargo run --manifest-path deterrt/Cargo.toml --example chain
 ```
 
-The [example](examples/chain.rs) runs one generic caller against both backends.
-Construct `Remote` and dispatch tasks inside a Tokio runtime.
-Tests compare results across placements, and cover both placement policies, a
-request that precedes production, inputs requested together, copied transfers,
-both notification orders, absent objects, readers, empty footprints, undeclared
-writes, and missing input versions.
+Use Rust 1.85 or later. The [example](examples/chain.rs) runs one generic caller
+against both backends. Call `Remote::new` and `Local::dispatch` inside a Tokio
+runtime.
 
 This is a failure-free protocol prototype. Tasks must be deterministic, stores
 must honor their contracts, and no external writer may bypass the runtime. VDP

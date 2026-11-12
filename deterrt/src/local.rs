@@ -6,16 +6,16 @@ use crate::{CommitStore, DeterRt, Error};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
-/// One store shared by executor threads. An input is ready once its producer signals.
-pub struct Local<S: CommitStore> {
+/// One worker with one store. An input is ready once its producer signals.
+pub struct Local<S> {
     planner: Planner,
     worker: Arc<Worker<S, LocalVdp>>,
 }
 
 impl<S: CommitStore> Local<S> {
-    pub fn new(store: S) -> Self {
+    pub fn new(store: Arc<S>) -> Self {
         let worker = Arc::new(Worker {
-            store: Arc::new(store),
+            store,
             vdp: LocalVdp::default(),
         });
         Self {
@@ -26,11 +26,11 @@ impl<S: CommitStore> Local<S> {
 }
 
 impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Local<S> {
-    /// Spawn the task on the executor threads.
+    /// Spawn the task.
     fn dispatch(&mut self, task: T) -> Result<TaskHandle<T>, Error> {
-        let job = self.planner.register(task)?;
+        let plan = self.planner.register(task.accesses())?;
         let (done, completion) = oneshot::channel();
-        self.worker.clone().spawn(job, done);
+        self.worker.clone().spawn(plan, task, done);
         Ok(TaskHandle(completion))
     }
 }

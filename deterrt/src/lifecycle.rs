@@ -1,42 +1,43 @@
-use crate::task::{AssignedTask, Completion, DeterTask, TaskPlan, TaskView};
+use crate::task::{Completion, DeterTask, TaskPlan, TaskView};
 use crate::vdp::VersionedDependencyPassing;
 use crate::{CommitStore, Error};
 use futures_util::future::join_all;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
-/// One address space: a store and the VDP instance that says when its objects are ready.
-/// It multiplexes task executions over executor threads.
-pub(crate) struct Worker<S: CommitStore, D: VersionedDependencyPassing> {
+/// A store and the VDP that says when its objects are ready there.
+pub(crate) struct Worker<S, D> {
     pub(crate) store: Arc<S>,
     pub(crate) vdp: D,
 }
 
 impl<S: CommitStore, D: VersionedDependencyPassing> Worker<S, D> {
-    /// Run the task on this worker's executor threads and send its completion to `done`.
+    /// Spawn the task and send its completion to `done`.
     pub(crate) fn spawn<T: DeterTask<Value = S::Value>>(
         self: Arc<Self>,
-        job: AssignedTask<T>,
+        plan: Arc<TaskPlan>,
+        task: T,
         done: oneshot::Sender<Result<Completion<T>, Error>>,
     ) {
         tokio::spawn(async move {
-            let _ = done.send(self.run_task(job).await);
+            let _ = done.send(self.run_task(plan, task).await);
         });
     }
 
     /// The worker path of every backend: wait for the inputs, run and commit the body, then
-    /// signal the successors. A task that fails still signals, so its successors proceed.
+    /// signal the successors. A task that fails still signals them.
     async fn run_task<T: DeterTask<Value = S::Value>>(
         &self,
-        job: AssignedTask<T>,
+        plan: Arc<TaskPlan>,
+        task: T,
     ) -> Result<Completion<T>, Error> {
-        self.await_deps(&job.plan).await;
-        let completion = self.run(&job.plan, &job.task);
-        self.signal(&job.plan);
+        self.await_deps(&plan).await;
+        let completion = self.run(&plan, &task);
+        self.signal(&plan);
         completion
     }
 
-    /// Wait until every input is stored and exclusively usable here. Every wait starts
+    /// Wait until every input is stored here. Every wait starts
     /// before any is awaited, so remote inputs are requested together.
     async fn await_deps(&self, plan: &TaskPlan) {
         join_all(plan.dependencies.iter().map(|dep| self.vdp.wait(dep.input))).await;
@@ -51,23 +52,22 @@ impl<S: CommitStore, D: VersionedDependencyPassing> Worker<S, D> {
     ) -> Result<Completion<T>, Error> {
         let mut objects = Vec::with_capacity(plan.dependencies.len());
         for dep in &plan.dependencies {
-            let (value, version) = self.store.read(dep.input.object);
+            let (version, value) = self.store.read(dep.input.object);
             if version != dep.input.version {
                 return Err(Error::MissingInput(dep.input));
             }
             objects.push((dep.output, value));
         }
         let (output, writes) = task.execute(&TaskView(&objects));
-        let inputs = plan.dependencies.iter();
-        let declared = |object| inputs.clone().position(|dep| dep.input.object == object);
-        if let Some(write) = writes.iter().find(|write| declared(write.0).is_none()) {
+        let deps = &plan.dependencies;
+        let slot = |object| deps.iter().position(|dep| dep.input.object == object);
+        if let Some(&(object, _)) = writes.iter().find(|(object, _)| slot(*object).is_none()) {
             // Commit the inputs unchanged, so that successors find their versions.
             self.store.commit(&objects);
-            return Err(Error::UndeclaredAccess(write.0));
+            return Err(Error::UndeclaredAccess(object));
         }
         for (object, value) in writes {
-            let slot = declared(object).unwrap();
-            objects[slot].1 = Some(value);
+            objects[slot(object).unwrap()].1 = Some(value);
         }
         self.store.commit(&objects);
         Ok(Completion {

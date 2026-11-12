@@ -1,4 +1,8 @@
 //! Standalone deterministic runtime lifecycle. No Verus or existing runtime integration.
+//!
+//! `Local` and `Remote` differ in how a task reaches its worker (`dispatch`) and in how an
+//! input becomes ready there (their VDP). Every worker runs a task through the same private
+//! `run_task`.
 #![forbid(unsafe_code)]
 
 mod lifecycle;
@@ -13,10 +17,11 @@ pub use local::Local;
 pub use planner::Placement;
 pub use remote::Remote;
 pub use store::{CommitStore, MemoryStore};
-pub use task::{Completion, Dependency, DeterTask, InvocationId, TaskHandle, TaskPlan, TaskView};
+pub use task::{Completion, Dependency, DeterTask, TaskHandle, TaskPlan, TaskView};
 
 pub type ObjId = u64;
 pub type WorkerId = usize;
+/// Every object's version before its first access; never waited for.
 pub const INITIAL_VERSION: u64 = 2;
 
 /// Global dependency name; readiness for this name is local to a worker.
@@ -35,14 +40,13 @@ pub enum Error {
     MissingInput(ObjectVersion),
     /// The body returned a write to an object it did not declare; none of its writes apply.
     UndeclaredAccess(ObjId),
-    TaskFailed(String),
+    /// The task panicked or its runtime shut down before it completed.
+    TaskFailed,
 }
 
-/// The runtime's planner fixes the log order, versions, and placement, and every worker runs
-/// a task through the same private `run_task`. A backend chooses how a task reaches its worker
-/// (`dispatch`) and how an input becomes ready there (its VDP).
+/// A runtime that takes tasks in log order.
 pub trait DeterRt<T: DeterTask> {
-    /// Append the task to the log and send it to the worker its planner chooses. Tasks are
-    /// sent in log order: the order of `dispatch` calls.
+    /// Append the task to the log and send it to a worker. Tasks are sent in log order: the
+    /// order of `dispatch` calls.
     fn dispatch(&mut self, task: T) -> Result<TaskHandle<T>, Error>;
 }
