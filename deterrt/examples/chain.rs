@@ -1,7 +1,4 @@
-use deterrt::vdp::VersionedDependencyPassing;
-use deterrt::{
-    CommitStore, DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, Planner, Remote, TaskView,
-};
+use deterrt::{DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, Planner, Remote, TaskView};
 
 struct Add(i64);
 
@@ -17,8 +14,8 @@ impl DeterTask for Add {
     }
 }
 
-async fn chain<S: CommitStore<Value = i64>, D: VersionedDependencyPassing>(
-    runtime: &DeterRt<S, D>,
+async fn chain<R: DeterRt<Add>>(
+    runtime: &R,
     mut planner: Planner,
     workers: [usize; 3],
 ) -> Result<Vec<i64>, Error> {

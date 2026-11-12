@@ -1,22 +1,41 @@
-//! Remote execution over independent stores and queued Fetch/Deliver messages. The transport in
-//! this standalone prototype is in-process; no existing Remora networking is wired here.
+//! Remote execution over independent stores and queued messages. The transport in this
+//! standalone prototype is in-process; no existing Remora networking is wired here.
 use crate::lifecycle::Worker;
-use crate::planner::Sources;
+use crate::task::{AssignedTask, DeterTask, TaskHandle, TaskPlan};
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
 use crate::{DeterRt, Error, ObjId, ObjectVersion, Planner, TransferStore, WorkerId};
+use dashmap::DashMap;
+use rustc_hash::FxBuildHasher;
 use std::sync::Arc;
 use tokio::sync::mpsc::{self, UnboundedSender};
-use tokio::task::JoinSet;
+use tokio::sync::oneshot;
+use tokio::task::{JoinHandle, JoinSet};
 
-enum Message<V> {
+/// Spawns a dispatched task on the worker that received it. It stands for the serialized
+/// task and the address its completion returns to.
+type Spawn<S> = Box<dyn FnOnce(Arc<Worker<S, RemoteVdp<S>>>) + Send>;
+
+enum Message<S: TransferStore> {
+    Task {
+        plan: Arc<TaskPlan>,
+        spawn: Spawn<S>,
+    },
     Fetch {
         dependency: ObjectVersion,
         destination: WorkerId,
     },
     Deliver {
         dependency: ObjectVersion,
-        value: Option<V>,
+        value: Option<S::Value>,
     },
+}
+
+type Network<S> = Arc<Vec<UnboundedSender<Message<S>>>>;
+
+fn send<S: TransferStore>(network: &Network<S>, to: WorkerId, message: Message<S>) {
+    network[to]
+        .send(message)
+        .unwrap_or_else(|_| panic!("worker {to} stopped"));
 }
 
 /// Requests an input held at another worker, then waits locally. Object data never goes
@@ -25,22 +44,18 @@ pub struct RemoteVdp<S: TransferStore> {
     id: WorkerId,
     local: LocalVdp,
     store: Arc<S>,
-    sources: Sources,
-    network: Arc<Vec<UnboundedSender<Message<S::Value>>>>,
+    /// Inputs of this worker's tasks that another worker holds, as their plans arrived.
+    sources: DashMap<ObjectVersion, WorkerId, FxBuildHasher>,
+    network: Network<S>,
 }
 
 impl<S: TransferStore> RemoteVdp<S> {
-    fn send(&self, to: WorkerId, message: Message<S::Value>) {
-        self.network[to]
-            .send(message)
-            .unwrap_or_else(|_| panic!("worker {to} stopped"));
-    }
-
     async fn fetch(&self, dependency: ObjectVersion, destination: WorkerId) {
         // A request can precede its producer. This wait consumes source-side readiness.
         self.local.wait(dependency).await;
         let value = self.store.remove(dependency.object);
-        self.send(destination, Message::Deliver { dependency, value });
+        let deliver = Message::Deliver { dependency, value };
+        send(&self.network, destination, deliver);
     }
 
     fn deliver(&self, dependency: ObjectVersion, value: Option<S::Value>) {
@@ -51,15 +66,13 @@ impl<S: TransferStore> RemoteVdp<S> {
 
 impl<S: TransferStore> VersionedDependencyPassing for RemoteVdp<S> {
     async fn wait(&self, dependency: ObjectVersion) {
-        if let Some((_, source)) = self.sources[self.id].remove(&dependency) {
+        if let Some((_, source)) = self.sources.remove(&dependency) {
             let destination = self.id;
-            self.send(
-                source,
-                Message::Fetch {
-                    dependency,
-                    destination,
-                },
-            );
+            let fetch = Message::Fetch {
+                dependency,
+                destination,
+            };
+            send(&self.network, source, fetch);
         }
         self.local.wait(dependency).await;
     }
@@ -69,7 +82,10 @@ impl<S: TransferStore> VersionedDependencyPassing for RemoteVdp<S> {
 }
 
 /// One independent store per worker. An input held elsewhere is fetched before it is ready.
-pub type Remote<S> = DeterRt<S, RemoteVdp<S>>;
+pub struct Remote<S: TransferStore> {
+    network: Network<S>,
+    handlers: Vec<JoinHandle<()>>,
+}
 
 impl<S: TransferStore> Remote<S> {
     /// Worker IDs are store indices. `owners` includes every declared object, including absent
@@ -80,26 +96,31 @@ impl<S: TransferStore> Remote<S> {
         let (senders, receivers): (Vec<_>, Vec<_>) =
             (0..stores.len()).map(|_| mpsc::unbounded_channel()).unzip();
         let network = Arc::new(senders);
-        let mut workers = Vec::new();
-        for (id, store) in stores.into_iter().enumerate() {
+        let mut handlers = Vec::new();
+        for ((id, store), mut inbox) in stores.into_iter().enumerate().zip(receivers) {
             let objects: Vec<_> = owners.iter().filter(|o| o.1 == id).map(|o| o.0).collect();
             let store = Arc::new(store);
             let vdp = RemoteVdp {
                 id,
                 local: LocalVdp::initial(&objects),
                 store: store.clone(),
-                sources: planner.sources.clone(),
+                sources: DashMap::default(),
                 network: network.clone(),
             };
-            workers.push(Arc::new(Worker { store, vdp }));
-        }
-        let mut handlers = Vec::new();
-        for (worker, mut inbox) in workers.iter().cloned().zip(receivers) {
+            let worker = Arc::new(Worker { store, vdp });
             handlers.push(tokio::spawn(async move {
                 let mut transfers = JoinSet::new();
                 loop {
                     tokio::select! {
                         message = inbox.recv() => match message {
+                            Some(Message::Task { plan, spawn }) => {
+                                for dep in &plan.dependencies {
+                                    if let Some(source) = dep.source {
+                                        worker.vdp.sources.insert(dep.input, source);
+                                    }
+                                }
+                                spawn(worker.clone());
+                            }
                             Some(Message::Fetch { dependency, destination }) => {
                                 let worker = worker.clone();
                                 transfers.spawn(async move { worker.vdp.fetch(dependency, destination).await; });
@@ -114,6 +135,28 @@ impl<S: TransferStore> Remote<S> {
                 }
             }));
         }
-        Ok((Self { workers, handlers }, planner))
+        Ok((Self { network, handlers }, planner))
+    }
+}
+
+impl<S: TransferStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Remote<S> {
+    /// Send the task to its worker, which records the plan's sources and spawns it on its own
+    /// executor threads.
+    fn dispatch(&self, job: AssignedTask<T>) -> TaskHandle<T> {
+        let (done, completion) = oneshot::channel();
+        let plan = job.plan.clone();
+        let to = plan.worker;
+        let spawn: Spawn<S> = Box::new(move |worker| worker.spawn(job, done));
+        send(&self.network, to, Message::Task { plan, spawn });
+        TaskHandle(completion)
+    }
+}
+
+impl<S: TransferStore> Drop for Remote<S> {
+    fn drop(&mut self) {
+        // Drop only after joining dispatched work. Aborting a receiver also drops its JoinSet.
+        for handler in &self.handlers {
+            handler.abort();
+        }
     }
 }

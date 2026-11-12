@@ -9,17 +9,13 @@ mod store;
 mod task;
 pub mod vdp;
 
-use lifecycle::Worker;
 pub use local::Local;
 pub use planner::Planner;
 pub use remote::Remote;
-use std::sync::Arc;
 pub use store::{CommitStore, MemoryStore, TransferStore};
 pub use task::{
     AssignedTask, Completion, Dependency, DeterTask, InvocationId, TaskHandle, TaskPlan, TaskView,
 };
-use tokio::task::JoinHandle;
-use vdp::VersionedDependencyPassing;
 
 pub type ObjId = u64;
 pub type WorkerId = usize;
@@ -41,27 +37,11 @@ pub enum Error {
     TaskFailed(String),
 }
 
-/// One planner fixes the order and placement; every worker runs its tasks through one
-/// `run_task`. A backend is only the type `D`: how an input becomes ready at a worker.
-pub struct DeterRt<S: CommitStore, D: VersionedDependencyPassing> {
-    workers: Vec<Arc<Worker<S, D>>>,
-    handlers: Vec<JoinHandle<()>>,
-}
-
-impl<S: CommitStore, D: VersionedDependencyPassing> DeterRt<S, D> {
-    /// Move the invocation into its chosen worker's `run_task` exactly once. The job must
-    /// come from this runtime's planner.
-    pub fn dispatch<T: DeterTask<Value = S::Value>>(&self, job: AssignedTask<T>) -> TaskHandle<T> {
-        let worker = self.workers[job.plan.worker].clone();
-        TaskHandle(tokio::spawn(async move { worker.run_task(job).await }))
-    }
-}
-
-impl<S: CommitStore, D: VersionedDependencyPassing> Drop for DeterRt<S, D> {
-    fn drop(&mut self) {
-        // Drop only after joining dispatched work. Aborting a receiver also drops its JoinSet.
-        for handler in &self.handlers {
-            handler.abort();
-        }
-    }
+/// One planner fixes the order and placement, and every worker runs a task through the same
+/// private `run_task`. A backend chooses how a task reaches its worker (`dispatch`) and how an
+/// input becomes ready there (its VDP).
+pub trait DeterRt<T: DeterTask> {
+    /// Send the task to its chosen worker, which runs it exactly once. The task must come
+    /// from this runtime's planner.
+    fn dispatch(&self, job: AssignedTask<T>) -> TaskHandle<T>;
 }

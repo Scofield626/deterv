@@ -2,7 +2,7 @@
 //! through `register`, `dispatch`, and `join`.
 use crate::{CommitStore, Error, ObjId, ObjectVersion, WorkerId};
 use std::sync::Arc;
-use tokio::task::JoinHandle;
+use tokio::sync::oneshot;
 
 /// A deterministic body with a complete declared read/write footprint.
 /// Bodies use only the supplied view, return writes, and perform no out-of-band store effects.
@@ -24,6 +24,8 @@ pub type InvocationId = u64;
 pub struct Dependency {
     pub input: ObjectVersion,
     pub output: ObjectVersion,
+    /// The worker that produces `input` or holds its initial version, if not the task's own.
+    pub source: Option<WorkerId>,
 }
 
 /// What the planner fixes for one task: its position, its worker, and its dependencies.
@@ -69,8 +71,11 @@ impl<T: DeterTask> AssignedTask<T> {
     }
 }
 
-/// `dispatch` returns it. Dropping it detaches execution, as with Tokio's JoinHandle.
-pub struct TaskHandle<T: DeterTask>(pub(crate) JoinHandle<Result<Completion<T::Output>, Error>>);
+/// `dispatch` returns it: the receiving end of the task's completion. Dropping it detaches
+/// execution.
+pub struct TaskHandle<T: DeterTask>(
+    pub(crate) oneshot::Receiver<Result<Completion<T::Output>, Error>>,
+);
 
 impl<T: DeterTask> TaskHandle<T> {
     pub async fn join(self) -> Result<Completion<T::Output>, Error> {

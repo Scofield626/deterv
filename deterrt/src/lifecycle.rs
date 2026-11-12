@@ -3,6 +3,7 @@ use crate::vdp::VersionedDependencyPassing;
 use crate::{CommitStore, Error};
 use futures_util::future::join_all;
 use std::sync::Arc;
+use tokio::sync::oneshot;
 
 /// One address space: a store and the VDP instance that says when its objects are ready.
 /// It multiplexes task executions over executor threads.
@@ -12,9 +13,20 @@ pub(crate) struct Worker<S: CommitStore, D: VersionedDependencyPassing> {
 }
 
 impl<S: CommitStore, D: VersionedDependencyPassing> Worker<S, D> {
+    /// Run the task on this worker's executor threads and send its completion to `done`.
+    pub(crate) fn spawn<T: DeterTask<Value = S::Value>>(
+        self: Arc<Self>,
+        job: AssignedTask<T>,
+        done: oneshot::Sender<Result<Completion<T::Output>, Error>>,
+    ) {
+        tokio::spawn(async move {
+            let _ = done.send(self.run_task(job).await);
+        });
+    }
+
     /// The worker path of every backend: wait for the inputs, run and commit the body, then
     /// signal the successors. A rejected body still signals, so its successors proceed.
-    pub(crate) async fn run_task<T: DeterTask<Value = S::Value>>(
+    async fn run_task<T: DeterTask<Value = S::Value>>(
         &self,
         job: AssignedTask<T>,
     ) -> Result<Completion<T::Output>, Error> {

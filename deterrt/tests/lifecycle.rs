@@ -1,4 +1,3 @@
-use deterrt::vdp::VersionedDependencyPassing;
 use deterrt::{
     CommitStore, DeterRt, DeterTask, Error, InvocationId, Local, MemoryStore, ObjId, Planner,
     Remote, TaskView, TransferStore, INITIAL_VERSION,
@@ -50,8 +49,8 @@ impl DeterTask for Task {
 
 /// One caller for both runtimes. Register in order, dispatch in reverse, and join consumers
 /// first. Every completion must still identify the exact assigned invocation and placement.
-async fn run<S: CommitStore<Value = i64>, D: VersionedDependencyPassing>(
-    runtime: &DeterRt<S, D>,
+async fn run<R: DeterRt<Task>>(
+    runtime: &R,
     planner: &mut Planner,
     placements: &[usize],
 ) -> Vec<i64> {

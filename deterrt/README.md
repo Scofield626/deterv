@@ -1,7 +1,7 @@
 # DeterRt lifecycle prototype
 
-A standalone Rust crate for the common PES lifecycle: the `DeterRt<S, D>` runtime,
-its local and remote instances, and the payload-free VDP interface they differ in.
+A standalone Rust crate for the common PES lifecycle: the `DeterRt` trait, a local
+and a remote implementation, and the payload-free VDP interface they differ in.
 There are no model traits, ghost state, Verus changes, or connections to the
 existing runtimes.
 
@@ -13,23 +13,29 @@ runtime.dispatch(job)          -> TaskHandle
 handle.join()                  -> Completion
 ```
 
-`DeterRt<S, D>` is one struct, generic over the store `S` and the VDP backend `D`.
-`Local<S>` and `Remote<S>` are aliases that fix `D`; a backend cannot replace a
-lifecycle step. The planner owns the order and version assignment; it never waits
-for execution. `dispatch` moves the assigned invocation into its selected worker's
-`run_task`, and the caller retains only the handle. `run_task` is private and the
-same for every backend:
+The planner owns the order, version assignment, and placement; it never waits for
+execution and shares no state with the workers. `DeterRt<T>` has one required
+method, `dispatch`, which sends the assigned task to its worker; the caller
+retains only the handle. A backend chooses two things:
 
-- `await_deps` starts `D::wait` for every input version, then awaits them all;
+- how a task reaches its worker: `Local` spawns it on the executor threads;
+  `Remote` sends it to the worker's inbox, and the worker spawns it on its own
+  executor threads and returns the completion;
+- how an input becomes ready at a worker: its VDP type.
+
+Every worker then runs the task through the same private `run_task`, which no
+backend can replace:
+
+- `await_deps` starts `wait` for every input version, then awaits them all;
 - `run` executes the body against a restricted read view and applies its writes;
-- `signal` calls `D::signal` for each successor version.
+- `signal` calls `signal` for each successor version.
 
 An assigned task is not cloneable and carries one immutable plan. Dispatch it on
 the runtime that was constructed with its planner; this is not checked.
 
 ## Interfaces
 
-- [DeterRt](src/lib.rs): the runtime struct and `dispatch`.
+- [DeterRt](src/lib.rs): the trait and its one method, `dispatch`.
 - [Task types](src/task.rs): `DeterTask` and its read view, the `TaskPlan` the
   planner fixes, and what `register`, `dispatch`, and `join` return.
 - [Worker](src/lifecycle.rs): one store, one VDP instance, and the three worker steps.
@@ -45,14 +51,15 @@ registration, undeclared writes, and worker task failure.
 
 ## Same semantics, different placement
 
-Both backends use one planner and one `run_task`; only `D` differs.
+Both backends use one planner and one `run_task`; `dispatch` and the VDP differ.
 
 | | Local | Remote |
 |---|---|---|
 | Planner | Sequential registration | Same sequential registration |
 | Worker | One store shared by executor threads | One independent store per worker |
-| `D::wait` | Local notification | Request the input if the planner placed its source elsewhere, then wait locally |
-| `D::signal` | Signal local successors | Signal local successors |
+| `dispatch` | Spawn on the executor threads | Send the task and its plan to the worker, which spawns it |
+| `wait` | Local notification | Request the input if the planner placed its source elsewhere, then wait locally |
+| `signal` | Signal local successors | Signal local successors |
 | Transfer | Unnecessary | Wait at source, remove value, deliver, install, signal destination |
 
 A worker is a store/readiness domain, not an individual executor thread. The
@@ -67,9 +74,9 @@ is fixed at registration. A body that returns a write outside it fails with
 `UndeclaredAccess`: none of its writes are applied, and its successors proceed. A read outside it panics.
 
 Remote VDP wraps local VDP: `wait` requests an input whose source the planner
-recorded as another worker, then waits locally. The planner records sources in
-one map per consumer worker, standing for an entry sent with the task. A task's
-inputs are requested together. Fetch handlers run independently so a request can
+recorded as another worker, then waits locally. Each dependency in a plan names
+that source; the plan arrives with the dispatched task, and the worker records
+its sources before spawning it. A task's inputs are requested together. Fetch handlers run independently so a request can
 wait for a future producer without blocking incoming deliveries.
 The source consumes readiness before removing state; the destination installs
 state before signaling the same version. An absent value transfers as `None`.
