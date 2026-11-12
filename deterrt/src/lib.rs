@@ -1,4 +1,4 @@
-//! Standalone deterministic runtime lifecycle. No Verus or existing runtime integration.
+//! Deterministic runtime lifecycle. No Verus; `Remote` uses Remora's ported networking from deterv.
 //!
 //! `DeterRt` and `Worker` list the steps of one task, in order. `Local` and `Remote` differ
 //! in `DeterRt::send` (how a task reaches its worker) and in `Worker::Vdp` (how an input
@@ -13,10 +13,12 @@ mod store;
 mod task;
 pub mod vdp;
 
+pub use deterv::distributed::unverified::ProxyInfo;
 use futures_util::future::join_all;
 pub use local::Local;
 pub use placement::Placement;
-pub use remote::Remote;
+pub use remote::{Remote, Wire};
+use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::sync::Arc;
 pub use store::{CommitStore, MemoryStore};
@@ -32,13 +34,13 @@ pub type Version = u64;
 pub const INITIAL_VERSION: Version = 2;
 
 /// Global dependency name; readiness for this name is local to a worker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ObjectVersion {
     pub object: ObjId,
     pub version: Version,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Error {
     /// The task declares this object twice.
     DuplicateObject(ObjId),

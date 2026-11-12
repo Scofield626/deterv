@@ -1,6 +1,14 @@
-use deterrt::{DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, Placement, Remote, TaskView};
+//! Runs one generic caller against `Local`, then against `Remote` with each worker in its own
+//! process (`chain <id>` starts worker `id`).
+use deterrt::{
+    DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, Placement, ProxyInfo, Remote, TaskView,
+};
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+use std::process::Command;
 use std::sync::Arc;
 
+#[derive(Serialize, Deserialize)]
 struct Add(i64);
 
 impl DeterTask for Add {
@@ -27,11 +35,34 @@ async fn chain<R: DeterRt<Add>>(mut runtime: R) -> Result<Vec<i64>, Error> {
     Ok(outputs)
 }
 
-#[tokio::main(flavor = "current_thread")]
+fn workers() -> Vec<ProxyInfo> {
+    let at = |port| SocketAddr::from(([127, 0, 0, 1], port));
+    (0..2)
+        .map(|id| ProxyInfo {
+            listen_proxy_address: at(17000 + 2 * id),
+            listen_primary_address: at(17001 + 2 * id),
+        })
+        .collect()
+}
+
+#[tokio::main]
 async fn main() -> Result<(), Error> {
     let genesis = || Arc::new(MemoryStore::new([(1, 10)]));
-    println!("local:  {:?}", chain(Local::new(genesis())).await?);
-    let remote = Remote::new(vec![genesis(), genesis()], Placement::RoundRobin);
-    println!("remote: {:?}", chain(remote).await?);
+    if let Some(id) = std::env::args().nth(1) {
+        Remote::<_, Add>::serve(id.parse().unwrap(), genesis(), &workers());
+        return std::future::pending().await;
+    }
+    let local = chain(Local::new(genesis())).await?;
+    println!("local:  {local:?}");
+    let exe = std::env::current_exe().unwrap();
+    let spawn = |id: usize| Command::new(&exe).arg(id.to_string()).spawn().unwrap();
+    let mut processes: Vec<_> = (0..workers().len()).map(spawn).collect();
+    let remote = Remote::<MemoryStore<i64>, _>::new(&workers(), Placement::RoundRobin);
+    let remote = chain(remote).await?;
+    println!("remote: {remote:?}");
+    for process in &mut processes {
+        process.kill().unwrap();
+    }
+    assert_eq!(local, remote);
     Ok(())
 }

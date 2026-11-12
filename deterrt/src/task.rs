@@ -1,6 +1,7 @@
 //! A task from dispatch to completion: its body, its plan, and the values that pass through
 //! `dispatch` and `join`.
-use crate::{Error, ObjId, ObjectVersion, WorkerId};
+use crate::{Error, ObjId, ObjectVersion, Wire, WorkerId};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
@@ -17,7 +18,7 @@ pub trait DeterTask: Send + 'static {
 }
 
 /// One declared object: the version the task waits for and the version it signals.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Dependency {
     pub input: ObjectVersion,
     pub output: ObjectVersion,
@@ -27,7 +28,7 @@ pub struct Dependency {
 }
 
 /// What the planner fixes for one task: its position, its worker, and its dependencies.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskPlan {
     /// The task's position in the log.
     pub invocation: u64,
@@ -55,6 +56,8 @@ impl<V: Clone> TaskView<'_, V> {
 pub struct TaskHandle<T: DeterTask>(pub(crate) oneshot::Receiver<Result<Completion<T>, Error>>);
 
 /// `join` returns it.
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "T::Value: Wire, T::Output: Wire")]
 pub struct Completion<T: DeterTask> {
     pub plan: Arc<TaskPlan>,
     pub output: T::Output,
