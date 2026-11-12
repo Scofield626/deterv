@@ -19,11 +19,11 @@ async fn both_notification_orders_work() {
     };
 
     local.signal(first);
-    tokio::time::timeout(Duration::from_secs(1), local.wait(first))
+    tokio::time::timeout(Duration::from_secs(1), local.wait(first, 0))
         .await
         .unwrap();
 
-    let mut waiting = Box::pin(local.wait(second));
+    let mut waiting = Box::pin(local.wait(second, 0));
     assert!(waiting
         .as_mut()
         .poll(&mut Context::from_waker(Waker::noop()))

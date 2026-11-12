@@ -14,7 +14,7 @@ impl DeterTask for Add {
     }
 }
 
-async fn chain<R: DeterRt<Add, Planner = Planner>>(
+async fn chain<R: DeterRt<Add>>(
     runtime: &R,
     mut planner: Planner,
     workers: [usize; 3],

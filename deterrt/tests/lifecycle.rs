@@ -49,7 +49,7 @@ impl DeterTask for Task {
 
 /// One caller for both runtimes. Register in order, dispatch in reverse, and join consumers
 /// first. Every completion must still identify the exact assigned invocation and placement.
-async fn run<R: DeterRt<Task, Planner = Planner>>(
+async fn run<R: DeterRt<Task>>(
     runtime: &R,
     planner: &mut Planner,
     placements: &[usize],
@@ -114,30 +114,6 @@ async fn placement_does_not_change_results() {
 
 type L = Local<MemoryStore<i64>>;
 type R = Remote<MemoryStore<i64>>;
-
-#[tokio::test]
-async fn commit_does_not_make_a_dependency_ready_until_publication() {
-    let (runtime, mut planner) = L::new(MemoryStore::new([(1, 10)]), &[1]).unwrap();
-    let first = L::register(&mut planner, Task::write(&[1], 1), 0).unwrap();
-    let second = L::register(&mut planner, Task::read(&[1]), 0).unwrap();
-    let ready = L::acquire(runtime.worker(), first).await.unwrap();
-    let committed = L::commit(runtime.worker(), ready.execute().unwrap()).unwrap();
-    let waiting = runtime.dispatch(second).unwrap();
-    let mut joined = Box::pin(runtime.join(waiting));
-    assert!(timeout(Duration::from_millis(20), &mut joined)
-        .await
-        .is_err());
-    let completion = L::publish(runtime.worker(), committed).unwrap();
-    assert_eq!(completion.output, 10);
-    assert_eq!(
-        timeout(Duration::from_secs(1), joined)
-            .await
-            .unwrap()
-            .unwrap()
-            .output,
-        11
-    );
-}
 
 #[tokio::test]
 async fn remote_fetch_can_arrive_before_the_producer_is_dispatched() {
@@ -216,14 +192,9 @@ async fn wrong_runtime_and_wrong_worker_are_rejected() {
 
     let (r, mut p) = R::new(vec![MemoryStore::new([]), MemoryStore::new([])], &[]).unwrap();
     let job = R::register(&mut p, Task::read(&[]), 0).unwrap();
+    let other = &<R as DeterRt<Task>>::workers(&r)[1];
     assert!(matches!(
-        R::acquire(r.worker(1).unwrap(), job).await,
-        Err(Error::WrongWorker)
-    ));
-    let job = R::register(&mut p, Task::read(&[]), 0).unwrap();
-    let ready = R::acquire(r.worker(0).unwrap(), job).await.unwrap();
-    assert!(matches!(
-        R::commit(r.worker(1).unwrap(), ready.execute().unwrap()),
+        R::run_task(other, job).await,
         Err(Error::WrongWorker)
     ));
 }
@@ -261,16 +232,18 @@ impl TransferStore for ObservedStore {
 }
 
 #[tokio::test]
-async fn undeclared_writes_are_rejected_before_any_write_is_applied() {
+async fn an_undeclared_write_applies_nothing_and_does_not_block_successors() {
     let observed = ObservedStore(Arc::new(MemoryStore::new([(1, 10)])));
     let (runtime, mut planner) = Local::new(observed.clone(), &[1]).unwrap();
-    let job = Local::<ObservedStore>::register(&mut planner, BadWrite, 0).unwrap();
-    let handle = runtime.dispatch(job).unwrap();
+    let bad = Local::<ObservedStore>::register(&mut planner, BadWrite, 0).unwrap();
+    let next = Local::<ObservedStore>::register(&mut planner, Task::read(&[1]), 0).unwrap();
+    let bad = runtime.dispatch(bad).unwrap();
+    let next = runtime.dispatch(next).unwrap();
     assert!(matches!(
-        <Local<ObservedStore> as DeterRt<BadWrite>>::join(&runtime, handle).await,
+        runtime.join(bad).await,
         Err(Error::UndeclaredAccess(2))
     ));
-    assert_eq!(observed.read(1), Some(10));
+    assert_eq!(runtime.join(next).await.unwrap().output, 10);
     assert_eq!(observed.read(2), None);
 }
 
@@ -293,10 +266,11 @@ async fn transfer_removes_source_state_and_overwrites_a_stale_destination_copy()
     assert_eq!(b.read(1), Some(10));
 }
 
+type Entered = Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>;
+
 struct ConcurrentStore {
     values: MemoryStore<i64>,
-    entering: std::sync::Mutex<usize>,
-    both_entered: std::sync::Condvar,
+    entered: Entered,
 }
 
 impl CommitStore for ConcurrentStore {
@@ -305,15 +279,15 @@ impl CommitStore for ConcurrentStore {
         self.values.read(object)
     }
     fn apply(&self, id: InvocationId, writes: &[(ObjId, i64)]) {
-        let mut entering = self.entering.lock().unwrap();
-        *entering += 1;
-        self.both_entered.notify_all();
-        let (entering, timeout) = self
-            .both_entered
-            .wait_timeout_while(entering, Duration::from_secs(3), |entered| *entered < 2)
+        let (count, changed) = &*self.entered;
+        let mut entered = count.lock().unwrap();
+        *entered += 1;
+        changed.notify_all();
+        let (entered, timeout) = changed
+            .wait_timeout_while(entered, Duration::from_secs(3), |n| *n < 2)
             .unwrap();
         assert!(!timeout.timed_out(), "runtime serialized disjoint commits");
-        drop(entering);
+        drop(entered);
         self.values.apply(id, writes);
     }
 }
@@ -321,11 +295,11 @@ impl CommitStore for ConcurrentStore {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disjoint_tasks_can_commit_concurrently_on_one_worker() {
     type Rt = Local<ConcurrentStore>;
+    let entered = Entered::default();
     let (runtime, mut p) = Rt::new(
         ConcurrentStore {
             values: MemoryStore::new([(1, 10), (2, 20)]),
-            entering: std::sync::Mutex::new(0),
-            both_entered: std::sync::Condvar::new(),
+            entered: entered.clone(),
         },
         &[1, 2],
     )
@@ -333,6 +307,13 @@ async fn disjoint_tasks_can_commit_concurrently_on_one_worker() {
     let a = Rt::register(&mut p, Task::write(&[1], 1), 0).unwrap();
     let b = Rt::register(&mut p, Task::write(&[2], 1), 0).unwrap();
     let a = runtime.dispatch(a).unwrap();
+    // The second commit starts only while the first is inside `apply`.
+    let (count, changed) = &*entered;
+    drop(
+        changed
+            .wait_while(count.lock().unwrap(), |n| *n < 1)
+            .unwrap(),
+    );
     let b = runtime.dispatch(b).unwrap();
     assert_eq!(runtime.join(a).await.unwrap().output, 10);
     assert_eq!(runtime.join(b).await.unwrap().output, 20);

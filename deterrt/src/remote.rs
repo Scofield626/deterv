@@ -1,12 +1,9 @@
 //! Remote execution over independent stores and queued Fetch/Deliver messages. The transport in
 //! this standalone prototype is in-process; no existing Remora networking is wired here.
-use crate::lifecycle::dispatch;
 use crate::store::ResidentStore;
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
 use crate::{
-    AssignedTask, CommittedTask, Completion, DeterRt, DeterTask, Error, ExecutedTask, ObjId,
-    ObjectVersion, Planner, ReadyTask, TaskHandle, TaskPlan, TransferStore, Worker, WorkerId,
-    INITIAL_VERSION,
+    DeterRt, DeterTask, Error, ObjId, ObjectVersion, Planner, TransferStore, Worker, WorkerId,
 };
 use std::sync::Arc;
 use tokio::sync::mpsc::{self, UnboundedSender};
@@ -23,7 +20,8 @@ enum Message<V> {
     },
 }
 
-/// Requests remote inputs, then waits locally. Object data never goes through wait/signal.
+/// Requests an input held at another worker, then waits locally. Object data never goes
+/// through wait/signal.
 pub struct RemoteVdp<S: TransferStore> {
     id: WorkerId,
     local: LocalVdp,
@@ -32,26 +30,17 @@ pub struct RemoteVdp<S: TransferStore> {
 }
 
 impl<S: TransferStore> RemoteVdp<S> {
-    fn route(&self, plan: &TaskPlan) {
-        for dep in &plan.dependencies {
-            if dep.source != self.id {
-                self.network[dep.source]
-                    .send(Message::Fetch {
-                        dependency: dep.input,
-                        destination: self.id,
-                    })
-                    .unwrap_or_else(|_| panic!("source worker stopped"));
-            }
-        }
+    fn send(&self, to: WorkerId, message: Message<S::Value>) {
+        self.network[to]
+            .send(message)
+            .unwrap_or_else(|_| panic!("worker {to} stopped"));
     }
 
     async fn fetch(&self, dependency: ObjectVersion, destination: WorkerId) {
         // A request can precede its producer. This wait consumes source-side readiness.
-        self.local.wait(dependency).await;
+        self.local.wait(dependency, self.id).await;
         let value = self.resident.take(dependency);
-        self.network[destination]
-            .send(Message::Deliver { dependency, value })
-            .unwrap_or_else(|_| panic!("destination worker stopped"));
+        self.send(destination, Message::Deliver { dependency, value });
     }
 
     fn deliver(&self, dependency: ObjectVersion, value: Option<S::Value>) {
@@ -61,16 +50,26 @@ impl<S: TransferStore> RemoteVdp<S> {
 }
 
 impl<S: TransferStore> VersionedDependencyPassing for RemoteVdp<S> {
-    async fn wait(&self, dependency: ObjectVersion) {
-        self.local.wait(dependency).await;
+    async fn wait(&self, dependency: ObjectVersion, source: WorkerId) {
+        if source != self.id {
+            let destination = self.id;
+            self.send(
+                source,
+                Message::Fetch {
+                    dependency,
+                    destination,
+                },
+            );
+        }
+        self.local.wait(dependency, self.id).await;
     }
     fn signal(&self, dependency: ObjectVersion) {
         self.local.signal(dependency);
     }
 }
 
+/// One independent store per worker. An input held elsewhere is fetched before it is ready.
 pub struct Remote<S: TransferStore> {
-    run: u64,
     workers: Vec<Arc<Worker<S, RemoteVdp<S>>>>,
     handlers: Vec<JoinHandle<()>>,
 }
@@ -86,22 +85,11 @@ impl<S: TransferStore> Remote<S> {
         let network = Arc::new(senders);
         let mut workers = Vec::new();
         for (id, store) in stores.into_iter().enumerate() {
-            let initial: Vec<_> = owners
-                .iter()
-                .filter(|(_, owner)| *owner == id)
-                .map(|&(object, _)| ObjectVersion {
-                    object,
-                    version: INITIAL_VERSION,
-                })
-                .collect();
-            let resident = Arc::new(ResidentStore::new(store, initial.iter().copied()));
-            let local = LocalVdp::default();
-            for d in initial {
-                local.signal(d);
-            }
+            let objects: Vec<_> = owners.iter().filter(|o| o.1 == id).map(|o| o.0).collect();
+            let resident = Arc::new(ResidentStore::new(store, &objects));
             let dependencies = RemoteVdp {
                 id,
-                local,
+                local: LocalVdp::initial(&objects),
                 resident: resident.clone(),
                 network: network.clone(),
             };
@@ -133,18 +121,7 @@ impl<S: TransferStore> Remote<S> {
                 }
             }));
         }
-        Ok((
-            Self {
-                run: planner.run,
-                workers,
-                handlers,
-            },
-            planner,
-        ))
-    }
-
-    pub fn worker(&self, id: WorkerId) -> Option<&Worker<S, RemoteVdp<S>>> {
-        self.workers.get(id).map(AsRef::as_ref)
+        Ok((Self { workers, handlers }, planner))
     }
 }
 
@@ -157,51 +134,10 @@ impl<S: TransferStore> Drop for Remote<S> {
     }
 }
 
-impl<S, T> DeterRt<T> for Remote<S>
-where
-    S: TransferStore<Value = T::Value>,
-    T: DeterTask,
-{
-    type Planner = Planner;
-    type Worker = Worker<S, RemoteVdp<S>>;
+impl<S: TransferStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Remote<S> {
     type Store = S;
-    type Handle = TaskHandle<T>;
-
-    fn register(
-        planner: &mut Planner,
-        task: T,
-        worker: WorkerId,
-    ) -> Result<AssignedTask<T>, Error> {
-        planner.register(task, worker)
-    }
-    fn dispatch(&self, job: AssignedTask<T>) -> Result<Self::Handle, Error> {
-        if job.plan().invocation.run != self.run {
-            return Err(Error::WrongRuntime);
-        }
-        let worker = self
-            .workers
-            .get(job.plan().worker)
-            .ok_or(Error::UnknownWorker(job.plan().worker))?;
-        Ok(dispatch::<Self, T>(worker.clone(), job))
-    }
-    async fn acquire(
-        worker: &Self::Worker,
-        job: AssignedTask<T>,
-    ) -> Result<ReadyTask<S, T>, Error> {
-        worker.check_plan(job.plan())?;
-        worker.dependencies.route(job.plan());
-        worker.acquire(job).await
-    }
-    fn commit(worker: &Self::Worker, executed: ExecutedTask<T>) -> Result<CommittedTask<T>, Error> {
-        worker.commit(executed)
-    }
-    fn publish(
-        worker: &Self::Worker,
-        committed: CommittedTask<T>,
-    ) -> Result<Completion<T::Output>, Error> {
-        worker.publish(committed)
-    }
-    async fn join(&self, handle: Self::Handle) -> Result<Completion<T::Output>, Error> {
-        handle.join(self.run).await
+    type Vdp = RemoteVdp<S>;
+    fn workers(&self) -> &[Arc<Worker<S, RemoteVdp<S>>>] {
+        &self.workers
     }
 }

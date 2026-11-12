@@ -1,6 +1,6 @@
 use crate::store::ResidentStore;
 use crate::vdp::VersionedDependencyPassing;
-use crate::{CommitStore, DeterRt, Error, ObjId, TaskPlan, WorkerId};
+use crate::{CommitStore, Error, ObjId, TaskPlan, WorkerId};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
@@ -44,47 +44,8 @@ impl<T: DeterTask> AssignedTask<T> {
     }
 }
 
-#[must_use = "A ready task owns dependencies until execution, commit, and publication"]
-pub struct ReadyTask<S: CommitStore<Value = T::Value>, T: DeterTask> {
-    plan: Arc<TaskPlan>,
-    task: T,
-    resident: Arc<ResidentStore<S>>,
-}
-
-impl<S: CommitStore<Value = T::Value>, T: DeterTask> ReadyTask<S, T> {
-    /// This shared step runs the registered body; it is not a backend-specific operation.
-    pub fn execute(self) -> Result<ExecutedTask<T>, Error> {
-        let view = TaskView {
-            store: &self.resident.store,
-            plan: &self.plan,
-        };
-        let (output, writes) = self.task.execute(&view);
-        if let Some((object, _)) = writes.iter().find(|w| !self.plan.declares(w.0)) {
-            return Err(Error::UndeclaredAccess(*object));
-        }
-        Ok(ExecutedTask {
-            plan: self.plan,
-            output,
-            writes,
-        })
-    }
-}
-
-#[must_use]
-pub struct ExecutedTask<T: DeterTask> {
-    plan: Arc<TaskPlan>,
-    output: T::Output,
-    writes: Vec<(ObjId, T::Value)>,
-}
-
-#[must_use = "Committed successors must be published"]
-pub struct CommittedTask<T: DeterTask> {
-    plan: Arc<TaskPlan>,
-    output: T::Output,
-}
-
 pub struct Completion<O> {
-    plan: Arc<TaskPlan>,
+    pub(crate) plan: Arc<TaskPlan>,
     pub output: O,
 }
 
@@ -97,18 +58,7 @@ impl<O> Completion<O> {
 /// Dropping the handle detaches execution, as with Tokio's JoinHandle.
 pub struct TaskHandle<T: DeterTask> {
     pub(crate) plan: Arc<TaskPlan>,
-    task: JoinHandle<Result<Completion<T::Output>, Error>>,
-}
-
-impl<T: DeterTask> TaskHandle<T> {
-    pub(crate) async fn join(self, run: u64) -> Result<Completion<T::Output>, Error> {
-        if self.plan.invocation.run != run {
-            return Err(Error::WrongRuntime);
-        }
-        self.task
-            .await
-            .map_err(|e| Error::TaskFailed(e.to_string()))?
-    }
+    pub(crate) task: JoinHandle<Result<Completion<T::Output>, Error>>,
 }
 
 /// One address space and store, multiplexing task executions over executor threads.
@@ -130,61 +80,37 @@ impl<S: CommitStore, D: VersionedDependencyPassing> Worker<S, D> {
         Ok(())
     }
 
-    pub(crate) async fn acquire<T: DeterTask<Value = S::Value>>(
-        &self,
-        job: AssignedTask<T>,
-    ) -> Result<ReadyTask<S, T>, Error> {
-        self.check_plan(&job.plan)?;
-        for dep in &job.plan.dependencies {
-            self.dependencies.wait(dep.input).await;
+    /// Wait until every input is installed and exclusively usable here.
+    pub(crate) async fn await_deps(&self, plan: &TaskPlan) {
+        for dep in &plan.dependencies {
+            self.dependencies.wait(dep.input, dep.source).await;
             self.resident.check(dep.input);
         }
-        Ok(ReadyTask {
-            plan: job.plan,
-            task: job.task,
-            resident: self.resident.clone(),
-        })
     }
 
-    pub(crate) fn commit<T: DeterTask<Value = S::Value>>(
+    /// Execute the body, apply its writes, and advance every declared version, readers included.
+    pub(crate) fn run<T: DeterTask<Value = S::Value>>(
         &self,
-        executed: ExecutedTask<T>,
-    ) -> Result<CommittedTask<T>, Error> {
-        self.check_plan(&executed.plan)?;
-        self.resident.commit(&executed.plan, &executed.writes);
-        Ok(CommittedTask {
-            plan: executed.plan,
-            output: executed.output,
-        })
+        plan: &TaskPlan,
+        task: &T,
+    ) -> Result<T::Output, Error> {
+        let view = TaskView {
+            store: &self.resident.store,
+            plan,
+        };
+        let (output, mut writes) = task.execute(&view);
+        let undeclared = writes.iter().map(|w| w.0).find(|&o| !plan.declares(o));
+        if undeclared.is_some() {
+            writes.clear();
+        }
+        self.resident.commit(plan, &writes);
+        undeclared.map_or(Ok(output), |o| Err(Error::UndeclaredAccess(o)))
     }
 
-    pub(crate) fn publish<T: DeterTask<Value = S::Value>>(
-        &self,
-        committed: CommittedTask<T>,
-    ) -> Result<Completion<T::Output>, Error> {
-        self.check_plan(&committed.plan)?;
-        // No store access after the first signal: a consumer or transfer can take over at once.
-        for dep in &committed.plan.dependencies {
+    /// No store access after the first signal: a consumer or transfer can take over at once.
+    pub(crate) fn signal(&self, plan: &TaskPlan) {
+        for dep in &plan.dependencies {
             self.dependencies.signal(dep.output);
         }
-        Ok(Completion {
-            plan: committed.plan,
-            output: committed.output,
-        })
     }
-}
-
-/// Both dispatch implementations move the assigned task into this same worker lifecycle.
-pub(crate) fn dispatch<R: DeterRt<T>, T: DeterTask>(
-    worker: Arc<R::Worker>,
-    job: AssignedTask<T>,
-) -> TaskHandle<T> {
-    let plan = job.plan.clone();
-    let task = tokio::spawn(async move {
-        let ready = R::acquire(&worker, job).await?;
-        let executed = ready.execute()?;
-        let committed = R::commit(&worker, executed)?;
-        R::publish(&worker, committed)
-    });
-    TaskHandle { plan, task }
 }

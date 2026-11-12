@@ -1,4 +1,4 @@
-use crate::{InvocationId, ObjId, ObjectVersion, TaskPlan};
+use crate::{InvocationId, ObjId, ObjectVersion, TaskPlan, INITIAL_VERSION};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -67,10 +67,10 @@ pub(crate) struct ResidentStore<S: CommitStore> {
 }
 
 impl<S: CommitStore> ResidentStore<S> {
-    pub fn new(store: S, initial: impl Iterator<Item = ObjectVersion>) -> Self {
+    pub fn new(store: S, objects: &[ObjId]) -> Self {
         Self {
             store,
-            versions: Mutex::new(initial.map(|d| (d.object, d.version)).collect()),
+            versions: Mutex::new(objects.iter().map(|&o| (o, INITIAL_VERSION)).collect()),
         }
     }
     pub fn check(&self, d: ObjectVersion) {
