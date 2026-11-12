@@ -76,10 +76,13 @@ is fixed at registration. A body that returns a write outside it fails with
 Remote VDP wraps local VDP: `wait` requests an input whose source the planner
 recorded as another worker, then waits locally. Each dependency in a plan names
 that source; the plan arrives with the dispatched task, and the worker records
-its sources before spawning it. A task's inputs are requested together. Fetch handlers run independently so a request can
-wait for a future producer without blocking incoming deliveries.
-The source consumes readiness before removing state; the destination installs
-state before signaling the same version. An absent value transfers as `None`.
+its sources before spawning it. A task's inputs are requested together.
+
+A transfer is one `handle` with two arms. The Fetch arm, at the source, waits
+locally, removes the object, and sends Deliver. The Deliver arm, at the
+destination, installs the object and then signals locally. Each message runs as
+its own task, so a Fetch can wait for a producer that is not dispatched yet
+without blocking incoming deliveries. An absent value transfers as `None`.
 Producer completion alone never makes another worker ready.
 
 The remote prototype uses queued messages **between independent stores in one

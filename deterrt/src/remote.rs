@@ -11,35 +11,34 @@ use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
 
+/// The two messages of a transfer. `None` carries an absent object.
+enum Message<V> {
+    Fetch(ObjectVersion),
+    Deliver(ObjectVersion, Option<V>),
+}
+
 /// Spawns a dispatched task on the worker that received it. It stands for the serialized
 /// task and the address its completion returns to.
 type Spawn<S> = Box<dyn FnOnce(Arc<Worker<S, RemoteVdp<S>>>) + Send>;
 
-enum Message<S: TransferStore> {
-    Task {
-        plan: Arc<TaskPlan>,
-        spawn: Spawn<S>,
-    },
-    Fetch {
-        dependency: ObjectVersion,
-        destination: WorkerId,
-    },
-    Deliver {
-        dependency: ObjectVersion,
-        value: Option<S::Value>,
-    },
+/// What a worker's inbox receives.
+enum Inbound<S: TransferStore> {
+    /// A dispatched task with its plan.
+    Task(Arc<TaskPlan>, Spawn<S>),
+    /// A transfer message and the worker that sent it.
+    Transfer(WorkerId, Message<S::Value>),
 }
 
-type Network<S> = Arc<Vec<UnboundedSender<Message<S>>>>;
+type Network<S> = Arc<Vec<UnboundedSender<Inbound<S>>>>;
 
-fn send<S: TransferStore>(network: &Network<S>, to: WorkerId, message: Message<S>) {
+fn send<S: TransferStore>(network: &Network<S>, to: WorkerId, inbound: Inbound<S>) {
     network[to]
-        .send(message)
+        .send(inbound)
         .unwrap_or_else(|_| panic!("worker {to} stopped"));
 }
 
-/// Requests an input held at another worker, then waits locally. Object data never goes
-/// through wait/signal.
+/// Wraps the local backend: requests an input held at another worker, then waits locally.
+/// Object data never goes through wait/signal.
 pub struct RemoteVdp<S: TransferStore> {
     id: WorkerId,
     local: LocalVdp,
@@ -50,29 +49,33 @@ pub struct RemoteVdp<S: TransferStore> {
 }
 
 impl<S: TransferStore> RemoteVdp<S> {
-    async fn fetch(&self, dependency: ObjectVersion, destination: WorkerId) {
-        // A request can precede its producer. This wait consumes source-side readiness.
-        self.local.wait(dependency).await;
-        let value = self.store.remove(dependency.object);
-        let deliver = Message::Deliver { dependency, value };
-        send(&self.network, destination, deliver);
+    fn send(&self, to: WorkerId, message: Message<S::Value>) {
+        send(&self.network, to, Inbound::Transfer(self.id, message));
     }
 
-    fn deliver(&self, dependency: ObjectVersion, value: Option<S::Value>) {
-        self.store.install(dependency.object, value);
-        self.local.signal(dependency);
+    /// Both ends of a transfer. Its only wait is `local.wait` and its only signal is
+    /// `local.signal`.
+    async fn handle(&self, from: WorkerId, message: Message<S::Value>) {
+        match message {
+            // Source: production precedes export. The request can precede its producer.
+            Message::Fetch(dependency) => {
+                self.local.wait(dependency).await;
+                let value = self.store.remove(dependency.object);
+                self.send(from, Message::Deliver(dependency, value));
+            }
+            // Destination: installation precedes readiness.
+            Message::Deliver(dependency, value) => {
+                self.store.install(dependency.object, value);
+                self.local.signal(dependency);
+            }
+        }
     }
 }
 
 impl<S: TransferStore> VersionedDependencyPassing for RemoteVdp<S> {
     async fn wait(&self, dependency: ObjectVersion) {
         if let Some((_, source)) = self.sources.remove(&dependency) {
-            let destination = self.id;
-            let fetch = Message::Fetch {
-                dependency,
-                destination,
-            };
-            send(&self.network, source, fetch);
+            self.send(source, Message::Fetch(dependency));
         }
         self.local.wait(dependency).await;
     }
@@ -112,8 +115,8 @@ impl<S: TransferStore> Remote<S> {
                 let mut transfers = JoinSet::new();
                 loop {
                     tokio::select! {
-                        message = inbox.recv() => match message {
-                            Some(Message::Task { plan, spawn }) => {
+                        inbound = inbox.recv() => match inbound {
+                            Some(Inbound::Task(plan, spawn)) => {
                                 for dep in &plan.dependencies {
                                     if let Some(source) = dep.source {
                                         worker.vdp.sources.insert(dep.input, source);
@@ -121,11 +124,12 @@ impl<S: TransferStore> Remote<S> {
                                 }
                                 spawn(worker.clone());
                             }
-                            Some(Message::Fetch { dependency, destination }) => {
+                            // Each message runs as its own task: a Fetch may wait for a
+                            // producer that is not dispatched yet.
+                            Some(Inbound::Transfer(from, message)) => {
                                 let worker = worker.clone();
-                                transfers.spawn(async move { worker.vdp.fetch(dependency, destination).await; });
+                                transfers.spawn(async move { worker.vdp.handle(from, message).await });
                             }
-                            Some(Message::Deliver { dependency, value }) => worker.vdp.deliver(dependency, value),
                             None => break,
                         },
                         result = transfers.join_next(), if !transfers.is_empty() => {
@@ -147,7 +151,7 @@ impl<S: TransferStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Remote<S> 
         let plan = job.plan.clone();
         let to = plan.worker;
         let spawn: Spawn<S> = Box::new(move |worker| worker.spawn(job, done));
-        send(&self.network, to, Message::Task { plan, spawn });
+        send(&self.network, to, Inbound::Task(plan, spawn));
         TaskHandle(completion)
     }
 }
