@@ -1,0 +1,11 @@
+[package]
+name = "deterrt"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tokio = { version = "=1.50.0", features = ["rt-multi-thread", "sync", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "=1.50.0", features = ["rt-multi-thread", "sync", "macros", "time"] }
