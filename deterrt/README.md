@@ -21,26 +21,27 @@ for execution. `dispatch` moves the assigned invocation into its selected worker
 same for every backend:
 
 - `await_deps` starts `D::wait` for every input version, then awaits them all;
-- `run` executes the body against a restricted read view, applies its writes, and
-  advances every declared version;
+- `run` executes the body against a restricted read view and applies its writes;
 - `signal` calls `D::signal` for each successor version.
 
-An assigned task is not cloneable and carries one immutable plan. `dispatch`
-rejects a task assigned by another runtime's planner.
+An assigned task is not cloneable and carries one immutable plan. Dispatch it on
+the runtime that was constructed with its planner; this is not checked.
 
 ## Interfaces
 
 - [DeterRt](src/lib.rs): the runtime struct and `dispatch`.
-- [DeterTask and Worker](src/lifecycle.rs): declared accesses, task execution, and
-  the three worker steps.
+- [Task types](src/task.rs): `DeterTask` and its read view, the `TaskPlan` the
+  planner fixes, and what `register`, `dispatch`, and `join` return.
+- [Worker](src/lifecycle.rs): one store, one VDP instance, and the three worker steps.
 - [VersionedDependencyPassing](src/vdp.rs): only `wait(d)` and `signal(d)`.
   No object value or serialized payload crosses this interface.
-- [Stores](src/store.rs): `CommitStore` reads and applies ordered writes;
-  `TransferStore` additionally removes and installs values for remote execution.
+- [Stores](src/store.rs): `CommitStore` is what a task execution needs: read, and
+  apply ordered writes. `TransferStore` extends it with remove and install, which
+  only a transfer between workers calls. `MemoryStore` implements both.
 
 Async trait operations return `impl Future + Send` so a generic worker can use
 Tokio's executor without an async-trait dependency. Errors cover invalid
-registration, wrong runtime, undeclared writes, and worker task failure.
+registration, undeclared writes, and worker task failure.
 
 ## Same semantics, different placement
 
@@ -63,8 +64,7 @@ at the repository's initial version `2`. Every declared access advances once,
 including readers. Versions are per object, not transaction-wide maxima. A
 failed registration leaves the planner unchanged. The task's complete footprint
 is fixed at registration. A body that returns a write outside it fails with
-`UndeclaredAccess`: none of its writes are applied, its versions still advance,
-and its successors proceed. A read outside it panics.
+`UndeclaredAccess`: none of its writes are applied, and its successors proceed. A read outside it panics.
 
 Remote VDP wraps local VDP: `wait` requests an input whose source the planner
 recorded as another worker, then waits locally. The planner records sources in
@@ -91,8 +91,9 @@ cargo run --manifest-path deterrt/Cargo.toml --example chain
 The [example](examples/chain.rs) runs one generic caller against both backends.
 Construct `Remote` and dispatch tasks inside a Tokio runtime.
 Tests compare results across placements and reversed dispatch, exercise requests
-before production, inputs requested together, both notification orders, and cover absent objects, readers,
-empty footprints, undeclared writes, and invalid invocations.
+before production, inputs requested together, and both notification orders, and
+cover absent objects, readers, empty footprints, undeclared writes, and invalid
+registrations.
 
 This is a failure-free protocol prototype. Tasks must be deterministic, stores
 must honor their contracts, and no external writer may bypass the runtime. VDP

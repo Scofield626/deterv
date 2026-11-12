@@ -1,5 +1,4 @@
 use crate::lifecycle::Worker;
-use crate::store::ResidentStore;
 use crate::vdp::LocalVdp;
 use crate::{CommitStore, DeterRt, Error, ObjId, Planner};
 use std::sync::Arc;
@@ -13,11 +12,10 @@ impl<S: CommitStore> Local<S> {
         let owners: Vec<_> = objects.iter().map(|&object| (object, 0)).collect();
         let planner = Planner::new(1, &owners)?;
         let worker = Arc::new(Worker {
-            resident: Arc::new(ResidentStore::new(store, objects)),
-            dependencies: LocalVdp::initial(objects),
+            store: Arc::new(store),
+            vdp: LocalVdp::initial(objects),
         });
         let runtime = Self {
-            run: planner.run,
             workers: vec![worker],
             handlers: Vec::new(),
         };

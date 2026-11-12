@@ -1,16 +1,18 @@
-use crate::{InvocationId, ObjId, ObjectVersion, TaskPlan, INITIAL_VERSION};
-use std::collections::HashMap;
-use std::sync::Mutex;
+use crate::{InvocationId, ObjId};
+use dashmap::DashMap;
+use rustc_hash::FxBuildHasher;
 
-/// Storage effects. Implementations apply writes in slice order, including repeated objects.
-/// The runtime owns access sequencing; callers must not mutate its stores out of band.
+/// What a task execution needs from a worker's store. Implementations apply writes in slice
+/// order, including repeated objects. The runtime owns access sequencing; callers must not
+/// mutate its stores out of band.
 pub trait CommitStore: Send + Sync + 'static {
     type Value: Send + 'static;
     fn read(&self, object: ObjId) -> Option<Self::Value>;
     fn apply(&self, invocation: InvocationId, writes: &[(ObjId, Self::Value)]);
 }
 
-/// Movement of values stays out of the VDP interface. `None` transfers an absent object.
+/// What moving an object between workers adds: the source removes it and the destination
+/// installs it. Only the remote backend needs this. `None` transfers an absent object.
 pub trait TransferStore: CommitStore {
     fn remove(&self, object: ObjId) -> Option<Self::Value>;
     fn install(&self, object: ObjId, value: Option<Self::Value>);
@@ -18,95 +20,37 @@ pub trait TransferStore: CommitStore {
 
 #[derive(Default)]
 pub struct MemoryStore<V> {
-    values: Mutex<HashMap<ObjId, V>>,
+    values: DashMap<ObjId, V, FxBuildHasher>,
 }
 
 impl<V> MemoryStore<V> {
     pub fn new(values: impl IntoIterator<Item = (ObjId, V)>) -> Self {
         Self {
-            values: Mutex::new(values.into_iter().collect()),
+            values: values.into_iter().collect(),
         }
     }
 }
 
-impl<V: Clone + Send + 'static> CommitStore for MemoryStore<V> {
+impl<V: Clone + Send + Sync + 'static> CommitStore for MemoryStore<V> {
     type Value = V;
     fn read(&self, object: ObjId) -> Option<V> {
-        self.values.lock().unwrap().get(&object).cloned()
+        self.values.get(&object).map(|value| value.clone())
     }
     fn apply(&self, _: InvocationId, writes: &[(ObjId, V)]) {
-        let mut values = self.values.lock().unwrap();
         for (object, value) in writes {
-            values.insert(*object, value.clone());
+            self.values.insert(*object, value.clone());
         }
     }
 }
 
-impl<V: Clone + Send + 'static> TransferStore for MemoryStore<V> {
+impl<V: Clone + Send + Sync + 'static> TransferStore for MemoryStore<V> {
     fn remove(&self, object: ObjId) -> Option<V> {
-        self.values.lock().unwrap().remove(&object)
+        self.values.remove(&object).map(|entry| entry.1)
     }
     fn install(&self, object: ObjId, value: Option<V>) {
-        let mut values = self.values.lock().unwrap();
         match value {
-            Some(value) => {
-                values.insert(object, value);
-            }
-            None => {
-                values.remove(&object);
-            }
-        }
-    }
-}
-
-/// Records ownership even for absent objects. Protected by the surrounding wait/commit/signal
-/// protocol. Debug builds also check that an exact version is being used; release builds keep
-/// `versions` empty and never lock it.
-pub(crate) struct ResidentStore<S: CommitStore> {
-    pub store: S,
-    versions: Mutex<HashMap<ObjId, u64>>,
-}
-
-impl<S: CommitStore> ResidentStore<S> {
-    pub fn new(store: S, objects: &[ObjId]) -> Self {
-        let held = objects.iter().filter(|_| cfg!(debug_assertions));
-        Self {
-            store,
-            versions: Mutex::new(held.map(|&o| (o, INITIAL_VERSION)).collect()),
-        }
-    }
-    pub fn check(&self, d: ObjectVersion) {
-        debug_assert_eq!(
-            self.versions.lock().unwrap().get(&d.object),
-            Some(&d.version),
-            "dependency signaled before its exact version was installed"
-        );
-    }
-    pub fn commit(&self, plan: &TaskPlan, writes: &[(ObjId, S::Value)]) {
-        self.store.apply(plan.invocation, writes);
-        if cfg!(debug_assertions) {
-            let mut versions = self.versions.lock().unwrap();
-            for dep in &plan.dependencies {
-                versions.insert(dep.output.object, dep.output.version);
-            }
-        }
-    }
-}
-
-impl<S: TransferStore> ResidentStore<S> {
-    pub fn take(&self, d: ObjectVersion) -> Option<S::Value> {
-        debug_assert_eq!(
-            self.versions.lock().unwrap().remove(&d.object),
-            Some(d.version)
-        );
-        self.store.remove(d.object)
-    }
-    pub fn install(&self, d: ObjectVersion, value: Option<S::Value>) {
-        self.store.install(d.object, value);
-        debug_assert_eq!(
-            self.versions.lock().unwrap().insert(d.object, d.version),
-            None,
-            "cannot overwrite a held object"
-        );
+            Some(value) => self.values.insert(object, value),
+            None => self.remove(object),
+        };
     }
 }

@@ -2,7 +2,6 @@
 //! this standalone prototype is in-process; no existing Remora networking is wired here.
 use crate::lifecycle::Worker;
 use crate::planner::Sources;
-use crate::store::ResidentStore;
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
 use crate::{DeterRt, Error, ObjId, ObjectVersion, Planner, TransferStore, WorkerId};
 use std::sync::Arc;
@@ -25,7 +24,7 @@ enum Message<V> {
 pub struct RemoteVdp<S: TransferStore> {
     id: WorkerId,
     local: LocalVdp,
-    resident: Arc<ResidentStore<S>>,
+    store: Arc<S>,
     sources: Sources,
     network: Arc<Vec<UnboundedSender<Message<S::Value>>>>,
 }
@@ -40,12 +39,12 @@ impl<S: TransferStore> RemoteVdp<S> {
     async fn fetch(&self, dependency: ObjectVersion, destination: WorkerId) {
         // A request can precede its producer. This wait consumes source-side readiness.
         self.local.wait(dependency).await;
-        let value = self.resident.take(dependency);
+        let value = self.store.remove(dependency.object);
         self.send(destination, Message::Deliver { dependency, value });
     }
 
     fn deliver(&self, dependency: ObjectVersion, value: Option<S::Value>) {
-        self.resident.install(dependency, value);
+        self.store.install(dependency.object, value);
         self.local.signal(dependency);
     }
 }
@@ -84,18 +83,15 @@ impl<S: TransferStore> Remote<S> {
         let mut workers = Vec::new();
         for (id, store) in stores.into_iter().enumerate() {
             let objects: Vec<_> = owners.iter().filter(|o| o.1 == id).map(|o| o.0).collect();
-            let resident = Arc::new(ResidentStore::new(store, &objects));
-            let dependencies = RemoteVdp {
+            let store = Arc::new(store);
+            let vdp = RemoteVdp {
                 id,
                 local: LocalVdp::initial(&objects),
-                resident: resident.clone(),
+                store: store.clone(),
                 sources: planner.sources.clone(),
                 network: network.clone(),
             };
-            workers.push(Arc::new(Worker {
-                resident,
-                dependencies,
-            }));
+            workers.push(Arc::new(Worker { store, vdp }));
         }
         let mut handlers = Vec::new();
         for (worker, mut inbox) in workers.iter().cloned().zip(receivers) {
@@ -106,9 +102,9 @@ impl<S: TransferStore> Remote<S> {
                         message = inbox.recv() => match message {
                             Some(Message::Fetch { dependency, destination }) => {
                                 let worker = worker.clone();
-                                transfers.spawn(async move { worker.dependencies.fetch(dependency, destination).await; });
+                                transfers.spawn(async move { worker.vdp.fetch(dependency, destination).await; });
                             }
-                            Some(Message::Deliver { dependency, value }) => worker.dependencies.deliver(dependency, value),
+                            Some(Message::Deliver { dependency, value }) => worker.vdp.deliver(dependency, value),
                             None => break,
                         },
                         result = transfers.join_next(), if !transfers.is_empty() => {
@@ -118,11 +114,6 @@ impl<S: TransferStore> Remote<S> {
                 }
             }));
         }
-        let runtime = Self {
-            run: planner.run,
-            workers,
-            handlers,
-        };
-        Ok((runtime, planner))
+        Ok((Self { workers, handlers }, planner))
     }
 }

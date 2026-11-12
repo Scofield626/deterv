@@ -6,15 +6,18 @@ mod local;
 mod planner;
 mod remote;
 mod store;
+mod task;
 pub mod vdp;
 
 use lifecycle::Worker;
-pub use lifecycle::{AssignedTask, Completion, DeterTask, TaskHandle, TaskView};
 pub use local::Local;
-pub use planner::{Dependency, InvocationId, Planner, TaskPlan};
+pub use planner::Planner;
 pub use remote::Remote;
 use std::sync::Arc;
 pub use store::{CommitStore, MemoryStore, TransferStore};
+pub use task::{
+    AssignedTask, Completion, Dependency, DeterTask, InvocationId, TaskHandle, TaskPlan, TaskView,
+};
 use tokio::task::JoinHandle;
 use vdp::VersionedDependencyPassing;
 
@@ -34,7 +37,6 @@ pub enum Error {
     UnknownWorker(WorkerId),
     UnknownObject(ObjId),
     DuplicateObject(ObjId),
-    WrongRuntime,
     UndeclaredAccess(ObjId),
     TaskFailed(String),
 }
@@ -42,24 +44,16 @@ pub enum Error {
 /// One planner fixes the order and placement; every worker runs its tasks through one
 /// `run_task`. A backend is only the type `D`: how an input becomes ready at a worker.
 pub struct DeterRt<S: CommitStore, D: VersionedDependencyPassing> {
-    run: u64,
     workers: Vec<Arc<Worker<S, D>>>,
     handlers: Vec<JoinHandle<()>>,
 }
 
 impl<S: CommitStore, D: VersionedDependencyPassing> DeterRt<S, D> {
-    /// Move the invocation into its chosen worker's `run_task` exactly once.
-    pub fn dispatch<T: DeterTask<Value = S::Value>>(
-        &self,
-        job: AssignedTask<T>,
-    ) -> Result<TaskHandle<T>, Error> {
-        if job.plan.invocation.run != self.run {
-            return Err(Error::WrongRuntime);
-        }
+    /// Move the invocation into its chosen worker's `run_task` exactly once. The job must
+    /// come from this runtime's planner.
+    pub fn dispatch<T: DeterTask<Value = S::Value>>(&self, job: AssignedTask<T>) -> TaskHandle<T> {
         let worker = self.workers[job.plan.worker].clone();
-        Ok(TaskHandle(tokio::spawn(async move {
-            worker.run_task(job).await
-        })))
+        TaskHandle(tokio::spawn(async move { worker.run_task(job).await }))
     }
 }
 

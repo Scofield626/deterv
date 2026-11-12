@@ -76,14 +76,14 @@ async fn run<S: CommitStore<Value = i64>, D: VersionedDependencyPassing>(
     let mut handles = Vec::new();
     for job in jobs.into_iter().rev() {
         let plan = job.plan().clone();
-        let handle = runtime.dispatch(job).unwrap();
+        let handle = runtime.dispatch(job);
         handles.push((plan, handle));
     }
     let mut outputs = vec![0; placements.len()];
     for (plan, handle) in handles {
         let completion = handle.join().await.unwrap();
         assert_eq!(completion.plan(), &plan);
-        outputs[plan.invocation.sequence as usize] = completion.output;
+        outputs[plan.invocation as usize] = completion.output;
     }
     outputs
 }
@@ -125,12 +125,12 @@ async fn remote_fetch_can_arrive_before_the_producer_is_dispatched() {
     .unwrap();
     let first = planner.register(Task::write(&[1], 1), 0).unwrap();
     let second = planner.register(Task::read(&[1]), 1).unwrap();
-    let waiting = runtime.dispatch(second).unwrap();
+    let waiting = runtime.dispatch(second);
     let mut joined = Box::pin(waiting.join());
     assert!(timeout(Duration::from_millis(20), &mut joined)
         .await
         .is_err());
-    let producer = runtime.dispatch(first).unwrap();
+    let producer = runtime.dispatch(first);
     assert_eq!(producer.join().await.unwrap().output, 10);
     assert_eq!(
         timeout(Duration::from_secs(1), joined)
@@ -146,7 +146,7 @@ async fn remote_fetch_can_arrive_before_the_producer_is_dispatched() {
 fn planner_assigns_per_object_successors_and_rejects_without_advancing() {
     let (_, mut planner) = L::new(MemoryStore::new([]), &[1, 2]).unwrap();
     let first = planner.register(Task::read(&[1]), 0).unwrap();
-    assert_eq!(first.plan().invocation.sequence, 0);
+    assert_eq!(first.plan().invocation, 0);
     assert!(matches!(
         planner.register(Task::read(&[1, 1]), 0),
         Err(Error::DuplicateObject(1))
@@ -160,7 +160,7 @@ fn planner_assigns_per_object_successors_and_rejects_without_advancing() {
         Err(Error::UnknownWorker(1))
     ));
     let next = planner.register(Task::read(&[1, 2]), 0).unwrap();
-    assert_eq!(next.plan().invocation.sequence, 1);
+    assert_eq!(next.plan().invocation, 1);
     let deps = &next.plan().dependencies;
     assert_eq!(
         (deps[0].input.version, deps[0].output.version),
@@ -170,14 +170,6 @@ fn planner_assigns_per_object_successors_and_rejects_without_advancing() {
         (deps[1].input.version, deps[1].output.version),
         (INITIAL_VERSION, INITIAL_VERSION + 1)
     );
-}
-
-#[tokio::test]
-async fn a_job_of_another_runtime_is_rejected() {
-    let (_, mut planner) = L::new(MemoryStore::new([]), &[]).unwrap();
-    let (other, _) = L::new(MemoryStore::new([]), &[]).unwrap();
-    let job = planner.register(Task::read(&[]), 0).unwrap();
-    assert!(matches!(other.dispatch(job), Err(Error::WrongRuntime)));
 }
 
 struct BadWrite;
@@ -218,8 +210,8 @@ async fn an_undeclared_write_applies_nothing_and_does_not_block_successors() {
     let (runtime, mut planner) = Local::new(observed.clone(), &[1]).unwrap();
     let bad = planner.register(BadWrite, 0).unwrap();
     let next = planner.register(Task::read(&[1]), 0).unwrap();
-    let bad = runtime.dispatch(bad).unwrap();
-    let next = runtime.dispatch(next).unwrap();
+    let bad = runtime.dispatch(bad);
+    let next = runtime.dispatch(next);
     assert!(matches!(bad.join().await, Err(Error::UndeclaredAccess(2))));
     assert_eq!(next.join().await.unwrap().output, 10);
     assert_eq!(observed.read(2), None);
@@ -231,7 +223,7 @@ async fn transfer_removes_source_state_and_overwrites_a_stale_destination_copy()
     let b = ObservedStore(Arc::new(MemoryStore::new([(1, -1)])));
     let (runtime, mut planner) = Remote::new(vec![a.clone(), b.clone()], &[(1, 0)]).unwrap();
     let job = planner.register(Task::read(&[1]), 1).unwrap();
-    let handle = runtime.dispatch(job).unwrap();
+    let handle = runtime.dispatch(job);
     let completion = timeout(Duration::from_secs(1), handle.join())
         .await
         .unwrap()
@@ -248,7 +240,7 @@ async fn remote_inputs_are_requested_together() {
     let (runtime, mut planner) = Remote::new(vec![a, b.clone(), c], &[(1, 0), (2, 1)]).unwrap();
     let producer = planner.register(Task::write(&[1], 1), 0).unwrap();
     let consumer = planner.register(Task::read(&[1, 2]), 2).unwrap();
-    let consumer = runtime.dispatch(consumer).unwrap();
+    let consumer = runtime.dispatch(consumer);
     // Object 2 leaves worker 1 while object 1 still waits for its producer.
     let left = async {
         while b.read(2).is_some() {
@@ -256,7 +248,7 @@ async fn remote_inputs_are_requested_together() {
         }
     };
     timeout(Duration::from_secs(1), left).await.unwrap();
-    runtime.dispatch(producer).unwrap().join().await.unwrap();
+    runtime.dispatch(producer).join().await.unwrap();
     assert_eq!(consumer.join().await.unwrap().output, 31);
 }
 
@@ -300,7 +292,7 @@ async fn disjoint_tasks_can_commit_concurrently_on_one_worker() {
     .unwrap();
     let a = p.register(Task::write(&[1], 1), 0).unwrap();
     let b = p.register(Task::write(&[2], 1), 0).unwrap();
-    let a = runtime.dispatch(a).unwrap();
+    let a = runtime.dispatch(a);
     // The second commit starts only while the first is inside `apply`.
     let (count, changed) = &*entered;
     drop(
@@ -308,7 +300,7 @@ async fn disjoint_tasks_can_commit_concurrently_on_one_worker() {
             .wait_while(count.lock().unwrap(), |n| *n < 1)
             .unwrap(),
     );
-    let b = runtime.dispatch(b).unwrap();
+    let b = runtime.dispatch(b);
     assert_eq!(a.join().await.unwrap().output, 10);
     assert_eq!(b.join().await.unwrap().output, 20);
 }

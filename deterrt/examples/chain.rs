@@ -28,11 +28,11 @@ async fn chain<S: CommitStore<Value = i64>, D: VersionedDependencyPassing>(
         .map(|(task, worker)| planner.register(task, worker))
         .collect::<Result<Vec<_>, _>>()?;
     // The last consumer may start waiting before either producer is dispatched.
-    let handles = jobs
+    let handles: Vec<_> = jobs
         .into_iter()
         .rev()
         .map(|job| runtime.dispatch(job))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
     let mut outputs = Vec::new();
     for handle in handles.into_iter().rev() {
         outputs.push(handle.join().await?.output);

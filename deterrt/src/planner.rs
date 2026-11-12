@@ -1,45 +1,17 @@
-use crate::{AssignedTask, DeterTask, Error, ObjId, ObjectVersion, WorkerId, INITIAL_VERSION};
+use crate::task::{AssignedTask, Dependency, DeterTask, TaskPlan};
+use crate::{Error, ObjId, ObjectVersion, WorkerId, INITIAL_VERSION};
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
 use std::collections::HashMap;
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct InvocationId {
-    pub run: u64,
-    pub sequence: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Dependency {
-    pub input: ObjectVersion,
-    pub output: ObjectVersion,
-}
+use std::sync::Arc;
 
 /// One map per consumer worker. For each of its inputs produced on another worker: the worker
 /// that produces it, or that holds the initial version. The planner's insert stands for sending
 /// the entry with the task; the consumer's `wait` takes it.
 pub(crate) type Sources = Arc<Vec<DashMap<ObjectVersion, WorkerId, FxBuildHasher>>>;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TaskPlan {
-    pub invocation: InvocationId,
-    pub worker: WorkerId,
-    pub dependencies: Vec<Dependency>,
-}
-
-impl TaskPlan {
-    pub(crate) fn declares(&self, object: ObjId) -> bool {
-        self.dependencies.iter().any(|d| d.input.object == object)
-    }
-}
-
 /// Owned by the sequential dispatcher/coordinator. A worker only takes its entries of `sources`.
 pub struct Planner {
-    pub(crate) run: u64,
     workers: usize,
     next_task: u64,
     latest: HashMap<ObjId, (u64, WorkerId)>,
@@ -48,7 +20,6 @@ pub struct Planner {
 
 impl Planner {
     pub(crate) fn new(workers: usize, owners: &[(ObjId, WorkerId)]) -> Result<Self, Error> {
-        static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
         let mut latest = HashMap::new();
         for &(object, owner) in owners {
             if owner >= workers {
@@ -59,7 +30,6 @@ impl Planner {
             }
         }
         Ok(Self {
-            run: NEXT_RUN.fetch_add(1, Ordering::Relaxed),
             workers,
             next_task: 0,
             latest,
@@ -95,10 +65,7 @@ impl Planner {
             });
         }
         let plan = Arc::new(TaskPlan {
-            invocation: InvocationId {
-                run: self.run,
-                sequence: self.next_task,
-            },
+            invocation: self.next_task,
             worker,
             dependencies,
         });
