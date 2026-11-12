@@ -20,17 +20,13 @@ its caller sees it, and names the `Worker` type it sends tasks to:
 | 3 to 5 | `run_task` | `Worker` | the trait |
 | 6 | `join` | `DeterRt` | the trait |
 
-**The order is in the types.** A task's plan is a `TaskPlanStaged<Stage>`,
-and moves through the stages `Assigned`, `Sent`, `Ready`, `Committed`. Each step
-takes the plan at one stage and returns it at the next, and a plan cannot be
-copied. So `run` before `await_deps`, `signal` before `run`, a send without an
-assignment, or any step twice does not compile. Only the crate can build a plan
-or advance its stage, so an implementation outside it cannot replace steps 3 to
-5 with its own.
-
-**Log order.** `dispatch` assigns versions and sends in one call, so tasks are
-sent in the order of `dispatch` calls. A caller that uses the two steps by hand
-and sends a later plan before an earlier one gets a panic from `send`.
+**Order.** `dispatch` is steps 1 and 2 in order, and `run_task` is steps 3 to 5
+in order; nothing else in the crate calls the steps. `dispatch` assigns versions
+and sends in one call, so tasks are sent in the order of `dispatch` calls. A
+caller that uses the two steps by hand and sends a later plan before an earlier
+one, or one plan twice, gets a panic from `send`. Rust lets an implementation
+replace a provided method, so the bodies of steps 3 to 6 are shared by
+convention.
 
 A backend chooses two things:
 
@@ -52,8 +48,7 @@ and a VDP. Every worker runs a task through `run_task`:
 
 - [DeterRt and Worker](src/lib.rs): the two traits, with every step of the lifecycle.
 - [Task types](src/task.rs): `DeterTask` and its read view, the `TaskPlan` the
-  planner fixes, its staged form `TaskPlanStaged`, and what `dispatch` and
-  `join` return.
+  planner fixes, and what `dispatch` and `join` return.
 - [Planner](src/planner.rs): log positions and versions, for both backends.
 - [Placement](src/placement.rs): for `Remote` only, each task's worker and each
   input's source.

@@ -3,7 +3,7 @@
 //! serialization.
 use crate::placement::{Placement, Placer};
 use crate::planner::Planner;
-use crate::task::{Assigned, Completion, DeterTask, Sent, TaskHandle, TaskPlanStaged};
+use crate::task::{Completion, DeterTask, TaskHandle, TaskPlan};
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
 use crate::{CommitStore, DeterRt, Error, Node, ObjectVersion, Worker, WorkerId};
 use dashmap::DashMap;
@@ -61,15 +61,15 @@ impl<S: CommitStore<Value = T::Value>, T: DeterTask> Remote<S, T> {
 impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Remote<S, T> {
     type Worker = Node<S, RemoteVdp<S::Value>>;
 
-    fn assign_versions(&mut self, task: &T) -> Result<TaskPlanStaged<Assigned>, Error> {
+    fn assign_versions(&mut self, task: &T) -> Result<Arc<TaskPlan>, Error> {
         let mut plan = self.planner.assign_versions(task.accesses())?;
         self.placer.place(&mut plan);
-        Ok(TaskPlanStaged::new(plan))
+        Ok(Arc::new(plan))
     }
 
     /// Put the task and its plan on its worker's queue.
-    fn send(&mut self, plan: TaskPlanStaged<Assigned>, task: T) -> TaskHandle<T> {
-        let plan = self.planner.send(plan);
+    fn send(&mut self, plan: Arc<TaskPlan>, task: T) -> TaskHandle<T> {
+        self.planner.send(&plan);
         let (done, completion) = oneshot::channel();
         let to = plan.worker;
         if self.tasks[to].send((plan, task, done)).is_err() {
@@ -90,7 +90,7 @@ impl<S, T: DeterTask> Drop for Remote<S, T> {
 
 /// A task and its plan as they reach the worker, and where its completion returns.
 type Dispatched<T> = (
-    TaskPlanStaged<Sent>,
+    Arc<TaskPlan>,
     T,
     oneshot::Sender<Result<Completion<T>, Error>>,
 );

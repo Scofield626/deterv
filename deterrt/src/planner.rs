@@ -1,4 +1,4 @@
-use crate::task::{Assigned, Dependency, Sent, TaskPlan, TaskPlanStaged};
+use crate::task::{Dependency, TaskPlan};
 use crate::{Error, ObjId, ObjectVersion, INITIAL_VERSION};
 use std::collections::HashMap;
 
@@ -45,9 +45,8 @@ impl Planner {
     }
 
     /// Plans are sent in log order: `plan` must be the earliest one not sent yet.
-    pub(crate) fn send(&mut self, plan: TaskPlanStaged<Assigned>) -> TaskPlanStaged<Sent> {
+    pub(crate) fn send(&mut self, plan: &TaskPlan) {
         assert_eq!(plan.invocation, self.sent, "tasks are sent in log order");
         self.sent += 1;
-        plan.next()
     }
 }

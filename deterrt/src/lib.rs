@@ -20,10 +20,7 @@ pub use remote::Remote;
 use std::future::Future;
 use std::sync::Arc;
 pub use store::{CommitStore, MemoryStore};
-pub use task::{
-    Assigned, Committed, Completion, Dependency, DeterTask, Ready, Sent, TaskHandle, TaskPlan,
-    TaskPlanStaged, TaskView,
-};
+pub use task::{Completion, Dependency, DeterTask, TaskHandle, TaskPlan, TaskView};
 use vdp::VersionedDependencyPassing;
 
 pub type ObjId = u64;
@@ -58,11 +55,11 @@ pub trait DeterRt<T: DeterTask> {
 
     /// Step 1. Give the task the next log position, an input and an output version for each
     /// declared object, and a worker.
-    fn assign_versions(&mut self, task: &T) -> Result<TaskPlanStaged<Assigned>, Error>;
+    fn assign_versions(&mut self, task: &T) -> Result<Arc<TaskPlan>, Error>;
 
-    /// Step 2. Send the task to the plan's worker, which runs `Worker::run_task`. Panics if
-    /// an earlier plan was not sent yet.
-    fn send(&mut self, plan: TaskPlanStaged<Assigned>, task: T) -> TaskHandle<T>;
+    /// Step 2. Send the task to the plan's worker, which runs `Worker::run_task`. Panics
+    /// unless `plan` is the earliest plan not sent yet.
+    fn send(&mut self, plan: Arc<TaskPlan>, task: T) -> TaskHandle<T>;
 
     /// Steps 1 and 2 in order, so tasks are sent in log order: the order of `dispatch` calls.
     fn dispatch(&mut self, task: T) -> Result<TaskHandle<T>, Error> {
@@ -86,30 +83,21 @@ pub trait Worker<T: DeterTask> {
 
     /// Step 3. Wait until the store holds every input version. Every wait starts before any
     /// is awaited, so remote inputs are requested together.
-    fn await_deps(
-        &self,
-        plan: TaskPlanStaged<Sent>,
-    ) -> impl Future<Output = TaskPlanStaged<Ready>> {
+    fn await_deps(&self, plan: &TaskPlan) -> impl Future<Output = ()> {
         async move {
             let inputs = plan.dependencies.iter().map(|dep| dep.input);
             join_all(inputs.map(|input| self.vdp().wait(input))).await;
-            plan.next()
         }
     }
 
     /// Step 4. Read every input, run the body on them, and commit every declared object at its
     /// output version. An object the body does not write keeps its value.
-    fn run(
-        &self,
-        plan: TaskPlanStaged<Ready>,
-        task: &T,
-    ) -> (TaskPlanStaged<Committed>, Result<Completion<T>, Error>) {
+    fn run(&self, plan: &Arc<TaskPlan>, task: &T) -> Result<Completion<T>, Error> {
         let mut objects = Vec::with_capacity(plan.dependencies.len());
         for dep in &plan.dependencies {
             let (version, value) = self.store().read(dep.input.object);
             if version != dep.input.version {
-                let missing = Error::MissingInput(dep.input);
-                return (plan.next(), Err(missing));
+                return Err(Error::MissingInput(dep.input));
             }
             objects.push((dep.output, value));
         }
@@ -119,23 +107,22 @@ pub trait Worker<T: DeterTask> {
         if let Some(&(object, _)) = writes.iter().find(|(object, _)| slot(*object).is_none()) {
             // Commit the inputs unchanged, so that successors find their versions.
             self.store().commit(&objects);
-            return (plan.next(), Err(Error::UndeclaredAccess(object)));
+            return Err(Error::UndeclaredAccess(object));
         }
         for (object, value) in writes {
             objects[slot(object).unwrap()].1 = Some(value);
         }
         self.store().commit(&objects);
-        let completion = Completion {
-            plan: plan.0.clone(),
+        Ok(Completion {
+            plan: plan.clone(),
             output,
             new_state: objects,
-        };
-        (plan.next(), Ok(completion))
+        })
     }
 
     /// Step 5. Signal every output version. No store access follows the first signal: a
     /// consumer or a transfer can take over at once.
-    fn signal(&self, plan: TaskPlanStaged<Committed>) {
+    fn signal(&self, plan: &TaskPlan) {
         for dep in &plan.dependencies {
             self.vdp().signal(dep.output);
         }
@@ -144,13 +131,13 @@ pub trait Worker<T: DeterTask> {
     /// Steps 3 to 5 in order. A task that fails in `run` still signals.
     fn run_task(
         &self,
-        plan: TaskPlanStaged<Sent>,
+        plan: Arc<TaskPlan>,
         task: T,
     ) -> impl Future<Output = Result<Completion<T>, Error>> {
         async move {
-            let plan = self.await_deps(plan).await;
-            let (plan, completion) = self.run(plan, &task);
-            self.signal(plan);
+            self.await_deps(&plan).await;
+            let completion = self.run(&plan, &task);
+            self.signal(&plan);
             completion
         }
     }

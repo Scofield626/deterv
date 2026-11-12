@@ -1,5 +1,5 @@
 use crate::planner::Planner;
-use crate::task::{Assigned, DeterTask, TaskHandle, TaskPlanStaged};
+use crate::task::{DeterTask, TaskHandle, TaskPlan};
 use crate::vdp::LocalVdp;
 use crate::{CommitStore, DeterRt, Error, Node, Worker};
 use std::sync::Arc;
@@ -24,14 +24,13 @@ impl<S: CommitStore> Local<S> {
 impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Local<S> {
     type Worker = Node<S, LocalVdp>;
 
-    fn assign_versions(&mut self, task: &T) -> Result<TaskPlanStaged<Assigned>, Error> {
-        let plan = self.planner.assign_versions(task.accesses())?;
-        Ok(TaskPlanStaged::new(plan))
+    fn assign_versions(&mut self, task: &T) -> Result<Arc<TaskPlan>, Error> {
+        self.planner.assign_versions(task.accesses()).map(Arc::new)
     }
 
     /// Spawn the task on Tokio.
-    fn send(&mut self, plan: TaskPlanStaged<Assigned>, task: T) -> TaskHandle<T> {
-        let plan = self.planner.send(plan);
+    fn send(&mut self, plan: Arc<TaskPlan>, task: T) -> TaskHandle<T> {
+        self.planner.send(&plan);
         let (done, completion) = oneshot::channel();
         let worker = self.worker.clone();
         tokio::spawn(async move { done.send(worker.run_task(plan, task).await) });
