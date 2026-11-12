@@ -1,33 +1,36 @@
 use crate::lifecycle::Worker;
-use crate::task::{AssignedTask, DeterTask, TaskHandle};
+use crate::planner::{Placement, Planner};
+use crate::task::{DeterTask, TaskHandle};
 use crate::vdp::LocalVdp;
-use crate::{CommitStore, DeterRt, Error, ObjId, Planner};
+use crate::{CommitStore, DeterRt, Error};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
 /// One store shared by executor threads. An input is ready once its producer signals.
 pub struct Local<S: CommitStore> {
+    planner: Planner,
     worker: Arc<Worker<S, LocalVdp>>,
 }
 
 impl<S: CommitStore> Local<S> {
-    /// The supplied store is owned by worker 0. Objects may initially be absent.
-    pub fn new(store: S, objects: &[ObjId]) -> Result<(Self, Planner), Error> {
-        let owners: Vec<_> = objects.iter().map(|&object| (object, 0)).collect();
-        let planner = Planner::new(1, &owners)?;
+    pub fn new(store: S) -> Self {
         let worker = Arc::new(Worker {
             store: Arc::new(store),
-            vdp: LocalVdp::initial(objects),
+            vdp: LocalVdp::default(),
         });
-        Ok((Self { worker }, planner))
+        Self {
+            planner: Planner::new(1, Placement::RoundRobin),
+            worker,
+        }
     }
 }
 
 impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Local<S> {
     /// Spawn the task on the executor threads.
-    fn dispatch(&self, job: AssignedTask<T>) -> TaskHandle<T> {
+    fn dispatch(&mut self, task: T) -> Result<TaskHandle<T>, Error> {
+        let job = self.planner.register(task)?;
         let (done, completion) = oneshot::channel();
         self.worker.clone().spawn(job, done);
-        TaskHandle(completion)
+        Ok(TaskHandle(completion))
     }
 }

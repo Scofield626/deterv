@@ -1,35 +1,32 @@
 use deterrt::{
     vdp::{LocalVdp, VersionedDependencyPassing},
-    ObjectVersion,
+    ObjectVersion, INITIAL_VERSION,
 };
 use std::future::Future;
 use std::task::{Context, Waker};
 use std::time::Duration;
+use tokio::time::timeout;
 
 #[tokio::test]
-async fn both_notification_orders_work() {
+async fn both_notification_orders_work_and_the_initial_version_is_ready() {
     let local = LocalVdp::default();
-    let first = ObjectVersion {
-        object: 1,
-        version: 2,
-    };
-    let second = ObjectVersion {
-        object: 1,
-        version: 3,
-    };
+    let at = |version| ObjectVersion { object: 1, version };
+    let second = Duration::from_secs(1);
 
-    local.signal(first);
-    tokio::time::timeout(Duration::from_secs(1), local.wait(first))
+    timeout(second, local.wait(at(INITIAL_VERSION)))
         .await
         .unwrap();
 
-    let mut waiting = Box::pin(local.wait(second));
+    local.signal(at(INITIAL_VERSION + 1));
+    timeout(second, local.wait(at(INITIAL_VERSION + 1)))
+        .await
+        .unwrap();
+
+    let mut waiting = Box::pin(local.wait(at(INITIAL_VERSION + 2)));
     assert!(waiting
         .as_mut()
         .poll(&mut Context::from_waker(Waker::noop()))
         .is_pending());
-    local.signal(second);
-    tokio::time::timeout(Duration::from_secs(1), waiting)
-        .await
-        .unwrap();
+    local.signal(at(INITIAL_VERSION + 2));
+    timeout(second, waiting).await.unwrap();
 }

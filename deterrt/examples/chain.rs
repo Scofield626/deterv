@@ -1,4 +1,4 @@
-use deterrt::{DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, Planner, Remote, TaskView};
+use deterrt::{DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, Placement, Remote, TaskView};
 
 struct Add(i64);
 
@@ -14,24 +14,13 @@ impl DeterTask for Add {
     }
 }
 
-async fn chain<R: DeterRt<Add>>(
-    runtime: &R,
-    mut planner: Planner,
-    workers: [usize; 3],
-) -> Result<Vec<i64>, Error> {
-    let jobs = [Add(1), Add(2), Add(0)]
-        .into_iter()
-        .zip(workers)
-        .map(|(task, worker)| planner.register(task, worker))
-        .collect::<Result<Vec<_>, _>>()?;
-    // The last consumer may start waiting before either producer is dispatched.
-    let handles: Vec<_> = jobs
-        .into_iter()
-        .rev()
-        .map(|job| runtime.dispatch(job))
-        .collect();
+async fn chain<R: DeterRt<Add>>(mut runtime: R) -> Result<Vec<i64>, Error> {
+    let mut handles = Vec::new();
+    for task in [Add(1), Add(2), Add(0)] {
+        handles.push(runtime.dispatch(task)?);
+    }
     let mut outputs = Vec::new();
-    for handle in handles.into_iter().rev() {
+    for handle in handles {
         outputs.push(handle.join().await?.output);
     }
     Ok(outputs)
@@ -39,13 +28,9 @@ async fn chain<R: DeterRt<Add>>(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Error> {
-    let (local, planner) = Local::new(MemoryStore::new([(1, 10)]), &[1])?;
-    println!("local:  {:?}", chain(&local, planner, [0, 0, 0]).await?);
-
-    let (remote, planner) = Remote::new(
-        vec![MemoryStore::new([(1, 10)]), MemoryStore::new([])],
-        &[(1, 0)],
-    )?;
-    println!("remote: {:?}", chain(&remote, planner, [0, 1, 0]).await?);
+    let genesis = || MemoryStore::new([(1, 10)]);
+    println!("local:  {:?}", chain(Local::new(genesis())).await?);
+    let remote = Remote::new(vec![genesis(), genesis()], Placement::RoundRobin);
+    println!("remote: {:?}", chain(remote).await?);
     Ok(())
 }

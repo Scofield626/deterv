@@ -1,12 +1,11 @@
 use deterrt::{
-    CommitStore, DeterRt, DeterTask, Error, InvocationId, Local, MemoryStore, ObjId, Planner,
-    Remote, TaskView, TransferStore, INITIAL_VERSION,
+    CommitStore, DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, ObjectVersion, Placement,
+    Remote, TaskView, INITIAL_VERSION,
 };
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
 
-#[derive(Clone)]
 struct Task {
     accesses: Vec<ObjId>,
     bump: Option<i64>,
@@ -47,13 +46,17 @@ impl DeterTask for Task {
     }
 }
 
-/// One caller for both runtimes. Register in order, dispatch in reverse, and join consumers
-/// first. Every completion must still identify the exact assigned invocation and placement.
-async fn run<R: DeterRt<Task>>(
-    runtime: &R,
-    planner: &mut Planner,
-    placements: &[usize],
-) -> Vec<i64> {
+/// Every store starts with these objects. Object 3 starts absent.
+fn genesis() -> MemoryStore<i64> {
+    MemoryStore::new([(1, 10), (2, 100)])
+}
+
+fn at(object: ObjId, version: u64) -> ObjectVersion {
+    ObjectVersion { object, version }
+}
+
+/// One caller for both runtimes. Dispatch in log order and join consumers first.
+async fn run<R: DeterRt<Task>>(runtime: &mut R) -> Vec<i64> {
     let tasks = [
         Task::write(&[1], 1),
         Task::write(&[2], 3),
@@ -67,22 +70,15 @@ async fn run<R: DeterRt<Task>>(
         Task::read(&[2]),
         Task::read(&[3]),
     ];
-    let jobs: Vec<_> = tasks
+    let handles: Vec<_> = tasks
         .into_iter()
-        .zip(placements)
-        .map(|(task, &worker)| planner.register(task, worker).unwrap())
+        .map(|task| runtime.dispatch(task).unwrap())
         .collect();
-    let mut handles = Vec::new();
-    for job in jobs.into_iter().rev() {
-        let plan = job.plan().clone();
-        let handle = runtime.dispatch(job);
-        handles.push((plan, handle));
-    }
-    let mut outputs = vec![0; placements.len()];
-    for (plan, handle) in handles {
+    let mut outputs = vec![0; handles.len()];
+    for (position, handle) in handles.into_iter().enumerate().rev() {
         let completion = handle.join().await.unwrap();
-        assert_eq!(completion.plan(), &plan);
-        outputs[plan.invocation as usize] = completion.output;
+        assert_eq!(completion.plan().invocation, position as u64);
+        outputs[position] = completion.output;
     }
     outputs
 }
@@ -90,85 +86,70 @@ async fn run<R: DeterRt<Task>>(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn placement_does_not_change_results() {
     timeout(Duration::from_secs(10), async {
-        let (local, mut p) = Local::new(MemoryStore::new([(1, 10), (2, 100)]), &[1, 2, 3]).unwrap();
         let expected = vec![10, 100, 114, 114, 0, 119, 0, 229, 121, 103, 5];
-        assert_eq!(run(&local, &mut p, &[0; 11]).await, expected);
-        for offset in 0..12 {
-            // Object 3 starts absent at worker 0.
-            let (remote, mut p) = Remote::new(
-                vec![
-                    MemoryStore::new([(1, 10)]),
-                    MemoryStore::new([(2, 100)]),
-                    MemoryStore::new([]),
-                ],
-                &[(1, 0), (2, 1), (3, 0)],
-            )
-            .unwrap();
-            let placements: Vec<_> = (0..11).map(|i| (i * i + i * offset + offset) % 3).collect();
-            assert_eq!(run(&remote, &mut p, &placements).await, expected);
+        assert_eq!(run(&mut Local::new(genesis())).await, expected);
+        for placement in [Placement::RoundRobin, Placement::MostInputs] {
+            for workers in 1..=4 {
+                let stores = (0..workers).map(|_| genesis()).collect();
+                let mut remote = Remote::new(stores, placement);
+                assert_eq!(run(&mut remote).await, expected);
+            }
         }
     })
     .await
     .unwrap();
 }
 
-type L = Local<MemoryStore<i64>>;
-type R = Remote<MemoryStore<i64>>;
-
 #[tokio::test]
-async fn remote_fetch_can_arrive_before_the_producer_is_dispatched() {
-    let (runtime, mut planner) = R::new(
-        vec![MemoryStore::new([(1, 10)]), MemoryStore::new([])],
-        &[(1, 0)],
-    )
-    .unwrap();
-    let first = planner.register(Task::write(&[1], 1), 0).unwrap();
-    let second = planner.register(Task::read(&[1]), 1).unwrap();
-    let waiting = runtime.dispatch(second);
-    let mut joined = Box::pin(waiting.join());
-    assert!(timeout(Duration::from_millis(20), &mut joined)
-        .await
-        .is_err());
-    let producer = runtime.dispatch(first);
-    assert_eq!(producer.join().await.unwrap().output, 10);
-    assert_eq!(
-        timeout(Duration::from_secs(1), joined)
-            .await
-            .unwrap()
-            .unwrap()
-            .output,
-        11
-    );
-}
-
-#[test]
-fn planner_assigns_per_object_successors_and_rejects_without_advancing() {
-    let (_, mut planner) = L::new(MemoryStore::new([]), &[1, 2]).unwrap();
-    let first = planner.register(Task::read(&[1]), 0).unwrap();
-    assert_eq!(first.plan().invocation, 0);
+async fn versions_advance_per_object_and_a_rejected_task_takes_no_log_position() {
+    let mut runtime = Local::new(genesis());
+    let first = runtime.dispatch(Task::read(&[1])).unwrap();
+    assert_eq!(first.join().await.unwrap().plan().invocation, 0);
     assert!(matches!(
-        planner.register(Task::read(&[1, 1]), 0),
+        runtime.dispatch(Task::read(&[1, 1])),
         Err(Error::DuplicateObject(1))
     ));
-    assert!(matches!(
-        planner.register(Task::read(&[1, 9]), 0),
-        Err(Error::UnknownObject(9))
-    ));
-    assert!(matches!(
-        planner.register(Task::read(&[1]), 1),
-        Err(Error::UnknownWorker(1))
-    ));
-    let next = planner.register(Task::read(&[1, 2]), 0).unwrap();
+    let next = runtime.dispatch(Task::read(&[1, 2])).unwrap();
+    let next = next.join().await.unwrap();
     assert_eq!(next.plan().invocation, 1);
     let deps = &next.plan().dependencies;
     assert_eq!(
-        (deps[0].input.version, deps[0].output.version),
-        (INITIAL_VERSION + 1, INITIAL_VERSION + 2)
+        (deps[0].input, deps[0].output),
+        (at(1, INITIAL_VERSION + 1), at(1, INITIAL_VERSION + 2))
     );
     assert_eq!(
-        (deps[1].input.version, deps[1].output.version),
-        (INITIAL_VERSION, INITIAL_VERSION + 1)
+        (deps[1].input, deps[1].output),
+        (at(2, INITIAL_VERSION), at(2, INITIAL_VERSION + 1))
     );
+}
+
+#[tokio::test]
+async fn round_robin_takes_turns_and_most_inputs_follows_the_producers() {
+    for (placement, expected) in [
+        (Placement::RoundRobin, [0, 1, 2, 0, 1]),
+        (Placement::MostInputs, [0, 1, 0, 1, 0]),
+    ] {
+        let mut runtime = Remote::new(vec![genesis(), genesis(), genesis()], placement);
+        let tasks = [
+            Task::write(&[1], 1),
+            Task::write(&[2], 1),
+            Task::read(&[1]),
+            Task::read(&[1, 2]),
+            Task::read(&[]),
+        ];
+        let mut plans = Vec::new();
+        for task in tasks {
+            let completion = runtime.dispatch(task).unwrap().join().await.unwrap();
+            plans.push(completion.plan().clone());
+        }
+        assert_eq!(plans.iter().map(|p| p.worker).collect::<Vec<_>>(), expected);
+        // The fourth task names the worker that produced each input, unless it is its own.
+        let sources: Vec<_> = plans[3].dependencies.iter().map(|d| d.source).collect();
+        match placement {
+            Placement::RoundRobin => assert_eq!(sources, [Some(2), Some(1)]),
+            Placement::MostInputs => assert_eq!(sources, [Some(0), None]),
+        }
+    }
 }
 
 struct BadWrite;
@@ -187,68 +168,93 @@ impl DeterTask for BadWrite {
 struct ObservedStore(Arc<MemoryStore<i64>>);
 impl CommitStore for ObservedStore {
     type Value = i64;
-    fn read(&self, object: ObjId) -> Option<i64> {
+    fn read(&self, object: ObjId) -> (Option<i64>, u64) {
         self.0.read(object)
     }
-    fn apply(&self, id: InvocationId, writes: &[(ObjId, i64)]) {
-        self.0.apply(id, writes);
+    fn commit(&self, objects: &[(ObjectVersion, Option<i64>)]) {
+        self.0.commit(objects);
     }
 }
-impl TransferStore for ObservedStore {
-    fn remove(&self, object: ObjId) -> Option<i64> {
-        self.0.remove(object)
-    }
-    fn install(&self, object: ObjId, value: Option<i64>) {
-        self.0.install(object, value);
-    }
+
+fn observed() -> ObservedStore {
+    ObservedStore(Arc::new(genesis()))
 }
 
 #[tokio::test]
 async fn an_undeclared_write_applies_nothing_and_does_not_block_successors() {
-    let observed = ObservedStore(Arc::new(MemoryStore::new([(1, 10)])));
-    let (runtime, mut planner) = Local::new(observed.clone(), &[1]).unwrap();
-    let bad = planner.register(BadWrite, 0).unwrap();
-    let next = planner.register(Task::read(&[1]), 0).unwrap();
-    let bad = runtime.dispatch(bad);
-    let next = runtime.dispatch(next);
+    let store = observed();
+    let mut runtime = Local::new(store.clone());
+    let bad = runtime.dispatch(BadWrite).unwrap();
+    let next = runtime.dispatch(Task::read(&[1])).unwrap();
     assert!(matches!(bad.join().await, Err(Error::UndeclaredAccess(2))));
     assert_eq!(next.join().await.unwrap().output, 10);
-    assert_eq!(observed.read(2), None);
+    assert_eq!(store.read(1), (Some(10), INITIAL_VERSION + 2));
+    assert_eq!(store.read(2), (Some(100), INITIAL_VERSION));
 }
 
 #[tokio::test]
-async fn transfer_removes_source_state_and_overwrites_a_stale_destination_copy() {
-    let a = ObservedStore(Arc::new(MemoryStore::new([(1, 10)])));
-    let b = ObservedStore(Arc::new(MemoryStore::new([(1, -1)])));
-    let (runtime, mut planner) = Remote::new(vec![a.clone(), b.clone()], &[(1, 0)]).unwrap();
-    let job = planner.register(Task::read(&[1]), 1).unwrap();
-    let handle = runtime.dispatch(job);
-    let completion = timeout(Duration::from_secs(1), handle.join())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(completion.output, 10);
-    assert_eq!(a.read(1), None);
-    assert_eq!(b.read(1), Some(10));
+async fn a_task_whose_input_version_is_not_stored_is_skipped() {
+    let store = genesis();
+    store.commit(&[(at(1, 9), Some(0))]);
+    let mut runtime = Local::new(store);
+    let skipped = runtime.dispatch(Task::write(&[1], 1)).unwrap();
+    let next = runtime.dispatch(Task::read(&[2])).unwrap();
+    let missing = Error::MissingInput(at(1, INITIAL_VERSION));
+    assert_eq!(skipped.join().await.err(), Some(missing));
+    assert_eq!(next.join().await.unwrap().output, 100);
 }
 
 #[tokio::test]
-async fn remote_inputs_are_requested_together() {
-    let [a, b, c] = [vec![(1, 10)], vec![(2, 20)], vec![]]
-        .map(|values| ObservedStore(Arc::new(MemoryStore::new(values))));
-    let (runtime, mut planner) = Remote::new(vec![a, b.clone(), c], &[(1, 0), (2, 1)]).unwrap();
-    let producer = planner.register(Task::write(&[1], 1), 0).unwrap();
-    let consumer = planner.register(Task::read(&[1, 2]), 2).unwrap();
-    let consumer = runtime.dispatch(consumer);
-    // Object 2 leaves worker 1 while object 1 still waits for its producer.
-    let left = async {
-        while b.read(2).is_some() {
+async fn a_transfer_copies_the_object_with_its_version() {
+    let (a, b) = (observed(), observed());
+    let mut runtime = Remote::new(vec![a.clone(), b.clone()], Placement::RoundRobin);
+    let write = runtime.dispatch(Task::write(&[1], 1)).unwrap();
+    let read = runtime.dispatch(Task::read(&[1])).unwrap();
+    assert_eq!(write.join().await.unwrap().output, 10);
+    let read = timeout(Duration::from_secs(1), read.join()).await.unwrap();
+    let read = read.unwrap();
+    assert_eq!(read.output, 11);
+    assert_eq!(read.new_state, [(at(1, INITIAL_VERSION + 2), Some(11))]);
+    // The source keeps its copy; the reader's worker holds the next version.
+    assert_eq!(a.read(1), (Some(11), INITIAL_VERSION + 1));
+    assert_eq!(b.read(1), (Some(11), INITIAL_VERSION + 2));
+}
+
+/// Adds one to object 1 once the test releases it.
+struct Held(std::sync::mpsc::Receiver<()>);
+impl DeterTask for Held {
+    type Value = i64;
+    type Output = ();
+    fn accesses(&self) -> &[ObjId] {
+        &[1]
+    }
+    fn execute(&self, view: &TaskView<'_, i64>) -> ((), Vec<(ObjId, i64)>) {
+        self.0.recv().unwrap();
+        ((), vec![(1, view.get(1).unwrap() + 1)])
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_inputs_are_requested_together_and_a_request_can_precede_production() {
+    let stores = vec![observed(), observed(), observed()];
+    let consumer_store = stores[2].clone();
+    let mut runtime = Remote::new(stores, Placement::RoundRobin);
+    let (release, held) = std::sync::mpsc::channel();
+    let producer = runtime.dispatch(Held(held)).unwrap();
+    let other = runtime.dispatch(Task::write(&[2], 1)).unwrap();
+    let consumer = runtime.dispatch(Task::read(&[1, 2])).unwrap();
+    // Object 2 arrives at the consumer's worker while object 1's producer is still running.
+    let arrived = async {
+        while consumer_store.read(2).1 == INITIAL_VERSION {
             tokio::task::yield_now().await;
         }
     };
-    timeout(Duration::from_secs(1), left).await.unwrap();
-    runtime.dispatch(producer).join().await.unwrap();
-    assert_eq!(consumer.join().await.unwrap().output, 31);
+    timeout(Duration::from_secs(1), arrived).await.unwrap();
+    assert_eq!(consumer_store.read(1).1, INITIAL_VERSION);
+    release.send(()).unwrap();
+    producer.join().await.unwrap();
+    assert_eq!(other.join().await.unwrap().output, 100);
+    assert_eq!(consumer.join().await.unwrap().output, 11 + 101);
 }
 
 type Entered = Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>;
@@ -260,10 +266,10 @@ struct ConcurrentStore {
 
 impl CommitStore for ConcurrentStore {
     type Value = i64;
-    fn read(&self, object: ObjId) -> Option<i64> {
+    fn read(&self, object: ObjId) -> (Option<i64>, u64) {
         self.values.read(object)
     }
-    fn apply(&self, id: InvocationId, writes: &[(ObjId, i64)]) {
+    fn commit(&self, objects: &[(ObjectVersion, Option<i64>)]) {
         let (count, changed) = &*self.entered;
         let mut entered = count.lock().unwrap();
         *entered += 1;
@@ -273,33 +279,26 @@ impl CommitStore for ConcurrentStore {
             .unwrap();
         assert!(!timeout.timed_out(), "runtime serialized disjoint commits");
         drop(entered);
-        self.values.apply(id, writes);
+        self.values.commit(objects);
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disjoint_tasks_can_commit_concurrently_on_one_worker() {
-    type Rt = Local<ConcurrentStore>;
     let entered = Entered::default();
-    let (runtime, mut p) = Rt::new(
-        ConcurrentStore {
-            values: MemoryStore::new([(1, 10), (2, 20)]),
-            entered: entered.clone(),
-        },
-        &[1, 2],
-    )
-    .unwrap();
-    let a = p.register(Task::write(&[1], 1), 0).unwrap();
-    let b = p.register(Task::write(&[2], 1), 0).unwrap();
-    let a = runtime.dispatch(a);
-    // The second commit starts only while the first is inside `apply`.
+    let mut runtime = Local::new(ConcurrentStore {
+        values: genesis(),
+        entered: entered.clone(),
+    });
+    let a = runtime.dispatch(Task::write(&[1], 1)).unwrap();
+    // The second commit starts only while the first is inside `commit`.
     let (count, changed) = &*entered;
     drop(
         changed
             .wait_while(count.lock().unwrap(), |n| *n < 1)
             .unwrap(),
     );
-    let b = runtime.dispatch(b);
+    let b = runtime.dispatch(Task::write(&[2], 1)).unwrap();
     assert_eq!(a.join().await.unwrap().output, 10);
-    assert_eq!(b.join().await.unwrap().output, 20);
+    assert_eq!(b.join().await.unwrap().output, 100);
 }

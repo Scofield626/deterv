@@ -1,56 +1,42 @@
-use crate::{InvocationId, ObjId};
+use crate::task::Object;
+use crate::{ObjId, INITIAL_VERSION};
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
 
-/// What a task execution needs from a worker's store. Implementations apply writes in slice
-/// order, including repeated objects. The runtime owns access sequencing; callers must not
-/// mutate its stores out of band.
+/// A worker's store: each object's value, `None` if absent, with its version. The runtime
+/// owns access sequencing; callers must not mutate its stores out of band.
 pub trait CommitStore: Send + Sync + 'static {
     type Value: Send + 'static;
-    fn read(&self, object: ObjId) -> Option<Self::Value>;
-    fn apply(&self, invocation: InvocationId, writes: &[(ObjId, Self::Value)]);
-}
-
-/// What moving an object between workers adds: the source removes it and the destination
-/// installs it. Only the remote backend needs this. `None` transfers an absent object.
-pub trait TransferStore: CommitStore {
-    fn remove(&self, object: ObjId) -> Option<Self::Value>;
-    fn install(&self, object: ObjId, value: Option<Self::Value>);
+    /// An object never committed is absent at the initial version.
+    fn read(&self, object: ObjId) -> (Option<Self::Value>, u64);
+    /// Store each object's value at its version.
+    fn commit(&self, objects: &[Object<Self::Value>]);
 }
 
 #[derive(Default)]
 pub struct MemoryStore<V> {
-    values: DashMap<ObjId, V, FxBuildHasher>,
+    objects: DashMap<ObjId, (Option<V>, u64), FxBuildHasher>,
 }
 
 impl<V> MemoryStore<V> {
+    /// The given values at the initial version.
     pub fn new(values: impl IntoIterator<Item = (ObjId, V)>) -> Self {
+        let initial = |(object, value)| (object, (Some(value), INITIAL_VERSION));
         Self {
-            values: values.into_iter().collect(),
+            objects: values.into_iter().map(initial).collect(),
         }
     }
 }
 
 impl<V: Clone + Send + Sync + 'static> CommitStore for MemoryStore<V> {
     type Value = V;
-    fn read(&self, object: ObjId) -> Option<V> {
-        self.values.get(&object).map(|value| value.clone())
+    fn read(&self, object: ObjId) -> (Option<V>, u64) {
+        let stored = self.objects.get(&object);
+        stored.map_or((None, INITIAL_VERSION), |stored| stored.clone())
     }
-    fn apply(&self, _: InvocationId, writes: &[(ObjId, V)]) {
-        for (object, value) in writes {
-            self.values.insert(*object, value.clone());
+    fn commit(&self, objects: &[Object<V>]) {
+        for (id, value) in objects {
+            self.objects.insert(id.object, (value.clone(), id.version));
         }
-    }
-}
-
-impl<V: Clone + Send + Sync + 'static> TransferStore for MemoryStore<V> {
-    fn remove(&self, object: ObjId) -> Option<V> {
-        self.values.remove(&object).map(|entry| entry.1)
-    }
-    fn install(&self, object: ObjId, value: Option<V>) {
-        match value {
-            Some(value) => self.values.insert(object, value),
-            None => self.remove(object),
-        };
     }
 }

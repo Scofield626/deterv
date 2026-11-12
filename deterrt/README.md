@@ -2,52 +2,50 @@
 
 A standalone Rust crate for the common PES lifecycle: the `DeterRt` trait, a local
 and a remote implementation, and the payload-free VDP interface they differ in.
-There are no model traits, ghost state, Verus changes, or connections to the
-existing runtimes.
+The remote implementation follows Remora's primary and proxy. There are no model
+traits, ghost state, Verus changes, or connections to the existing runtimes.
 
 ```text
-planner.register(task, worker) -> AssignedTask
-runtime.dispatch(job)          -> TaskHandle
-    worker path, run_task:
-    await_deps -> run -> signal
-handle.join()                  -> Completion
+runtime.dispatch(task) -> TaskHandle
+    planner:  next log position, versions, worker
+    worker:   run_task = await_deps -> run -> signal
+handle.join()          -> Completion
 ```
 
-The planner owns the order, version assignment, and placement; it never waits for
-execution and shares no state with the workers. `DeterRt<T>` has one required
-method, `dispatch`, which sends the assigned task to its worker; the caller
-retains only the handle. A backend chooses two things:
+`DeterRt<T>` has one required method, `dispatch`. It appends the task to the log
+and sends it to a worker in the same call, so tasks are sent in log order: the
+order of `dispatch` calls. Each runtime owns its planner, which assigns the
+versions and the worker and shares no state with the workers. A backend chooses
+two things:
 
 - how a task reaches its worker: `Local` spawns it on the executor threads;
-  `Remote` sends it to the worker's inbox, and the worker spawns it on its own
-  executor threads and returns the completion;
+  `Remote` sends it with its plan to the worker's task queue, and the worker
+  spawns it on its own executor threads and returns the completion;
 - how an input becomes ready at a worker: its VDP type.
 
 Every worker then runs the task through the same private `run_task`, which no
 backend can replace:
 
 - `await_deps` starts `wait` for every input version, then awaits them all;
-- `run` executes the body against a restricted read view and applies its writes;
+- `run` reads every input, runs the body on them, and commits every declared
+  object at its output version;
 - `signal` calls `signal` for each successor version.
-
-An assigned task is not cloneable and carries one immutable plan. Dispatch it on
-the runtime that was constructed with its planner; this is not checked.
 
 ## Interfaces
 
 - [DeterRt](src/lib.rs): the trait and its one method, `dispatch`.
 - [Task types](src/task.rs): `DeterTask` and its read view, the `TaskPlan` the
-  planner fixes, and what `register`, `dispatch`, and `join` return.
+  planner fixes, and what `dispatch` and `join` return.
+- [Planner](src/planner.rs): versions, placement, and each input's source.
 - [Worker](src/lifecycle.rs): one store, one VDP instance, and the three worker steps.
 - [VersionedDependencyPassing](src/vdp.rs): only `wait(d)` and `signal(d)`.
   No object value or serialized payload crosses this interface.
-- [Stores](src/store.rs): `CommitStore` is what a task execution needs: read, and
-  apply ordered writes. `TransferStore` extends it with remove and install, which
-  only a transfer between workers calls. `MemoryStore` implements both.
+- [CommitStore](src/store.rs): each object's value with its version. `read`
+  returns both and `commit` stores both. A task execution and a transfer use the
+  same two operations. `MemoryStore` implements it.
 
 Async trait operations return `impl Future + Send` so a generic worker can use
-Tokio's executor without an async-trait dependency. Errors cover invalid
-registration, undeclared writes, and worker task failure.
+Tokio's executor without an async-trait dependency.
 
 ## Same semantics, different placement
 
@@ -55,41 +53,56 @@ Both backends use one planner and one `run_task`; `dispatch` and the VDP differ.
 
 | | Local | Remote |
 |---|---|---|
-| Planner | Sequential registration | Same sequential registration |
+| Planner | Log order, one worker | Log order, a worker chosen by `Placement` |
 | Worker | One store shared by executor threads | One independent store per worker |
 | `dispatch` | Spawn on the executor threads | Send the task and its plan to the worker, which spawns it |
-| `wait` | Local notification | Request the input if the planner placed its source elsewhere, then wait locally |
+| `wait` | Local notification | Request the input if another worker produces it, then wait locally |
 | `signal` | Signal local successors | Signal local successors |
-| Transfer | Unnecessary | Wait at source, remove value, deliver, install, signal destination |
+| Transfer | Unnecessary | Wait at source, read and send a copy, commit at destination, signal destination |
 
 A worker is a store/readiness domain, not an individual executor thread. The
-local runtime has worker ID `0`; remote worker IDs are store indices. Initial
-ownership is supplied when constructing the runtime, including absent objects.
+local runtime has one worker; remote worker IDs are store indices.
 
-Registration assigns each object's predecessor and successor `v + 1`, starting
-at the repository's initial version `2`. Every declared access advances once,
-including readers. Versions are per object, not transaction-wide maxima. A
-failed registration leaves the planner unchanged. The task's complete footprint
-is fixed at registration. A body that returns a write outside it fails with
-`UndeclaredAccess`: none of its writes are applied, and its successors proceed. A read outside it panics.
+**Versions.** Objects are not declared up front. The planner starts an object at
+the repository's initial version `2` on its first access and assigns each access
+the predecessor `v` and successor `v + 1`. Every declared access advances once,
+including readers. Versions are per object, not transaction-wide maxima. A task
+that declares an object twice is rejected and takes no log position.
 
-Remote VDP wraps local VDP: `wait` requests an input whose source the planner
-recorded as another worker, then waits locally. Each dependency in a plan names
-that source; the plan arrives with the dispatched task, and the worker records
-its sources before spawning it. A task's inputs are requested together.
+**Placement.** `Placement::MostInputs` picks the worker that produced the most of
+the task's inputs and breaks ties round robin; `Placement::RoundRobin` takes
+turns. Each dependency in the plan names the worker that produced its input,
+unless that is the task's own worker.
 
-A transfer has two ends. At the source, a Fetch waits locally, removes the
-object, and sends Deliver; it runs as its own task, so it can wait for a producer
-that is not dispatched yet without blocking the inbox. At the destination, a
-Deliver installs the object and then signals locally, inside the message loop.
-An absent value transfers as `None`. Producer completion alone never makes
-another worker ready.
+**Stores.** Every worker's store starts with the same objects at the initial
+version, so the initial version is ready everywhere and is never waited for or
+fetched. An object never committed is absent at the initial version. Before the
+body runs, the worker checks that its store holds every input at its assigned
+version. If not, the task fails with `MissingInput`: the body does not run,
+nothing is committed, and its successors are signaled; they fail the same check.
+A body that returns a write to an undeclared object fails with
+`UndeclaredAccess`: its writes are dropped, its inputs are committed unchanged at
+their output versions, and its successors proceed. A read outside the footprint
+panics. A completion carries the output and `new_state`, every declared object
+as the task left it.
 
-The remote prototype uses queued messages **between independent stores in one
-process**. It exercises the remote protocol without adding a network framework
-or wiring Remora TCP. Serialization and cross-process execution are later work.
-Values move without encoding and all workers share one Tokio runtime, so Remote
-timings are not comparable to Remora's.
+**Transfers.** Remote VDP wraps local VDP: `wait` requests an input that another
+worker produces, then waits locally. The plan arrives with the dispatched task,
+and the worker records its sources before spawning it. A task's inputs are
+requested together. At the source, a Fetch waits locally, reads the object, and
+sends a copy with Deliver; the source keeps its copy. It runs as its own task, so
+it can wait for a producer that has not run yet. If the source holds another
+version, it sends nothing and the requester stays waiting. At the destination, a
+Deliver commits the object at its version and then signals locally, inside the
+message loop. An absent object transfers as `None`. Producer completion alone
+never makes another worker ready.
+
+**Transport.** Each worker has a task queue from the dispatcher and a bounded
+channel for transfers from other workers, as a Remora proxy has a primary
+connection and proxy connections. Both are **in one process**: there is no TCP
+and no serialization, and all workers share one Tokio runtime, so Remote timings
+are not comparable to Remora's. The task queue is unbounded because `dispatch`
+does not wait.
 
 ## Run
 
@@ -100,13 +113,14 @@ cargo run --manifest-path deterrt/Cargo.toml --example chain
 
 The [example](examples/chain.rs) runs one generic caller against both backends.
 Construct `Remote` and dispatch tasks inside a Tokio runtime.
-Tests compare results across placements and reversed dispatch, exercise requests
-before production, inputs requested together, and both notification orders, and
-cover absent objects, readers, empty footprints, undeclared writes, and invalid
-registrations.
+Tests compare results across placements, and cover both placement policies, a
+request that precedes production, inputs requested together, copied transfers,
+both notification orders, absent objects, readers, empty footprints, undeclared
+writes, and missing input versions.
 
 This is a failure-free protocol prototype. Tasks must be deterministic, stores
 must honor their contracts, and no external writer may bypass the runtime. VDP
-expects exactly one signal and waiter per name at a worker. Panics and dropped
-assigned jobs do not signal successors; dependents can remain waiting. Join outstanding work before dropping `Remote`, which stops its message
-handlers. There is no retry, duplicate-message, recovery, or durability protocol.
+expects exactly one signal and waiter per name at a worker. A panicking task does
+not signal its successors; dependents can remain waiting. Join outstanding work
+before dropping `Remote`, which stops its message handlers. There is no retry,
+duplicate-message, recovery, or durability protocol.
