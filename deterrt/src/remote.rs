@@ -2,11 +2,12 @@
 //! per store, as a Remora proxy. Messages go over in-process Tokio channels: no TCP and no
 //! serialization.
 use crate::planner::{Placement, Planner};
-use crate::task::{Completion, DeterTask, TaskHandle, TaskPlan};
+use crate::task::{Assigned, Completion, DeterTask, Plan, Sent, TaskHandle};
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
-use crate::{CommitStore, DeterRt, Error, ObjectVersion, WorkerId};
+use crate::{CommitStore, DeterRt, Error, Node, ObjectVersion, Worker, WorkerId};
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
+use std::marker::PhantomData;
 use std::sync::Arc;
 use tokio::sync::mpsc::{self, Receiver, Sender, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
@@ -16,20 +17,19 @@ const CHANNEL_SIZE: usize = 100_000;
 
 /// The dispatcher of one independent store per worker. It holds no store. Join dispatched
 /// tasks before dropping it: dropping stops the workers' handlers.
-pub struct Remote<T: DeterTask> {
+pub struct Remote<S, T: DeterTask> {
     planner: Planner,
     /// Each worker's queue of dispatched tasks, in log order.
     tasks: Vec<UnboundedSender<Dispatched<T>>>,
     handlers: Vec<JoinHandle<()>>,
+    /// The workers' store type.
+    stores: PhantomData<fn() -> S>,
 }
 
-impl<T: DeterTask> Remote<T> {
+impl<S: CommitStore<Value = T::Value>, T: DeterTask> Remote<S, T> {
     /// Worker IDs are store indices. Every store must start with the same objects, with no
     /// out-of-band writes. Call inside a Tokio runtime; this starts the workers' handlers.
-    pub fn new<S: CommitStore<Value = T::Value>>(
-        stores: Vec<Arc<S>>,
-        placement: Placement,
-    ) -> Self {
+    pub fn new(stores: Vec<Arc<S>>, placement: Placement) -> Self {
         assert!(!stores.is_empty(), "a remote runtime needs a worker");
         let planner = Planner::new(stores.len(), placement);
         let (network, inboxes): (Vec<_>, Vec<_>) =
@@ -45,30 +45,31 @@ impl<T: DeterTask> Remote<T> {
             planner,
             tasks,
             handlers,
+            stores: PhantomData,
         }
     }
 }
 
-impl<T: DeterTask> DeterRt<T> for Remote<T> {
-    type Vdp = RemoteVdp<T::Value>;
+impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Remote<S, T> {
+    type Worker = Node<S, RemoteVdp<S::Value>>;
 
-    fn assign_versions(&mut self, task: &T) -> Result<Arc<TaskPlan>, Error> {
+    fn assign_versions(&mut self, task: &T) -> Result<Plan<Assigned>, Error> {
         self.planner.assign_versions(task.accesses())
     }
 
-    /// Send the task and its plan to its worker.
-    fn dispatch(&mut self, task: T) -> Result<TaskHandle<T>, Error> {
-        let plan = self.assign_versions(&task)?;
+    /// Put the task and its plan on its worker's queue.
+    fn send(&mut self, plan: Plan<Assigned>, task: T) -> TaskHandle<T> {
+        let plan = self.planner.send(plan);
         let (done, completion) = oneshot::channel();
         let to = plan.worker;
         if self.tasks[to].send((plan, task, done)).is_err() {
             panic!("worker {to} stopped");
         }
-        Ok(TaskHandle(completion))
+        TaskHandle(completion)
     }
 }
 
-impl<T: DeterTask> Drop for Remote<T> {
+impl<S, T: DeterTask> Drop for Remote<S, T> {
     fn drop(&mut self) {
         // A transfer handler holds a sender to its own inbox, so it never ends on its own.
         for handler in &self.handlers {
@@ -78,11 +79,7 @@ impl<T: DeterTask> Drop for Remote<T> {
 }
 
 /// A task and its plan as they reach the worker, and where its completion returns.
-type Dispatched<T> = (
-    Arc<TaskPlan>,
-    T,
-    oneshot::Sender<Result<Completion<T>, Error>>,
-);
+type Dispatched<T> = (Plan<Sent>, T, oneshot::Sender<Result<Completion<T>, Error>>);
 
 /// Sent between workers. `None` carries an absent object.
 enum Message<V> {
@@ -100,24 +97,24 @@ fn serve<S: CommitStore, T: DeterTask<Value = S::Value>>(
     mut tasks: UnboundedReceiver<Dispatched<T>>,
     mut inbox: Receiver<Message<S::Value>>,
 ) -> [JoinHandle<()>; 2] {
-    let vdp = Arc::new(RemoteVdp {
+    let vdp = RemoteVdp {
         id,
         local: LocalVdp::default(),
         sources: DashMap::default(),
         network,
-    });
-    let worker = (store.clone(), vdp.clone());
+    };
+    let worker = Arc::new(Node { store, vdp });
+    let target = worker.clone();
     // Record the plan's sources, then spawn the task.
     let tasks = tokio::spawn(async move {
         while let Some((plan, task, done)) = tasks.recv().await {
-            let (store, vdp) = worker.clone();
             for dep in &plan.dependencies {
                 if let Some(source) = dep.source {
-                    vdp.sources.insert(dep.input, source);
+                    target.vdp.sources.insert(dep.input, source);
                 }
             }
-            let run = async move { Remote::run_task(&*store, &vdp, plan, task).await };
-            tokio::spawn(async move { done.send(run.await) });
+            let worker = target.clone();
+            tokio::spawn(async move { done.send(worker.run_task(plan, task).await) });
         }
     });
     let transfers = tokio::spawn(async move {
@@ -127,19 +124,20 @@ fn serve<S: CommitStore, T: DeterTask<Value = S::Value>>(
                 // nothing if the store holds another version; the requester stays waiting. It
                 // runs as its own task, so it can wait for a producer that has not run yet.
                 Message::Fetch(from, dependency) => {
-                    let (store, vdp) = (store.clone(), vdp.clone());
+                    let worker = worker.clone();
                     tokio::spawn(async move {
-                        vdp.local.wait(dependency).await;
-                        let (version, value) = store.read(dependency.object);
+                        worker.vdp.local.wait(dependency).await;
+                        let (version, value) = worker.store.read(dependency.object);
                         if version == dependency.version {
-                            vdp.send(from, Message::Deliver(dependency, value)).await;
+                            let copy = Message::Deliver(dependency, value);
+                            worker.vdp.send(from, copy).await;
                         }
                     });
                 }
                 // At the requester: store the copy, then signal locally.
                 Message::Deliver(dependency, value) => {
-                    store.commit(&[(dependency, value)]);
-                    vdp.local.signal(dependency);
+                    worker.store.commit(&[(dependency, value)]);
+                    worker.vdp.local.signal(dependency);
                 }
             }
         }

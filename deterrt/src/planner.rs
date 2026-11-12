@@ -1,7 +1,6 @@
-use crate::task::{Dependency, TaskPlan};
+use crate::task::{Assigned, Dependency, Plan, Sent, TaskPlan};
 use crate::{Error, ObjId, ObjectVersion, WorkerId, INITIAL_VERSION};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// How the planner picks a task's worker.
 #[derive(Clone, Copy, Debug)]
@@ -18,6 +17,8 @@ pub(crate) struct Planner {
     workers: usize,
     placement: Placement,
     next_task: u64,
+    /// How many plans were sent.
+    sent: u64,
     /// Each accessed object's latest version and the worker that produces it.
     latest: HashMap<ObjId, (u64, WorkerId)>,
 }
@@ -28,12 +29,13 @@ impl Planner {
             workers,
             placement,
             next_task: 0,
+            sent: 0,
             latest: HashMap::new(),
         }
     }
 
     /// Validation precedes mutation: rejected registration leaves the planner unchanged.
-    pub(crate) fn assign_versions(&mut self, accesses: &[ObjId]) -> Result<Arc<TaskPlan>, Error> {
+    pub(crate) fn assign_versions(&mut self, accesses: &[ObjId]) -> Result<Plan<Assigned>, Error> {
         let mut dependencies: Vec<Dependency> = Vec::new();
         let mut produced = vec![0; self.workers];
         for &object in accesses {
@@ -78,6 +80,13 @@ impl Planner {
             dependencies,
         };
         self.next_task += 1;
-        Ok(Arc::new(plan))
+        Ok(Plan::new(plan))
+    }
+
+    /// Plans are sent in log order: `plan` must be the earliest one not sent yet.
+    pub(crate) fn send(&mut self, plan: Plan<Assigned>) -> Plan<Sent> {
+        assert_eq!(plan.invocation, self.sent, "tasks are sent in log order");
+        self.sent += 1;
+        plan.next()
     }
 }

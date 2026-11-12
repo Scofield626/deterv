@@ -164,6 +164,16 @@ async fn round_robin_takes_turns_and_most_inputs_follows_the_producers() {
     }
 }
 
+#[tokio::test]
+#[should_panic(expected = "tasks are sent in log order")]
+async fn a_plan_is_not_sent_before_an_earlier_one() {
+    let mut runtime = Local::new(genesis());
+    let (first, second) = (Task::read(&[1]), Task::read(&[1]));
+    let _earlier = runtime.assign_versions(&first).unwrap();
+    let later = runtime.assign_versions(&second).unwrap();
+    let _ = runtime.send(later, second);
+}
+
 struct BadWrite;
 impl DeterTask for BadWrite {
     type Value = i64;

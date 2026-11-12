@@ -1,40 +1,39 @@
 use crate::planner::{Placement, Planner};
-use crate::task::{DeterTask, TaskHandle, TaskPlan};
+use crate::task::{Assigned, DeterTask, Plan, TaskHandle};
 use crate::vdp::LocalVdp;
-use crate::{CommitStore, DeterRt, Error};
+use crate::{CommitStore, DeterRt, Error, Node, Worker};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
 /// One worker with one store. An input is ready once its producer signals.
 pub struct Local<S> {
     planner: Planner,
-    store: Arc<S>,
-    vdp: Arc<LocalVdp>,
+    worker: Arc<Node<S, LocalVdp>>,
 }
 
 impl<S: CommitStore> Local<S> {
     pub fn new(store: Arc<S>) -> Self {
+        let vdp = LocalVdp::default();
         Self {
             planner: Planner::new(1, Placement::RoundRobin),
-            store,
-            vdp: Arc::default(),
+            worker: Arc::new(Node { store, vdp }),
         }
     }
 }
 
 impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Local<S> {
-    type Vdp = LocalVdp;
+    type Worker = Node<S, LocalVdp>;
 
-    fn assign_versions(&mut self, task: &T) -> Result<Arc<TaskPlan>, Error> {
+    fn assign_versions(&mut self, task: &T) -> Result<Plan<Assigned>, Error> {
         self.planner.assign_versions(task.accesses())
     }
 
     /// Spawn the task on Tokio.
-    fn dispatch(&mut self, task: T) -> Result<TaskHandle<T>, Error> {
-        let plan = self.assign_versions(&task)?;
+    fn send(&mut self, plan: Plan<Assigned>, task: T) -> TaskHandle<T> {
+        let plan = self.planner.send(plan);
         let (done, completion) = oneshot::channel();
-        let (store, vdp) = (self.store.clone(), self.vdp.clone());
-        tokio::spawn(async move { done.send(Self::run_task(&*store, &vdp, plan, task).await) });
-        Ok(TaskHandle(completion))
+        let worker = self.worker.clone();
+        tokio::spawn(async move { done.send(worker.run_task(plan, task).await) });
+        TaskHandle(completion)
     }
 }

@@ -1,6 +1,8 @@
 //! A task from dispatch to completion: its body, its plan, and the values that pass through
 //! `dispatch` and `join`.
 use crate::{Error, ObjId, ObjectVersion, WorkerId};
+use std::marker::PhantomData;
+use std::ops::Deref;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
@@ -33,6 +35,47 @@ pub struct TaskPlan {
     pub invocation: u64,
     pub worker: WorkerId,
     pub dependencies: Vec<Dependency>,
+}
+
+/// A task's plan at one stage of its life. Each step takes the plan at one stage and returns
+/// it at the next, and a plan cannot be copied, so the steps of one task cannot run out of
+/// order or twice. A step that takes the wrong stage does not compile:
+///
+/// ```compile_fail
+/// use deterrt::{DeterTask, Plan, Sent, Worker};
+/// fn run_before_await<T: DeterTask>(worker: &impl Worker<T>, plan: Plan<Sent>, task: &T) {
+///     worker.run(plan, task);
+/// }
+/// ```
+#[must_use = "a plan that is dropped leaves the task's successors waiting"]
+pub struct Plan<Stage>(pub(crate) Arc<TaskPlan>, PhantomData<Stage>);
+
+/// `assign_versions` returned the plan; `send` takes it.
+pub enum Assigned {}
+/// `send` passed the plan to its worker; `await_deps` takes it.
+pub enum Sent {}
+/// `await_deps` returned the plan; `run` takes it.
+pub enum Ready {}
+/// `run` returned the plan; `signal` takes it.
+pub enum Committed {}
+
+impl Plan<Assigned> {
+    pub(crate) fn new(plan: TaskPlan) -> Self {
+        Self(Arc::new(plan), PhantomData)
+    }
+}
+
+impl<Stage> Plan<Stage> {
+    pub(crate) fn next<Next>(self) -> Plan<Next> {
+        Plan(self.0, PhantomData)
+    }
+}
+
+impl<Stage> Deref for Plan<Stage> {
+    type Target = TaskPlan;
+    fn deref(&self) -> &TaskPlan {
+        &self.0
+    }
 }
 
 /// A declared object's value, `None` if absent, at a version.

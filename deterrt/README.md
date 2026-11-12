@@ -6,44 +6,53 @@ payload-free VDP interface they differ in. The remote implementation follows
 Remora's primary and proxy. There are no model traits, ghost state, Verus
 changes, or connections to the existing runtimes.
 
-`DeterRt<T>` lists the steps of one task, in order:
+Two traits list the steps of one task, in order. `DeterRt<T>` is the runtime as
+its caller sees it, and names the `Worker` type it sends tasks to:
 
-| Step | Method | Runs at | Written by |
+| Step | Method | Trait | Written by |
 |---|---|---|---|
-| 1 | `assign_versions` | dispatcher | each backend, by calling its planner |
-| 2 | `dispatch` | dispatcher | each backend |
-| 3 | `await_deps` | worker | the trait |
-| 4 | `run` | worker | the trait |
-| 5 | `signal` | worker | the trait |
-| 3 to 5 | `run_task` | worker | the trait |
-| 6 | `join` | caller | the trait |
+| 1 | `assign_versions` | `DeterRt` | each backend, by calling its planner |
+| 2 | `send` | `DeterRt` | each backend |
+| 1, 2 | `dispatch` | `DeterRt` | the trait |
+| 3 | `await_deps` | `Worker` | the trait |
+| 4 | `run` | `Worker` | the trait |
+| 5 | `signal` | `Worker` | the trait |
+| 3 to 5 | `run_task` | `Worker` | the trait |
+| 6 | `join` | `DeterRt` | the trait |
 
-`dispatch` assigns versions and sends the task to a worker in the same call, so
-tasks are sent in log order: the order of `dispatch` calls. Each runtime owns its
-planner, which shares no state with the workers. A backend chooses two things:
+**The order is in the types.** A task's plan moves through the steps as
+`Plan<Assigned>`, `Plan<Sent>`, `Plan<Ready>`, `Plan<Committed>`. Each step takes
+the plan at one stage and returns it at the next, and a plan cannot be copied.
+So `run` before `await_deps`, `signal` before `run`, a send without an
+assignment, or any step twice does not compile. Only the crate can build a plan
+or advance its stage, so an implementation outside it cannot replace steps 3 to
+5 with its own.
 
-- `dispatch`, how a task reaches its worker and where it runs: `Local` spawns
-  it; `Remote` sends it with its plan to the worker's task queue, and the worker
-  records the plan's sources, spawns it, and returns the completion. All workers
-  share one Tokio runtime;
-- `Vdp`, how an input becomes ready at a worker.
+**Log order.** `dispatch` assigns versions and sends in one call, so tasks are
+sent in the order of `dispatch` calls. A caller that uses the two steps by hand
+and sends a later plan before an earlier one gets a panic from `send`.
 
-Every worker then runs the task through `run_task`:
+A backend chooses two things:
+
+- `DeterRt::send`, how a task reaches its worker and where it runs: `Local`
+  spawns it; `Remote` puts it with its plan on the worker's task queue, and the
+  worker records the plan's sources, spawns it, and returns the completion. All
+  workers share one Tokio runtime;
+- `Worker::Vdp`, how an input becomes ready at a worker.
+
+Both backends use the same worker type, `Node`: one address space with a store
+and a VDP. Every worker runs a task through `run_task`:
 
 - `await_deps` starts `wait` for every input version, then awaits them all;
 - `run` reads every input, runs the body on them, and commits every declared
   object at its output version;
 - `signal` calls `signal` for each output version.
 
-Steps 3 to 6 have their bodies in the trait. Rust lets an implementation
-replace a provided method, so "the same for every backend" is a convention that
-`Local` and `Remote` follow, not something the compiler enforces.
-
 ## Interfaces
 
-- [DeterRt](src/lib.rs): the trait, with every step of the lifecycle.
+- [DeterRt and Worker](src/lib.rs): the two traits, with every step of the lifecycle.
 - [Task types](src/task.rs): `DeterTask` and its read view, the `TaskPlan` the
-  planner fixes, and what `dispatch` and `join` return.
+  planner fixes, its staged form `Plan`, and what `dispatch` and `join` return.
 - [Planner](src/planner.rs): versions, placement, and each input's source.
 - [VersionedDependencyPassing](src/vdp.rs): only `wait(d)` and `signal(d)`.
   No object value or serialized payload crosses this interface.
@@ -128,7 +137,7 @@ cargo run --manifest-path deterrt/Cargo.toml --example chain
 
 Use Rust 1.85 or later. The [example](examples/chain.rs) runs one generic caller
 against both backends. Call `Remote::new` and `Local::dispatch` inside a Tokio
-runtime. A `Remote<T>` runs one task type `T`: its task queues carry the task
+runtime. A `Remote<S, T>` runs one task type `T`: its task queues carry the task
 itself, as a Remora primary sends a transaction.
 
 This is a failure-free protocol prototype. Tasks must be deterministic, stores
