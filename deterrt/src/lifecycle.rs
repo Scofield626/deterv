@@ -83,7 +83,7 @@ impl<S: CommitStore, D: VersionedDependencyPassing> Worker<S, D> {
     /// Wait until every input is installed and exclusively usable here.
     pub(crate) async fn await_deps(&self, plan: &TaskPlan) {
         for dep in &plan.dependencies {
-            self.dependencies.wait(dep.input, dep.source).await;
+            self.dependencies.wait(dep.input).await;
             self.resident.check(dep.input);
         }
     }

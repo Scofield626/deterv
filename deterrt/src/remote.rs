@@ -1,5 +1,6 @@
 //! Remote execution over independent stores and queued Fetch/Deliver messages. The transport in
 //! this standalone prototype is in-process; no existing Remora networking is wired here.
+use crate::planner::Sources;
 use crate::store::ResidentStore;
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
 use crate::{
@@ -26,6 +27,7 @@ pub struct RemoteVdp<S: TransferStore> {
     id: WorkerId,
     local: LocalVdp,
     resident: Arc<ResidentStore<S>>,
+    sources: Sources,
     network: Arc<Vec<UnboundedSender<Message<S::Value>>>>,
 }
 
@@ -38,7 +40,7 @@ impl<S: TransferStore> RemoteVdp<S> {
 
     async fn fetch(&self, dependency: ObjectVersion, destination: WorkerId) {
         // A request can precede its producer. This wait consumes source-side readiness.
-        self.local.wait(dependency, self.id).await;
+        self.local.wait(dependency).await;
         let value = self.resident.take(dependency);
         self.send(destination, Message::Deliver { dependency, value });
     }
@@ -50,8 +52,9 @@ impl<S: TransferStore> RemoteVdp<S> {
 }
 
 impl<S: TransferStore> VersionedDependencyPassing for RemoteVdp<S> {
-    async fn wait(&self, dependency: ObjectVersion, source: WorkerId) {
-        if source != self.id {
+    async fn wait(&self, dependency: ObjectVersion) {
+        let source = self.sources.lock().unwrap().remove(&dependency);
+        if let Some(source) = source {
             let destination = self.id;
             self.send(
                 source,
@@ -61,7 +64,7 @@ impl<S: TransferStore> VersionedDependencyPassing for RemoteVdp<S> {
                 },
             );
         }
-        self.local.wait(dependency, self.id).await;
+        self.local.wait(dependency).await;
     }
     fn signal(&self, dependency: ObjectVersion) {
         self.local.signal(dependency);
@@ -91,6 +94,7 @@ impl<S: TransferStore> Remote<S> {
                 id,
                 local: LocalVdp::initial(&objects),
                 resident: resident.clone(),
+                sources: planner.sources.clone(),
                 network: network.clone(),
             };
             workers.push(Arc::new(Worker {

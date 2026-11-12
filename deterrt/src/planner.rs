@@ -2,7 +2,7 @@ use crate::{AssignedTask, DeterTask, Error, ObjId, ObjectVersion, WorkerId, INIT
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -15,9 +15,11 @@ pub struct InvocationId {
 pub struct Dependency {
     pub input: ObjectVersion,
     pub output: ObjectVersion,
-    /// Where the predecessor will be produced, or where the initial version resides.
-    pub source: WorkerId,
 }
+
+/// For each input whose consumer runs on another worker: the worker that produces it, or
+/// that holds the initial version. The planner adds entries; the consumer's `wait` takes them.
+pub(crate) type Sources = Arc<Mutex<HashMap<ObjectVersion, WorkerId>>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskPlan {
@@ -32,12 +34,13 @@ impl TaskPlan {
     }
 }
 
-/// Owned by the sequential dispatcher/coordinator. No worker mutates it.
+/// Owned by the sequential dispatcher/coordinator. Workers only take entries from `sources`.
 pub struct Planner {
     pub(crate) run: u64,
     workers: usize,
     next_task: u64,
     latest: HashMap<ObjId, (u64, WorkerId)>,
+    pub(crate) sources: Sources,
 }
 
 impl Planner {
@@ -57,6 +60,7 @@ impl Planner {
             workers,
             next_task: 0,
             latest,
+            sources: Sources::default(),
         })
     }
 
@@ -74,17 +78,17 @@ impl Planner {
             if dependencies.iter().any(|d| d.input.object == object) {
                 return Err(Error::DuplicateObject(object));
             }
-            let &(version, source) = self
+            let version = self
                 .latest
                 .get(&object)
-                .ok_or(Error::UnknownObject(object))?;
+                .ok_or(Error::UnknownObject(object))?
+                .0;
             dependencies.push(Dependency {
                 input: ObjectVersion { object, version },
                 output: ObjectVersion {
                     object,
                     version: version + 1,
                 },
-                source,
             });
         }
         let plan = Arc::new(TaskPlan {
@@ -95,10 +99,15 @@ impl Planner {
             worker,
             dependencies,
         });
+        let mut sources = self.sources.lock().unwrap();
         for dep in &plan.dependencies {
-            self.latest
-                .insert(dep.input.object, (dep.output.version, worker));
+            let latest = (dep.output.version, worker);
+            let previous = self.latest.insert(dep.input.object, latest);
+            if let Some((_, source)) = previous.filter(|p| p.1 != worker) {
+                sources.insert(dep.input, source);
+            }
         }
+        drop(sources);
         self.next_task += 1;
         Ok(AssignedTask { plan, task })
     }

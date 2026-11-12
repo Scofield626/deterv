@@ -1,16 +1,15 @@
 //! Payload-free dependency passing: only `wait` and `signal`. Each name has one signal and one
 //! waiter at a worker, and either may arrive first.
 pub use crate::remote::RemoteVdp;
-use crate::{ObjId, ObjectVersion, WorkerId, INITIAL_VERSION};
+use crate::{ObjId, ObjectVersion, INITIAL_VERSION};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 pub trait VersionedDependencyPassing: Send + Sync + 'static {
-    /// Returns once `dependency`, produced at worker `source`, is installed and ready here.
     // Spelling out the returned future keeps it Send for generic Tokio worker code.
-    fn wait(&self, dependency: ObjectVersion, source: WorkerId) -> impl Future<Output = ()> + Send;
+    fn wait(&self, dependency: ObjectVersion) -> impl Future<Output = ()> + Send;
     fn signal(&self, dependency: ObjectVersion);
 }
 
@@ -43,7 +42,7 @@ impl LocalVdp {
 }
 
 impl VersionedDependencyPassing for LocalVdp {
-    async fn wait(&self, dependency: ObjectVersion, _: WorkerId) {
+    async fn wait(&self, dependency: ObjectVersion) {
         self.notification(dependency).notified().await;
         self.signals.lock().unwrap().remove(&dependency);
     }

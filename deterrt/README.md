@@ -32,7 +32,7 @@ both the runtime instance and invocation, including tasks with no accesses.
 - [DeterRt](src/lib.rs): `Store`, `Vdp`, `workers`, and the provided lifecycle.
 - [DeterTask and Worker](src/lifecycle.rs): declared accesses, task execution, and
   the three worker steps.
-- [VersionedDependencyPassing](src/vdp.rs): only `wait(d, source)` and `signal(d)`.
+- [VersionedDependencyPassing](src/vdp.rs): only `wait(d)` and `signal(d)`.
   No object value or serialized payload crosses this interface.
 - [Stores](src/store.rs): `CommitStore` reads and applies ordered writes;
   `TransferStore` additionally removes and installs values for remote execution.
@@ -49,7 +49,7 @@ Both backends use one planner and one `run_task`; only `Vdp` differs.
 |---|---|---|
 | Planner | Sequential registration | Same sequential registration |
 | Worker | One store shared by executor threads | One independent store per worker |
-| `Vdp::wait` | Local notification | Request the source if it is another worker, then wait locally |
+| `Vdp::wait` | Local notification | Request the input if the planner placed its source elsewhere, then wait locally |
 | `Vdp::signal` | Signal local successors | Signal local successors |
 | Transfer | Unnecessary | Wait at source, remove value, deliver, install, signal destination |
 
@@ -65,10 +65,10 @@ is fixed at registration. A body that returns a write outside it fails with
 `UndeclaredAccess`: none of its writes are applied, its versions still advance,
 and its successors proceed. A read outside it panics.
 
-Remote VDP wraps local VDP: `wait` requests an input held at another worker,
-then waits locally. Inputs are requested one at a time. Fetch handlers run
-independently so a request can wait for a future producer without blocking
-incoming deliveries.
+Remote VDP wraps local VDP: `wait` requests an input whose source the planner
+recorded as another worker, then waits locally. Inputs are requested one at a
+time. Fetch handlers run independently so a request can wait for a future
+producer without blocking incoming deliveries.
 The source consumes readiness before removing state; the destination installs
 state before signaling the same version. An absent value transfers as `None`.
 Producer completion alone never makes another worker ready.
