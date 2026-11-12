@@ -1,7 +1,7 @@
 //! Payload-free dependency passing: only `wait` and `signal`. Each name has one signal and one
 //! waiter at a worker, and either may arrive first.
 pub use crate::remote::RemoteVdp;
-use crate::{ObjectVersion, INITIAL_VERSION};
+use crate::{ObjectVersion, WorkerId, INITIAL_VERSION};
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
 use std::future::Future;
@@ -9,7 +9,9 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 
 pub trait VersionedDependencyPassing: Send + Sync + 'static {
-    fn wait(&self, dependency: ObjectVersion) -> impl Future<Output = ()>;
+    /// `source` is the worker that produces `dependency`, if it is not this one.
+    fn wait(&self, dependency: ObjectVersion, source: Option<WorkerId>)
+        -> impl Future<Output = ()>;
     fn signal(&self, dependency: ObjectVersion);
 }
 
@@ -26,7 +28,7 @@ impl LocalVdp {
 
 impl VersionedDependencyPassing for LocalVdp {
     /// Every worker holds the initial version, so only later versions are waited for.
-    async fn wait(&self, dependency: ObjectVersion) {
+    async fn wait(&self, dependency: ObjectVersion, _: Option<WorkerId>) {
         if dependency.version > INITIAL_VERSION {
             self.notification(dependency).notified().await;
             self.signals.remove(&dependency);

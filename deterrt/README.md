@@ -32,8 +32,8 @@ A backend chooses two things:
 
 - `DeterRt::send`, how a task reaches its worker and where it runs: `Local`
   spawns it; `Remote` puts it with its plan on the worker's task queue, and the
-  worker records the plan's sources, spawns it, and returns the completion. All
-  workers share one Tokio runtime;
+  worker spawns it and returns the completion. All workers share one Tokio
+  runtime;
 - `Worker::Vdp`, how an input becomes ready at a worker.
 
 Both backends use the same worker type, `Node`: one address space with a store
@@ -52,7 +52,7 @@ and a VDP. Every worker runs a task through `run_task`:
 - [Planner](src/planner.rs): log positions and versions, for both backends.
 - [Placement](src/placement.rs): for `Remote` only, each task's worker and each
   input's source.
-- [VersionedDependencyPassing](src/vdp.rs): only `wait(d)` and `signal(d)`.
+- [VersionedDependencyPassing](src/vdp.rs): only `wait(d, source)` and `signal(d)`.
   No object value or serialized payload crosses this interface.
 - [CommitStore](src/store.rs): each object's value with its version. `read`
   returns both and `commit` stores both. A task execution and a transfer use the
@@ -102,10 +102,10 @@ their output versions, and its successors proceed. A read outside the footprint
 panics. A completion carries the output and `new_state`, every declared object
 as the task left it.
 
-**Transfers.** Remote VDP wraps local VDP: `wait` requests an input that another
-worker produces, then waits locally. The plan arrives with the dispatched task,
-and the worker records its sources before spawning it. A task's inputs are
-requested together. At the source, a Fetch waits locally, reads the object, and
+**Transfers.** Remote VDP wraps local VDP. `wait` takes the dependency and, from
+the plan, the worker that produces it if that is another worker; it requests
+the input from that worker, then waits locally. A task's inputs are requested
+together. At the source, a Fetch waits locally, reads the object, and
 sends a copy with Deliver; the source keeps its copy. It runs as its own task, so
 it can wait for a producer that has not run yet. If the source holds another
 version, it sends nothing and the requester stays waiting. At the destination, a

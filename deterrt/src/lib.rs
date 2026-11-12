@@ -85,8 +85,8 @@ pub trait Worker<T: DeterTask> {
     /// is awaited, so remote inputs are requested together.
     fn await_deps(&self, plan: &TaskPlan) -> impl Future<Output = ()> {
         async move {
-            let inputs = plan.dependencies.iter().map(|dep| dep.input);
-            join_all(inputs.map(|input| self.vdp().wait(input))).await;
+            let deps = plan.dependencies.iter();
+            join_all(deps.map(|dep| self.vdp().wait(dep.input, dep.source))).await;
         }
     }
 

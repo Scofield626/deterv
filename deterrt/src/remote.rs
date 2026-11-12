@@ -6,8 +6,6 @@ use crate::planner::Planner;
 use crate::task::{Completion, DeterTask, TaskHandle, TaskPlan};
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
 use crate::{CommitStore, DeterRt, Error, Node, ObjectVersion, Worker, WorkerId};
-use dashmap::DashMap;
-use rustc_hash::FxBuildHasher;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -114,19 +112,12 @@ fn serve<S: CommitStore, T: DeterTask<Value = S::Value>>(
     let vdp = RemoteVdp {
         id,
         local: LocalVdp::default(),
-        sources: DashMap::default(),
         network,
     };
     let worker = Arc::new(Node { store, vdp });
     let target = worker.clone();
-    // Record the plan's sources, then spawn the task.
     let tasks = tokio::spawn(async move {
         while let Some((plan, task, done)) = tasks.recv().await {
-            for dep in &plan.dependencies {
-                if let Some(source) = dep.source {
-                    target.vdp.sources.insert(dep.input, source);
-                }
-            }
             let worker = target.clone();
             tokio::spawn(async move { done.send(worker.run_task(plan, task).await) });
         }
@@ -140,7 +131,7 @@ fn serve<S: CommitStore, T: DeterTask<Value = S::Value>>(
                 Message::Fetch(from, dependency) => {
                     let worker = worker.clone();
                     tokio::spawn(async move {
-                        worker.vdp.local.wait(dependency).await;
+                        worker.vdp.local.wait(dependency, None).await;
                         let (version, value) = worker.store.read(dependency.object);
                         if version == dependency.version {
                             let copy = Message::Deliver(dependency, value);
@@ -164,8 +155,6 @@ fn serve<S: CommitStore, T: DeterTask<Value = S::Value>>(
 pub struct RemoteVdp<V> {
     id: WorkerId,
     local: LocalVdp,
-    /// Inputs of this worker's tasks that another worker produces, as their plans arrived.
-    sources: DashMap<ObjectVersion, WorkerId, FxBuildHasher>,
     network: Arc<Vec<Sender<Message<V>>>>,
 }
 
@@ -178,11 +167,11 @@ impl<V: Send + 'static> RemoteVdp<V> {
 }
 
 impl<V: Send + 'static> VersionedDependencyPassing for RemoteVdp<V> {
-    async fn wait(&self, dependency: ObjectVersion) {
-        if let Some((_, source)) = self.sources.remove(&dependency) {
+    async fn wait(&self, dependency: ObjectVersion, source: Option<WorkerId>) {
+        if let Some(source) = source {
             self.send(source, Message::Fetch(self.id, dependency)).await;
         }
-        self.local.wait(dependency).await;
+        self.local.wait(dependency, None).await;
     }
     fn signal(&self, dependency: ObjectVersion) {
         self.local.signal(dependency);
