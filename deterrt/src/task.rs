@@ -42,14 +42,14 @@ pub struct TaskPlan {
 /// order or twice. A step that takes the wrong stage does not compile:
 ///
 /// ```compile_fail
-/// use deterrt::{DeterTask, TaskExecutionPlan, Sent, Worker};
+/// use deterrt::{DeterTask, TaskPlanStaged, Sent, Worker};
 /// fn run_before_await<T: DeterTask>(worker: &impl Worker<T>, task: &T) {
-///     let plan: TaskExecutionPlan<Sent> = todo!();
+///     let plan: TaskPlanStaged<Sent> = todo!();
 ///     worker.run(plan, task);
 /// }
 /// ```
 #[must_use = "a plan that is dropped leaves the task's successors waiting"]
-pub struct TaskExecutionPlan<Stage>(pub(crate) Arc<TaskPlan>, PhantomData<Stage>);
+pub struct TaskPlanStaged<Stage>(pub(crate) Arc<TaskPlan>, PhantomData<Stage>);
 
 /// `assign_versions` returned the plan; `send` takes it.
 pub enum Assigned {}
@@ -60,19 +60,19 @@ pub enum Ready {}
 /// `run` returned the plan; `signal` takes it.
 pub enum Committed {}
 
-impl TaskExecutionPlan<Assigned> {
+impl TaskPlanStaged<Assigned> {
     pub(crate) fn new(plan: TaskPlan) -> Self {
         Self(Arc::new(plan), PhantomData)
     }
 }
 
-impl<Stage> TaskExecutionPlan<Stage> {
-    pub(crate) fn next<Next>(self) -> TaskExecutionPlan<Next> {
-        TaskExecutionPlan(self.0, PhantomData)
+impl<Stage> TaskPlanStaged<Stage> {
+    pub(crate) fn next<Next>(self) -> TaskPlanStaged<Next> {
+        TaskPlanStaged(self.0, PhantomData)
     }
 }
 
-impl<Stage> Deref for TaskExecutionPlan<Stage> {
+impl<Stage> Deref for TaskPlanStaged<Stage> {
     type Target = TaskPlan;
     fn deref(&self) -> &TaskPlan {
         &self.0

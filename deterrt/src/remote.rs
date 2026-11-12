@@ -2,7 +2,7 @@
 //! per store, as a Remora proxy. Messages go over in-process Tokio channels: no TCP and no
 //! serialization.
 use crate::planner::{Placement, Planner};
-use crate::task::{Assigned, Completion, DeterTask, Sent, TaskExecutionPlan, TaskHandle};
+use crate::task::{Assigned, Completion, DeterTask, Sent, TaskHandle, TaskPlanStaged};
 use crate::vdp::{LocalVdp, VersionedDependencyPassing};
 use crate::{CommitStore, DeterRt, Error, Node, ObjectVersion, Worker, WorkerId};
 use dashmap::DashMap;
@@ -53,12 +53,12 @@ impl<S: CommitStore<Value = T::Value>, T: DeterTask> Remote<S, T> {
 impl<S: CommitStore<Value = T::Value>, T: DeterTask> DeterRt<T> for Remote<S, T> {
     type Worker = Node<S, RemoteVdp<S::Value>>;
 
-    fn assign_versions(&mut self, task: &T) -> Result<TaskExecutionPlan<Assigned>, Error> {
+    fn assign_versions(&mut self, task: &T) -> Result<TaskPlanStaged<Assigned>, Error> {
         self.planner.assign_versions(task.accesses())
     }
 
     /// Put the task and its plan on its worker's queue.
-    fn send(&mut self, plan: TaskExecutionPlan<Assigned>, task: T) -> TaskHandle<T> {
+    fn send(&mut self, plan: TaskPlanStaged<Assigned>, task: T) -> TaskHandle<T> {
         let plan = self.planner.send(plan);
         let (done, completion) = oneshot::channel();
         let to = plan.worker;
@@ -80,7 +80,7 @@ impl<S, T: DeterTask> Drop for Remote<S, T> {
 
 /// A task and its plan as they reach the worker, and where its completion returns.
 type Dispatched<T> = (
-    TaskExecutionPlan<Sent>,
+    TaskPlanStaged<Sent>,
     T,
     oneshot::Sender<Result<Completion<T>, Error>>,
 );

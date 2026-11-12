@@ -20,8 +20,8 @@ use std::future::Future;
 use std::sync::Arc;
 pub use store::{CommitStore, MemoryStore};
 pub use task::{
-    Assigned, Committed, Completion, Dependency, DeterTask, Ready, Sent, TaskExecutionPlan,
-    TaskHandle, TaskPlan, TaskView,
+    Assigned, Committed, Completion, Dependency, DeterTask, Ready, Sent, TaskHandle, TaskPlan,
+    TaskPlanStaged, TaskView,
 };
 use vdp::VersionedDependencyPassing;
 
@@ -57,11 +57,11 @@ pub trait DeterRt<T: DeterTask> {
 
     /// Step 1. Give the task the next log position, an input and an output version for each
     /// declared object, and a worker.
-    fn assign_versions(&mut self, task: &T) -> Result<TaskExecutionPlan<Assigned>, Error>;
+    fn assign_versions(&mut self, task: &T) -> Result<TaskPlanStaged<Assigned>, Error>;
 
     /// Step 2. Send the task to the plan's worker, which runs `Worker::run_task`. Panics if
     /// an earlier plan was not sent yet.
-    fn send(&mut self, plan: TaskExecutionPlan<Assigned>, task: T) -> TaskHandle<T>;
+    fn send(&mut self, plan: TaskPlanStaged<Assigned>, task: T) -> TaskHandle<T>;
 
     /// Steps 1 and 2 in order, so tasks are sent in log order: the order of `dispatch` calls.
     fn dispatch(&mut self, task: T) -> Result<TaskHandle<T>, Error> {
@@ -87,8 +87,8 @@ pub trait Worker<T: DeterTask> {
     /// is awaited, so remote inputs are requested together.
     fn await_deps(
         &self,
-        plan: TaskExecutionPlan<Sent>,
-    ) -> impl Future<Output = TaskExecutionPlan<Ready>> {
+        plan: TaskPlanStaged<Sent>,
+    ) -> impl Future<Output = TaskPlanStaged<Ready>> {
         async move {
             let inputs = plan.dependencies.iter().map(|dep| dep.input);
             join_all(inputs.map(|input| self.vdp().wait(input))).await;
@@ -100,9 +100,9 @@ pub trait Worker<T: DeterTask> {
     /// output version. An object the body does not write keeps its value.
     fn run(
         &self,
-        plan: TaskExecutionPlan<Ready>,
+        plan: TaskPlanStaged<Ready>,
         task: &T,
-    ) -> (TaskExecutionPlan<Committed>, Result<Completion<T>, Error>) {
+    ) -> (TaskPlanStaged<Committed>, Result<Completion<T>, Error>) {
         let mut objects = Vec::with_capacity(plan.dependencies.len());
         for dep in &plan.dependencies {
             let (version, value) = self.store().read(dep.input.object);
@@ -134,7 +134,7 @@ pub trait Worker<T: DeterTask> {
 
     /// Step 5. Signal every output version. No store access follows the first signal: a
     /// consumer or a transfer can take over at once.
-    fn signal(&self, plan: TaskExecutionPlan<Committed>) {
+    fn signal(&self, plan: TaskPlanStaged<Committed>) {
         for dep in &plan.dependencies {
             self.vdp().signal(dep.output);
         }
@@ -143,7 +143,7 @@ pub trait Worker<T: DeterTask> {
     /// Steps 3 to 5 in order. A task that fails in `run` still signals.
     fn run_task(
         &self,
-        plan: TaskExecutionPlan<Sent>,
+        plan: TaskPlanStaged<Sent>,
         task: T,
     ) -> impl Future<Output = Result<Completion<T>, Error>> {
         async move {
