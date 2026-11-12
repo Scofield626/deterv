@@ -1,7 +1,7 @@
-# expect: distributed/proxy/mod.rs: invariant not satisfied at end of loop body
-diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
---- a/distributed/proxy/mod.rs
-+++ b/distributed/proxy/mod.rs
+# expect: distributed/proxy/runtime.rs: invariant not satisfied at end of loop body
+diff --git a/distributed/proxy/runtime.rs b/distributed/proxy/runtime.rs
+--- a/distributed/proxy/runtime.rs
++++ b/distributed/proxy/runtime.rs
 @@ -140,7 +140,7 @@
                  }
              } else {

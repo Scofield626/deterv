@@ -15,6 +15,14 @@ use vstd::prelude::*;
 
 verus! {
 
+/// Coordinator-assigned invocation metadata. Initial permissions move only once.
+pub struct Forwarded {
+    pub task_id: TaskId,
+    /// `hints[i]` names the proxy to ask for input `i`; missing entries use a local dependency.
+    pub hints: Vec<Option<usize>>,
+    pub initial: Tracked<IMap<ObjId, Permit>>,
+}
+
 /// Proxy `from` asks for a slot.
 pub struct Request {
     pub obj: ObjId,

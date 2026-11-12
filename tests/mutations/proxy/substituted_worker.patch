@@ -1,13 +1,12 @@
 # expect: distributed/proxy/mod.rs: postcondition not satisfied
-diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
 --- a/distributed/proxy/mod.rs
 +++ b/distributed/proxy/mod.rs
-@@ -199,7 +199,7 @@
-                     ),
-                 )
-             };
--        Some(pool.submit(worker))
-+        Some(pool.submit(|| crate::verified_rt::pool::propagate_panic(String::new())))
+@@ -112,7 +112,7 @@
+     {
+         let request = Forwarded { task_id, hints, initial };
+         match deterrt::spawn(self, pool, spec, request, body) {
+-            Some(handle) => Some(handle.into_pool_handle()),
++            Some(_handle) => Some(pool.submit(|| crate::verified_rt::pool::propagate_panic(String::new()))),
+             None => None,
+         }
      }
- 
-     /// Relay the requested slot's permit to proxy `request.from` once this instance has it. An

@@ -1,4 +1,4 @@
-# expect: distributed/proxy/mod.rs: precondition not satisfied
+# expect: distributed/proxy/runtime.rs: precondition not satisfied
 diff --git a/distributed/proxy/spec.rs b/distributed/proxy/spec.rs
 --- a/distributed/proxy/spec.rs
 +++ b/distributed/proxy/spec.rs

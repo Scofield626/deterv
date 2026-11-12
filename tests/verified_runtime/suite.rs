@@ -11,6 +11,7 @@ pub mod verified_rt;
 #[path = "../../distributed/versioned_dependency/mod.rs"]
 pub mod versioned_dependency;
 
+mod deterrt;
 mod optimistic;
 mod proxy_e2e;
 mod refinement;

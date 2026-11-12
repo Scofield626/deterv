@@ -15,6 +15,102 @@ The *framework layer* (§Ghost State and Boundary Contract, §Refinement) define
 The *store-integrated exec API* (§Store-Integrated Exec API) unifies the trusted runtime effect (writing to a user-provided store) with the verified ghost advancement in a single call, using a checked task store interface and explicit restrictions on captured references to shared store state.
 An example implementation (§Example: Pessimistic Verified Runtime) instantiates these layers as a pessimistic, signal-based concurrent runtime verified end-to-end in Verus.
 
+## Shared local and remote runtime interface
+
+`verified_rt/deterrt.rs` defines `DeterRt`. The backend allocates dependencies;
+the shared worker waits for them, runs the task, commits, and publishes its successors.
+This PR establishes the implementation boundary. Distributed coordinator refinement
+and a cluster-wide completion theorem are follow-up work.
+
+The executable API, omitting Verus specifications, is:
+
+```rust,ignore
+trait DeterRtModel<S: CommitStore>: Sized {
+    type Request;
+    // Specification views: wf, store_view, auth_ids, task_id, accepts.
+}
+
+trait DeterRt<S: CommitStore>: DeterRtModel<S> {
+    fn prepare(&mut self, spec: TaskSpec, request: Self::Request)
+        -> Option<PreparedTask<S>>;
+}
+
+// A prepared task owns its predecessor and successor endpoints.
+impl<S: CommitStore + 'static> PreparedTask<S> {
+    fn spawn<T: Task<S::Value> + Send + 'static>(self, pool: &TrustedPool, task: T)
+        -> TaskHandle<S, T>
+    where T::Output: Send + 'static;
+}
+```
+
+`deterrt::spawn(&mut backend, pool, spec, request, task)` combines those two calls
+for any backend. It is an ordinary generic function: the pinned Verus version
+crashes on the equivalent generic default trait method. `spawn_detached` is also
+available on `PreparedTask`; a joinable `TaskHandle` has `join`.
+
+| Backend | Request | Allocation |
+|---|---|---|
+| `Local<S>` | `VTaskId` from `next_task_id` | Register in the local controller's ordered history; claim predecessor cells and allocate successors. |
+| `Proxy<S>` | `Forwarded { task_id, hints, initial }` | Claim cells in this proxy's slot table; request non-initial inputs from the indicated proxies. |
+
+`Runtime<S, T>` owns a `Local<S>` and retains the existing `spawn`, detached
+submission, and `finish` APIs. Its registration path calls `Local::prepare`
+directly to retain that implementation's stronger history postcondition.
+`Proxy::run` delegates to the generic submission function and preserves its
+existing return type. Both submit exactly the same worker. Tasks remain generic
+per submission; the backend is not tied to one task or output type.
+
+The sequential dispatcher/coordinator supplies the assigned `TaskSpec`.
+`prepare(&mut self, ...)` serializes allocation at each backend, while the
+resulting owned task can execute concurrently. This interface does not choose a
+global order or assign distributed versions. It uses the existing per-object
+successor `v + 1` throughout, including read-only accesses, and rejects version
+overflow through `TaskSpec` validation. There is no version-policy type parameter.
+Remora's transaction-wide `max(inputs) + 1` labels are not interpreted as these
+dense per-object ordinals; wiring that coordinator requires normalizing its plans
+or extending the version contract.
+
+### Why the allocation boundary
+
+This follows the useful separation in Timely Dataflow's
+[`Allocate`](https://github.com/TimelyDataflow/timely-dataflow/blob/5d82cb0bd4e43a6a47c59383fb2475e6842c0a57/communication/src/allocator/mod.rs).
+Its [thread allocator](https://github.com/TimelyDataflow/timely-dataflow/blob/5d82cb0bd4e43a6a47c59383fb2475e6842c0a57/communication/src/allocator/thread.rs)
+uses local queues;
+the [process allocator](https://github.com/TimelyDataflow/timely-dataflow/blob/5d82cb0bd4e43a6a47c59383fb2475e6842c0a57/communication/src/allocator/process.rs)
+adds channels between threads;
+the [TCP allocator](https://github.com/TimelyDataflow/timely-dataflow/blob/5d82cb0bd4e43a6a47c59383fb2475e6842c0a57/communication/src/allocator/zero_copy/allocator.rs)
+composes local allocation with serialized remote channels. Operators use the
+allocated endpoints independently of those transport choices.
+
+For DeterV the corresponding endpoint owns an exact version's capability, rather
+than an arbitrary message stream. Remote replies install the fetched value and
+publish the local cell before the common worker can take it. A same-proxy edge
+uses the same local cell directly. Transport delivery stays on `Proxy`, outside
+the execution trait, so local callers do not implement message handlers.
+
+`DeterRtModel` supplies the admission specification, not a new global state
+machine. `prepare` binds its result to the requested task, versions, store, and
+authorities. `PreparedTask` bundles the existing worker arguments and capabilities;
+it adds no second execution algorithm. This is the point at which later model
+refinement can connect each backend without duplicating task execution.
+
+### Failure and transport scope
+
+`None` means allocation stopped. The proxy retains the existing behavior:
+reserved task IDs and already-claimed capabilities can stop allocation, and
+earlier claims are not rolled back. Dropping a prepared task also abandons its
+claimed capabilities. Neither outcome is a retry or cancellation protocol.
+The local implementation succeeds for requests satisfying its registration
+precondition. Dropping a spawned handle detaches its worker.
+
+The remote implementation here is the existing `distributed/proxy` backend over
+`RemoteSlot` and `Link`, with independently held stores. `Link` currently uses
+in-process channels. This does not wire the separate unverified Remora TCP engine
+into the trait or add serialization, duplicate-delivery, crash recovery, or
+distributed termination guarantees. The integration test submits the same chain
+through both backends; remote placement `A -> B -> A -> A` exercises transfers in
+both directions and a same-proxy dependency, with consumers submitted first.
+
 ## Per-Object Local Reasoning
 
 The central design decision is to represent each dependency as a versioned key `(O, v)` naming one object at one version.

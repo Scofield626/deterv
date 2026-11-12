@@ -16,6 +16,8 @@
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `spec`   | `Authorities`, their controller agreement, and refinement views |
 //! | `refinement` | `lemma_serial_values` connects committed writes to sequential values |
+//! | `deterrt` | Shared allocation trait, prepared tasks, and generic submission |
+//! | `local` | Local controller and registration behind `DeterRt` |
 //! | `runtime` | `Runtime`: one handle for the pool, store, controller, proof state, and task handles |
 //! | `task`    | Registration and the worker lifecycle behind `Runtime::spawn` |
 //! | `liveness` | `Runtime::finish` composes joins, completion, and serial values |
@@ -69,7 +71,9 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;
+pub mod deterrt;
 mod liveness;
+pub mod local;
 pub mod pool;
 mod refinement;
 mod runtime;
@@ -86,3 +90,6 @@ pub(crate) use spec::Authorities;
 pub use store::InMemoryStore;
 pub use task::{TaskCompletion, TaskHandle};
 pub use vdc::{TaskSpec, VTaskId, VdcState};
+
+pub use deterrt::{DeterRt, DeterRtModel, PreparedTask};
+pub use local::Local;

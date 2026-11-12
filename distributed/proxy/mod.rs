@@ -8,6 +8,7 @@
 //! - `spec.rs`: what a proxy accepts and what it promises
 //! - `slots.rs`: the slot table
 #![deny(unsafe_code)]
+mod runtime;
 mod slots;
 mod spec;
 
@@ -18,14 +19,14 @@ use crate::framework::spec::task::Task;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use crate::framework::versioned_dependency::relay;
-use crate::verified_rt::authority_cell::{AuthorityCell, PriorCell};
+use crate::verified_rt::authority_cell::AuthorityCell;
 use crate::verified_rt::authority_protocol::AuthorityProtocol;
+use crate::verified_rt::deterrt;
 use crate::verified_rt::pool::{LocalFuture, PoolHandle, TrustedPool};
-use crate::verified_rt::task::{collect_authority_handles, committed, run_registered_task};
-use crate::verified_rt::vdc::{declared_versions, task_spec_well_formed, TaskCells};
+
 use crate::verified_rt::{Authorities, TaskCompletion, TaskSpec};
 use slots::{cell_of, SlotTable};
-pub use spec::{carries, ends_committed, has_initial_permits, setup_ok, Event, Request};
+pub use spec::{carries, ends_committed, has_initial_permits, setup_ok, Event, Forwarded, Request};
 use std::sync::Arc;
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -109,97 +110,11 @@ impl<S: CommitStore> Proxy<S> {
                 body,
             ),
     {
-        // `update_with_fetched` writes with this task id.
-        if task_id == TaskId::MAX {
-            return None;
+        let request = Forwarded { task_id, hints, initial };
+        match deterrt::spawn(self, pool, spec, request, body) {
+            Some(handle) => Some(handle.into_pool_handle()),
+            None => None,
         }
-        proof {
-            use_type_invariant(&spec);
-        }
-        let inputs = spec.into_vec();
-        let mut cells = TaskCells {
-            prior_cells: Vec::new(),
-            next_cells: Vec::new(),
-            prior_take_caps: Tracked(Seq::tracked_empty()),
-            initial_permits: initial,
-            next_publish_caps: Tracked(Seq::tracked_empty()),
-        };
-        let ghost mut ids = IMap::<ObjKey, InstanceId>::empty();
-        for i in 0..inputs.len()
-            invariant
-                task_spec_well_formed(inputs@),
-                self.wf(),
-                has_initial_permits(inputs@, initial@, self.auth_ids@),
-                cells.matches(inputs@.take(i as int), self.auth_ids@, ids, self.store.id()),
-        {
-            let (obj, version) = inputs[i];
-            if version.value == INITIAL_VERSION {
-                cells.prior_cells.push(PriorCell::Initial(Ghost((obj, self.auth_ids@[obj]))));
-                proof {
-                    cells.prior_take_caps.borrow_mut().tracked_push(None);
-                }
-            } else {
-                let Some((cell, Tracked(cap))) = self.slots.claim_take(
-                    (obj, version),
-                    self.auth_ids,
-                    Ghost(self.store.id()),
-                ) else {
-                    return None;
-                };
-                if let Some(Some(to)) = hints.get(i) {
-                    if *to < self.requests.len() {
-                        self.requests[*to].send(Request { obj, version, from: self.id });
-                    }
-                }
-                proof {
-                    ids = ids.insert((obj, version), cell.inst_id());
-                    cells.prior_take_caps.borrow_mut().tracked_push(Some(cap));
-                }
-                cells.prior_cells.push(PriorCell::Predecessor(cell));
-            }
-            let Some((cell, Tracked(cap))) = self.slots.claim_publish(
-                (obj, version.next_exec()),
-                self.auth_ids,
-                Ghost(self.store.id()),
-            ) else {
-                return None;
-            };
-            cells.next_cells.push(cell);
-            proof {
-                cells.next_publish_caps.borrow_mut().tracked_push(cap);
-            }
-        }
-        let tracked handles = collect_authority_handles(
-            inputs@,
-            &self.authorities.borrow().handles,
-        );
-        let (store, auth_ids) = (self.store.clone(), self.auth_ids);
-        let worker = move || -> (future: LocalFuture<(T::Output, Tracked<TaskCompletion>)>)
-            ensures
-                forall|out: (T::Output, Tracked<TaskCompletion>)| #[trigger]
-                    future.predicate(out) ==> out.0 == body.semantics(
-                        store.values_at(auth_ids@, declared_versions(inputs@)),
-                    ).result && committed(
-                        *store,
-                        auth_ids@,
-                        declared_versions(inputs@),
-                        |state| body.semantics(state),
-                    ),
-            {
-                LocalFuture::new(
-                    run_registered_task(
-                        store,
-                        task_id,
-                        inputs,
-                        cells,
-                        Tracked(handles),
-                        auth_ids,
-                        Ghost(ids),
-                        body,
-                    ),
-                )
-            };
-        Some(pool.submit(worker))
     }
 
     /// Relay the requested slot's permit to proxy `request.from` once this instance has it. An

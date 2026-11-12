@@ -1,4 +1,4 @@
-//! Task registration and the worker lifecycle: acquire, invoke, commit, and publish.
+//! Prepared-task submission and the worker lifecycle: acquire, invoke, commit, and publish.
 use std::sync::Arc;
 use std::vec::Vec;
 
@@ -15,11 +15,10 @@ use crate::framework::store::{
 };
 use crate::framework::types::*;
 use crate::verified_rt::authority_cell::{cell_ids, PriorCell};
+use crate::verified_rt::deterrt::PreparedTask;
 use crate::verified_rt::pool::{LocalFuture, Submitted, TrustedPool};
-use crate::verified_rt::spec::{agrees, Authorities};
 use crate::verified_rt::vdc::{
-    declared_versions, lemma_declared_versions, registered_task, spawn_requires,
-    task_spec_well_formed, TaskCells, TaskSpec, VTaskId, Vdc, VdcState,
+    declared_versions, lemma_declared_versions, task_spec_well_formed, TaskCells,
 };
 use vstd::imap::IMap;
 use vstd::prelude::*;
@@ -63,53 +62,34 @@ pub(in crate::verified_rt) enum Spawned<S: CommitStore, T: Task<S::Value>> {
     Detached(Submitted<(T::Output, Tracked<TaskCompletion>)>),
 }
 
-/// Share registration and worker construction; only result delivery differs.
-pub(in crate::verified_rt) fn spawn_task_impl<
+/// Submit the same prepared worker for every runtime backend; only result delivery differs.
+pub(in crate::verified_rt) fn spawn_prepared_impl<
     S: CommitStore + 'static,
     R: Send + 'static,
     T: Task<S::Value, Output = R> + Send + 'static,
->(
-    pool: &TrustedPool,
-    store: Arc<StoreHandle<S, ReadWrite>>,
-    vdc: &mut Vdc,
-    task_spec: TaskSpec,
-    task: VTaskId,
-    Tracked(vdc_state): Tracked<&mut VdcState>,
-    Tracked(authorities): Tracked<&Authorities>,
-    body: T,
-    detached: bool,
-) -> (result: Spawned<S, T>)
+>(pool: &TrustedPool, prepared: PreparedTask<S>, body: T, detached: bool) -> (result: Spawned<S, T>)
     requires
-        old(vdc_state).wf(),
-        agrees(*old(vdc), *old(vdc_state), *authorities),
-        old(vdc).cells_match(*old(vdc_state), store.id()),
-        spawn_requires(*old(vdc_state), task.id(), task_spec.view()),
+        prepared.wf(),
     ensures
-        agrees(*vdc, *vdc_state, *authorities),
-        vdc.cells_match(*vdc_state, store.id()),
-        registered_task(*old(vdc_state), *vdc_state, task.id(), task_spec.view()),
-        // Both branches submit the worker, so the registered task can run.
         match result {
-            Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
-                && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.task()
-                == body && handle.store() == *store && handle.auth_ids() == old(vdc_state).auth_ids()
-                && handle.versions() == declared_versions(task_spec.view()),
+            Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id()
+                == prepared.task_id() && handle.outputs() == prepared.outputs() && handle.task()
+                == body && handle.store() == prepared.store_view() && handle.auth_ids()
+                == prepared.auth_ids() && handle.versions() == declared_versions(prepared.inputs()),
             Spawned::Detached(submitted) => detached && forall|out: (R, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
-                submitted.predicate(out) ==> out.1@.task_id() == task.id(),
+                submitted.predicate(out) ==> out.1@.task_id() == prepared.task_id(),
         },
 {
-    let task_id = task.get_id();
-    let ghost auth_ids = vdc_state.auth_ids();
-    let ghost ids = vdc_state.cells();
-    proof {
-        use_type_invariant(&task_spec);
-    }
-    let cells = vdc.register_task(task, &task_spec, Tracked(vdc_state), Ghost(store.id()));
-    let tracked authority_handles = collect_authority_handles(
-        task_spec.view(),
-        &authorities.handles,
-    );
+    let PreparedTask {
+        store,
+        task_id,
+        spec: task_spec,
+        cells,
+        authorities: Tracked(authority_handles),
+        auth_ids: Ghost(auth_ids),
+        ids: Ghost(ids),
+    } = prepared;
     let ghost outputs = cell_ids(cells.next_cells@);
     let ghost versions = declared_versions(task_spec.view());
     proof {

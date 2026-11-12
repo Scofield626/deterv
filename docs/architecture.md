@@ -25,12 +25,14 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, which store holds a version, the access-checked `TaskStore` view, and local application witness |
 | `verified_rt/spec.rs` | Shared authority handles, their agreement with the controller, and the views used by refinement |
 | `verified_rt/refinement.rs` | Derive sequential results and stored values from joined workers' proofs |
+| `verified_rt/deterrt.rs` | `DeterRt` admission interface, owned `PreparedTask`, and generic submission |
+| `verified_rt/local.rs` | Local `DeterRt` implementation: controller, registration history, store, and authorities |
 | `verified_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` joins tasks under a frontier invariant, then applies `lemma_serial_values` |
-| `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, authorities, and one handle per spawned task behind `wf`; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts |
-| `verified_rt/task/mod.rs` | Task handles and their crate-internal join |
+| `verified_rt/runtime.rs` | One run handle: pool, `Local` backend, and one handle per spawned task; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts |
+| `verified_rt/task/mod.rs` | Task handles, public standalone join, and joining with the local registration state |
 | `verified_rt/task/spec.rs` | Successor slots and the worker's committed-writes contract |
 | `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |
-| `verified_rt/task/spawn.rs` | Register, execute, and commit each task, then publish its completion |
+| `verified_rt/task/spawn.rs` | Submit a prepared task; the common worker acquires inputs, executes, commits, and publishes |
 | `verified_rt/vdc/controller.rs` | Controller construction, task-ID allocation, and cell creation |
 | `verified_rt/vdc/cells.rs` | Task registration: handoff cells and the `VdcState` update |
 | `verified_rt/vdc/task_spec.rs` | Task input validation |
@@ -51,6 +53,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `distributed/versioned_dependency/mod.rs` | `RemoteSlot`, the `VersionedDependency` of one version between two stores over a link |
 | `distributed/versioned_dependency/link.rs` | Trusted channel between nodes |
 | `distributed/proxy/mod.rs` | `Proxy`: one store instance that runs forwarded transactions with the pessimistic worker, asks other proxies for inputs, and relays slots to and from them |
+| `distributed/proxy/runtime.rs` | Remote `DeterRt` implementation: allocate cells and request inputs for a forwarded task |
 | `distributed/proxy/slots.rs` | The slot table: one cell per (object, version) of an instance, with its unclaimed capabilities |
 | `distributed/proxy/spec.rs` | What a proxy accepts and what it promises: requests, slot messages, initial permits, events, and a transaction's committed result |
 | `unverified_rt/` | Separate asynchronous implementation, outside the checked theorem |
@@ -59,6 +62,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `shared/worker_pool.rs` | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
 
 The [design book](design.md) explains the access-permit mechanism and store API.
+Its [shared runtime interface](design.md#shared-local-and-remote-runtime-interface) explains the Timely-inspired allocation boundary and current transport scope.
 See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
 The [refinement implementation plan](refinement-plan.md) records the GSM design, implementation stages, and acceptance criteria.
 

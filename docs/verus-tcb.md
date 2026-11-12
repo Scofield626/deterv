@@ -57,6 +57,7 @@ An auditor reads these items as well:
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
 - `verified_rt/runtime.rs`: `is_open`, `state`, `store_view`, and `spawned_tasks`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, and `store`, which define the log and its tasks.
   The spawn contracts name `spawn_requires` and `registered_task` in `verified_rt/vdc/spec.rs`.
+- `verified_rt/deterrt.rs`: the `DeterRtModel` admission views and `DeterRt::prepare` contract; `Local` and `Proxy` implement them using the existing allocation paths. `PreparedTask` submission adds no trusted operation.
 - `verified_rt/signal.rs`: the `Wakeup` instance view `id`.
 - `verified_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, and result views.
@@ -472,7 +473,7 @@ Rust's move check rejects the `second_take` mutation: a single take rests on `Re
 
 ### `distributed/proxy/`
 
-A `Proxy` owns one store instance and runs forwarded transactions on it with the unchanged pessimistic worker: `Proxy::run` builds the `TaskCells` that `run_registered_task` requires and submits it, so `verified_rt/` changes by visibility only.
+A `Proxy` owns one store instance and runs forwarded transactions on it with the unchanged pessimistic worker. Its `DeterRt::prepare` implementation in `runtime.rs` builds the task's cells and returns a `PreparedTask`. `Proxy::run` calls the generic `deterrt::spawn`, then adapts the shared `TaskHandle` to its existing return type. The local backend uses the same prepared-task submission path.
 `run` ensures `ends_committed`: a join of the returned handle gives the task's result on its inputs and the `committed` fact that the single-node worker proves.
 No `requires` of `run` mentions `hints`, and `event_ok`, which `deliver` requires of each event, names no slot and no other event, so the claim holds for any hints and any arrival order.
 A wrong hint, a second claimant of a capability, or an absent value leaves a transaction waiting or stops it; none gives it a wrong value.
@@ -506,6 +507,8 @@ The resulting agreement covers registered versions, completed task IDs, and seri
 
 In `tests/verified_runtime/proxy_e2e.rs`, `setup`, `t1_then_t2`, and `second_claimant` are verified: Verus checks every handler precondition in them, and that T2 reads 11 and leaves 22 if x starts at 10.
 `start`, `arrive`, and `run_proxy_e2e` are `external_body`: they build the pool and both stores, choose the arrival orders, and compare results, and nothing checks that the stores they pass start with x = 10.
+
+`tests/verified_runtime/deterrt.rs` is an executable test shell with the same setup boundary. It uses `deterrt::spawn` with both `Local` and `Proxy`, compares a four-task chain's results, and exercises two remote transfers followed by a same-proxy dependency. It adds no distributed refinement theorem.
 
 Unverified closures become tasks through `Unchecked<F>` in `tests/support/runtime.rs`, the harness's one task adapter.
 Its `semantics` is `uninterp spec`, and its `run` is `external_body`.

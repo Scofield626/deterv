@@ -37,6 +37,7 @@ pub fn run_smoke_cli() {
         ("access_rejection", smoke_access_rejection()),
         ("refinement_e2e", super::refinement::run_refinement_e2e()),
         ("proxy_e2e", super::proxy_e2e::run_proxy_e2e()),
+        ("deterrt_backends", super::deterrt::run()),
     ];
 
     let mut passed = 0usize;

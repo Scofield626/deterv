@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use super::pool::{Submitted, TrustedPool};
-use super::spec::{agrees, tasks_of, Authorities};
-use super::task::{spawn_task_impl, Spawned, TaskCompletion, TaskHandle};
-use super::vdc::{registered_task, spawn_requires, TaskSpec, VTaskId, Vdc, VdcState, VdcView};
+use super::spec::tasks_of;
+use super::task::{TaskCompletion, TaskHandle};
+use super::vdc::{registered_task, spawn_requires, TaskSpec, VTaskId, VdcState, VdcView};
+use super::{DeterRt, DeterRtModel, Local};
 use crate::framework::spec::runtime::DeterministicRuntime;
 use crate::framework::spec::sequential::Transaction;
 use crate::framework::spec::task::Task;
@@ -25,10 +26,7 @@ verus! {
 #[verifier::reject_recursive_types(T)]
 pub struct Runtime<S: CommitStore, T: Task<S::Value>> {
     pub(super) pool: TrustedPool,
-    pub(super) store: Arc<StoreHandle<S, ReadWrite>>,
-    pub(super) vdc: Vdc,
-    pub(super) state: Tracked<VdcState>,
-    pub(super) authorities: Tracked<Authorities>,
+    pub(super) local: Local<S>,
     /// One handle per logged task, in log order; each holds its task.
     pub(super) handles: Vec<TaskHandle<S, T>>,
 }
@@ -36,12 +34,12 @@ pub struct Runtime<S: CommitStore, T: Task<S::Value>> {
 impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
     /// Registration history, completions, and publication receipts.
     pub open(super) spec fn state(&self) -> VdcState {
-        self.state@
+        self.local.state()
     }
 
     /// The store that tasks read and write.
     pub open(super) spec fn store_view(&self) -> StoreHandle<S, ReadWrite> {
-        *self.store
+        self.local.store_view()
     }
 
     /// The spawned tasks, in log order.
@@ -57,8 +55,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
     }
 
     pub open(super) spec fn agrees(&self) -> bool {
-        &&& agrees(self.vdc, self.state@, self.authorities@)
-        &&& self.vdc.cells_match(self.state@, self.store.id())
+        self.local.agrees()
     }
 
     /// Handle `i` joins log entry `i`, whose worker reads this store under this run's authorities.
@@ -79,8 +76,11 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
     /// Start a run whose objects begin at the initial version, each with a fresh authority.
     /// Assumed, not checked: no other run uses any instance of the store until this one finishes,
     /// so one authority per object writes a store at a time.
-    pub fn new(pool: TrustedPool, store: Arc<StoreHandle<S, ReadWrite>>, objects: &Vec<ObjId>) -> (rt:
-        Self)
+    pub fn new(
+        pool: TrustedPool,
+        store: Arc<StoreHandle<S, ReadWrite>>,
+        objects: &Vec<ObjId>,
+    ) -> (rt: Self)
         requires
             holds_initial(store.id()),
         ensures
@@ -93,19 +93,8 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
             forall|obj: ObjId| #[trigger]
                 rt.state().auth_ids().contains_key(obj) <==> objects@.contains(obj),
     {
-        let (mut vdc, Tracked(mut state)) = Vdc::with_capacity(objects.len());
-        let tracked (authorities, permits) = Authorities::new(objects@.to_set().to_iset());
-        proof {
-            state.record_initial_permits(permits);
-        }
-        Runtime {
-            pool,
-            store,
-            vdc,
-            state: Tracked(state),
-            authorities: Tracked(authorities),
-            handles: Vec::new(),
-        }
+        let local = Local::new(store, objects);
+        Runtime { pool, local, handles: Vec::new() }
     }
 
     /// Allocate a task ID without wraparound. Exhaustion leaves the history unchanged.
@@ -129,7 +118,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
                 None => self.state().allocated_task_ids() == old(self).state().allocated_task_ids(),
             },
     {
-        self.vdc.next_task_id(Tracked(self.state.borrow_mut()))
+        self.local.next_task_id()
     }
 
     /// The run's store, for reads outside tasks.
@@ -137,7 +126,7 @@ impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
         ensures
             *store == self.store_view(),
     {
-        &*self.store
+        &*self.local.store
     }
 
     /// Give up the run's proof state and pass the pool to `stop`, which can shut it down.
@@ -165,20 +154,8 @@ impl<S: CommitStore + 'static, T: Task<S::Value> + Send + 'static> Runtime<S, T>
             self.store_view() == old(self).store_view(),
             registered_task(old(self).state(), self.state(), id.id(), task_spec.view()),
     {
-        let handle = match spawn_task_impl(
-            &self.pool,
-            self.store.clone(),
-            &mut self.vdc,
-            task_spec,
-            id,
-            Tracked(self.state.borrow_mut()),
-            Tracked(self.authorities.borrow()),
-            task,
-            false,
-        ) {
-            Spawned::Joinable(handle) => handle,
-            Spawned::Detached(_) => vstd::pervasive::unreached(),
-        };
+        let prepared = self.local.prepare(task_spec, id).unwrap();
+        let handle = prepared.spawn(&self.pool, task);
         self.handles.push(handle);
     }
 
@@ -197,20 +174,8 @@ impl<S: CommitStore + 'static, T: Task<S::Value> + Send + 'static> Runtime<S, T>
             self.store_view() == old(self).store_view(),
             registered_task(old(self).state(), self.state(), id.id(), task_spec.view()),
     {
-        match spawn_task_impl(
-            &self.pool,
-            self.store.clone(),
-            &mut self.vdc,
-            task_spec,
-            id,
-            Tracked(self.state.borrow_mut()),
-            Tracked(self.authorities.borrow()),
-            task,
-            true,
-        ) {
-            Spawned::Detached(submitted) => submitted,
-            Spawned::Joinable(_) => vstd::pervasive::unreached(),
-        }
+        let prepared = self.local.prepare(task_spec, id).unwrap();
+        prepared.spawn_detached(&self.pool, task)
     }
 }
 

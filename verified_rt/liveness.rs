@@ -87,7 +87,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         let mut handles = Vec::new();
         core::mem::swap(&mut handles, &mut self.handles);
         let ghost store = self.store_view();
-        let tracked state = self.state.borrow_mut();
+        let tracked state = self.local.state.borrow_mut();
         let ghost log = state.log();
         let ghost auth_ids = state.auth_ids();
         let ghost jobs = handles@;

@@ -20,8 +20,8 @@ mod spawn;
 mod spec;
 
 pub use completion::TaskCompletion;
-pub(crate) use spawn::{collect_authority_handles, run_registered_task};
-pub(super) use spawn::{spawn_task_impl, Spawned};
+pub(crate) use spawn::collect_authority_handles;
+pub(super) use spawn::{spawn_prepared_impl, Spawned};
 pub use spec::committed;
 use spec::successor_slots;
 
@@ -78,7 +78,12 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
 
     /// The worker's proof, which a successful join delivers.
     pub open spec fn committed(&self) -> bool {
-        committed(self.store(), self.auth_ids(), self.versions(), |state| self.task().semantics(state))
+        committed(
+            self.store(),
+            self.auth_ids(),
+            self.versions(),
+            |state| self.task().semantics(state),
+        )
     }
 
     /// A successful join delivers the task's identity, result, and worker's proof.
@@ -87,6 +92,33 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.outputs()
                 == self.outputs() && out.0 == self.result() && self.committed()
         &&& successor_slots(self.outputs(), self.versions(), self.auth_ids())
+    }
+
+    /// Join this invocation without adding it to a local coordinator's history.
+    pub fn join(self) -> (result: Result<T::Output, String>)
+        requires
+            self.wf(),
+        ensures
+            no_pool_job_panics() ==> result is Ok,
+            result matches Ok(value) ==> value == self.result() && self.committed(),
+    {
+        match self.handle.join() {
+            Ok((value, _done)) => Ok(value),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn into_pool_handle(self) -> (handle: PoolHandle<
+        (T::Output, Tracked<TaskCompletion>),
+    >)
+        requires
+            self.wf(),
+        ensures
+            forall|out: (T::Output, Tracked<TaskCompletion>)| #[trigger]
+                handle.predicate(out) ==> out.0 == self.result() && self.committed()
+                    && out.1@.task_id() == self.task_id() && out.1@.outputs() == self.outputs(),
+    {
+        self.handle
     }
 
     /// A registered task's versions are its objects' versions before it in the log.
@@ -119,8 +151,10 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
 
     /// Retain successful completion in the controller's existing proof state.
     /// Receipts for the inputs show that each producer published first.
-    pub(crate) fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result:
-        Result<T::Output, String>)
+    pub(crate) fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result: Result<
+        T::Output,
+        String,
+    >)
         requires
             self.wf(),
             old(state).wf(),

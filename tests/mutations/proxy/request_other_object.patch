@@ -1,7 +1,7 @@
-# expect: distributed/proxy/mod.rs: precondition not satisfied
-diff --git a/distributed/proxy/mod.rs b/distributed/proxy/mod.rs
---- a/distributed/proxy/mod.rs
-+++ b/distributed/proxy/mod.rs
+# expect: distributed/proxy/runtime.rs: precondition not satisfied
+diff --git a/distributed/proxy/runtime.rs b/distributed/proxy/runtime.rs
+--- a/distributed/proxy/runtime.rs
++++ b/distributed/proxy/runtime.rs
 @@ -148,7 +148,7 @@
                  };
                  if let Some(Some(to)) = hints.get(i) {
