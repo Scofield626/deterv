@@ -4,6 +4,7 @@ use deterrt::{
 };
 use serde::{Deserialize, Serialize};
 use std::net::{SocketAddr, TcpListener};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::timeout;
@@ -42,7 +43,9 @@ impl DeterTask for Task {
     }
     fn execute(&self, view: &TaskView<'_, i64>) -> (i64, Vec<(ObjId, i64)>) {
         if self.held {
-            HOLD.lock().unwrap().take().unwrap().recv().unwrap();
+            let hold = HOLD.lock().unwrap().take().unwrap();
+            // Block outside the runtime, so tasks queued on this thread can run elsewhere.
+            tokio::task::block_in_place(|| hold.recv().unwrap());
         }
         let sum = self
             .accesses
@@ -62,6 +65,19 @@ fn genesis() -> Arc<MemoryStore<i64>> {
     Arc::new(MemoryStore::new([(1, 10), (2, 100)]))
 }
 
+/// A free local port below the ephemeral range, so no outgoing connection takes it before its
+/// server binds. Each test process starts at its own offset.
+fn address() -> SocketAddr {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let base = 10_000 + (std::process::id() % 200) as u16 * 100;
+    loop {
+        let port = base + NEXT.fetch_add(1, Ordering::Relaxed);
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
+            return listener.local_addr().unwrap();
+        }
+    }
+}
+
 /// Start a worker on each store at fresh local addresses, and connect a dispatcher to them.
 fn remote<T: DeterTask<Value = i64> + Wire>(
     stores: &[Arc<MemoryStore<i64>>],
@@ -70,12 +86,6 @@ fn remote<T: DeterTask<Value = i64> + Wire>(
 where
     T::Output: Wire,
 {
-    let address = || -> SocketAddr {
-        TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-    };
     let workers: Vec<_> = stores
         .iter()
         .map(|_| ProxyInfo {
