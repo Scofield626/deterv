@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 dashmap = "6"
 deterv = { path = "..", default-features = false }
-futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 rustc-hash = "2"
 serde = { version = "1", features = ["derive", "rc"] }
 tokio = { version = "=1.50.0", features = ["rt", "sync"] }

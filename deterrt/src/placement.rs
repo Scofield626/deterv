@@ -1,6 +1,6 @@
 use crate::task::TaskPlan;
 use crate::{ObjId, WorkerId};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 /// How a remote runtime picks a task's worker.
 #[derive(Clone, Copy, Debug)]
@@ -25,7 +25,7 @@ impl Placer {
         Self {
             workers,
             policy,
-            producers: HashMap::new(),
+            producers: HashMap::default(),
         }
     }
 
@@ -50,15 +50,11 @@ impl Placer {
             Placement::RoundRobin => turn % self.workers,
             Placement::MostInputs if plan.dependencies.is_empty() => 0,
             Placement::MostInputs => {
-                let mut produced = vec![0; self.workers];
-                for source in plan.dependencies.iter().filter_map(|dep| dep.source) {
-                    produced[source] += 1;
-                }
-                let most = produced.iter().max();
-                let best: Vec<_> = (0..self.workers)
-                    .filter(|&worker| Some(&produced[worker]) == most)
-                    .collect();
-                best[turn % best.len()]
+                let deps = &plan.dependencies;
+                let produced = |worker| deps.iter().filter(|d| d.source == Some(worker)).count();
+                let most = (0..self.workers).map(produced).max().unwrap();
+                let best = (0..self.workers).filter(|&worker| produced(worker) == most);
+                best.clone().nth(turn % best.count()).unwrap()
             }
         }
     }

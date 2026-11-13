@@ -117,12 +117,15 @@ never makes another worker ready.
 (`distributed/unverified/networking`): length-prefixed bincode frames over TCP.
 As a Remora proxy, `Remote::serve` starts a worker with two servers, one at its
 `listen_primary_address` for the dispatcher and one at its
-`listen_proxy_address` for transfers, and connects to every worker's proxy
+`listen_proxy_address` for transfers, and connects to every other worker's proxy
 address. `Remote::new` connects to each worker's primary address; on that one
-connection it sends tasks and receives completions, which carry the task's log
-position. A task, its value and output types must be serde types. `send` does
-not wait: it panics if a worker's connection already queues 100,000 tasks. A
-client retries its connection every second until the server listens.
+connection it sends tasks and receives each task's output and new state under
+its log position. The dispatcher keeps the plan, so plans travel one way. A
+task, its value and output types must be serde types. `send` does not wait: its
+queue to each worker is unbounded, and a caller bounds the tasks in flight by
+joining them. A client retries its connection every second until the server
+listens. Every connection sets `TCP_NODELAY`; a writer yields once before each
+write so that messages queued meanwhile go out in the same syscall.
 
 ## Run
 
@@ -140,7 +143,8 @@ a Remora primary sends a transaction.
 
 This is a failure-free protocol prototype. Tasks must be deterministic, stores
 must honor their contracts, and no external writer may bypass the runtime. VDP
-expects exactly one signal and waiter per name at a worker. A panicking task does
-not signal its successors; dependents can remain waiting. A closed connection is
+expects exactly one signal and waiter per name at a worker. A panicking task
+completes with `TaskFailed` but does not signal its successors; dependents can
+remain waiting. A closed connection is
 not reopened. There is no retry, duplicate-message, recovery, or durability
 protocol.

@@ -58,6 +58,7 @@ where
                 }
             }
         };
+        stream.set_nodelay(true)?;
         tracing::info!("Connected to {}", self.server_address);
 
         let worker = ConnectionWorker::new(stream, self.tx_incoming, self.rx_outgoing);

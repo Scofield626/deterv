@@ -1,6 +1,6 @@
 //! A task from dispatch to completion: its body, its plan, and the values that pass through
 //! `dispatch` and `join`.
-use crate::{Error, ObjId, ObjectVersion, Wire, WorkerId};
+use crate::{Error, ObjId, ObjectVersion, WorkerId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::oneshot;
@@ -56,8 +56,6 @@ impl<V: Clone> TaskView<'_, V> {
 pub struct TaskHandle<T: DeterTask>(pub(crate) oneshot::Receiver<Result<Completion<T>, Error>>);
 
 /// `join` returns it.
-#[derive(Serialize, Deserialize)]
-#[serde(bound = "T::Value: Wire, T::Output: Wire")]
 pub struct Completion<T: DeterTask> {
     pub plan: Arc<TaskPlan>,
     pub output: T::Output,

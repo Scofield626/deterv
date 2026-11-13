@@ -1,6 +1,6 @@
 use deterrt::{
     CommitStore, Completion, DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, ObjectVersion,
-    Placement, ProxyInfo, Remote, TaskHandle, TaskView, Version, INITIAL_VERSION,
+    Placement, ProxyInfo, Remote, TaskHandle, TaskView, Version, Wire, INITIAL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use std::net::{SocketAddr, TcpListener};
@@ -63,10 +63,13 @@ fn genesis() -> Arc<MemoryStore<i64>> {
 }
 
 /// Start a worker on each store at fresh local addresses, and connect a dispatcher to them.
-fn remote(
+fn remote<T: DeterTask<Value = i64> + Wire>(
     stores: &[Arc<MemoryStore<i64>>],
     placement: Placement,
-) -> Remote<MemoryStore<i64>, Task> {
+) -> Remote<MemoryStore<i64>, T>
+where
+    T::Output: Wire,
+{
     let address = || -> SocketAddr {
         TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -81,7 +84,7 @@ fn remote(
         })
         .collect();
     for (id, store) in stores.iter().enumerate() {
-        Remote::<_, Task>::serve(id, store.clone(), &workers);
+        Remote::<_, T>::serve(id, store.clone(), &workers);
     }
     Remote::new(&workers, placement)
 }
@@ -228,6 +231,29 @@ async fn an_undeclared_write_applies_nothing_and_does_not_block_successors() {
     assert_eq!(join(&runtime, next).await.unwrap().output, 10);
     assert_eq!(store.read(1), (INITIAL_VERSION + 2, Some(10)));
     assert_eq!(store.read(2), (INITIAL_VERSION, Some(100)));
+}
+
+#[derive(Serialize, Deserialize)]
+struct Panic;
+impl DeterTask for Panic {
+    type Value = i64;
+    type Output = ();
+    fn accesses(&self) -> &[ObjId] {
+        &[1]
+    }
+    fn execute(&self, _: &TaskView<'_, i64>) -> ((), Vec<(ObjId, i64)>) {
+        panic!("the body panics")
+    }
+}
+
+#[tokio::test]
+async fn a_panicking_task_fails_its_join() {
+    let mut local = Local::new(genesis());
+    let failed = local.dispatch(Panic).unwrap();
+    assert_eq!(join(&local, failed).await.err(), Some(Error::TaskFailed));
+    let mut remote = remote(&[genesis()], Placement::RoundRobin);
+    let failed = remote.dispatch(Panic).unwrap();
+    assert_eq!(join(&remote, failed).await.err(), Some(Error::TaskFailed));
 }
 
 #[tokio::test]
