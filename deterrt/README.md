@@ -31,9 +31,8 @@ convention.
 A backend chooses two things:
 
 - `DeterRt::send`, how a task reaches its worker and where it runs: `Local`
-  spawns it; `Remote` puts it with its plan on the worker's task queue, and the
-  worker spawns it and returns the completion. All workers share one Tokio
-  runtime;
+  spawns it; `Remote` sends it with its plan over TCP to the worker, which
+  spawns it and sends the completion back;
 - `Worker::Vdp`, how an input becomes ready at a worker.
 
 Both backends use the same worker type, `Node`: one address space with a store
@@ -75,7 +74,8 @@ Both backends use one planner and one `run_task`; `send` and the VDP differ.
 | Transfer | Unnecessary | Wait at source, read and send a copy, commit at destination, signal destination |
 
 A worker is a store and its readiness, not an executor thread. The local runtime
-has one worker; remote worker IDs are store indices.
+has one worker; remote worker IDs are indices in the `ProxyInfo` list that the
+dispatcher and every worker are given.
 
 **Versions.** Objects are not declared up front. The planner starts an object at
 `INITIAL_VERSION` (2) on its first access and assigns each access the input
@@ -113,18 +113,19 @@ Deliver commits the object at its version and then signals locally, inside the
 message loop. An absent object transfers as `None`. Producer completion alone
 never makes another worker ready.
 
-**Transport.** Each worker has a task queue from the dispatcher and a bounded
-channel for transfers from other workers, as a Remora proxy has a primary
-connection and proxy connections. Both are **in one process**: there is no TCP
-and no serialization, and all workers share one Tokio runtime, so Remote timings
-are not comparable to Remora's. The task queue is unbounded because `dispatch`
-does not wait.
-
-A remote worker is built from its store and started from its channel ends
-(`start`), and every message is data. Remora's ported networking
-(`distributed/unverified/networking`) connects such channel ends over TCP. Two
-things would change to use it: a task message carries the oneshot sender its
-completion returns on, and that layer takes bounded channels.
+**Transport.** Remote runs over Remora's ported networking
+(`distributed/unverified/networking`): length-prefixed bincode frames over TCP.
+As a Remora proxy, `Remote::serve` starts a worker with two servers, one at its
+`listen_primary_address` for the dispatcher and one at its
+`listen_proxy_address` for transfers, and connects to every other worker's proxy
+address. `Remote::new` connects to each worker's primary address; on that one
+connection it sends tasks and receives each task's output and new state under
+its log position. The dispatcher keeps the plan, so plans travel one way. A
+task, its value and output types must be serde types. `send` does not wait: its
+queue to each worker is unbounded, and a caller bounds the tasks in flight by
+joining them. A client retries its connection every second until the server
+listens. Every connection sets `TCP_NODELAY`; a writer yields once before each
+write so that messages queued meanwhile go out in the same syscall.
 
 ## Run
 
@@ -133,14 +134,17 @@ cargo test --manifest-path deterrt/Cargo.toml
 cargo run --manifest-path deterrt/Cargo.toml --example chain
 ```
 
-Use Rust 1.85 or later. The [example](examples/chain.rs) runs one generic caller
-against both backends. Call `Remote::new` and `Local::dispatch` inside a Tokio
-runtime. A `Remote<S, T>` runs one task type `T`: its task queues carry the task
-itself, as a Remora primary sends a transaction.
+Use Rust 1.85 or later. The tests start remote workers in the test process on
+local addresses. The [example](examples/chain.rs) runs one generic caller
+against both backends, with each remote worker in its own process. Call
+`Remote::new`, `Remote::serve`, and `Local::dispatch` inside a Tokio runtime. A
+`Remote<S, T>` runs one task type `T`: its connections carry the task itself, as
+a Remora primary sends a transaction.
 
 This is a failure-free protocol prototype. Tasks must be deterministic, stores
 must honor their contracts, and no external writer may bypass the runtime. VDP
-expects exactly one signal and waiter per name at a worker. A panicking task does
-not signal its successors; dependents can remain waiting. Join outstanding work
-before dropping `Remote`, which stops its message handlers. There is no retry,
-duplicate-message, recovery, or durability protocol.
+expects exactly one signal and waiter per name at a worker. A panicking task
+completes with `TaskFailed` but does not signal its successors; dependents can
+remain waiting. A closed connection is
+not reopened. There is no retry, duplicate-message, recovery, or durability
+protocol.

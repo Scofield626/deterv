@@ -31,6 +31,8 @@ where
     const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
     /// The maximum batch size for batched processing.
     const MAX_BATCH_SIZE: usize = 16;
+    /// The most messages written in one syscall.
+    const MAX_WRITE_BATCH: usize = 256;
 
     /// Create a new worker.
     pub fn new(stream: TcpStream, tx_incoming: Sender<I>, rx_outgoing: Receiver<O>) -> Self {
@@ -141,6 +143,14 @@ where
                     "Cannot receive transaction from application layer, stopping worker"
                 );
                 break;
+            }
+            // Let other senders queue, then write everything queued in one syscall.
+            tokio::task::yield_now().await;
+            while buffer.len() < Self::MAX_WRITE_BATCH {
+                let Ok(message) = rx_outgoing.try_recv() else {
+                    break;
+                };
+                buffer.push(message);
             }
 
             // Batching writes

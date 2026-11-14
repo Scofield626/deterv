@@ -1,6 +1,6 @@
 use crate::task::{Dependency, TaskPlan};
 use crate::{Error, ObjId, ObjectVersion, Version, INITIAL_VERSION};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 /// Assigns each task, in log order, its position and its versions. Both backends use it; it
 /// shares no state with the workers.

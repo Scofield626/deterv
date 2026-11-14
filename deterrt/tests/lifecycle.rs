@@ -1,24 +1,30 @@
 use deterrt::{
     CommitStore, Completion, DeterRt, DeterTask, Error, Local, MemoryStore, ObjId, ObjectVersion,
-    Placement, Remote, TaskHandle, TaskView, Version, INITIAL_VERSION,
+    Placement, ProxyInfo, Remote, TaskHandle, TaskView, Version, Wire, INITIAL_VERSION,
 };
-use std::sync::Arc;
+use serde::{Deserialize, Serialize};
+use std::net::{SocketAddr, TcpListener};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::timeout;
 
+#[derive(Serialize, Deserialize)]
 struct Task {
     accesses: Vec<ObjId>,
     bump: Option<i64>,
-    /// The body runs once the test releases it.
-    hold: Option<std::sync::mpsc::Receiver<()>>,
+    /// The body runs once the test releases `HOLD`.
+    held: bool,
 }
+
+static HOLD: Mutex<Option<std::sync::mpsc::Receiver<()>>> = Mutex::new(None);
 
 impl Task {
     fn write(accesses: &[ObjId], bump: i64) -> Self {
         Self {
             accesses: accesses.to_vec(),
             bump: Some(bump),
-            hold: None,
+            held: false,
         }
     }
     fn read(accesses: &[ObjId]) -> Self {
@@ -36,8 +42,10 @@ impl DeterTask for Task {
         &self.accesses
     }
     fn execute(&self, view: &TaskView<'_, i64>) -> (i64, Vec<(ObjId, i64)>) {
-        if let Some(hold) = &self.hold {
-            hold.recv().unwrap();
+        if self.held {
+            let hold = HOLD.lock().unwrap().take().unwrap();
+            // Block outside the runtime, so tasks queued on this thread can run elsewhere.
+            tokio::task::block_in_place(|| hold.recv().unwrap());
         }
         let sum = self
             .accesses
@@ -55,6 +63,40 @@ impl DeterTask for Task {
 /// Every store starts with these objects. Object 3 starts absent.
 fn genesis() -> Arc<MemoryStore<i64>> {
     Arc::new(MemoryStore::new([(1, 10), (2, 100)]))
+}
+
+/// A free local port below the ephemeral range, so no outgoing connection takes it before its
+/// server binds. Each test process starts at its own offset.
+fn address() -> SocketAddr {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let base = 10_000 + (std::process::id() % 200) as u16 * 100;
+    loop {
+        let port = base + NEXT.fetch_add(1, Ordering::Relaxed);
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
+            return listener.local_addr().unwrap();
+        }
+    }
+}
+
+/// Start a worker on each store at fresh local addresses, and connect a dispatcher to them.
+fn remote<T: DeterTask<Value = i64> + Wire>(
+    stores: &[Arc<MemoryStore<i64>>],
+    placement: Placement,
+) -> Remote<MemoryStore<i64>, T>
+where
+    T::Output: Wire,
+{
+    let workers: Vec<_> = stores
+        .iter()
+        .map(|_| ProxyInfo {
+            listen_proxy_address: address(),
+            listen_primary_address: address(),
+        })
+        .collect();
+    for (id, store) in stores.iter().enumerate() {
+        Remote::<_, T>::serve(id, store.clone(), &workers);
+    }
+    Remote::new(&workers, placement)
 }
 
 fn at(object: ObjId, version: Version) -> ObjectVersion {
@@ -104,8 +146,8 @@ async fn placement_does_not_change_results() {
     assert_eq!(run(&mut Local::new(genesis())).await, expected);
     for placement in [Placement::RoundRobin, Placement::MostInputs] {
         for workers in 1..=4 {
-            let stores = (0..workers).map(|_| genesis()).collect();
-            let mut remote = Remote::new(stores, placement);
+            let stores: Vec<_> = (0..workers).map(|_| genesis()).collect();
+            let mut remote = remote(&stores, placement);
             assert_eq!(run(&mut remote).await, expected);
         }
     }
@@ -140,7 +182,7 @@ async fn round_robin_takes_turns_and_most_inputs_follows_the_producers() {
         (Placement::RoundRobin, [0, 1, 2, 0, 1]),
         (Placement::MostInputs, [0, 1, 0, 1, 0]),
     ] {
-        let mut runtime = Remote::new(vec![genesis(), genesis(), genesis()], placement);
+        let mut runtime = remote(&[genesis(), genesis(), genesis()], placement);
         let tasks = [
             Task::write(&[1], 1),
             Task::write(&[2], 1),
@@ -201,6 +243,29 @@ async fn an_undeclared_write_applies_nothing_and_does_not_block_successors() {
     assert_eq!(store.read(2), (INITIAL_VERSION, Some(100)));
 }
 
+#[derive(Serialize, Deserialize)]
+struct Panic;
+impl DeterTask for Panic {
+    type Value = i64;
+    type Output = ();
+    fn accesses(&self) -> &[ObjId] {
+        &[1]
+    }
+    fn execute(&self, _: &TaskView<'_, i64>) -> ((), Vec<(ObjId, i64)>) {
+        panic!("the body panics")
+    }
+}
+
+#[tokio::test]
+async fn a_panicking_task_fails_its_join() {
+    let mut local = Local::new(genesis());
+    let failed = local.dispatch(Panic).unwrap();
+    assert_eq!(join(&local, failed).await.err(), Some(Error::TaskFailed));
+    let mut remote = remote(&[genesis()], Placement::RoundRobin);
+    let failed = remote.dispatch(Panic).unwrap();
+    assert_eq!(join(&remote, failed).await.err(), Some(Error::TaskFailed));
+}
+
 #[tokio::test]
 async fn a_task_whose_input_version_is_not_stored_is_skipped() {
     let store = genesis();
@@ -223,7 +288,7 @@ async fn a_task_whose_input_version_is_not_stored_is_skipped() {
 #[tokio::test]
 async fn a_transfer_copies_the_object_with_its_version() {
     let (a, b) = (genesis(), genesis());
-    let mut runtime = Remote::new(vec![a.clone(), b.clone()], Placement::RoundRobin);
+    let mut runtime = remote(&[a.clone(), b.clone()], Placement::RoundRobin);
     let write = runtime.dispatch(Task::write(&[1], 1)).unwrap();
     let read = runtime.dispatch(Task::read(&[1])).unwrap();
     assert_eq!(join(&runtime, write).await.unwrap().output, 10);
@@ -239,10 +304,11 @@ async fn a_transfer_copies_the_object_with_its_version() {
 async fn remote_inputs_are_requested_together_and_a_request_can_precede_production() {
     let stores = vec![genesis(), genesis(), genesis()];
     let consumer_store = stores[2].clone();
-    let mut runtime = Remote::new(stores, Placement::RoundRobin);
+    let mut runtime = remote(&stores, Placement::RoundRobin);
     let (release, hold) = std::sync::mpsc::channel();
+    *HOLD.lock().unwrap() = Some(hold);
     let held = Task {
-        hold: Some(hold),
+        held: true,
         ..Task::write(&[1], 1)
     };
     let producer = runtime.dispatch(held).unwrap();
@@ -254,7 +320,7 @@ async fn remote_inputs_are_requested_together_and_a_request_can_precede_producti
             tokio::task::yield_now().await;
         }
     };
-    timeout(Duration::from_secs(1), arrived).await.unwrap();
+    timeout(Duration::from_secs(5), arrived).await.unwrap();
     assert_eq!(consumer_store.read(1).0, INITIAL_VERSION);
     release.send(()).unwrap();
     join(&runtime, producer).await.unwrap();

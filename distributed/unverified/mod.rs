@@ -1,7 +1,9 @@
 //! Remora's stateful execution path, ported to deterv's types and per-object versions (an input
-//! accessed at v is written at v + 1), with two changes:
+//! accessed at v is written at v + 1), with three changes:
 //! - A proxy reads each input's value and version once and runs the task on the values it checked.
 //! - A proxy sends no result for a transaction whose input versions differ from the assigned ones.
+//! - Dialed connections also set `TCP_NODELAY`, and a connection's writer yields once before each
+//!   write so that messages queued meanwhile share the syscall.
 use std::net::{Ipv4Addr, SocketAddr};
 
 pub mod api;
