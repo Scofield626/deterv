@@ -9,6 +9,7 @@
 - [Verified optimistic runtime under contention](verified_opt_perf_optimization.md) — hot-set, inline-rerun, and epoch-size measurements against Block-STM.
 - [Coding style](coding-style.md).
 - [Lessons from Anvil](anvil-lessons.md) — Anvil's coding and proof patterns, and which ones deterv should adopt.
+- [Lessons from CortenMM](cortenmm-lessons.md) — CortenMM's split of a lock-protocol proof from sequential operation proofs, and what deterv should take from it.
 - [Tutorial: verifying sequential execution](tutorial/sequential_exec.rs) — a trace checker and a single-threaded map with a ghost history; run `verus docs/tutorial/sequential_exec.rs --no-cheating`.
 - [Lessons from Verified Node Replication](vnr-lessons.md) — structure to adopt, status, and refactoring order.
 
