@@ -40,6 +40,11 @@ pub struct TaskHandle<S: CommitStore, T: Task<S::Value>> {
     versions: Ghost<IMap<ObjId, SeqNum>>,
 }
 
+/// The tasks the handles hold, in order.
+pub open spec fn tasks_of<S: CommitStore, T: Task<S::Value>>(handles: Seq<TaskHandle<S, T>>) -> Seq<T> {
+    handles.map_values(|h: TaskHandle<S, T>| h.task())
+}
+
 impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
     pub closed spec fn task_id(&self) -> TaskId {
         self.task_id@

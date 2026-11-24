@@ -24,8 +24,7 @@ Test and benchmark binaries include those same source modules; they do not conta
 | `framework/store.rs` | Store interfaces, `ReadWrite` and `Optimistic` handle modes, the access-checked `TaskStore` view, and local application witness |
 | `verified_rt/spec.rs` | Shared authority handles, their agreement with the controller, and the views used by refinement |
 | `verified_rt/refinement.rs` | Derive sequential results and stored values from joined workers' proofs |
-| `verified_rt/liveness.rs` | The `DeterministicRuntime` implementation: `finish` joins tasks under a frontier invariant, then applies `lemma_serial_values` |
-| `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, authorities, and one handle per spawned task behind `wf`; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts |
+| `verified_rt/runtime.rs` | One run handle: pool, store, controller, history, authorities, and one handle per spawned task behind `wf`; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts; the `DeterministicRuntime` implementation, whose `finish` joins tasks under a frontier invariant, then applies `lemma_serial_values` |
 | `verified_rt/task/mod.rs` | Task handles and their crate-internal join |
 | `verified_rt/task/spec.rs` | Successor slots and the worker's committed-writes contract |
 | `verified_rt/task/completion.rs` | Completion evidence, its sole constructor, and successor publication |

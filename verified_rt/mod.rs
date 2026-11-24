@@ -16,9 +16,8 @@
 //! | `store`   | `InMemoryStore` sample `CommitStore` implementation  |
 //! | `spec`   | `Authorities`, their controller agreement, and refinement views |
 //! | `refinement` | `lemma_serial_values` connects committed writes to sequential values |
-//! | `runtime` | `Runtime`: one handle for the pool, store, controller, proof state, and task handles |
+//! | `runtime` | `Runtime`: one handle for the pool, store, controller, proof state, and task handles; `finish` joins them in log order |
 //! | `task`    | Registration and the worker lifecycle behind `Runtime::spawn` |
-//! | `liveness` | `Runtime::finish` composes joins, completion, and serial values |
 //!
 //! # Trust surface
 //!
@@ -67,7 +66,6 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;
-mod liveness;
 pub mod pool;
 mod refinement;
 mod runtime;
@@ -77,7 +75,7 @@ pub mod store;
 pub mod task;
 pub mod vdc;
 
-pub use liveness::frontier;
+pub use runtime::frontier;
 pub use pool::{PoolHandle, TrustedPool};
 pub use runtime::Runtime;
 pub use store::InMemoryStore;

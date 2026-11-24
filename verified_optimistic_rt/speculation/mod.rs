@@ -13,12 +13,16 @@ mod spec;
 use crate::framework::spec::task::{Task, TaskView};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
-use crate::verified_optimistic_rt::spec::read_set;
 use spec::view_values;
 pub use spec::{invoked_as, no_panic};
 use vstd::prelude::*;
 
 verus! {
+
+/// Objects named by a read sequence.
+pub open spec fn read_set(reads: Seq<ObjId>) -> ISet<ObjId> {
+    ISet::new(|obj: ObjId| reads.contains(obj))
+}
 
 /// Read access for one task execution, with a fresh read sequence.
 /// `get` is the only way to read storage through the view, and it always records the read.

@@ -2,7 +2,7 @@
 //!
 //! `lemma_history_sequential` uses no task semantics.
 //! `lemma_serial_results` adds each task's contract and applies `lemma_task_value_refinement`.
-use super::spec::read_set;
+use super::speculation::read_set;
 use super::speculation::{invoked_as, Execution};
 use super::EpochOutput;
 use crate::framework::proof::history::lemma_replay_values_after;

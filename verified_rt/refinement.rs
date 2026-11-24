@@ -1,6 +1,6 @@
 //! Connect joined tasks' committed writes to sequential task values.
-use super::spec::{state_after, tasks_of};
-use super::task::TaskHandle;
+use super::spec::state_after;
+use super::task::{tasks_of, TaskHandle};
 use super::vdc::input_versions;
 use crate::framework::proof::sequential::lemma_access_count_take;
 use crate::framework::proof::task::{lemma_apply_writes_get, lemma_task_value_refinement};

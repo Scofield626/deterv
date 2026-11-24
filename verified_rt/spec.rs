@@ -2,11 +2,9 @@
 #![deny(unsafe_code)]
 use std::sync::Arc;
 
-use super::task::TaskHandle;
 use super::vdc::{version_after, Vdc, VdcState};
 use crate::framework::permissions::{init_obj_invariant, ObjInvariant, Permit};
 use crate::framework::spec::sequential::Transaction;
-use crate::framework::spec::task::Task;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
 use vstd::imap::{group_imap_lemmas, IMap};
@@ -41,11 +39,6 @@ pub open spec fn state_after<S: CommitStore>(
         |obj: ObjId| version_after(log, p, obj),
     );
     store.values_at(auth_ids, versions)
-}
-
-/// The tasks the handles hold, in order.
-pub open spec fn tasks_of<S: CommitStore, T: Task<S::Value>>(handles: Seq<TaskHandle<S, T>>) -> Seq<T> {
-    handles.map_values(|h: TaskHandle<S, T>| h.task())
 }
 
 impl Authorities {

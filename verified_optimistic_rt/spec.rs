@@ -8,11 +8,6 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Objects named by a read sequence.
-pub open spec fn read_set(reads: Seq<ObjId>) -> ISet<ObjId> {
-    ISet::new(|obj: ObjId| reads.contains(obj))
-}
-
 /// An execution as a trace: its reads with the values it observed, then its writes.
 pub(super) open spec fn traced_task_of<T, V, R>(e: Execution<T, V, R>) -> TracedTask<V> {
     TracedTask {

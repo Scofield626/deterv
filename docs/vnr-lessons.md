@@ -165,7 +165,7 @@ The trusted line count stays at 473.
 ## L4: One Trusted Statement for Both Runtimes
 
 **Now.**
-`Runtime::finish` (verified_rt/liveness.rs:59) ensures completed task IDs and serial object versions.
+`Runtime::finish` (verified_rt/runtime.rs:279) ensures completed task IDs and serial object versions.
 Stored-value equality for the pessimistic runtime is a written argument (`docs/task-semantics.md`).
 `run_epoch_to_completion` (verified_optimistic_rt/liveness.rs:17) ensures serial results and stored values.
 The two runtimes prove different statements, and no single file states the top-level result.

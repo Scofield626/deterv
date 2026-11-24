@@ -53,12 +53,12 @@ Some trusted spec still lives in files that also hold verified code, so the coun
 An auditor reads these items as well:
 
 - `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, the store identity and value views, and `holds_writes`, which `apply` ensures.
-- `verified_rt/spec.rs`: `state_after` and `tasks_of`, which the pessimistic `init_state`, `final_state`, and `tasks` name.
+- `verified_rt/spec.rs` and `verified_rt/task/mod.rs`: `state_after` and `tasks_of`, which the pessimistic `init_state`, `final_state`, and `tasks` name.
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
 - `verified_rt/runtime.rs`: `is_open`, `state`, `store_view`, and `spawned_tasks`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, and `store`, which define the log and its tasks.
   The spawn contracts name `spawn_requires` and `registered_task` in `verified_rt/vdc/spec.rs`.
 - `verified_rt/signal.rs`: the `Wakeup` instance view `id`.
-- `verified_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
+- `verified_rt/runtime.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, and result views.
 - `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
@@ -541,7 +541,7 @@ The eventuality induction, fairness, and last-owner argument remain outside Veru
 
 ## Pessimistic liveness assumptions
 
-`Runtime::finish` in `verified_rt/liveness.rs` provides the runtime completion theorem for a finite registered run.
+`Runtime::finish` in `verified_rt/runtime.rs` provides the runtime completion theorem for a finite registered run.
 It requires only `wf()`: the runtime holds one handle per logged task.
 It closes registration and joins tasks in log order under a frontier invariant.
 A failed join re-raises its panic through `propagate_panic`; the function then applies `lemma_serial_values`.
