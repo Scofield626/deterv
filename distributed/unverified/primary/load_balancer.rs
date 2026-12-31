@@ -46,7 +46,7 @@ pub(super) mod tests {
         api::{next_value, ExecutionResults, StateStore},
         proxy::core::tests::{next_result, spawn_proxy},
     };
-    use crate::unverified_rt::{ObjId, SeqNum, INITIAL_VERSION};
+    use crate::unverified::{ObjId, SeqNum, INITIAL_VERSION};
 
     fn genesis() -> BTreeMap<ObjId, u64> {
         (0..4).map(|id| (ObjId::new(id), 100 * id + 7)).collect()

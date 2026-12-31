@@ -1,0 +1,12 @@
+# expect: verified/pes/liveness.rs: assertion failed
+--- a/verified/pes/liveness.rs
++++ b/verified/pes/liveness.rs
+@@ -89,7 +89,7 @@
+     /// Job `p` is the worker for log position `p`, whose handle `finish` joins `p`-th.
+     open spec fn jobs(&self) -> Jobs {
+         let log = self.state().log();
+-        Jobs { count: log.len(), awaits: |p: int, q: int| awaits(log, p, q) }
++        Jobs { count: log.len(), awaits: |p: int, q: int| false }
+     }
+ 
+     proof fn lemma_live(&self) {

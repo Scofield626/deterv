@@ -1,0 +1,13 @@
+# expect: verified/pes/vdc/spec.rs: assertion failed
+--- a/verified/pes/vdc/spec.rs
++++ b/verified/pes/vdc/spec.rs
+@@ -111,8 +111,7 @@
+ 
+ /// Worker `p` awaits worker `q` if `q` is the last task before `p` to access an object of `p`.
+ pub open spec fn awaits(log: Seq<Transaction>, p: int, q: int) -> bool {
+-    exists|obj: ObjId|
+-        #[trigger] log[p].access_set.contains(obj) && last_accessor(log.take(p), obj) == Some(q)
++    false
+ }
+ 
+ impl VdcState {

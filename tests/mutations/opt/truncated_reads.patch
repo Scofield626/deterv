@@ -1,0 +1,13 @@
+# expect: verified/opt/speculation/mod.rs: postcondition not satisfied
+diff --git a/verified/opt/speculation/mod.rs b/verified/opt/speculation/mod.rs
+--- a/verified/opt/speculation/mod.rs
++++ b/verified/opt/speculation/mod.rs
+@@ -194,7 +194,7 @@
+ 
+     // Package the reads and output as execution evidence.
+     // The proof uses `fresh` for inputs and the final view only for its reads, never for its store.
+-    let reads = view.reads;
++    let reads: Vec<ObjId> = Vec::new();
+     let (result, writes) = output;
+     let tracked execution = Execution {
+         task,

@@ -1,4 +1,4 @@
-//! `unverified_rt`'s dependency controller with one slot per (object, version) in a concurrent
+//! `unverified`'s dependency controller with one slot per (object, version) in a concurrent
 //! map, instead of one pending handoff per object. Several tasks may therefore register, in any
 //! order and skipping versions, as on a Remora proxy.
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,8 +7,8 @@ use std::sync::Arc;
 use dashmap::{mapref::entry::Entry, DashMap};
 use tokio::sync::Notify;
 
-use crate::unverified_rt::versioned_dependency_controller::dedup_obj_versions;
-use crate::unverified_rt::{fxhash::FxBuildHasher, ObjId, SeqNum, TaskID, INITIAL_VERSION};
+use crate::unverified::pes::vdc::dedup_obj_versions;
+use crate::unverified::{fxhash::FxBuildHasher, ObjId, SeqNum, TaskID, INITIAL_VERSION};
 
 /// Notify handle paired with the task that created it.
 pub type TaskHandle = (TaskID, Arc<Notify>);

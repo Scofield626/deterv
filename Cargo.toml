@@ -45,3 +45,21 @@ sha2 = "0.10"
 [[example]]
 name = "block_stm"
 required-features = ["aptos-block-stm"]
+
+# Keep Cargo integration tests separate from the Verus suites.
+[[test]]
+name = "pes"
+path = "tests/unverified/pes.rs"
+
+[[test]]
+name = "opt"
+path = "tests/unverified/opt.rs"
+
+[[test]]
+name = "block_stm_interface"
+path = "tests/unverified/block_stm/interface.rs"
+
+[[test]]
+name = "block_stm_conflicts"
+path = "tests/unverified/block_stm/conflicts.rs"
+required-features = ["aptos-block-stm"]

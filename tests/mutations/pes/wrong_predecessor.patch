@@ -1,0 +1,13 @@
+# expect: verified/pes/vdc/cells.rs: precondition not satisfied
+diff --git a/verified/pes/vdc/cells.rs b/verified/pes/vdc/cells.rs
+--- a/verified/pes/vdc/cells.rs
++++ b/verified/pes/vdc/cells.rs
+@@ -151,7 +151,7 @@
+                 }
+             } else {
+                 let AuthorityCellEntry { cell, take_cap: Tracked(cap) } = self.claim_consumer(
+-                    (obj, version),
++                    (obj, version.next_exec()),
+                 );
+                 cells.prior_cells.push(PriorCell::Predecessor(cell));
+                 proof {

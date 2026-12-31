@@ -1,0 +1,13 @@
+# expect: verified/pes/task/spawn.rs: precondition not satisfied
+diff --git a/verified/pes/task/spawn.rs b/verified/pes/task/spawn.rs
+--- a/verified/pes/task/spawn.rs
++++ b/verified/pes/task/spawn.rs
+@@ -307,7 +307,7 @@
+     }
+     let committed = commit_effects(
+         &*store,
+-        task_id,
++        u64::MAX,
+         &write_data,
+         Tracked(&authority_handles),
+         permits,

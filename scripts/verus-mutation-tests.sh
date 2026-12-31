@@ -65,12 +65,11 @@ verify_baseline() {
 cp -R "$ROOT/framework" "$ROOT/shared" "$baseline/"
 printf 'pub mod framework;\n' >"$baseline/probe.rs"
 verify_baseline probe.rs
-expect_rejections probe.rs application/*.patch
+expect_rejections probe.rs framework/*.patch
 
 # Verify both runtimes before changing their storage or scheduling operations.
-cp -R "$ROOT/verified_rt" "$ROOT/verified_optimistic_rt" "$baseline/"
-printf 'pub mod framework; pub mod verified_rt; pub mod verified_optimistic_rt;\n' >"$baseline/probe.rs"
-verify_baseline probe.rs
-expect_rejections probe.rs {signal,allocation,cells,registration,optimistic,liveness,caller,completion}/*.patch
+cp -R "$ROOT/verify.rs" "$ROOT/theorems.rs" "$ROOT/verified" "$baseline/"
+verify_baseline verify.rs
+expect_rejections verify.rs {pes,opt}/*.patch
 
 wait_jobs

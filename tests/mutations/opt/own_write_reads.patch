@@ -1,0 +1,15 @@
+# expect: verified/opt/validator.rs: postcondition not satisfied
+diff --git a/verified/opt/spec.rs b/verified/opt/spec.rs
+--- a/verified/opt/spec.rs
++++ b/verified/opt/spec.rs
+@@ -15,8 +15,9 @@
+ 
+ /// An execution as a trace: its reads with the values it observed, then its writes.
+ pub(super) open spec fn traced_task_of<T, V, R>(e: Execution<T, V, R>) -> TracedTask<V> {
++    let after = crate::framework::spec::task::apply_writes(e.input_state(), e.writes());
+     TracedTask {
+-        reads: e.reads().map_values(|o: ObjId| (o, e.input_state().get(o))),
++        reads: e.reads().map_values(|o: ObjId| (o, after.get(o))),
+         writes: e.writes(),
+     }
+ }

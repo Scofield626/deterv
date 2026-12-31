@@ -14,7 +14,7 @@ use crate::distributed::unverified::{
     },
     versioned_dependency_controller::VersionedDependencyController,
 };
-use crate::unverified_rt::{ObjId, SeqNum};
+use crate::unverified::{ObjId, SeqNum};
 
 /// Reads each input once and returns the inputs if every one is stored at its assigned version.
 fn pre_execute_check(store: &StateStore, transaction: &Transaction) -> Option<NewStates> {
@@ -255,7 +255,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::distributed::unverified::DEFAULT_CHANNEL_SIZE;
-    use crate::unverified_rt::INITIAL_VERSION;
+    use crate::unverified::INITIAL_VERSION;
 
     /// Object 1 with `value` at `version`.
     fn state(value: u64, version: u64) -> NewStates {

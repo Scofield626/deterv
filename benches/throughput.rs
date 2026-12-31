@@ -4,17 +4,17 @@ use std::vec::Vec;
 
 #[path = "../framework/mod.rs"]
 pub mod framework;
-#[path = "../tests/support/runtime.rs"]
-mod runtime;
-#[path = "../verified_rt/mod.rs"]
-pub mod verified_rt;
+#[path = "../tests/verified/harness.rs"]
+mod harness;
+#[path = "../verified/mod.rs"]
+pub mod verified;
 
-#[path = "support/runner.rs"]
-mod runner;
+#[path = "support/pes.rs"]
+mod pes;
 #[path = "support/workload.rs"]
 mod workload;
 
-use runner::run_throughput_round;
+use pes::run_throughput_round;
 use workload::{generate_workload, Dist, WorkloadParams};
 
 const DEFAULT_OBJ_STORE_SIZE: u64 = 10_000;

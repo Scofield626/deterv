@@ -1,0 +1,12 @@
+# expect: verified/opt/validator.rs: postcondition not satisfied
+diff --git a/verified/opt/validator.rs b/verified/opt/validator.rs
+--- a/verified/opt/validator.rs
++++ b/verified/opt/validator.rs
+@@ -79,7 +79,6 @@
+     if let Some(error) = failure {
+         return Err(error);
+     }
+-    merge_exclusive(store, epoch_local_committed);
+     Ok(prefix)
+ }
+ 

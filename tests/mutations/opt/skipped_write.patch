@@ -1,0 +1,12 @@
+# expect: verified/opt/validator.rs: invariant not satisfied at end of loop body
+diff --git a/verified/opt/validator.rs b/verified/opt/validator.rs
+--- a/verified/opt/validator.rs
++++ b/verified/opt/validator.rs
+@@ -214,7 +214,6 @@
+             ),
+     {
+         let (object, value) = write;
+-        epoch_local_committed.write(task_id, object, value);
+ 
+         proof {
+             // Relate the new write to the recursive definition of `apply_writes`.

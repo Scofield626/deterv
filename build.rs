@@ -21,7 +21,7 @@ fn main() {
     }
     let root = PathBuf::from("third_party/aptos-core");
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let manifest = "unverified_rt/block_stm/aptos/upstream.sha256";
+    let manifest = "unverified/block_stm/aptos/upstream.sha256";
     println!("cargo:rerun-if-changed={manifest}");
     for line in fs::read_to_string(manifest).unwrap().lines() {
         let (hash, name) = line.split_once("  ").unwrap();

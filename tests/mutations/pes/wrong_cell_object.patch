@@ -1,0 +1,13 @@
+# expect: verified/pes/vdc/controller.rs: postcondition not satisfied
+diff --git a/verified/pes/vdc/controller.rs b/verified/pes/vdc/controller.rs
+--- a/verified/pes/vdc/controller.rs
++++ b/verified/pes/vdc/controller.rs
+@@ -92,7 +92,7 @@
+             result.0.auth_id() == auth_id@,
+             result.1@.instance_id() == result.0.inst_id(),
+     {
+-        let (cell, publish_cap, take_cap) = AuthorityCell::new(slot.0, slot.1, auth_id);
++        let (cell, publish_cap, take_cap) = AuthorityCell::new(ObjId { id: 0 }, slot.1, auth_id);
+         let cell = Arc::new(cell);
+         proof {
+             // Trust ObjId's derived Hash, Eq, and Clone, and FxBuildHasher's hashers.

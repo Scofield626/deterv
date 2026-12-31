@@ -1,0 +1,15 @@
+# expect: framework/commit.rs: postcondition not satisfied
+diff --git a/framework/commit.rs b/framework/commit.rs
+--- a/framework/commit.rs
++++ b/framework/commit.rs
+@@ -86,8 +86,9 @@
+                 ==> result.application().store_map().contains_key(writes@[i].0)
+                 && result.application().store_map()[writes@[i].0] == writes@[i].1,
+ {
+-    let witness = store.apply(task_id, writes, Tracked(&permits));
++
+     let advanced = commit_effects_ghost(Tracked(invariants), permits);
++    let witness = store.apply(task_id, writes, Tracked(&advanced));
+     CommittedEffects { permits: advanced, witness }
+ }
+ 

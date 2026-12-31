@@ -8,24 +8,22 @@
 //! Compiled via `scripts/verus-tpcc.sh`.
 #[path = "../framework/mod.rs"]
 pub mod framework;
-#[path = "../tests/support/runtime.rs"]
-mod runtime;
-#[path = "../verified_optimistic_rt/mod.rs"]
-pub mod verified_optimistic_rt;
-#[path = "../verified_rt/mod.rs"]
-pub mod verified_rt;
+#[path = "../tests/verified/harness.rs"]
+mod harness;
+#[path = "../verified/mod.rs"]
+pub mod verified;
 
 #[macro_use]
 #[path = "support/kv.rs"]
 mod kv;
-#[path = "support/optimistic.rs"]
-mod optimistic;
-#[path = "support/runner.rs"]
-mod runner;
+#[path = "support/opt.rs"]
+mod opt;
+#[path = "support/pes.rs"]
+mod pes;
 #[path = "support/workload.rs"]
 mod workload;
 
-use deterv::unverified_rt;
+use deterv::unverified;
 
 // See compare.rs for the allocator settings.
 #[global_allocator]
