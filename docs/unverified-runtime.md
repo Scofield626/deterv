@@ -1,25 +1,30 @@
-# Unverified Tokio runtime
+# Unverified runtimes
 
-`unverified_rt/` is a separate asynchronous implementation, compiled by Cargo.
-It is also linked into the Verus-built comparison benchmark as an external module.
-It is not covered by the `DeterministicRuntime` theorems in `theorems.rs`.
+[`lib.rs`](../lib.rs) exposes three Rust implementations under `deterv::unverified`.
+The comparison and TPC-C benchmarks link them through Cargo.
+The [Verus theorems](../theorems.rs) cover the separate implementations under [`verified/`](../verified/).
+The runtimes share [storage traits](../shared/commit_store.rs), a [hasher](../shared/fxhash.rs), and [worker pool code](../shared/worker_pool.rs).
 
+## Pessimistic execution
+
+[`unverified::pes`](../unverified/pes/) exposes `VersionedDependencyController` and `spawn_task`.
 The coordinator supplies each task's `(object, version)` accesses.
-The coordinator-owned `VersionedDependencyController` maps these to prior and successor notifications.
-Like the verified `Vdc`, it keeps one pending notification per object, so each object's versions must be registered consecutively and in order.
-A Tokio task waits for its predecessors, executes its async body, and notifies its successors.
+It registers consecutive versions in order with a [controller](../unverified/pes/vdc.rs) that keeps one pending notification per object.
+Each [Tokio task](../unverified/pes/task.rs) waits for its predecessors, executes its async body, and notifies its successors on normal completion.
 Reads and writes use the same dependency rule.
+Run `cargo test --test pes` for the [pessimistic tests](../tests/unverified/pes.rs).
 
-This resembles the verified worker's ordering, but it does not carry linear permits, completion proof tokens, or a checked controller log.
-Its optional dependency-bypass flags are outside the verified theorem's scope.
-The two runtimes share only the plain-Rust hasher in `shared/fxhash.rs`.
+## Optimistic execution
 
-Run `cargo test` for this implementation's tests and `scripts/verus-compare.sh` for a benchmark using both actual runtimes.
-See [the current proof scope](task-semantics.md) for the precise distinction between shared scheduling structure and a proved refinement.
+[`unverified::opt`](../unverified/opt/) speculates against a shared `OptimisticCommitStore`.
+Each `ReadView::get` records a dependency, including when an object is absent.
+The coordinator validates transactions in input order and reruns stale ones against the committed prefix.
+At epoch end it merges the accepted writes into the shared store.
+Run `cargo test --test opt` for the [optimistic tests](../tests/unverified/opt.rs).
 
 ## Block-STM transaction interface
 
-`unverified_rt::block_stm` provides typed task execution and a sequential reference runner for the v1 port.
+[`unverified::block_stm`](../unverified/block_stm/) provides typed task execution and a sequential reference runner for the v1 port.
 The concurrent runtime uses the pinned Aptos v1 scheduler and version map.
 
 Submit `(TaskID, transaction)` pairs in block order, using the existing `TaskID` type.
@@ -30,7 +35,7 @@ An application-level rejection can be a normal output with its own writes.
 Tasks keep transaction-local state themselves; returned writes do not change reads within that attempt.
 
 Both read views record dependencies, but their storage sources and read outcomes differ.
-The epoch runtime's `optimistic::ReadView` reads the unchanged `CommitStore` during speculative execution; it does not copy a snapshot.
+The epoch runtime's `opt::ReadView` reads the unchanged `OptimisticCommitStore` during speculative execution; it does not copy a snapshot.
 Each task buffers writes privately, and `get` returns `Option<Value>`.
 As speculative tasks finish, the epoch runtime processes them in order and applies accepted writes to an epoch-local committed store.
 It reruns conflicting tasks on the calling thread, reading the epoch-local committed store before the store, and merges it into the store when the epoch ends.
@@ -65,12 +70,12 @@ Initialize it before building:
 git submodule update --init --depth 1
 ```
 
-`build.rs` checks every used source file against `unverified_rt/block_stm/aptos/upstream.sha256`.
+`build.rs` checks every used source file against `unverified/block_stm/aptos/upstream.sha256`.
 It copies the scheduler, version map, dependency records, synchronization wrapper, and mutex into Cargo's build directory.
 Only dependency import paths change in those production modules; the scheduler's transitions, locks, atomic orderings, waves, and wakeups remain upstream code.
 Data-version types and the speculative-value trait are selected verbatim from their upstream files.
 Move-dependent version-map tests are excluded; upstream scheduler and dependency tests remain available to the integration.
-The pinned checkout retains the upstream copyright notices and [license](../third_party/aptos-core/LICENSE).
+The pinned checkout retains the upstream copyright notices and [license](https://github.com/aptos-labs/aptos-core/blob/65ee1f0717bfdb941216e519ac1f0242251de2bc/LICENSE).
 The DeterV adapter connects this source to the typed executor and `CommitStore` interfaces.
 
 The `aptos-block-stm` Cargo feature compiles the pinned scheduler and version-map modules; it is enabled by default.
@@ -88,7 +93,7 @@ The adapter caches repeated reads within an attempt and waits on the upstream de
 It coalesces duplicate keys for the version map, while retaining the original ordered batch for `CommitStore`.
 Values need `Clone + PartialEq + Send + Sync`, matching immutable shared values and upstream equality checks.
 The typed KV interface has no serialized-size or Move-metadata operations; byte-size accounting reports zero, and metadata entry points are not used.
-Project-owned internal tests live under `tests/support/`; they do not make scheduler internals part of the public API.
+Project-owned internal tests live under [`tests/unverified/block_stm/`](../tests/unverified/block_stm/). They exercise the scheduler through internal helpers.
 
 The worker dispatch follows v1 `executor.rs::worker_loop` and `update_on_validation`.
 It runs the upstream execution, validation, retry, and wakeup tasks, and uses the upstream armed commit-coordinator lock.

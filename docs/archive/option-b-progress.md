@@ -1,8 +1,9 @@
-# Progress: AuthorityCell wiring Option B (`docs/authority-cell-wiring-option-b.md`)
+# Progress: AuthorityCell wiring Option B (`docs/archive/authority-cell-wiring-option-b.md`)
 
+> The [archive index](README.md) maps the former controller files to current modules.
 > Historical record: the design and verification status below describe an earlier implementation.
-> The former `theorem_runtime_re_count` proof path has been superseded by `TrustedVdcState::finish`.
-> See the current [trust boundary](../verus-tcb.md) and [task contract](../task-semantics.md) for the version/completion theorem and assumptions about shared store state.
+> See [the runtime contract](../../framework/spec/runtime.rs) for the result that supersedes `theorem_runtime_re_count`.
+> The [trust inventory](../verus-tcb.md) and [task contract](../task-semantics.md) list the assumptions about shared storage.
 
 **Session:** 2026-06-04. **Branch:** `version-refinement-mechanization` (since merged into `verus`, the canonical branch).
 **Baseline at start:** `scripts/verus-check.sh` → 84 verified, 0 errors; `cargo test` → 25 passed.
@@ -10,7 +11,7 @@
 ## Phase 0 — de-risk the shared premise (VDC count fact) — **VERDICT: PROCEED**
 
 **Audit target:** the surviving premise of `theorem_runtime_refines_sequential`
-(`verified_rt/state.rs:97-101`):
+(`verified/pes/spec.rs:97-101`):
 
 ```
 forall|obj| terminal_permits[obj].contains_key
@@ -20,12 +21,12 @@ forall|obj| terminal_permits[obj].contains_key
 The doc calls the runtime side `chain_length(obj)` (= terminal permit version −
 INITIAL = number of real `commit_one`s on `obj` = `registered_view[obj] − INITIAL`).
 
-**Finding (audit of `verified_rt/vdc/vdc_model.rs`):** there is **no** `chain_length`
+**Finding (audit of `verified/pes/vdc/task_spec.rs`):** there is **no** `chain_length`
 symbol, no per-object commit accumulator, and **no `Seq<Transaction>` log** anywhere
 in the runtime. `vdc_model.rs` has only:
 
 - the per-registration version-bump model (`registered_version_from_view`,
-  `registered_view_after_verified_rt_registration`), which bumps `registered[obj]`
+  `registered_view_after_registration`), which bumps `registered[obj]`
   by `next_spec()` once per registration touching `obj`;
 - per-task write-set / first-occurrence views and the prior/next slot algebra.
 
@@ -102,7 +103,7 @@ passed**.
   one-token cross-thread relay). This is the §Refinement "removes an unsoundness
   and replaces it with a liveness-flavored trusted channel" upgrade.
 
-### Trust-surface delta (`verified_rt`)
+### Trust-surface delta (`verified/pes`)
 
 - `authority_cell.rs`: **2 → 0** `external_body`. `assume_new`: **2 sites
   deleted** (cell + genesis); the only remaining `Tracked::assume_new()` is
@@ -156,7 +157,7 @@ on the empty head — unchanged from before this run on that one axis.
    needs explicit sign-off. With it, the theorem is exercised on real versions
    (`terminal_permits[obj].version() == registered_view[obj]`), leaving only the
    Phase-0 runtime↔log premise (which no mechanism discharges).
-1. **GSM rewrite (`docs/version-gsm-plan.md`).** Make the version map a
+1. **GSM rewrite (`docs/archive/tokenized-gsm-plan.md`).** Make the version map a
    `tokenized_state_machine!` whose held token *is* the value; the terminal
    withdraw becomes genuinely verified (no extraction primitive). Heavier, but
    the only route to a non-trusted terminal harvest.
@@ -168,7 +169,7 @@ Either way `ConcurrentRtState::head()` is unchanged, so Phases 1–5 are not was
 Recommendation 1 (register-shape extraction primitive) was signed off and
 implemented:
 
-- `TrustedVdc::take_terminal_cell_primitive` (`vdc/vdc_exec.rs`,
+- `TrustedVdc::take_terminal_cell_primitive` (`vdc_exec.rs`,
   `external_body`) surfaces the terminal cell + its stored, never-claimed
   `take_cap`. Its trusted claims (slot identity, auth-id routing, cap↔cell
   instance linking) are the same class `register_handles_primitive` already
@@ -177,7 +178,7 @@ implemented:
 - `harvest_terminal_permit` (`task.rs`, **verified**) runs the verified
   `wait_and_take` on the terminal cell and moves the proven permit into
   `ConcurrentRtState::terminal_permits`, preserving `wf`.
-- `verified_rt/direct/e2e.rs` (`run_refinement_e2e`, **verified driver**,
+- `tests/verified/refinement.rs` (`run_refinement_e2e`, **verified driver**,
   wired into the smoke suite) runs the concrete log `T1:w{x}, T2:w{x,y}, T3:w{y}` through the real runtime, harvests `x@4, y@4`, and instantiates
   `theorem_runtime_refines_sequential` on the non-empty harvested state —
   every spawn precondition, the registered-view evolution, and all theorem

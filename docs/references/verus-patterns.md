@@ -10,16 +10,16 @@ ______________________________________________________________________
 
 1. [The Core Abstraction: VerusSync](#1-the-core-abstraction-verussync)
 1. [Atomics and Low-Level Concurrency](#2-atomics-and-low-level-concurrency)
-1. [Locks, Reader-Writer Patterns, and Mutual Exclusion](#3-locks-reader-writer-patterns)
-1. [Thread-Local vs. Shared State Decomposition](#4-thread-local-vs-shared-state)
+1. [Locks, Reader-Writer Patterns, and Mutual Exclusion](#3-locks-reader-writer-patterns-and-mutual-exclusion)
+1. [Thread-Local vs. Shared State Decomposition](#4-thread-local-vs-shared-state-decomposition)
 1. [Modeling Async and Distributed Systems](#5-modeling-async-and-distributed-systems)
-1. [Transactional Interfaces for Concurrent Systems](#6-transactional-interfaces)
-1. [Crash Consistency and Persistent Storage](#7-crash-consistency)
-1. [Permission-Based Reasoning for Hardware Resources](#8-permission-based-reasoning)
-1. [EPR Mode and Selective Full Automation](#9-epr-mode)
-1. [System Idioms: Bit-Vectors, Nonlinear Arithmetic, Proof by Computation](#10-system-idioms)
-1. [Structuring Proofs for Large Systems](#11-structuring-proofs)
-1. [Summary of Key Patterns](#12-summary)
+1. [Transactional Interfaces for Concurrent Systems](#6-transactional-interfaces-for-concurrent-systems)
+1. [Crash Consistency and Persistent Storage](#7-crash-consistency-and-persistent-storage)
+1. [Permission-Based Reasoning for Hardware Resources](#8-permission-based-reasoning-for-hardware-resources)
+1. [EPR Mode and Selective Full Automation](#9-epr-mode-and-selective-full-automation)
+1. [System Idioms: Bit-Vectors, Nonlinear Arithmetic, Proof by Computation](#10-system-idioms-bit-vectors-nonlinear-arithmetic-proof-by-computation)
+1. [Structuring Proofs for Large Systems](#11-structuring-proofs-for-large-systems)
+1. [Summary of Key Patterns](#12-summary-of-key-patterns)
 
 ______________________________________________________________________
 

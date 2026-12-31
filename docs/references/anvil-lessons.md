@@ -267,7 +267,7 @@ eventually handled (using a monotone counter), and P4's ranking over a measure.
 
 P8 does not affect the optimistic runtime. Its validator retries a stale
 speculation once with no concurrent commit
-(`verified_optimistic_rt/validator.rs`, `accept_speculation`), and PR #155
+(`verified/opt/validator.rs`, `accept_speculation`), and PR #155
 proves its `finish` live without a fairness assumption on retries.
 
 ## 6. What deterv should not copy

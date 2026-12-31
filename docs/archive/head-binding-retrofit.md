@@ -1,14 +1,15 @@
 # Plan: Bind the Abstract Head to the Runtime via `ConcurrentRtState`
 
+> The [archive index](README.md) maps the former controller files to current modules.
 > Historical record: the design and verification status below describe an earlier implementation.
-> The former `theorem_runtime_re_count` proof path has been superseded by `TrustedVdcState::finish`.
-> See the current [trust boundary](../verus-tcb.md) and [task contract](../task-semantics.md) for the version/completion theorem and assumptions about shared store state.
+> See [the runtime contract](../../framework/spec/runtime.rs) for the result that supersedes `theorem_runtime_re_count`.
+> The [trust inventory](../verus-tcb.md) and [task contract](../task-semantics.md) list the assumptions about shared storage.
 
 **Status:** design plan (not yet implemented).
 **Date:** 2026-06-04.
 **Kind:** incremental retrofit — reuses today's `GhostVarAuth`/`AtomicInvariant`/
 `WritePermit` machinery. This is the lightweight "option (i)"; the heavier
-tokenized-SM rewrite is `docs/version-gsm-plan.md` (this plan is
+tokenized-SM rewrite is `docs/archive/tokenized-gsm-plan.md` (this plan is
 forward-compatible with it).
 
 ______________________________________________________________________
@@ -26,8 +27,8 @@ That's like proving "the cache is coherent" by *assuming the cache contents* and
 then checking they match memory. Nothing ties that assumed map to what the
 machine actually did — you could hand the theorem any map and it would still
 "prove" determinism. The math is valid; the *connection to the running system is
-missing*. (Background: `docs/REFINEMENT_PLAN.md`, "premise 6"; and the session
-notes in `docs/node-replication-refinement.md` on how NR anchors its abstract
+missing*. (Background: `docs/archive/end-to-end-refinement.md`, "premise 6"; and the session
+notes in `docs/references/node-replication-refinement.md` on how NR anchors its abstract
 state to ghost tokens the executable actually holds.)
 
 **The fix:** have the dispatcher *actually hold* the real per-object version
@@ -57,7 +58,7 @@ authority. Picture it as a **baton** in a relay:
   next cell (`task.rs:668`);
 - after the last writer, the baton rests in the **terminal cell**
   `(obj, final)`, where `final = INITIAL + write_count(obj)`. The runtime already
-  knows `final` — it's `registered_view[obj]` (`vdc/vdc_exec.rs:111`).
+  knows `final` — it's `registered_view[obj]` (`vdc_exec.rs:111`).
 
 Why hold the baton instead of just reading the authority inside the invariant?
 Because the authority lives *inside* a shared `AtomicInvariant` and is
@@ -73,7 +74,7 @@ ______________________________________________________________________
 
 ## Part 1 — add `terminal_permits` to `ConcurrentRtState`
 
-`ConcurrentRtState` (`verified_rt/state.rs:24`) already owns the per-object
+`ConcurrentRtState` (`verified/pes/spec.rs:24`) already owns the per-object
 invariants and is already threaded through the runtime as a tracked value
 (`spawn_task_verified_concurrent`, `task.rs:684`). Make it also the holder of the
 batons:
@@ -111,7 +112,7 @@ cell's `take_cap` is never consumed by a scheduled task. The dispatcher:
 
 This withdraw is **sequential** — it runs after the pool drains, with no worker
 racing for that cell — so it is a plain verified `AuthorityProtocol::take`
-(`verified_rt/authority_protocol.rs:116`) using a cap held since allocation,
+(`verified/pes/authority_protocol.rs:116`) using a cap held since allocation,
 **not** the trusted concurrent `wait_and_take`. That is the crucial property:
 **the harvest adds no new trusted boundary.** (`wait_and_take` stays
 `external_body` only for the racing mid-relay handoffs between workers.)
@@ -240,7 +241,7 @@ ______________________________________________________________________
 - **R1 — knowing the terminal slot.** Acquisition needs "slot
   `(obj, registered_view[obj])` is terminal at the harvest point." Confirm
   `registered_view` is stable once spawning stops and that the dispatcher holds
-  that slot's `take_cap` (VDC registration audit, `vdc/vdc_exec.rs`).
+  that slot's `take_cap` (VDC registration audit, `vdc_exec.rs`).
 - **R2 — threading `conc_state`** to the post-`join` harvest site without
   disturbing `spawn_task_verified_concurrent`'s existing `&mut ConcurrentRtState`
   contract (`task.rs:684`).
@@ -259,7 +260,7 @@ ______________________________________________________________________
 ## Relationship to the tokenized-SM plan
 
 This retrofit keeps `GhostVarAuth` + `AtomicInvariant` and binds the head *by
-hand* (held batons + `wf` + projection). `docs/version-gsm-plan.md` instead makes
+hand* (held batons + `wf` + projection). `docs/archive/tokenized-gsm-plan.md` instead makes
 the version map a `tokenized_state_machine!`, where the held token *is* the value
 and the binding is *generated* (and the invariant/`GhostVarAuth` disappear).
 `head()` is the same projection in both worlds, so doing this retrofit first is a

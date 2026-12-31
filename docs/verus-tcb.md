@@ -8,8 +8,8 @@ verified call paths depend on it.
 
 Scope notes:
 
-- This inventory covers the current TSM-refactored `verified_rt/` design after
-  the authority-cell rollout.
+- This inventory covers [pessimistic execution](../verified/pes/),
+  [optimistic execution](../verified/opt/), and their shared framework.
 - `#[verifier::external_trait_specification]` items are not listed because the
   inventory focuses on `external_body`, `assume_specification`, and `uninterp spec`.
 - Unverified tasks, task no-bypass and termination, and `CommitStore`
@@ -45,7 +45,7 @@ It also counts `external_body`, `assume_specification`, and `assume` lines in an
 Lemmas inside trusted files count as proof, so the two theorems in `theorems.rs` count as Spec and Proof lines.
 The code carries no item-level `verus::trusted` markers and no `$line_count$` comments.
 
-Trusted files are `framework/types.rs`, `framework/spec/{sequential,task,history,liveness,runtime}.rs`, `theorems.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
+Trusted files are `framework/types.rs`, `framework/spec/{sequential,task,history,liveness,runtime}.rs`, `theorems.rs`, `verified/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
 The tool counts only code inside `verus!`, so the plain Rust in `shared/{commit_store,fxhash,worker_pool}.rs` and other `#[verifier::external]` items are missing from the count.
 The script fails when a `#[verifier::external]` item sits outside a trusted file and does not include one.
 
@@ -53,28 +53,28 @@ Some trusted spec still lives in files that also hold verified code, so the coun
 An auditor reads these items as well:
 
 - `framework/store.rs`: the `StoreWitness` accessors, the external `CommitStore` trait specifications, the store identity and value views, and `holds_writes`, which `apply` ensures.
-- `verified_rt/spec.rs`: `state_after` and `tasks_of`, which the pessimistic `init_state`, `final_state`, and `tasks` name.
-- `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
-- `verified_rt/runtime.rs`: `is_open`, `state`, `store_view`, and `spawned_tasks`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, and `store`, which define the log and its tasks.
-  The spawn contracts name `spawn_requires` and `registered_task` in `verified_rt/vdc/spec.rs`.
+- `verified/pes/spec.rs`: `state_after` and `tasks_of`, which the pessimistic `init_state`, `final_state`, and `tasks` name.
+- `verified/pes/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
+- `verified/pes/runtime.rs`: `is_open`, `state`, `store_view`, and `spawned_tasks`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, and `store`, which define the log and its tasks.
+  The spawn contracts name `spawn_requires` and `registered_task` in `verified/pes/vdc/spec.rs`.
   `handles_match_log`, with the `TaskHandle` view `task_id`, gives handle `k` the task at log position `k`; `finish` joins the handles in that order, which ties job `k` of `jobs()` to its `k`-th join.
-- `verified_rt/signal.rs`: the `Wakeup` instance view `id`.
-- `verified_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, `wf`, and `jobs`, and the extra postconditions of `Runtime::finish`.
-  `jobs` names the `awaits` relation in `verified_rt/vdc/spec.rs`.
-- `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, and result views.
-- `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
-- `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
-- `verified_optimistic_rt/runtime.rs`: the contracts of `new` and `submit`, and the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, `wf`, and `jobs`, and the extra postconditions of `Runtime::finish`.
-- `verified_optimistic_rt/refinement.rs`: the statements of `EpochOutput::lemma_history_sequential` and `EpochOutput::lemma_serial_results`.
-- `verified_optimistic_rt/speculation/spec.rs`: `invoked_as` and the view definition.
-- `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` state and read views that `invoked_as` names.
+- `verified/pes/signal.rs`: the `Wakeup` instance view `id`.
+- `verified/pes/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, `wf`, and `jobs`, and the extra postconditions of `Runtime::finish`.
+  `jobs` names the `awaits` relation in `verified/pes/vdc/spec.rs`.
+- `verified/opt/mod.rs`: the `EpochOutput` completion, history, and result views.
+- `verified/opt/spec.rs`: the committed-execution predicates and history projection behind those views.
+- `verified/opt/validator.rs`: the `run_epoch` contract.
+- `verified/opt/runtime.rs`: the contracts of `new` and `submit`, and the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, `wf`, and `jobs`, and the extra postconditions of `Runtime::finish`.
+- `verified/opt/refinement.rs`: the statements of `EpochOutput::lemma_history_sequential` and `EpochOutput::lemma_serial_results`.
+- `verified/opt/speculation/spec.rs`: `invoked_as` and the view definition.
+- `verified/opt/speculation/mod.rs`: the `ReadView` state and read views that `invoked_as` names.
 - `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
 
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
 
 The list omits the crate-internal controller and task contracts, such as `Vdc::with_capacity`, `Vdc::next_task_id`, `VdcState::close`, and `join_with_state`; the `Runtime` contracts above are verified against them.
-It also omits `agrees` in `verified_rt/spec.rs`, `VdcState::registered_outputs`, and the other `TaskHandle` views: `wf` names them, but `new` establishes `wf` and every operation preserves it, so a caller needs no fact they state.
-The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves its value postconditions from it, so it need not be trusted.
+It also omits `agrees` in `verified/pes/spec.rs`, `VdcState::registered_outputs`, and the other `TaskHandle` views: `wf` names them, but `new` establishes `wf` and every operation preserves it, so a caller needs no fact they state.
+The list also omits `committed` in `verified/pes/task/spec.rs`: `finish` proves its value postconditions from it, so it need not be trusted.
 
 ## Inventory
 
@@ -103,7 +103,7 @@ The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves i
   Two applications at one permit version would contradict it, so `apply` is `pub(super)`, visible only in `framework/`, where its one call is in `commit_effects`.
   That call consumes the permits and advances each one; permits are linear and versions only advance, so each next version receives one claim.
   `apply` requires `no_overflow`, so each next version exists.
-  No runtime proof uses `store_map` any more; `tests/verus/task_semantics.rs` and the `application/stale_application` mutation still name it.
+  No runtime proof uses `store_map` any more; `tests/contracts/task_semantics.rs` and the [stale application](../tests/mutations/framework/stale_application.patch) mutation still name it.
   Justification: `CommitStore::store_apply` is an external runtime effect.
   Downstream callers: `framework/commit.rs::commit_effects`, whose postcondition passes `holds_writes` to the pessimistic worker.
 
@@ -182,8 +182,8 @@ Each implementation defines the five views, so an auditor reads those definition
 
 | Runtime | `tasks` | `init_state` | `final_state` | `wf` | `jobs` |
 |---|---|---|---|---|---|
-| `verified_rt::Runtime<S, T>` | the tasks of the handles, in log order | `state_after(.., 0)`: each object's value at `INITIAL_VERSION` | `state_after(.., log.len())`: each object's value at its final version | `is_open()` and `handles_match_log()`: one handle per logged task | one worker per log position; `p` awaits `q` when `awaits(log, p, q)` |
-| `verified_optimistic_rt::Runtime<'a, S, T>` | the in-flight epoch's tasks | the store's values | the store's values | the epoch-local committed store is empty | one speculation per in-flight task; none awaits another |
+| `verified::pes::Runtime<S, T>` | the tasks of the handles, in log order | `state_after(.., 0)`: each object's value at `INITIAL_VERSION` | `state_after(.., log.len())`: each object's value at its final version | `is_open()` and `handles_match_log()`: one handle per logged task | one worker per log position; `p` awaits `q` when `awaits(log, p, q)` |
+| `verified::opt::Runtime<'a, S, T>` | the in-flight epoch's tasks | the store's values | the store's values | the epoch-local committed store is empty | one speculation per in-flight task; none awaits another |
 
 `theorems.rs` holds two empty proof functions; each holds only if the named type implements the trait for all its parameters, and Verus checks that implementation's `finish` and `lemma_live` against the trait.
 `deterministic` is the `implements`-style marker they ensure.
@@ -191,7 +191,7 @@ On `Ok`, the pessimistic `finish` also ensures completion of every logged task.
 The optimistic one keeps `wf`, empties `tasks`, and leaves `init_state()` equal to `final_state()`, so the next epoch starts from `final_state`.
 The optimistic `submit` seals a full epoch as `finish` does and returns its results with the same postcondition.
 
-### `verified_rt/pool.rs` and `shared/worker_pool.rs`
+### `verified/pool.rs` and `shared/worker_pool.rs`
 
 - `LocalFuture<T>` (`external_body`) and `predicate` (`uninterp spec`)
   Trusted predicate: owns one boxed future whose completed output satisfies the predicate.
@@ -259,7 +259,7 @@ Pool destruction without explicit shutdown does not promise completion.
 The final theorem requires successful completion evidence; neither cancellation nor a failed join supplies it.
 These are safety contracts for completed runs, not verified scheduling or recovery guarantees.
 
-### `verified_rt/signal.rs`
+### `verified/pes/signal.rs`
 
 - `Wakeup` (`external_body` struct), `id` (`uninterp spec`), and `new`/`signal`/`wait` (`external_body`)
   Trusted predicate: `new` consumes a `wakeup_cap` and records its instance as `id`.
@@ -289,7 +289,7 @@ These are safety contracts for completed runs, not verified scheduling or recove
   Its instance identity comes directly from the publication token.
   Downstream callers: `AuthorityCell::publish_permit`.
 
-### `verified_rt/authority_cell.rs`
+### `verified/pes/authority_cell.rs`
 
 `AuthorityCell` is a verified struct holding the TSM instance, an atomic ready bit, and a `Wakeup`.
 The bit's atomic invariant owns the instance's `phase` token, and the bit is set exactly when the phase is `Ready`.
@@ -304,7 +304,7 @@ The taker awaits once: `begin_wait` issues the cell's single wait ticket, and `W
 `take_published` then swaps the bit; a set bit runs the take transition, and a clear bit calls `lost_wakeup`.
 No verified function opts out of termination checking; `scripts/verus-check.sh` rejects `exec_allows_no_decreases_clause` and `assume_termination` in Rust sources outside `target/` and `third_party/`.
 
-### `verified_rt/vdc/`
+### `verified/pes/vdc/`
 
 `Vdc` and `VdcState` name the controller and its proof state without classifying the whole component as trusted.
 All controller operations, registration-history reasoning, and permit handoff are verified under the trusted specifications and key-model assumption below.
@@ -350,7 +350,7 @@ Claiming removes the entry and transfers the existing capability, without creati
 `Vdc::cells_match` connects the concrete map to registered versions, setup authorities, and each pending cell's recorded identity.
 Construction establishes this invariant; registration preserves it.
 
-### `verified_rt/refinement.rs`
+### `verified/pes/refinement.rs`
 
 `lemma_serial_values` reads each task's input versions from access counts over the controller's private registration history.
 
@@ -365,7 +365,7 @@ Both spawn variants record tasks in the controller's registration history.
 Detached submission returns no handle or completion token to the caller, so it cannot by itself supply the completion evidence required by `finish`.
 Callers supply input versions matching the controller's registered versions when spawning.
 
-### `verified_rt/runtime.rs`
+### `verified/pes/runtime.rs`
 
 `Runtime<S, T>` owns the pool, the store, the controller, its `VdcState`, the setup `Authorities`, and one handle per spawned task, which holds the task.
 No caller passes a controller, its state, authorities, or handles.
@@ -375,7 +375,7 @@ No caller passes a controller, its state, authorities, or handles.
 `spawn_detached` keeps only `is_open()`: its task has no handle, so `finish` is unavailable afterwards.
 `TrustedPool::new` and `shutdown` are outside Verus, so callers construct the pool and shut it down in the closure passed to `into_pool`.
 
-### `verified_rt/task/`
+### `verified/pes/task/`
 
 The worker invokes the task on its `TaskStore`, whose `state()` holds the store's values at the held versions.
 The postcondition of `run` gives the task's result; for unverified tasks it is the deterministic-task assumption.
@@ -389,7 +389,7 @@ The completion also holds one receipt per successor cell, keyed by slot, so a ta
 function that clones task-local `Arc<ObjInvariant>` handles into positional
 order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 
-### `verified_rt/store.rs`
+### `verified/pes/store.rs`
 
 - `InMemoryStore<V>` (`external_body` struct) and its `CommitStore` impl
   (plain Rust outside the `verus!` block)
@@ -403,8 +403,8 @@ order. The prior `external_body` + `panic!` body is gone. No trust entry.)
 
 ### Test and benchmark harnesses
 
-`tests/support/runtime.rs` supplies shared setup.
-Runtime tests live in `tests/verified_runtime/`; benchmarks live in `benches/`.
+`tests/verified/harness.rs` supplies shared setup.
+Runtime tests live in `tests/verified/`; benchmarks live in `benches/`.
 
 Most smoke/benchmark setup and scheduling helpers are `external_body` drivers.
 Their dynamic `TaskSpec` validation checks shape; it is not a proof of every
@@ -417,32 +417,32 @@ The refinement loop is a verified integration test: it spawns tasks accessing bo
 It also includes a task with no accesses, whose completion must still be recorded; the harness separately exercises a run with no tasks.
 The resulting agreement covers registered versions, completed task IDs, and serial results and stored values; the value part rests on the [task contract and storage assumptions](task-semantics.md).
 
-Unverified closures become tasks through `Unchecked<F>` in `tests/support/runtime.rs`, the harness's one task adapter.
+Unverified closures become tasks through `Unchecked<F>` in `tests/verified/harness.rs`, the harness's one task adapter.
 Its `semantics` is `uninterp spec`, and its `run` is `external_body`.
 Trusted predicate: the closure returns its unspecified semantics on the view's state, and its reads determine those semantics.
 This is the deterministic-task assumption; before, the `external_body` harness passed `Ghost::assume_new()` semantics and skipped `deterministic_body`.
 The closure reads through `Reader`, an `external_body` struct around the view's `get` with no contract.
-Downstream callers: the smoke tests, the optimistic smoke test, and both benchmark drivers.
+Both smoke suites and the benchmark drivers use this adapter.
 Verified code must not construct `Unchecked`: it would gain `Task::run`'s postcondition without proof.
 
-### `verified_optimistic_rt/validator.rs`, `mod.rs`, `speculation/`, and `workers.rs`
+### `verified/opt/validator.rs`, `mod.rs`, `speculation/`, and `workers.rs`
 
 `run_epoch` is a blocking, single-epoch example that reuses `TrustedPool`.
 It uses `StoreHandle<S, Optimistic>`, not `StoreWitness` or `commit_effects`.
 Storage implements `OptimisticCommitStore`; the `StoreHandle<S, Optimistic>` entry above lists the trusted storage operations.
-`InMemoryOptimisticStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified_optimistic_rt/store.rs`.
+`InMemoryOptimisticStore<V>` (`external_body` struct, with plain Rust trait impls) is the trusted sharded `HashMap` implementation in `verified/opt/store.rs`.
 Shared reads lock one shard; operations through `&mut self` use the shards without locking.
 Each entry holds one object's value.
 Every instance uses the same shard function, so a merge drains each epoch-local committed shard into the matching store shard.
 Values are `Copy`, so reads and writes return exactly the stored value; other stores must preserve values themselves.
-`merge_exclusive` in `verified_optimistic_rt/workers.rs` is a trusted adapter for `Arc::get_mut`, which the pinned vstd does not specify.
+`merge_exclusive` in `verified/opt/workers.rs` is a trusted adapter for `Arc::get_mut`, which the pinned vstd does not specify.
 It merges the epoch-local committed store into the shared store, and it panics if another owner remains.
 Each job drops its `Arc` clone before its join returns, and the validator keeps no other clone, so no other owner remains after the joins.
 Verus does not check that the validator holds the last `Arc`; this is a written argument.
 The adapter's postcondition describes the value after a normal return; it proves neither exclusive ownership nor absence of this panic.
 For example, an extra validator `Arc` clone would still verify but make reclamation panic.
 `Task::run` has no precondition.
-`invoke_task` in `verified_optimistic_rt/speculation/mod.rs` is a trusted adapter that invokes a task once under `catch_unwind`.
+`invoke_task` in `verified/opt/speculation/mod.rs` is a trusted adapter that invokes a task once under `catch_unwind`.
 When `run` returns, `invoke_task` returns its output with the postcondition that Verus derives for a direct call, `call_ensures(T::run::<ReadView<S>>, ..)`.
 After a panic, including a panic in a storage read through the view, it returns `None`.
 `task_ok(task)` (`uninterp spec`) states that no execution of `task` panics; a returning `invoke_task` then returns `Some`.
@@ -478,11 +478,11 @@ The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the 
 
 Verus proves that, when no pool job panics and no input task panics, `run_epoch` can return only `Ok`: a stale read is retried, never failed.
 
-The runtime completion theorem, the optimistic `Runtime::finish` in `verified_optimistic_rt/runtime.rs`, composes completion with serial results for generic storage, results, and tasks.
+The runtime completion theorem, the optimistic `Runtime::finish` in `verified/opt/runtime.rs`, composes completion with serial results for generic storage, results, and tasks.
 `submit` queues each task in the in-flight epoch; once it holds `epoch_size` tasks, `submit` seals it and returns its results, and `finish` seals a partial one.
 Sealing runs `run_epoch` on the runtime's shared store, returns a failed epoch's `Err`, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
 Its contract exposes exact serial results and storage values for the in-flight epoch, and the next epoch starts from the final state.
-`sealed_epochs` in `tests/verus/optimistic_contract.rs` seals two epochs through one `Runtime`; the second reads the first one's write.
+`sealed_epochs` in `tests/contracts/opt_contract.rs` seals two epochs through one `Runtime`; the second reads the first one's write.
 The [liveness theorem](#liveness) rests on the assumptions below.
 
 | ID | Assumption | Boundary |
@@ -494,17 +494,17 @@ The [liveness theorem](#liveness) rests on the assumptions below.
 | B5 | The validator never runs on a pool worker. `PoolHandle::join` blocks the calling thread, so a validator on the only worker of `pool` would wait for speculation jobs that never run. | Caller of `run_epoch` |
 | B6 | For `Ok`: submission, allocation, trusted storage operations, and destructors outside `invoke_task` finish normally. Reclamation has only the validator's remaining `Arc`, as argued above. | `TrustedPool::submit` and `WorkerPool::execute`; trusted storage operations; `merge_exclusive`; allocation and destruction |
 
-As a runtime check, the smoke test in `tests/verified_runtime/optimistic.rs` runs this code, including a stale retry, and unwraps each epoch result.
+As a runtime check, the smoke test in `tests/verified/opt.rs` runs this code, including a stale retry, and unwraps each epoch result.
 
 ## Pessimistic liveness assumptions
 
-`Runtime::finish` in `verified_rt/liveness.rs` provides the runtime completion theorem for a finite registered run.
+`Runtime::finish` in `verified/pes/liveness.rs` provides the runtime completion theorem for a finite registered run.
 It requires only `wf()`: the runtime holds one handle per logged task.
 It closes registration and joins tasks in log order.
 A failed join returns its `Err`; after the last join, the function applies `lemma_serial_values`.
 Its `Ok` output certifies completion of every registered task.
 It also returns the task results in join order, and they and the stored values equal sequential execution of the tasks' specifications.
-`completed_run` in `tests/verus/completion.rs` uses the `Runtime::finish` contract for arbitrary finite input.
+`completed_run` in `tests/contracts/completion.rs` uses the `Runtime::finish` contract for arbitrary finite input.
 A negative caller finishes after a detached spawn, which leaves a task without a handle; a mutation skips a join.
 The [liveness theorem](#liveness) rests on the assumptions below.
 
@@ -563,7 +563,7 @@ The pessimistic `finish` joins in log order by frontier induction.
 `frontier(log, done)` is the earliest log position whose task is not in `done`.
 `lemma_frontier_monotone` shows that a growing done set never moves the frontier back, and that completing the frontier task moves it forward.
 Workers complete tasks out of order, so one completion can move the frontier past several positions.
-For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6; `frontier_skips_done_tasks` in `tests/verus/completion.rs` checks this.
+For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6; `frontier_skips_done_tasks` in `tests/contracts/completion.rs` checks this.
 The loop invariant keeps the join index `k` at or below the frontier of `state().completed()`, and `handles_match_log` puts the handle of log position `k` at position `k`.
 `lemma_acyclic` proves `acyclic(jobs())`: a task awaits only the last earlier task to access each of its objects.
 So every job that job `k` awaits is behind the frontier and has completed, and `lemma_inputs_published` supplies the receipts that its join requires.
@@ -576,13 +576,13 @@ The loop invariant keeps the committed prefix at the join count while no failure
 
 Verus rejects these mutations:
 
-- `liveness/wait_free_jobs`, `liveness/wait_free_worker`: `jobs()` or `awaits` omits a producer.
-- `liveness/vacuous_jobs`: `jobs()` has no jobs.
-- `liveness/err_finish`, `optimistic/err_finish`: `finish` always returns `Err`.
-- `optimistic/skipped_retry`: the validator fails a stale task.
-- `optimistic/missing_completion`: a step does not extend the committed prefix.
+- [`pes/wait_free_jobs`](../tests/mutations/pes/wait_free_jobs.patch), [`pes/wait_free_worker`](../tests/mutations/pes/wait_free_worker.patch): `jobs()` or `awaits` omits a producer.
+- [`pes/vacuous_jobs`](../tests/mutations/pes/vacuous_jobs.patch): `jobs()` has no jobs.
+- [`pes/err_finish`](../tests/mutations/pes/err_finish.patch), [`opt/err_finish`](../tests/mutations/opt/err_finish.patch): `finish` always returns `Err`.
+- [`opt/skipped_retry`](../tests/mutations/opt/skipped_retry.patch): the validator fails a stale task.
+- [`opt/missing_completion`](../tests/mutations/opt/missing_completion.patch): a step does not extend the committed prefix.
 
-`tests/verus/completion.rs` checks that the theorem is not vacuous.
+`tests/contracts/completion.rs` checks that the theorem is not vacuous.
 `env_run` builds a run in `env` for any jobs, `self_wait` shows that a job awaiting itself violates `eventually_complete`, and `worker_awaits_producer` shows that a worker awaits its producer.
 
 ## Open trust-reduction work

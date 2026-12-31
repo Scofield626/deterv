@@ -2,7 +2,8 @@
 
 [Verified Node Replication](https://github.com/verus-lang/verified-node-replication) (VNR) is the Verus team's port of IronSync's node-replication proof.
 This note records what its structure suggests for deterv, what deterv already does, and what remains.
-It was written against VNR `7708c7f` and deterv `origin/verus` `424023c`.
+The source locations and counts below describe the revisions studied. See the [repository guide](../architecture.md) for the current modules.
+The study used VNR `7708c7f` and deterv `origin/verus` `424023c`.
 
 ## How VNR Is Organized
 
@@ -49,21 +50,21 @@ Fields not mentioned are unchanged, so no frame condition is written by hand.
 | Specifications separated from proofs | `framework/spec` vs `framework/proof`; runtime `spec.rs` vs `refinement.rs` (#130, #131) | Done |
 | L1: name repeated contracts | `spawn_requires` and `registered_task` (vdc/spec.rs) state the spawn contract once | Done |
 | L2: transitions without hand-written frames | `VdcView` struct updates replace the frame lists | Done |
-| L3: one runtime handle with `wf()` | `Runtime` (verified_rt/runtime.rs) owns the pool, store, controller, its state, and authorities | Done |
+| L3: one runtime handle with `wf()` | `Runtime` (verified/pes/runtime.rs) owns the pool, store, controller, its state, and authorities | Done |
 | L4: one trusted statement for both runtimes | `DeterministicRuntime` (framework/spec/runtime.rs); both runtimes' `Runtime::finish` implement it, and `theorems.rs` names them | Done |
 | L5: task contract as a trait | `Task` and `TaskView` (framework/spec/task.rs); both runtimes take the same task type | Done |
 
 ## L1: Name the Spawn Contract
 
 **Now.**
-`spawn_task` (verified_rt/task/mod.rs:130), `spawn_task_detached` (:215), and `spawn_task_impl` (verified_rt/task/spawn.rs:75) repeat the same 18-line `requires` and a 20-line `ensures`.
+`spawn_task` (verified/pes/task/mod.rs:130), `spawn_task_detached` (:215), and `spawn_task_impl` (verified/pes/task/spawn.rs:75) repeat the same 18-line `requires` and a 20-line `ensures`.
 Any change to the registration contract must be made three times.
 
 **Change.**
 Define two open spec functions:
 
-- `spawn_requires(..)` in `verified_rt/task/spec.rs` — the shared precondition: controller agreement, `VdcState` well-formedness, task-ID freshness, registered-version agreement, version bounds, and authority agreement.
-- `registered_task(..)` in `verified_rt/vdc/spec.rs` — the shared postcondition, also used by `Vdc::register_task_bundle_with_state`: controller agreement, unchanged task-ID allocation and completions, the log extension, the registered view, and `keeps_outputs`.
+- `spawn_requires(..)` in `verified/pes/task/spec.rs` — the shared precondition: controller agreement, `VdcState` well-formedness, task-ID freshness, registered-version agreement, version bounds, and authority agreement.
+- `registered_task(..)` in `verified/pes/vdc/spec.rs` — the shared postcondition, also used by `Vdc::register_task_bundle_with_state`: controller agreement, unchanged task-ID allocation and completions, the log extension, the registered view, and `keeps_outputs`.
 
 Each function then states only its own clauses: the closure clauses (`body.requires`, `deterministic_body`) and its result.
 The predicates stay `open`, so callers see the same conjuncts and no proof should change.
@@ -74,11 +75,11 @@ The three signatures each state the shared contract once by name; verification, 
 ## L2: Write VdcState Transitions as Struct Updates
 
 **Now.**
-`VdcState` (verified_rt/vdc/spec.rs:152) exposes ten closed accessors.
+`VdcState` (verified/pes/vdc/spec.rs:152) exposes ten closed accessors.
 Each proof transition restates seven to nine unchanged accessors:
 `record_allocation` (:229), `claim_terminal` (:246), `record_initial_permits` (:266), `record_registration` (:311), `close` (:536), and `record_completion` (:572).
 Their callers repeat the same frames: `join_with_state`, `collect_terminal_permit`, `spawn_task*`, and the `Vdc` methods in `history.rs`, `cells.rs`, and `controller.rs`.
-About 110 lines in `verified_rt/` have the form `x() == old(s).x()`.
+About 110 lines in `verified/pes/` have the form `x() == old(s).x()`.
 
 **Change.**
 Group the ghost fields into one view and state each transition as a struct update, as VNR's `add_ticket` does:
@@ -122,7 +123,7 @@ The trusted line count does not change.
 **Now.**
 `spawn_task` takes the pool, the store, `&mut Vdc`, `Tracked<&mut VdcState>`, `Tracked<&Authorities>`, and `Ghost<TaskSemantics>`.
 Callers maintain `cells_match`, `authorities.wf()`, and `genesis_auth_ids_agree` themselves.
-`tests/support/runtime.rs` returns a five-element tuple of handles.
+`tests/verified/harness.rs` returns a five-element tuple of handles.
 `docs/coding-style.md` lists public APIs that expose proof transport objects as an anti-pattern.
 
 **Change.**
@@ -132,7 +133,7 @@ The API becomes `Runtime::new`, `spawn`, `join`, and `finish`; `finish` is today
 L1 and L2 make this step smaller, because the bundled contract becomes `self.wf()` plus a few named predicates.
 
 **Result.**
-`Runtime<S>` in `verified_rt/runtime.rs` owns the pool, the store, the controller, its `VdcState`, and the setup `Authorities`.
+`Runtime<S>` in `verified/pes/runtime.rs` owns the pool, the store, the controller, its `VdcState`, and the setup `Authorities`.
 Its open `wf()` is `state().wf()` and `agrees()`, which holds `cells_match`, `allocations_wf`, and agreement between recorded authority IDs and their handles.
 `Runtime::new` builds the controller, authorities, and initial permits in verified code; the harness `init_runtime` only creates the pool and store.
 Each contract is `self.wf()` plus named predicates.
@@ -154,7 +155,7 @@ The API has four methods beyond `new`, `spawn`, `join`, and `finish`:
 The free functions `spawn_task`, `spawn_task_detached`, and `finish_run` are gone, as are `TaskHandle::join`, `Vdc::new`, `genesis_auth_ids_agree`, and `task_inputs`.
 `Vdc`, `join_with_state`, and the controller's state-threading methods are crate-internal.
 Tests, benchmarks, and the exec invalid-caller checks use `Runtime`.
-`tests/verus/vdc_ownership.rs` now probes the `Runtime` contracts:
+The former `vdc_ownership.rs` test probed the `Runtime` contracts:
 
 - Double close is a second `finish`, and allocation after close is `next_task_id` after `finish`; both fail at the not-closed precondition.
 - A repeated first access is a second `spawn` at the initial version, which fails at `spawn_requires`.
@@ -165,9 +166,9 @@ The trusted line count stays at 473.
 ## L4: One Trusted Statement for Both Runtimes
 
 **Now.**
-`Runtime::finish` (verified_rt/liveness.rs:59) ensures completed task IDs and serial object versions.
+`Runtime::finish` (verified/pes/liveness.rs:59) ensures completed task IDs and serial object versions.
 Stored-value equality for the pessimistic runtime is a written argument (`docs/task-semantics.md`).
-`run_epoch_to_completion` (verified_optimistic_rt/liveness.rs:17) ensures serial results and stored values.
+`run_epoch_to_completion` (formerly `liveness.rs:17`, now part of [the optimistic runtime](../../verified/opt/runtime.rs)) ensures serial results and stored values.
 The two runtimes prove different statements, and no single file states the top-level result.
 
 **Change.**
@@ -196,8 +197,8 @@ The trusted line count rises from 528 to 567: the 26 lines of `framework/spec/ru
 
 **Now.**
 The pessimistic runtime takes a closure, a ghost `TaskSemantics`, and `deterministic_body` (framework/store.rs:332).
-The optimistic runtime takes a closure, a ghost `Seq<TaskSemantics>`, and `deterministic_optimistic_task` (verified_optimistic_rt/speculation/spec.rs:30).
-The test harness supplies semantics with `Ghost::assume_new()` (tests/support/runtime.rs).
+The optimistic runtime takes a closure, a ghost `Seq<TaskSemantics>`, and `deterministic_optimistic_task` (verified/opt/speculation/spec.rs:30).
+The test harness supplies semantics with `Ghost::assume_new()` (tests/verified/harness.rs).
 
 **Change.**
 Define a task trait, in the style of `Dispatch`, that pairs `spec fn semantics` with an exec `run`.
@@ -268,10 +269,10 @@ The optimistic proof keeps its shape.
 `Execution::invoked` names `call_ensures(T::run::<ReadView<S>>, ..)` where it named the closure's `ensures`, and the trusted `invoke_task` states the same for its `Some` result.
 `lemma_matches_semantics` derives the task's semantics and read coverage from that postcondition, so it needs no premise.
 
-Verified tests define small task types: `CopyTask` in `tests/verus/task_semantics.rs`, `Probe` in `tests/verus/optimistic_contract.rs`, `WriteBoth` and `Noop` in the refinement test, and `Noop` in `tests/verus/vdc_ownership.rs`.
+Verified tests define small task types: `CopyTask` in `tests/contracts/task_semantics.rs`, `Probe` in `tests/contracts/opt_contract.rs`, `WriteBoth` and `Noop` in the refinement test, and `Noop` in the former `vdc_ownership.rs` test.
 `CopyTask` states its semantics inline, and the file's other copy proofs use it, so `copy_spec` and `lemma_copy_reads` are gone.
-`shared_task` in `tests/verus/optimistic_contract.rs` passes one `Probe` value to `Runtime::spawn` and to `run_epoch` and checks both results against its `semantics`.
-Unverified closures go through one adapter in `tests/support/runtime.rs`.
+`shared_task` in `tests/contracts/opt_contract.rs` passes one `Probe` value to `Runtime::spawn` and to `run_epoch` and checks both results against its `semantics`.
+Unverified closures go through one adapter in `tests/verified/harness.rs`.
 `Unchecked<F>` implements `Task` with an `uninterp` `semantics` and an `external_body` `run`, which assumes the deterministic-task contract.
 Its closures read through `Reader`, an `external_body` wrapper around the view's `get`.
 The smoke tests, the optimistic smoke test, and both benchmark drivers use it; `Ghost::assume_new()` is gone.
@@ -280,9 +281,9 @@ In seven alternating saturated `compare` verified-optimistic runs (4 workers, 10
 
 Ten mutation patches changed:
 
-- `optimistic/missing_read_coverage` removes read coverage from `Task::run` instead of from `deterministic_optimistic_task`; it still fails in `speculation/proof.rs`.
-- `optimistic/discarded_reads`, `stale_retry_read`, and `unchecked_serial_output`, and `task/stale_copy_input` and `substituted_application`, have new context; their mutations and errors are unchanged.
-- `optimistic/omitted_read` and `wrong_read_object` mutate the same lines of `ReadView::get`.
+- `opt/missing_read_coverage` removes read coverage from `Task::run` instead of from `deterministic_optimistic_task`; it still fails in `speculation/proof.rs`.
+- `opt/discarded_reads`, `stale_retry_read`, and `unchecked_serial_output`, and `task/stale_copy_input` and `substituted_application`, have new context; their mutations and errors are unchanged.
+- `opt/omitted_read` and `wrong_read_object` mutate the same lines of `ReadView::get`.
   Verus now reports the failed postcondition at its declaration in `framework/spec/task.rs`, so their `# expect:` file changed.
 - `task/wrong_body_read` and `wrong_body_task` mutate `CopyTask::run` and `CopyTask::semantics`.
   Each used to fail at the closure's own postcondition or at `assert(deterministic_body(..))`; both now fail at `Task::run`'s postcondition in `framework/spec/task.rs`.
@@ -291,7 +292,7 @@ The negative case `reject_optimistic_precondition`, which passed a closure with 
 
 The trusted line count rises from 473 to 498.
 `framework/spec/task.rs` grows from 83 to 109 lines: the two traits and `task_semantics`.
-`invoke_task` loses its closure precondition, but its longer name wraps the signature, so `verified_optimistic_rt/speculation/mod.rs` drops only from 14 to 13.
+`invoke_task` loses its closure precondition, but its longer name wraps the signature, so `verified/opt/speculation/mod.rs` drops only from 14 to 13.
 `deterministic_body` and `deterministic_optimistic_task` sat in mixed files outside the count.
 
 **Left.**

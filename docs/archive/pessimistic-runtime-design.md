@@ -1,18 +1,18 @@
-# verified_rt Design Specification
+# Pessimistic runtime design
 
 > Historical design or plan.
 > See the [design book](../design.md) and [current trust boundary](../verus-tcb.md) for the current design and proof scope.
 
 Deterministic concurrent execution runtime verified in Verus.
 
-This document describes the current runtime architecture in `verified_rt/`.
-For the framework-level design, see `design-new.md`. For the
+This document describes an earlier design for the [pessimistic runtime](../../verified/pes/).
+For the framework-level design, see [the design guide](../design.md). For the
 authority-transfer substrate used by pessimistic execution, see
 [pessimistic-authority-cell-design.md](pessimistic-authority-cell-design.md).
 
 ## 1. Purpose
 
-`verified_rt` is the concrete pessimistic runtime that instantiates the shared
+`verified/pes` is the concrete pessimistic runtime that instantiates the shared
 deterministic-execution framework with:
 
 - OS threads via a fixed-size thread pool
@@ -44,8 +44,8 @@ allowed to commit.
 
 ### Pessimistic authority-transfer layer
 
-`verified_rt/authority_protocol.rs` and
-`verified_rt/authority_cell.rs` implement the runtime-specific substrate that
+`verified/pes/authority_protocol.rs` and
+`verified/pes/authority_cell.rs` implement the runtime-specific substrate that
 moves the exact `WritePermit` from one writer to the next.
 
 Key points:
@@ -71,7 +71,7 @@ The remaining runtime modules provide the concrete execution shell:
 | `vdc/` | concrete dependency-slot table and registration contracts |
 | `state.rs` | per-object invariants and initial permit creation |
 | `signal.rs` | trusted blocking one-shot primitive |
-| `pool.rs` | trusted thread-pool wrapper |
+| `verified/pool.rs` | trusted thread-pool wrapper |
 | `store.rs` | trusted store wrapper |
 
 This layer is intentionally small and explicit about trust.
@@ -99,7 +99,7 @@ submit closure to pool  ------------------>  wait_and_take prior permits
 ### Registration
 
 Registration computes the task's per-object slots and returns a
-`VerifiedRtExecHandleBundle` containing:
+`ExecHandleBundle` containing:
 
 - `prior_cells`
 - `next_cells`
@@ -171,7 +171,7 @@ remaining trust is concentrated in concrete runtime primitives.
 
 ## 6. Relationship to Other Docs
 
-- `design-new.md` is the best starting point for the overall
+- [the design guide](../design.md) is the best starting point for the overall
   framework and refinement story.
 - `concurrent-commit-effects-design.md`
   explains the shared store-integrated commit boundary.

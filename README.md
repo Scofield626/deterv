@@ -1,114 +1,85 @@
-# DeterV: Verified Deterministic Execution
+# DeterV
 
-DeterV is a framework for verifying deterministic concurrent execution with [Verus](https://github.com/verus-lang/verus).
-The verification target is agreement with sequential execution of a fixed task order, even when tasks run concurrently.
+DeterV uses [Verus](https://github.com/verus-lang/verus) to check deterministic concurrent execution.
+Given a fixed order of tasks, DeterV compares a parallel run with a [sequential execution](framework/spec/sequential.rs) of the same log.
 
-## Overview
+## Runtimes
 
-The shared framework defines object versions, storage contracts, and a sequential reference model.
-It supports two execution strategies, each with verified and unverified implementations:
+Each strategy has a Verus implementation and a plain Rust implementation for testing and benchmarking.
+The same directory names appear in both trees.
 
-| Strategy | Execution rule | Verified implementation | Unverified implementation |
-|---|---|---|---|
-| Pessimistic | Declare accesses and wait for earlier tasks that access the same objects. | [`verified_rt/`](verified_rt/) | [`unverified_rt/`](unverified_rt/) |
-| Optimistic | Record reads during speculation, then validate, retry if needed, and commit in input order. | [`verified_optimistic_rt/`](verified_optimistic_rt/) | [`unverified_rt/optimistic/`](unverified_rt/optimistic/) |
+| Strategy | How execution is ordered | Verus | Rust |
+| --- | --- | --- | --- |
+| Pessimistic (`pes`) | Tasks declare their objects and wait for earlier accesses to those objects. | [`verified/pes/`](verified/pes/) | [`unverified/pes/`](unverified/pes/) |
+| Optimistic (`opt`) | Tasks record reads during speculation. The coordinator validates them, retries stale tasks, and commits in input order. | [`verified/opt/`](verified/opt/) | [`unverified/opt/`](unverified/opt/) |
 
-The repository also includes an unverified [Aptos Block-STM integration](docs/unverified-runtime.md#block-stm-transaction-interface).
-The unverified implementations support testing and comparison; they have no Verus proof.
+[`unverified/block_stm/`](unverified/block_stm/) adds a sequential reference runner and an [Aptos Block-STM integration](docs/unverified-runtime.md#block-stm-transaction-interface).
 
-## Architecture
+[`lib.rs`](lib.rs) exposes the Rust runtimes under `deterv::unverified` and the network components under `deterv::distributed`.
+[`verify.rs`](verify.rs) loads the [framework](framework/), both [verified runtimes](verified/), and the [top-level theorems](theorems.rs).
+The [repository guide](docs/architecture.md) maps the modules, tests, and benchmarks.
 
-```text
-framework/                 Shared models and proof components
-verified_rt/               Pessimistic runtime, its proofs, and the pool wrapper both verified runtimes use
-verified_optimistic_rt/     Optimistic runtime and its proofs
-unverified_rt/             Unverified pessimistic, optimistic, and Block-STM runtimes
-shared/                    Storage interfaces and worker pool
-tests/                     Runtime tests and proof checks
-benches/                   Runtime benchmarks
-```
+## Quick start
 
-`lib.rs` is the Cargo entry point; `verify.rs` is the Verus entry point.
-See [repository organization](docs/architecture.md) for the detailed file map.
+The repository pins Rust 1.98.1 with [`rust-toolchain.toml`](rust-toolchain.toml).
+With rustup installed, run the Rust tests from the repository root.
+The default build needs the pinned Aptos submodule.
 
-## How Verification Works
-
-The pessimistic runtime uses exclusive permits to order access to each object.
-Every declared access advances the object's version, including read-only accesses.
-For completed runs, Verus proves that every registered task completes and that the run returns the sequential outputs and stored values of the registration log.
-
-The optimistic runtime validates recorded reads and commits transactions in input order.
-A read is stale when an earlier commit in the same batch wrote its object; the runtime retries a transaction with a stale read.
-Verus proves task completion and final values from committed writes.
-It also proves that each committed read observed the value left by preceding commits.
-Both runtimes take tasks that implement the `Task` trait, which pairs a specification with code that follows it.
-For both runtimes, Verus proves that results and final values equal sequential execution of those specifications, in registration order for the pessimistic runtime and input order for the optimistic one.
-One trusted trait, `DeterministicRuntime` in `framework/spec/runtime.rs`, states this result; `theorems.rs` names both implementations.
-Both value proofs rest on the stated [task and faithful-storage assumptions](docs/task-semantics.md).
-
-These guarantees apply to successful completed runs.
-The trait also states liveness: under the [stated environment](docs/verus-tcb.md#liveness), every run reaches a step where `finish` has joined all tasks.
-
-## Trust Boundary
-
-Storage operations and scheduling rely on [trusted implementations](docs/verus-tcb.md).
-Equality with sequential task results additionally requires deterministic task bodies and exclusive use of the supplied storage interface.
-The [task contract](docs/task-semantics.md) states the full task and storage assumptions.
-
-## Key Documents
-
-- [Design](docs/design.md) — permits, task execution, and the proof structure.
-- [Task contract](docs/task-semantics.md) — task and storage assumptions.
-- [Refinement plan](docs/refinement-plan.md) — proof scope and current status.
-- [Repository organization](docs/architecture.md) — source layout, tests, and benchmarks.
-- [Trusted-code inventory](docs/verus-tcb.md) — operations whose behavior the proofs assume.
-- [Documentation index](docs/README.md) — all guides and historical notes.
-
-## Running Verification
-
-### Prerequisites
-
-Install [Verus 0.2026.10.04.426d8b0](https://github.com/verus-lang/verus/releases/tag/release/0.2026.10.04.426d8b0) and make `verus` available on your `PATH`.
-Alternatively, set `VERUS` to its executable path.
-The mutation checks also require GNU `patch`.
-The scripts use Rust 1.98.1 to build external dependencies:
-
-```bash
-rustup toolchain install 1.98.1
-```
-
-Cargo builds enable the unverified Block-STM integration by default.
-Initialize its pinned source before running `cargo test`:
-
-```bash
+```sh
 git submodule update --init --depth 1
+cargo test --locked
 ```
 
-Use `cargo test --no-default-features` to test without the Aptos source.
+To run without the submodule, use `cargo test --locked --no-default-features`.
+This includes both Rust strategies and the sequential Block-STM interface.
 
-### Verify and test
+### Verify and test with Verus
 
-```bash
-scripts/verus-check.sh  # Verify the framework and both verified runtimes
-scripts/verus-test.sh   # Run verified runtime tests, rejection checks, mutation checks, and trusted-line checks
-cargo test             # Test the unverified runtimes
+Install [Verus 0.2026.10.04.426d8b0](https://github.com/verus-lang/verus/releases/tag/release/0.2026.10.04.426d8b0).
+Put `verus` on `PATH` or set `VERUS` to its executable's absolute path.
+The scripts use Bash. The full suite also needs GNU `patch`, the Verus `line_count` tool, and the Aptos submodule.
+
+```sh
+scripts/verus-check.sh
+scripts/verus-test.sh
 ```
 
-Verification should report zero errors.
-`scripts/verus-test.sh` runs independent Verus checks in parallel; set `VERUS_JOBS` to limit them (default: CPU count).
-The rejection checks confirm that trusted contracts and spec definitions reject invalid uses.
-The mutation checks reject omitted, substituted, or late store application.
-The trusted-line checks count [trusted code](docs/verus-tcb.md#counting-trusted-lines) and fail when external code sits outside a trusted file.
+The first command verifies the framework and both runtimes. It works without the submodule.
+The second runs smoke tests, short comparison and TPC-C benchmarks, and [trusted-line checks](docs/verus-tcb.md#counting-trusted-lines).
+It also checks that invalid callers and deliberate code mutations fail at the expected proof obligations.
+Set `VERUS_JOBS` to limit parallel checks. The default is the CPU count.
 
-### Benchmark
+### Run benchmarks
 
-```bash
-scripts/verus-bench.sh --help    # Verified pessimistic runtime throughput
-scripts/verus-compare.sh --help  # Compare pessimistic, optimistic, and Block-STM runtimes
-scripts/verus-compare.sh --requests 100000 --rates 50000,100000 --dists uniform,zipf-0.9
+```sh
+scripts/verus-bench.sh --help
+scripts/verus-compare.sh --requests 10000 --rates 50000 --dists uniform
+scripts/verus-tpcc.sh --help
 ```
 
-The comparison runs verified and unverified pessimistic and optimistic implementations, and Block-STM, by default.
-It needs the Aptos submodule.
-Use `--runtimes` to select implementations and `--epoch-sizes` to set optimistic epoch and Block-STM block sizes.
-See [benchmark details](docs/architecture.md#tests-and-benchmarks) for workloads and timing.
+The comparison runs all four implementations and Block-STM by default.
+The comparison and TPC-C scripts require the Aptos submodule.
+See [tests and benchmarks](docs/architecture.md#tests-and-benchmarks) for runtime selection, workloads, and timing.
+
+## How verification works
+
+Both runtimes take tasks that implement [`Task`](framework/spec/task.rs), which pairs a specification with code that follows it.
+[`DeterministicRuntime`](framework/spec/runtime.rs) states the shared result.
+For successful completed runs, Verus proves that task outputs and final stored values agree with sequential execution of those specifications.
+
+- **Pessimistic execution** uses exclusive permits to order access to each object. Every declared access advances its object's version, including read-only accesses. The proof follows registration order.
+- **Optimistic execution** validates reads and commits in input order. A transaction retries if an earlier commit in its batch wrote an object it read. The proof shows that each committed read observed the value left by preceding commits.
+
+The trait also states liveness. Under the [specified environment assumptions](docs/verus-tcb.md#liveness), every run reaches a step where `finish` has joined all tasks.
+
+The proofs rely on [trusted storage and scheduling operations](docs/verus-tcb.md).
+Agreement with sequential results also requires deterministic task bodies and exclusive use of the supplied storage interface.
+The [task contract](docs/task-semantics.md) lists these assumptions.
+The Cargo implementations have no Verus proof.
+
+## Further reading
+
+- [Design](docs/design.md) explains permits, task execution, and refinement.
+- [Refinement plan](docs/refinement-plan.md) describes the proof scope and implementation stages.
+- [Unverified runtimes](docs/unverified-runtime.md) covers the Rust APIs, Block-STM, and the Move example.
+- [Documentation index](docs/README.md) lists contributor guides, reference material, and historical notes.

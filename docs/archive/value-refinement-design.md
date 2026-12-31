@@ -9,7 +9,7 @@
 This document specifies a plan to close a verification gap in the
 `commit_effects` boundary and to extend the proof from a *version refinement*
 to a *value refinement*. For the runtime architecture see
-[verified_rt_design.md](verified_rt_design.md); for the trust inventory see
+[pessimistic-runtime-design.md](pessimistic-runtime-design.md); for the trust inventory see
 [verus-tcb.md](../verus-tcb.md).
 
 ## 1. The gap
@@ -131,7 +131,7 @@ exec fn run(&self, reads: &Map<ObjId, Value>) -> (writes: Map<ObjId, Value>)
 The `writes == task_fn(...)` line *is* the determinism assumption made formal:
 same inputs, same outputs, and those outputs are the same function
 `sequential_execution` uses. The seam is `invoke_task_body_with_store`
-(`verified_rt/task.rs`).
+(`verified/pes/task/spawn.rs`).
 
 ## 6. Incremental plan
 
@@ -241,7 +241,7 @@ it read.
 
 - [x] The user-code seam `invoke_task_body_with_store` carries the determinism
   contract: each written value equals `task_fn(task_id, reads)[obj]`, with
-  `reads` the (ghost) map of observed values. → `verified_rt/task.rs`.
+  `reads` the (ghost) map of observed values. → `verified/pes/task/spawn.rs`.
 - [x] The chain closes **with no `assume`/`admit`**: after commit,
   `run_registered_task` proves `store_witness.store_map()[o] ==     task_fn(task_id, reads)[o]` for every written `o` — Phase 2 coupling ∘
   Phase 3 determinism = the store holds the deterministic function of reads.
@@ -252,7 +252,7 @@ it read.
 ### Phase 4 — Read-side witness through `AuthorityCell`
 
 - Extend the permit handoff payload (`publish_permit` / `wait_and_take`,
-  `verified_rt/authority_cell.rs`) so the producer deposits
+  `verified/pes/authority_cell.rs`) so the producer deposits
   `store@[o] == ref_val(o, v)` and the consumer withdraws it, establishing
   `run`'s read precondition.
 - **Single-consumer assumption:** current design takes prior cells exactly once,
@@ -273,7 +273,7 @@ witness directly gives the value to be read.
   `StoreSlotWitness<V>`: the producer deposits it (via `project_slot` of the
   post-commit `StoreWitness`), the consumer withdraws it. Threaded through
   both reverse-iteration loops in `run_registered_task` and the
-  initial seeding in `pre_publish_initial_cells`. → `verified_rt/`.
+  initial seeding in `pre_publish_initial_cells`. → `verified/pes/`.
 - [x] The withdrawn witnesses discharge the **read** precondition: they are
   passed to `invoke_task_body_with_store`, whose contract ensures the body's
   observed `reads` equal the witnessed `committed_store_value` for each slot

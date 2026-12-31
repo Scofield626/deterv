@@ -1,21 +1,26 @@
-# Documentation
+# DeterV documentation
 
-- [Design book](design.md) — the core design, store API, and refinement argument.
-- [Repository organization](architecture.md) — directory ownership, build entry points, tests, and benchmarks.
-- [Task/store contract and value refinement](task-semantics.md).
-- [Refinement implementation plan](refinement-plan.md) — GSM design, implementation stages, and acceptance criteria.
-- [Trusted-code inventory](verus-tcb.md).
-- [Unverified Tokio runtime](unverified-runtime.md).
-- [Verified optimistic runtime under contention](verified_opt_perf_optimization.md) — hot-set, inline-rerun, and epoch-size measurements against Block-STM.
-- [Coding style](coding-style.md).
-- [Lessons from Anvil](anvil-lessons.md) — Anvil's coding and proof patterns, and which ones deterv should adopt.
-- [Lessons from CortenMM](cortenmm-lessons.md) — CortenMM's split of a lock-protocol proof from sequential operation proofs, and what deterv should take from it.
-- [Tutorial: verifying sequential execution](tutorial/sequential_exec.rs) — a trace checker and a single-threaded map with a ghost history; run `verus docs/tutorial/sequential_exec.rs --no-cheating`.
-- [Lessons from Verified Node Replication](vnr-lessons.md) — structure to adopt, status, and refactoring order.
+Start with the [quick start](../README.md#quick-start) to run the code or the [repository guide](architecture.md) to find a module, test, or benchmark.
 
-The [archive](archive/) contains superseded implementation plans and progress records.
-Their old paths, theorem names, and verification counts describe earlier implementations.
-The design book remains at `docs/design.md`.
+## Implementation and proof
 
-[References](ref/) contains Verus notes and external refinement material.
-The `.tex` files here are paper drafts and listing support.
+| Guide | What it covers |
+| --- | --- |
+| [Design](design.md) | Per-object permits, the commit contract, and pessimistic execution |
+| [Task and storage contract](task-semantics.md) | Assumptions for deterministic results and final stored values |
+| [Refinement plan](refinement-plan.md) | The object-version state machine, implementation stages, and acceptance criteria |
+| [Trusted-code inventory](verus-tcb.md) | Storage, scheduling, and other operations the proofs assume |
+| [Unverified runtimes](unverified-runtime.md) | Rust APIs, the Aptos integration, and Move transactions |
+| [DeterRt prototype](../deterrt/README.md) | The local and remote worker lifecycle in a standalone crate |
+| [Optimistic performance](optimistic-performance.md) | Hot objects, inline retries, and epoch sizes under contention |
+| [Coding style](coding-style.md) | Guidelines for changing Rust and Verus code |
+
+The [sequential execution tutorial](tutorial/sequential_exec.rs) verifies a trace checker and a single-threaded map with a ghost history.
+Run it from the repository root with `verus docs/tutorial/sequential_exec.rs --no-cheating`.
+
+## References and history
+
+- [Verus projects](references/verus-projects.md) and [proof patterns](references/verus-patterns.md) collect examples from verified systems.
+- The [IronKV](references/ironkv-refinement.md) and [Node Replication](references/node-replication-refinement.md) studies explain two approaches to refinement.
+- Notes on [Anvil](references/anvil-lessons.md), [CortenMM](references/cortenmm-lessons.md), and [Verified Node Replication](references/vnr-lessons.md) discuss how their techniques apply to DeterV.
+- The [archive](archive/README.md) preserves earlier designs, progress reports, and TeX fragments. Its retired modules, counts, and theorem names describe earlier revisions.
