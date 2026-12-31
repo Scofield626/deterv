@@ -14,6 +14,7 @@ use crate::framework::spec::history::TracedTask;
 use crate::framework::spec::task::Task;
 use crate::framework::store::OptimisticCommitStore;
 use crate::framework::types::ObjId;
+pub mod commit_progress;
 mod refinement;
 mod runtime;
 mod spec;
@@ -31,6 +32,16 @@ pub use validator::run_epoch;
 use vstd::prelude::*;
 
 verus! {
+
+spec fn count_attempts<F, V, R>(executions: Seq<Execution<F, V, R>>) -> nat
+    decreases executions.len(),
+{
+    if executions.len() == 0 {
+        0
+    } else {
+        count_attempts(executions.drop_last()) + executions.last().attempts()
+    }
+}
 
 /// Committed results with private evidence for their executions; `run_epoch` extends it one commit at a time.
 pub struct EpochOutput<S: OptimisticCommitStore, R, T> {
@@ -53,6 +64,18 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
     pub closed spec fn completed(&self, tasks: Seq<T>, initial: IMap<ObjId, S::Value>) -> bool {
         &&& self.results.len() == tasks.len()
         &&& committed_executions::<S, T, R>(self.committed@, tasks, self.results@, initial)
+    }
+
+    /// Budgeted attempts through commit, including discarded speculation.
+    pub closed spec fn attempts(&self, i: int) -> nat
+        recommends
+            0 <= i < self.result_values().len(),
+    {
+        self.committed@[i].attempts()
+    }
+
+    pub closed spec fn total_attempts(&self) -> nat {
+        count_attempts(self.committed@)
     }
 
     pub fn results(&self) -> (results: &Vec<R>)

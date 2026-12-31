@@ -29,5 +29,5 @@ pub use spec::{
 pub use task_spec::TaskSpec;
 
 pub(crate) use cells::TaskCells;
-pub(crate) use proof::lemma_declared_versions;
+pub(crate) use proof::{lemma_declared_versions, lemma_producer};
 pub(crate) use spec::task_spec_well_formed;

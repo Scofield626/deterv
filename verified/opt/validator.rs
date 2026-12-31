@@ -1,7 +1,8 @@
 //! Join, validate, retry, and commit speculative executions in input order.
+use super::commit_progress::attempts;
 use super::spec::{committed_executions, history_of, traced_task_of};
-use super::speculation::{speculate, speculated, Speculation};
-use super::validation::validate_reads;
+use super::speculation::{initial, speculate, Attempt, Speculation};
+use super::validation::{reads_unwritten, validate_reads};
 use super::workers::{merge_exclusive, submit_epoch};
 use super::EpochOutput;
 use crate::framework::proof::history::lemma_append;
@@ -37,6 +38,9 @@ pub fn run_epoch<
         old(epoch_local_committed).values() == IMap::<ObjId, S::Value>::empty(),
     ensures
         out is Ok ==> out->Ok_0.completed(tasks@, old(store).values()),
+        out is Ok ==> out->Ok_0.total_attempts() <= 2 * tasks.len(),
+        out is Ok ==> forall|i: int|
+            0 <= i < tasks.len() ==> 1 <= #[trigger] out->Ok_0.attempts(i) <= 2,
         out is Ok ==> store.values() == replay(
             old(store).values(),
             out->Ok_0.history(),
@@ -61,8 +65,8 @@ pub fn run_epoch<
         invariant
             failure is None ==> prefix.results.len() == commit.index(),
             jobs.len() == tasks.len(),
-            forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
-                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
+            forall|j: int, out: Attempt<T, S::Value, R>|
+                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> initial::<S, T, R>(
                     out,
                     tasks@[j],
                     store.values(),
@@ -94,6 +98,7 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
         epoch_local_committed: &StoreHandle<S, Optimistic>,
     ) -> bool {
         let committed = self.committed@;
+        &&& self.total_attempts() <= 2 * self.results.len()
         &&& store.layered_values(epoch_local_committed) == replay(
             store.values(),
             history_of(committed),
@@ -105,7 +110,7 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
     /// Validate the next task's joined speculation, retry it once if stale, and commit it.
     fn commit_next(
         &mut self,
-        joined: Result<(T, Option<Speculation<T, S::Value, R>>), String>,
+        joined: Result<Attempt<T, S::Value, R>, String>,
         store: &StoreHandle<S, Optimistic>,
         epoch_local_committed: &mut StoreHandle<S, Optimistic>,
         Ghost(tasks): Ghost<Seq<T>>,
@@ -114,7 +119,7 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
             old(self).results.len() < tasks.len(),
             old(self).wf(tasks, store, old(epoch_local_committed)),
             // The speculation belongs to the next input task, which a retry invokes again.
-            joined matches Ok(joined) ==> speculated::<S, T, R>(
+            joined matches Ok(joined) ==> initial::<S, T, R>(
                 joined,
                 tasks[old(self).results.len() as int],
                 store.values(),
@@ -146,7 +151,9 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
         proof {
             let history = history_of(self.committed@);
             lemma_append(store.values(), history, traced_task_of(execution@));
+            let prev = self.committed@;
             self.committed.borrow_mut().tracked_push(execution.get());
+            assert(self.committed@.drop_last() == prev);
             assert(history_of(self.committed@) =~= history.push(traced_task_of(execution@)));
         }
         self.results.push(result);
@@ -158,13 +165,13 @@ impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value
 /// No commit can race with the retry, so its reads need no second validation.
 /// Only a failed join or a task panic returns an error.
 fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
-    joined: Result<(T, Option<Speculation<T, S::Value, R>>), String>,
+    joined: Result<Attempt<T, S::Value, R>, String>,
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
     Ghost(task): Ghost<T>,
 ) -> (out: Result<Speculation<T, S::Value, R>, String>)
     requires
-        joined matches Ok(joined) ==> speculated::<S, T, R>(joined, task, store.values()),
+        joined matches Ok(joined) ==> initial::<S, T, R>(joined, task, store.values()),
     ensures
         epoch_local_committed.values() == old(epoch_local_committed).values(),
         joined is Ok && task_ok(task) ==> out is Ok,
@@ -173,6 +180,12 @@ fn accept_speculation<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>
             &&& speculation.wf()
             &&& e.invoked::<S>()
             &&& e.task() == task
+            &&& match joined {
+                Ok((_, Some(first))) => e.attempts() == attempts(
+                    reads_unwritten(first.reads@, epoch_local_committed.values()),
+                ),
+                _ => false,
+            }
             &&& traced_task_ok(store.layered_values(epoch_local_committed), traced_task_of(e))
         },
 {

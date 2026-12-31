@@ -33,6 +33,7 @@ pool_preconditions
 pool_preconditions reject_submit $pre
 pool_preconditions reject_detached $pre
 completion
+commit_progress
 completion reject_detached_finish $pre
 predecessor
 task_semantics

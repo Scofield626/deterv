@@ -305,10 +305,9 @@ Later accessors wait for predecessor publication through authority cells.
 At commit, each object's permit is advanced through its `ObjInvariant` via `commit_one`, and the store receives a single batched `apply` call.
 
 **Progress.**
-The framework guarantees safety (if all tasks commit, the result is deterministic) but not liveness (every task eventually commits), which depends on the runtime.
-For the pessimistic runtime, progress follows from a structural argument: dependencies only point backward in the reference total order, so the wait graph is acyclic by construction.
-A task waits only on signals from predecessors that are strictly earlier in the reference order; those predecessors in turn wait only on their own earlier predecessors.
-No cycle is possible, but progress also requires that tasks complete successfully: a rejected or panicking task may hold permits and strand successors.
+The [commit-point theorem](liveness.md) proves eventual commits under explicit progress assumptions.
+Each worker waits only for the last earlier accessor of each object, so all dependencies point backward in the log.
+A rejected or panicking task may hold permits and strand successors.
 Closing prevents registration without waiting for workers.
 Verus checks the receipts and producer-first joins that this argument uses, and the [liveness theorem](verus-tcb.md#liveness) states progress under the remaining assumptions.
 

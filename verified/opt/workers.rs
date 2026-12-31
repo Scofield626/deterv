@@ -2,7 +2,7 @@
 //!
 //! Initial tasks share the epoch-start store, which no commit changes before the epoch ends.
 //! `merge_exclusive` is the trusted adapter that writes the store once every worker has joined.
-use super::speculation::{speculate, speculated, Speculation};
+use super::speculation::{initial, speculate, Attempt, Job};
 use crate::framework::spec::task::Task;
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
@@ -18,23 +18,23 @@ pub(super) fn submit_epoch<
     R: Send + 'static,
     T: Task<S::Value, Output = R> + Send + 'static,
 >(store: &Arc<StoreHandle<S, Optimistic>>, pool: &TrustedPool, tasks: Vec<T>) -> (jobs: Vec<
-    PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>,
+    PoolHandle<Attempt<T, S::Value, R>>,
 >) where S::Value: 'static
     ensures
         jobs.len() == tasks.len(),
-        forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
-            0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
+        forall|j: int, out: Attempt<T, S::Value, R>|
+            0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> initial::<S, T, R>(
                 out,
                 tasks@[j],
                 store.values(),
             ),
 {
-    let mut jobs: Vec<PoolHandle<(T, Option<Speculation<T, S::Value, R>>)>> = Vec::new();
+    let mut jobs: Vec<PoolHandle<Attempt<T, S::Value, R>>> = Vec::new();
     for task in submit: tasks.into_iter()
         invariant
             jobs.len() == submit.index(),
-            forall|j: int, out: (T, Option<Speculation<T, S::Value, R>>)|
-                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> speculated::<S, T, R>(
+            forall|j: int, out: Attempt<T, S::Value, R>|
+                0 <= j < jobs.len() && #[trigger] jobs@[j].predicate(out) ==> initial::<S, T, R>(
                     out,
                     tasks@[j],
                     store.values(),
@@ -42,10 +42,10 @@ pub(super) fn submit_epoch<
     {
         let shared = store.clone();
         let job = pool.submit(
-            move || -> (future: LocalFuture<(T, Option<Speculation<T, S::Value, R>>)>)
+            move || -> (future: LocalFuture<Attempt<T, S::Value, R>>)
                 ensures
-                    forall|out: (T, Option<Speculation<T, S::Value, R>>)| #[trigger]
-                        future.predicate(out) ==> speculated::<S, T, R>(out, task, store.values()),
+                    forall|out: Attempt<T, S::Value, R>| #[trigger]
+                        future.predicate(out) ==> initial::<S, T, R>(out, task, store.values()),
                 { LocalFuture::new(speculate_shared(shared, task)) },
         );
         jobs.push(job);
@@ -58,11 +58,11 @@ pub(super) fn submit_epoch<
 async fn speculate_shared<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
     store: Arc<StoreHandle<S, Optimistic>>,
     task: T,
-) -> (out: (T, Option<Speculation<T, S::Value, R>>))
+) -> (out: Attempt<T, S::Value, R>)
     ensures
-        speculated::<S, T, R>(out, task, store.values()),
+        initial::<S, T, R>(out, task, store.values()),
 {
-    speculate(&store, None, task)
+    speculate(&store, None, Job::new(task))
 }
 
 /// Move `epoch_local_committed` into the store after all worker handles have joined.

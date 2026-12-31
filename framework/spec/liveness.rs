@@ -1,5 +1,5 @@
-//! The liveness statement. A run maps each step `i` to the progress made by step `i`: the jobs
-//! done and the number of jobs that `finish` has joined.
+//! Liveness at two milestones. A join run tracks finished and joined jobs.
+//! A commit run records the first application of each task's effects.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
 use vstd::prelude::*;
 
@@ -34,8 +34,8 @@ pub open spec fn monotone(run: spec_fn(nat) -> Progress) -> bool {
 /// A job whose awaited jobs are all done is done at some step.
 pub open spec fn pool_fair(jobs: Jobs, run: spec_fn(nat) -> Progress) -> bool {
     forall|p: int, i: nat|
-        0 <= p < jobs.count && #[trigger] ready(jobs, p, run(i).done) ==> exists|j: nat|
-            #[trigger] run(j).done.contains(p)
+        0 <= p < jobs.count && #[trigger] ready(jobs, p, run(i).done) ==> exists|j: nat| #[trigger]
+            run(j).done.contains(p)
 }
 
 /// Once the next job that `finish` joins is done, its join returns at some step.
@@ -54,6 +54,41 @@ pub open spec fn env(jobs: Jobs, run: spec_fn(nat) -> Progress) -> bool {
 pub open spec fn eventually_complete(jobs: Jobs) -> bool {
     forall|run: spec_fn(nat) -> Progress| #[trigger]
         env(jobs, run) ==> exists|i: nat| #[trigger] run(i).prefix >= jobs.count
+}
+
+/// A milestone records its first occurrence. None allows a permanent stall.
+/// Commits are indexed by log position, independent of task IDs or commit order.
+pub type Event = Option<nat>;
+
+pub type Commits = spec_fn(int) -> Event;
+
+pub type Waits = spec_fn(int, int) -> bool;
+
+/// A reached milestone stays reached, including after a signal is consumed.
+pub open spec fn reached(event: Event, t: nat) -> bool {
+    event matches Some(when) && when <= t
+}
+
+/// On every suffix where p holds now, q holds now or at some later time.
+pub open spec fn leads_to(p: spec_fn(nat) -> bool, q: Event) -> bool {
+    forall|t: nat| #[trigger] p(t) ==> exists|u: nat| t <= u && #[trigger] reached(q, u)
+}
+
+pub open spec fn unblocked(waits: Waits, commits: Commits, i: int, t: nat) -> bool {
+    forall|j: int| #[trigger] waits(i, j) ==> reached(commits(j), t)
+}
+
+pub open spec fn prefix_committed(n: nat, commits: Commits, t: nat) -> bool {
+    forall|i: int| 0 <= i < n ==> #[trigger] reached(commits(i), t)
+}
+
+pub open spec fn all_committed(n: nat, commits: Commits) -> bool {
+    exists|t: nat| #[trigger] prefix_committed(n, commits, t)
+}
+
+pub open spec fn commit_progress(n: nat, waits: Waits, commits: Commits) -> bool {
+    forall|i: int|
+        0 <= i < n ==> leads_to(|s: nat| unblocked(waits, commits, i, s), #[trigger] commits(i))
 }
 
 } // verus!

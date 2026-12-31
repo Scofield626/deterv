@@ -1,0 +1,13 @@
+# expect: verified/pes/commit_progress.rs: postcondition not satisfied
+diff --git a/verified/pes/commit_progress.rs b/verified/pes/commit_progress.rs
+--- a/verified/pes/commit_progress.rs
++++ b/verified/pes/commit_progress.rs
+@@ -62,7 +62,7 @@
+                 let previous = if k + 1 == job.outputs.len() {
+                     (self.commits)(i)
+                 } else {
+-                    (self.signaled)(job.outputs[k + 1])
++                    (self.signaled)(job.outputs[k])
+                 };
+                 previous is Some ==> (self.signaled)(#[trigger] job.outputs[k]) is Some
+             }

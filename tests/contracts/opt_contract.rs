@@ -99,6 +99,8 @@ pub fn completion_contract(
     match run_epoch(&mut store, &mut epoch_local_committed, pool, tasks) {
         Ok(output) => {
             assert(output.completed(input, initial));
+            assert(output.total_attempts() <= 2 * count);
+            assert(forall|j: int| 0 <= j < count ==> 1 <= #[trigger] output.attempts(j) <= 2);
             assert(output.result_values().len() == count);
             assert(epoch_local_committed.values() == IMap::<ObjId, u64>::empty());
         },

@@ -1,0 +1,13 @@
+# expect: verified/opt/commit_progress.rs: assertion failed
+diff --git a/verified/opt/commit_progress.rs b/verified/opt/commit_progress.rs
+--- a/verified/opt/commit_progress.rs
++++ b/verified/opt/commit_progress.rs
+@@ -12,7 +12,7 @@
+ 
+ /// Shared by the executable speculation contract and the progress proof.
+ pub open spec fn can_execute(used: nat) -> bool {
+-    used < 2
++    used < 1
+ }
+ 
+ pub open spec fn attempts(valid: bool) -> nat {

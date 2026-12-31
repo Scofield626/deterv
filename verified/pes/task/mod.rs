@@ -6,13 +6,15 @@
 #![warn(unsafe_code)]
 use std::sync::Arc;
 
-use crate::verified::pool::PoolHandle;
-use super::vdc::{input_versions, version_after, VdcState, VdcView};
+use super::vdc::{
+    declared_versions, input_versions, task_spec_well_formed, version_after, VdcState, VdcView,
+};
 use crate::framework::proof::sequential::lemma_access_count_take;
 use crate::framework::spec::runtime::pool_ok;
 use crate::framework::spec::task::Task;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
+use crate::verified::pool::PoolHandle;
 use vstd::imap::IMap;
 use vstd::prelude::*;
 
@@ -38,7 +40,7 @@ pub struct TaskHandle<S: CommitStore, T: Task<S::Value>> {
     task: Ghost<T>,
     store: Ghost<Arc<StoreHandle<S, ReadWrite>>>,
     auth_ids: Ghost<IMap<ObjId, AuthorityId>>,
-    versions: Ghost<IMap<ObjId, SeqNum>>,
+    accesses: Ghost<Seq<ObjKey>>,
 }
 
 impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
@@ -62,9 +64,14 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
         self.auth_ids@
     }
 
+    /// Input order shared by registration, acquisition and publication.
+    pub closed spec fn accesses(&self) -> Seq<ObjKey> {
+        self.accesses@
+    }
+
     /// The version of each declared object that the task reads.
-    pub closed spec fn versions(&self) -> IMap<ObjId, SeqNum> {
-        self.versions@
+    pub open spec fn versions(&self) -> IMap<ObjId, SeqNum> {
+        declared_versions(self.accesses())
     }
 
     pub open spec fn inputs(&self) -> IMap<ObjId, S::Value> {
@@ -78,7 +85,12 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
 
     /// The worker's proof, which a successful join delivers.
     pub open spec fn committed(&self) -> bool {
-        committed(self.store(), self.auth_ids(), self.versions(), |state| self.task().semantics(state))
+        committed(
+            self.store(),
+            self.auth_ids(),
+            self.versions(),
+            |state| self.task().semantics(state),
+        )
     }
 
     /// A successful join delivers the task's identity, result, and worker's proof.
@@ -86,6 +98,7 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
         &&& forall|out: (T::Output, Tracked<TaskCompletion>)| #[trigger]
             self.handle.predicate(out) ==> out.1@.task_id() == self.task_id() && out.1@.outputs()
                 == self.outputs() && out.0 == self.result() && self.committed()
+        &&& task_spec_well_formed(self.accesses())
         &&& successor_slots(self.outputs(), self.versions(), self.auth_ids())
     }
 
@@ -98,6 +111,7 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             state.log()[p].task_id == self.task_id(),
             state.registered_outputs(self.task_id(), self.outputs()),
         ensures
+            task_spec_well_formed(self.accesses()),
             self.versions() == input_versions(state.log(), p),
             self.versions().dom().subset_of(self.auth_ids().dom()),
     {
@@ -119,8 +133,10 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
 
     /// Retain successful completion in the controller's existing proof state.
     /// Receipts for the inputs show that each producer published first.
-    pub(crate) fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result:
-        Result<T::Output, String>)
+    pub(crate) fn join_with_state(self, Tracked(state): Tracked<&mut VdcState>) -> (result: Result<
+        T::Output,
+        String,
+    >)
         requires
             self.wf(),
             old(state).wf(),
