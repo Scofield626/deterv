@@ -91,7 +91,7 @@ pub(in crate::verified::pes) fn spawn_task_impl<
             Spawned::Joinable(handle) => !detached && handle.wf() && handle.task_id() == task.id()
                 && vdc_state.registered_outputs(task.id(), handle.outputs()) && handle.task()
                 == body && handle.store() == *store && handle.auth_ids() == old(vdc_state).auth_ids()
-                && handle.versions() == declared_versions(task_spec.view()),
+                && handle.accesses() == task_spec.view(),
             Spawned::Detached(submitted) => detached && forall|out: (R, Tracked<TaskCompletion>)|
                 #![trigger submitted.predicate(out)]
                 submitted.predicate(out) ==> out.1@.task_id() == task.id(),
@@ -163,7 +163,7 @@ pub(in crate::verified::pes) fn spawn_task_impl<
                 task: Ghost(spawned),
                 store: Ghost(shared),
                 auth_ids: Ghost(auth_ids),
-                versions: Ghost(versions),
+                accesses: Ghost(task_spec.view()),
             },
         )
     }

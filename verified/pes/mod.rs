@@ -60,6 +60,7 @@
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;
+pub mod commit_progress;
 mod liveness;
 mod refinement;
 mod runtime;

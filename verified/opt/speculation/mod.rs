@@ -10,12 +10,13 @@
 
 mod spec;
 
+use super::commit_progress::can_execute;
 use crate::framework::spec::task::{task_ok, Task, TaskView};
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::ObjId;
 use crate::verified::opt::spec::read_set;
-use spec::view_values;
 pub use spec::invoked_as;
+use spec::view_values;
 use vstd::prelude::*;
 
 verus! {
@@ -68,6 +69,7 @@ impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
 /// Private fields prevent the validator from relabeling or mixing initial and retry outputs.
 pub(super) tracked struct Execution<T, V, R> {
     ghost task: T,
+    ghost attempts: nat,
     // Shared store state visible to this task, including objects it did not read.
     // This proof-only map binds the task's input view to its output; it is not copied at runtime.
     ghost input_state: IMap<ObjId, V>,
@@ -101,6 +103,10 @@ impl<T, V, R> Execution<T, V, R> {
     // Open contracts expose the task without exposing private fields.
     pub(super) closed spec fn task(self) -> T {
         self.task
+    }
+
+    pub(super) closed spec fn attempts(self) -> nat {
+        self.attempts
     }
 
     // The validator uses these values to prove its public completion contract.
@@ -154,24 +160,62 @@ fn invoke_task<S: OptimisticCommitStore, T: Task<S::Value>>(
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task.run(view))).ok()
 }
 
+/// A single owner carries the attempt count through the worker and validator,
+/// even when the input task is Copy. Only this module can extract the task.
+pub(super) struct Job<T> {
+    task: T,
+    attempts: Ghost<nat>,
+}
+
+impl<T> Job<T> {
+    pub(super) fn new(task: T) -> (job: Self)
+        ensures
+            job.task() == task,
+            job.attempts() == 0,
+    {
+        Self { task, attempts: Ghost(0) }
+    }
+
+    pub(super) closed spec fn task(&self) -> T {
+        self.task
+    }
+
+    pub(super) closed spec fn attempts(&self) -> nat {
+        self.attempts@
+    }
+}
+
+pub(super) type Attempt<T, V, R> = (Job<T>, Option<Speculation<T, V, R>>);
+
 /// `task` came back with one execution that read `values`, or with none after it panicked.
 #[verifier::prophetic]
 pub(super) open spec fn speculated<S: OptimisticCommitStore, T, R>(
-    out: (T, Option<Speculation<T, S::Value, R>>),
+    out: Attempt<T, S::Value, R>,
     task: T,
     values: IMap<ObjId, S::Value>,
 ) -> bool where T: Task<S::Value, Output = R> {
-    &&& out.0 == task
+    &&& out.0.task() == task
     &&& match out.1 {
         Some(speculation) => {
             let e = speculation.execution@;
             &&& speculation.wf()
             &&& e.invoked::<S>()
             &&& e.task() == task
+            &&& e.attempts() == out.0.attempts()
             &&& e.input_state() == values
         },
         None => !task_ok(task),
     }
+}
+
+/// The only attempt made by a worker.
+#[verifier::prophetic]
+pub(super) open spec fn initial<S: OptimisticCommitStore, T, R>(
+    out: Attempt<T, S::Value, R>,
+    task: T,
+    values: IMap<ObjId, S::Value>,
+) -> bool where T: Task<S::Value, Output = R> {
+    out.0.attempts() == 1 && speculated::<S, T, R>(out, task, values)
 }
 
 /// Speculate with a fresh read sequence, including on retry.
@@ -179,17 +223,22 @@ pub(super) open spec fn speculated<S: OptimisticCommitStore, T, R>(
 pub(super) fn speculate<S: OptimisticCommitStore, R, T: Task<S::Value, Output = R>>(
     store: &StoreHandle<S, Optimistic>,
     epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
-    task: T,
-) -> (out: (T, Option<Speculation<T, S::Value, R>>))
+    job: Job<T>,
+) -> (out: Attempt<T, S::Value, R>)
+    requires
+        can_execute(job.attempts()),
     ensures
-        speculated::<S, T, R>(out, task, view_values(*store, epoch_local_committed)),
+        out.0.attempts() == job.attempts() + 1,
+        speculated::<S, T, R>(out, job.task(), view_values(*store, epoch_local_committed)),
 {
+    let task = job.task;
+    let ghost attempts = job.attempts@ + 1;
     // Invoke the task on a fresh view; `fresh` keeps the entry state for the proof below.
     let mut view = ReadView::<S> { store, epoch_local_committed, reads: Vec::new() };
     let ghost fresh = view;
     let output = match invoke_task(&task, &mut view) {
         Some(output) => output,
-        None => return (task, None),
+        None => return (Job { task, attempts: Ghost(attempts) }, None),
     };
 
     // Package the reads and output as execution evidence.
@@ -198,6 +247,7 @@ pub(super) fn speculate<S: OptimisticCommitStore, R, T: Task<S::Value, Output = 
     let (result, writes) = output;
     let tracked execution = Execution {
         task,
+        attempts,
         input_state: view_values(*store, epoch_local_committed),
         reads: reads@,
         writes: writes@,
@@ -211,7 +261,10 @@ pub(super) fn speculate<S: OptimisticCommitStore, R, T: Task<S::Value, Output = 
                 == view;
         assert(call_ensures(T::run::<ReadView<S>>, (&execution.task(), v), output));
     }
-    (task, Some(Speculation { reads, writes, result, execution: Tracked(execution) }))
+    (
+        Job { task, attempts: Ghost(attempts) },
+        Some(Speculation { reads, writes, result, execution: Tracked(execution) }),
+    )
 }
 
 } // verus!

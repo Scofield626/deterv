@@ -42,6 +42,7 @@ The [scripts](../scripts/) compile tests and benchmarks against these same runti
 | [`verified/pes/spec.rs`](../verified/pes/spec.rs) | Shared authority handles, their agreement with the controller, and the views used by refinement |
 | [`verified/pes/refinement.rs`](../verified/pes/refinement.rs) | Derive sequential results and stored values from joined workers' proofs |
 | [`verified/pes/liveness.rs`](../verified/pes/liveness.rs) | The `DeterministicRuntime` implementation: `finish` joins tasks in log order under a frontier invariant, then applies `lemma_serial_values`; `jobs` and `lemma_live` state its liveness |
+| [`verified/pes/commit_progress.rs`](../verified/pes/commit_progress.rs) | Trace each input to a producer and prove progress through publication and acquisition |
 | [`verified/pes/runtime.rs`](../verified/pes/runtime.rs) | One run handle: pool, store, controller, history, authorities, and one handle per spawned task behind `wf`; public `new`, `next_task_id`, `spawn`, and `spawn_detached` contracts |
 | [`verified/pes/task/mod.rs`](../verified/pes/task/mod.rs) | Task handles and their crate-internal join |
 | [`verified/pes/task/spec.rs`](../verified/pes/task/spec.rs) | Successor slots and the worker's committed-writes contract |
@@ -62,6 +63,7 @@ The [scripts](../scripts/) compile tests and benchmarks against these same runti
 | [`verified/opt/mod.rs`](../verified/opt/mod.rs) | Public epoch output and the closed views over its private completion evidence |
 | [`verified/opt/spec.rs`](../verified/opt/spec.rs) | Committed-execution predicates and their history projection, shared by the validator and serial refinement |
 | [`verified/opt/validator.rs`](../verified/opt/validator.rs) | Join speculation in input order, drive validation and retries, apply ordered writes to the epoch-local committed store, and build the epoch output |
+| [`verified/opt/commit_progress.rs`](../verified/opt/commit_progress.rs) | Prove commit progress through ordered joins, validation and a possible retry |
 | [`verified/opt/workers.rs`](../verified/opt/workers.rs) | Submit speculation and recover exclusive storage ownership |
 | [`verified/opt/speculation/mod.rs`](../verified/opt/speculation/mod.rs) | The `ReadView` view; speculate through the trusted `invoke_task`, track reads, and preserve task outputs as execution evidence |
 | [`verified/opt/speculation/spec.rs`](../verified/opt/speculation/spec.rs) | The view definition and `invoked_as` |

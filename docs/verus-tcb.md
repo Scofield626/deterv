@@ -530,6 +530,10 @@ The `cross_worker_wakes` smoke case exercises that wakeup.
 
 ## Liveness
 
+The [commit-point proofs](liveness.md) assume progress of each enabled worker or validator segment and delivery of its notifications or joined output.
+Mapping actual schedules to those predicates remains an assumption. The executable optimistic bound counts attempts through `speculate` and relies on one task invocation per call to the existing trusted `invoke_task` adapter.
+The following join theorem has its own environment assumptions.
+
 `DeterministicRuntime::lemma_live` requires `wf()` and ensures `jobs().count == tasks().len()` and `eventually_complete(jobs())`, which the trusted `framework/spec/liveness.rs` defines:
 
 - `Jobs { count, awaits }`: jobs `0..count` in the order that `finish` joins them; job `p` awaits job `q` only if `awaits(p, q)`.

@@ -1,0 +1,13 @@
+# expect: verified/pes/commit_progress.rs: postcondition not satisfied
+diff --git a/verified/pes/commit_progress.rs b/verified/pes/commit_progress.rs
+--- a/verified/pes/commit_progress.rs
++++ b/verified/pes/commit_progress.rs
+@@ -196,7 +196,7 @@
+             self.acquire_suffix(run, i, 0, s);
+             assert(run.worker(self.handoffs()[i], i));
+         }
+-        theorem_liveness(jobs, commits);
++        theorem_liveness(Jobs { count: 0, ..jobs }, commits);
+     }
+ }
+ 

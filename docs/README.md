@@ -7,6 +7,7 @@ Start with the [quick start](../README.md#quick-start) to run the code or the [r
 | Guide | What it covers |
 | --- | --- |
 | [Design](design.md) | Per-object permits, the commit contract, and pessimistic execution |
+| [Commit-point liveness](liveness.md) | Progress through predecessor handoffs and ordered validation, including the one-retry bound |
 | [Task and storage contract](task-semantics.md) | Assumptions for deterministic results and final stored values |
 | [Refinement plan](refinement-plan.md) | The object-version state machine, implementation stages, and acceptance criteria |
 | [Trusted-code inventory](verus-tcb.md) | Storage, scheduling, and other operations the proofs assume |

@@ -76,6 +76,8 @@ For successful completed runs, Verus proves that task outputs and final stored v
 - **Optimistic execution** validates reads and commits in input order. A transaction retries if an earlier commit in its batch wrote an object it read. The proof shows that each committed read observed the value left by preceding commits.
 
 The trait also states liveness. Under the [specified environment assumptions](docs/verus-tcb.md#liveness), every run reaches a step where `finish` has joined all tasks.
+The [commit-point proofs](docs/liveness.md) show that every transaction in a finite log eventually commits if enabled worker and coordinator steps complete under the stated scheduling and delivery assumptions.
+A successful optimistic epoch of `n` tasks uses at most `2n` execution attempts.
 
 The proofs rely on [trusted storage and scheduling operations](docs/verus-tcb.md).
 Agreement with sequential results also requires deterministic task bodies and exclusive use of the supplied storage interface.

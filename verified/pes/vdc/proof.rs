@@ -61,7 +61,7 @@ pub(crate) proof fn lemma_declared_versions(obj_versions: Seq<(ObjId, SeqNum)>)
 
 /// Each input of the task at `p` comes from its producer `q < p`, the last earlier accessor,
 /// at the version it reads.
-pub(super) proof fn lemma_producer(log: Seq<Transaction>, p: int, obj: ObjId) -> (q: int)
+pub(crate) proof fn lemma_producer(log: Seq<Transaction>, p: int, obj: ObjId) -> (q: int)
     requires
         0 <= p <= log.len(),
         access_count(log.take(p), obj) > 0,

@@ -1,0 +1,12 @@
+# expect: verified/opt/validator.rs: precondition not satisfied
+diff --git a/verified/opt/validator.rs b/verified/opt/validator.rs
+--- a/verified/opt/validator.rs
++++ b/verified/opt/validator.rs
+@@ -197,6 +197,7 @@
+     if validate_reads(epoch_local_committed, &speculation.reads) {
+         return Ok(speculation);
+     }
++    let (callback, _) = speculate(store, Some(epoch_local_committed), callback);
+     match speculate(store, Some(epoch_local_committed), callback) {
+         (_, Some(replacement)) => Ok(replacement),
+         (_, None) => Err("retry callback panicked".to_string()),

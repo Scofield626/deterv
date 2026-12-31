@@ -56,7 +56,7 @@ pub proof fn lemma_frontier_monotone(log: Seq<Transaction>, done: ISet<TaskId>, 
 
 impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
     /// A worker's producer is an earlier task, so each job awaits only earlier jobs.
-    proof fn lemma_acyclic(&self)
+    pub(super) proof fn lemma_acyclic(&self)
         ensures
             acyclic(self.jobs()),
     {
