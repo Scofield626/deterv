@@ -17,7 +17,7 @@ Sequential reruns grow with conflicts inside an epoch, and those grow with epoch
 - **Inline reruns**: the coordinator runs each rerun itself.
 - **Hot set**: inline reruns, and transactions touching a key written more than twice in the previous epoch skip speculation.
 - **Oracle**: inline reruns, and exactly the transactions that would fail validation skip speculation; no predictor can do better.
-- **Block-STM**: the unverified runtime in `unverified_rt/block_stm`.
+- **Block-STM**: the unverified runtime in `unverified/block_stm`.
 
 A deferred transaction runs only at commit, against the committed prefix, so the correctness proof does not depend on the hint.
 These runs used an experimental build with inline reruns, the deferral hint, and a YCSB benchmark; that code is not part of this note.

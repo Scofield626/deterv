@@ -1,12 +1,7 @@
 # DeterV End-to-End Refinement Plan (modeled on verified-node-replication)
 
-> Historical design or plan.
-> See the [design book](../design.md) and [current trust boundary](../verus-tcb.md) for the current design and proof scope.
-
-> Historical plan. The current `TrustedVdcState::finish` theorem derives the log/count
-> correspondence from exclusive dispatcher history and successful completion
-> evidence. The old residual-premise ledger below is superseded by
-> [current runtime refinement](../../README.md#layer-2-runtime-refinement-machine-checked) and the dispatcher implementation.
+> This plan records a previous proof of refinement. See the [archive index](README.md) for the former module names.
+> The [current result](../../README.md#how-verification-works) uses the [runtime contract](../../framework/spec/runtime.rs) and the [pessimistic implementation of `finish`](../../verified/pes/liveness.rs).
 
 **Status:** implemented — the chain below is mechanized up to one explicit,
 isolated premise (the runtime↔log correspondence). See
@@ -94,8 +89,8 @@ ______________________________________________________________________
 ## Step 2 — Audit of DeterV's current proof (findings confirmed/corrected)
 
 Files read: `framework/{refinement,types,sequential_model,boundary,concurrent_ghost,concurrent_boundary,concurrent_refinement,store}.rs`,
-`verified_rt/{authority_protocol,authority_cell,state,task}.rs`,
-`verified_rt/vdc/vdc_exec.rs`.
+`verified/pes/{authority_protocol,authority_cell,state,task}.rs`,
+`vdc_exec.rs`.
 
 ### Bottom layer is real and mechanized — CONFIRMED
 
@@ -106,7 +101,7 @@ Files read: `framework/{refinement,types,sequential_model,boundary,concurrent_gh
   `GhostVarAuth`/`GhostVar` agree+update on a per-object `AtomicInvariant`
   (`ObjInvariant = AtomicInvariant<(ObjId,int), ObjVersionInner, ObjVersionPred>`,
   `framework/concurrent_ghost.rs:30`; predicate `concurrent_ghost.rs:22-27`).
-- `AuthorityProtocol` (`verified_rt/authority_protocol.rs:49-189`) is a fully
+- `AuthorityProtocol` (`verified/pes/authority_protocol.rs:49-189`) is a fully
   inductive `tokenized_state_machine!` for one-shot `Pending→Ready→Taken`
   permit handoff: `publish` deposits `authority` and consumes `publish_cap`
   (lines 97-110); `take` withdraws `authority` and consumes `take_cap`
@@ -117,7 +112,7 @@ Files read: `framework/{refinement,types,sequential_model,boundary,concurrent_gh
 - `commit_effects` (`concurrent_boundary.rs:247-274`) = trusted
   `store.apply` (272) then the ghost batch advance
   `commit_effects_ghost` (273); it is the **sole** exec commit API
-  and is actually called from the worker path at `verified_rt/task.rs:628`.
+  and is actually called from the worker path at `verified/pes/task/spawn.rs:628`.
 
 ### `DepState`/`head` is spec-only, never a stepped instance — CONFIRMED
 
@@ -173,11 +168,11 @@ See [verus-tcb.md](../verus-tcb.md) for current items.)
 |---|---|---|
 | `store.apply` `external_body` | `framework/store.rs:80-83` (also `StoreHandle` struct/new/as_read_only/read 53-95) | **Yes** — value apply is invisible to proof (separate value-refinement gap; see notes) |
 | `commit_effects` calls trusted `store.apply` | `concurrent_boundary.rs:272` | Yes (only the value side; the ghost side 273 is verified) |
-| `AuthorityCell::publish_permit` `external_body` | `verified_rt/authority_cell.rs:90-104` | **Yes** — ghost permit handoff is trusted here |
+| `AuthorityCell::publish_permit` `external_body` | `verified/pes/authority_cell.rs:90-104` | **Yes** — ghost permit handoff is trusted here |
 | `AuthorityCell::wait_and_take` `external_body` + `Tracked::assume_new()` | `authority_cell.rs:115-128` | **Yes** — fabricates the taken `WritePermit` (trust = `TrustedNotify` ordering) |
-| `TrustedVdc::pre_publish_initial_cells` `external_body` + `Tracked::assume_new()` | `verified_rt/vdc/vdc_exec.rs:367-401` (assume_new 391) | **Yes** — seeds the initial `(obj, INITIAL_VERSION)` permits |
-| `TrustedNotify` (`new/notify_one/wait`) `external_body` | `verified_rt/signal.rs:23-47` | Indirect (substrate under the cells) |
-| `TrustedPool` / `PoolHandle` `external_body` + `assume_specification` | `verified_rt/pool.rs:37-69` | Indirect (worker scheduling) |
+| `TrustedVdc::pre_publish_initial_cells` `external_body` + `Tracked::assume_new()` | `vdc_exec.rs:367-401` (assume_new 391) | **Yes** — seeds the initial `(obj, INITIAL_VERSION)` permits |
+| `TrustedNotify` (`new/notify_one/wait`) `external_body` | `verified/pes/signal.rs:23-47` | Indirect (substrate under the cells) |
+| `TrustedPool` / `PoolHandle` `external_body` + `assume_specification` | `verified/pool.rs:37-69` | Indirect (worker scheduling) |
 | `TrustedVdc` map ops `external_body` | `vdc_exec.rs:61,96,143,216,514` | Indirect (DashMap) |
 
 No `assume(...)`/`admit()` inside proof bodies on the path. The trust is
@@ -519,9 +514,9 @@ crux; medium-high, but NO new trusted boundary).**
   (`concurrent_boundary.rs:100-129`) — mechanical, but touches the hot proof.
   (ii) **`chain_length(obj) == write_count(obj, log)`** depends on the VDC
   allocating exactly one slot per (object, writing-task) in log order. That fact
-  lives in `vdc/vdc_model.rs` / registration (`task.rs:14-23` imports
+  lives in `vdc_model.rs` / registration (`task.rs:14-23` imports
   `registered_version_from_view` etc.) — **[UNVERIFIED]** whether the current
-  VDC specs already expose it; needs a `vdc/vdc_model.rs` audit. **This is now
+  VDC specs already expose it; needs a `vdc_model.rs` audit. **This is now
   the single genuinely open obligation, and it is sequential.**
 
 **Phase 3 — Crux lemma + top theorem (medium, given Phase 2).**
@@ -559,9 +554,9 @@ ______________________________________________________________________
 | `auth@.value == INITIAL + commit_count` (strengthened `ObjVersionPred`) | **mechanized** (Phase 2; invariant maintained by `commit_one`) |
 | Harvest of final per-object version from live authorities | **mechanized** — single `agree` against `ObjInvariant` (`concurrent_boundary.rs:59` pattern) using caps the dispatcher *retained from allocation*; **no `external_body` drain, no concurrency obligation** |
 | `final_head[obj] == INITIAL + write_count(obj,log)` (crux) | **mechanized** modulo the one `[UNVERIFIED]` VDC counting fact below |
-| VDC `chain_length(obj) == write_count(obj, log)` | **[UNVERIFIED]** — sequential fact, depends on `vdc/vdc_model.rs` specs (Phase 2 risk ii) |
+| VDC `chain_length(obj) == write_count(obj, log)` | **[UNVERIFIED]** — sequential fact, depends on `vdc_model.rs` specs (Phase 2 risk ii) |
 | `runtime ⇒ sequential_execution(log)` with no undischarged hypotheses | **mechanized** modulo the single `[UNVERIFIED]` sequential VDC counting fact (no trusted boundary inserted in the crux) |
-| Value-level correctness (the actual stored *values*, not versions) | was out of scope when this plan was written — **partially landed since**: `store.apply` now returns a trusted `StoreWitness` (commit-boundary value coupling) and the spec-level value refinement is verified; runtime carrier still future work. See `docs/value-refinement-design.md` §8 |
+| Value-level correctness (the actual stored *values*, not versions) | was out of scope when this plan was written — **partially landed since**: `store.apply` now returns a trusted `StoreWitness` (commit-boundary value coupling) and the spec-level value refinement is verified; runtime carrier still future work. See [the value refinement design](value-refinement-design.md) §8 |
 
 ### Per milestone
 
@@ -638,12 +633,12 @@ ______________________________________________________________________
 - `lemma_sequential_step_get_version`: `framework/sequential_model.rs:153-181`
 - `DepState` (tracked, spec-only): `framework/types.rs:101-104`
 - `commit_one` (agree+update under invariant): `framework/concurrent_boundary.rs:39-64`
-- `commit_effects` (+ trusted `store.apply`): `framework/concurrent_boundary.rs:247-274`; called at `verified_rt/task.rs:628`
+- `commit_effects` (+ trusted `store.apply`): `framework/concurrent_boundary.rs:247-274`; called at `verified/pes/task/spawn.rs:628`
 - `WritePermitList::wf` (per-object uniqueness): `framework/concurrent_ghost.rs:86-92`
-- `AuthorityProtocol` tokenized SM: `verified_rt/authority_protocol.rs:49-189`
-- `AuthorityCell` trusted handoff: `verified_rt/authority_cell.rs:90-128`
-- `pre_publish_initial_cells`: `verified_rt/vdc/vdc_exec.rs:367-401`
-- `ConcurrentRtState` / init: `verified_rt/state.rs:24-166`
+- `AuthorityProtocol` tokenized SM: `verified/pes/authority_protocol.rs:49-189`
+- `AuthorityCell` trusted handoff: `verified/pes/authority_cell.rs:90-128`
+- `pre_publish_initial_cells`: `vdc_exec.rs:367-401`
+- `ConcurrentRtState` / init: `verified/pes/spec.rs:24-166`
 - NR theorems 1/2/3: `verified-node-replication/src/lib.rs:66-96`
 - NR `SimpleLog` SM: `.../src/spec/simple_log.rs:64`
 - NR `interp` / forward sim: `.../src/spec/unbounded_log_refines_simplelog.rs:51-66`
@@ -662,7 +657,7 @@ What was actually built (2026-06-04), against the plan above. Verus:
 The plan's single genuinely-open obligation was the *sequential* fact
 `chain_length(obj) == write_count(obj, log)` (Phase 2 risk ii). Audit result:
 `Transaction`, `write_count`, `chain_length` appear **nowhere** in
-`verified_rt/`. **The runtime materializes no `Seq<Transaction>` log** —
+`verified/pes/`. **The runtime materializes no `Seq<Transaction>` log** —
 `log: Seq<Transaction>` exists only in `framework/{sequential_model,refinement}.rs`
 as a spec artifact. The VDC counts per-object registrations
 (`registered_view`, advanced `+1` per registration) but `registered_view` is
@@ -684,7 +679,7 @@ is therefore carried as an **explicit `requires` premise** (not a new `assume`/
 | verified harvest: the terminal `WritePermit` is the authoritative committed version (single open + `agree`, no drain, no new trust) | `concurrent_boundary.rs lemma_permits_agree_on_authority` |
 | version determinism: harvested version == sequential version (needs only the version premise, not reader completion) | `refinement.rs lemma_runtime_version_refines_sequential` |
 | full `ExecutionState` equality from the runtime↔log premise + completion | `refinement.rs lemma_runtime_refines_sequential` |
-| **top theorem:** harvested runtime state refines `sequential_execution(log)` | `verified_rt/state.rs theorem_runtime_refines_sequential` (moved there when re-anchored on held terminal permits; the framework-level lemmas remain in `refinement.rs`) |
+| **top theorem:** harvested runtime state refines `sequential_execution(log)` | `verified/pes/spec.rs theorem_runtime_refines_sequential` (moved there when re-anchored on held terminal permits; the framework-level lemmas remain in `refinement.rs`) |
 
 ### What the top theorem proves
 
@@ -758,17 +753,17 @@ No runtime/exec code changed; no spec or invariant weakened.
 
 ## Post-session update (2026-08-09): harvest landed, theorem exercised
 
-The B3 harvest blocker is closed (see `docs/option-b-progress.md`
+The B3 harvest blocker is closed (see [the Option B progress record](option-b-progress.md)
 "B3 close-out"):
 
 - **Harvest is real.** `TrustedVdc::take_terminal_cell` (one new
   `external_body` extraction primitive, registration-class trust: surfaces the
   stored terminal `take_cap`, fabricates nothing) plus the **verified**
-  `harvest_terminal_permit` (`verified_rt/task.rs`) populate
+  `harvest_terminal_permit` (`verified/pes/task/spawn.rs`) populate
   `ConcurrentRtState::terminal_permits` with permits whose
   `wf`/slot/version/`auth_id` are **proven** via `wait_and_take`/`do_take`.
 - **The top theorem is instantiated on non-empty data.**
-  `verified_rt/direct/e2e.rs::run_refinement_e2e` is a fully verified driver:
+  `tests/verified/refinement.rs::run_refinement_e2e` is a fully verified driver:
   the concrete log `T1:w{x}, T2:w{x,y}, T3:w{y}` runs through the real
   runtime, the driver harvests `x@4, y@4`, then calls
   `theorem_runtime_refines_sequential` with every premise — including

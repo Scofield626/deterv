@@ -21,11 +21,11 @@ The SM invariants, proven inductively, guarantee that the withdrawn permit carri
 
 ## Status
 
-This design is implemented in the current `verified_rt/` runtime.
+This design is implemented in the current `verified/pes/` runtime.
 
-- `AuthorityProtocol` (`verified_rt/authority_protocol.rs`) is a verified
+- `AuthorityProtocol` (`verified/pes/authority_protocol.rs`) is a verified
   `tokenized_state_machine!` protocol.
-- `AuthorityCell` (`verified_rt/authority_cell.rs`) is a verified wrapper that
+- `AuthorityCell` (`verified/pes/authority_cell.rs`) is a verified wrapper that
   combines that protocol with a concrete `TrustedNotify` blocking primitive.
 - The lifecycle `Pending -> Ready(WritePermit) -> Taken` is enforced by the SM,
   not by ad hoc proof code.
@@ -184,7 +184,7 @@ smaller reason than before: `WritePermit` has no exec representation, so the
 actual ghost handoff cannot be implemented as ordinary runtime code. What is no
 longer trusted is the protocol discipline around that handoff.
 
-## 5. Runtime Integration in `verified_rt`
+## 5. Runtime Integration in `verified/pes`
 
 The current runtime uses the cell protocol in three places.
 

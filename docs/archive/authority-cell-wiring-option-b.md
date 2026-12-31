@@ -1,8 +1,9 @@
 # AuthorityCell Wiring Plan (Option B): drive the real SM through a one-shot ghost channel
 
+> The [archive index](README.md) maps the former controller files to current modules.
 > Historical record: the design and verification status below describe an earlier implementation.
-> The former `theorem_runtime_re_count` proof path has been superseded by `TrustedVdcState::finish`.
-> See the current [trust boundary](../verus-tcb.md) and [task contract](../task-semantics.md) for the version/completion theorem and assumptions about shared store state.
+> See [the runtime contract](../../framework/spec/runtime.rs) for the result that supersedes `theorem_runtime_re_count`.
+> The [trust inventory](../verus-tcb.md) and [task contract](../task-semantics.md) list the assumptions about shared storage.
 
 **Status:** plan only. **Refined 2026-06-04** — see
 [Refinement: why this is mandatory](#refinement-2026-06-04-why-this-is-mandatory-not-just-nicer)
@@ -30,15 +31,15 @@ ______________________________________________________________________
 ## The obstacle: the `phase` token is trapped in the shared cell
 
 The SM already has the right machinery — `publish` does `deposit authority += Some(p)`, `take` does `withdraw authority -= Some(p)`
-(`verified_rt/authority_protocol.rs:108,121`). It is bypassed for a structural
+(`verified/pes/authority_protocol.rs:108,121`). It is bypassed for a structural
 reason, not an incidental one:
 
 - `phase` is `#[sharding(variable)]` — **exactly one** token exists.
 - `publish` needs `&mut phase` (Pending→Ready); `take` needs `&mut phase`
   (Ready→Taken).
 - That single token lives **inside** `AuthorityCell.ai`, and the cell is
-  `Arc`-shared between the publishing task (`verified_rt/task.rs:276`) and the
-  taking task (`verified_rt/task.rs:524`) on different threads. Neither thread can
+  `Arc`-shared between the publishing task (`verified/pes/task/spawn.rs:276`) and the
+  taking task (`verified/pes/task/spawn.rs:524`) on different threads. Neither thread can
   obtain `&mut` to it.
 
 The act of moving authority from publisher to taker **is** the act of moving that
@@ -80,7 +81,7 @@ ______________________________________________________________________
 
 ### Phase 1 — One-shot ghost channel primitive
 
-**File:** `verified_rt/signal.rs`
+**File:** `verified/pes/signal.rs`
 
 Generalize `TrustedNotify` into a one-shot channel carrying a tracked payload with
 a fixed predicate. `external_body`, Mutex+Condvar underneath:
@@ -103,7 +104,7 @@ payload-free signal, or make `GhostOneShot<()>` the degenerate case.
 
 ### Phase 2 — Split the `ai` term in the protocol layer
 
-**File:** `verified_rt/authority_protocol.rs`
+**File:** `verified/pes/authority_protocol.rs`
 
 - Drop `AuthorityInstance`'s `phase` field (or keep a thin "genesis" struct used
   only inside `new`). The cell will store a bare `Tracked<Instance>`.
@@ -125,14 +126,14 @@ payload-free signal, or make `GhostOneShot<()>` the degenerate case.
   ```
 
   (`do_take`'s ensures comes straight from `wf_authority_content`,
-  `verified_rt/authority_protocol.rs:148`.)
+  `verified/pes/authority_protocol.rs:148`.)
 
 **Gate:** SM inductive proofs still close (they are untouched); the two wrappers
 verify.
 
 ### Phase 3 — Rewire the cell (delete `assume_new`)
 
-**File:** `verified_rt/authority_cell.rs`
+**File:** `verified/pes/authority_cell.rs`
 
 - Fields: `signal: TrustedNotify` → `chan: GhostOneShot<phase>`;
   `ai: Tracked<AuthorityInstance>` → `inst: Tracked<Instance>`. Spec fns
@@ -163,16 +164,16 @@ and no `assume_new`. The only `external_body` left in the handoff path is
 
 ### Phase 4 — Route the `phase` token to the publisher (the plumbing tax)
 
-**Files:** `verified_rt/vdc/vdc_exec.rs`, `verified_rt/task.rs`,
-`verified_rt/state.rs`
+**Files:** `vdc_exec.rs`, `verified/pes/task/spawn.rs`,
+`verified/pes/spec.rs`
 
 The `phase` token must travel with the cell's `publish_cap` (same producer, same
 consumer).
 
 - Cell creation (`vdc_exec.rs:304–335`): `new()` now yields
   `(cell, publish_cap, phase, take_cap)`. Put `phase` into the **same** bundle that
-  already carries `next_publish_caps` (`VerifiedRtExecHandleBundle`,
-  `verified_rt/vdc/vdc_exec.rs:84`). See [open decision](#open-decision) for
+  already carries `next_publish_caps` (`ExecHandleBundle`,
+  `vdc_exec.rs:84`). See [open decision](#open-decision) for
   whether it rides the existing seq or gets its own.
 - Publisher loop (`task.rs:276`): call
   `publish_permit(Tracked(cap), Tracked(phase), Tracked(permit))`; pop `phase`
@@ -189,10 +190,10 @@ consumer).
 
 ### Phase 5 — Mirror shim + docs
 
-**Files:** `tests/verified_rt_integration.rs`, module headers, `MEMORY.md`
+**Files:** `tests/verified/pes.rs`, module headers, `MEMORY.md`
 
 - Update the untrusted mirror (`AuthorityCell` / `publish_permit`,
-  `tests/verified_rt_integration.rs:64–79`) to the new signature.
+  `tests/verified/pes.rs:64–79`) to the new signature.
 - Rewrite the trust-surface tables in the `authority_cell.rs` /
   `authority_protocol.rs` headers.
 - Update `MEMORY.md`: `external_body` count, and the active-design pointer.

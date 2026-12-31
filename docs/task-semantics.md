@@ -69,7 +69,7 @@ Given these premises, `lemma_task_value_refinement` proves that the recorded out
 The theorem states equality of the output sequences, not of final maps; equal batch sequences give equal `values_after` maps, including duplicate-key writes.
 The optimistic runtime defines its committed storage values with the same `values_after`.
 
-The [framework-only example](../tests/verus/task_semantics.rs) verifies a copy computation and connects its output to the witness released by `commit_effects`.
+The [framework-only example](../tests/contracts/task_semantics.rs) verifies a copy computation and connects its output to the witness released by `commit_effects`.
 It also applies the theorem to dependent tasks, absent sources, empty batches, duplicate writes, and branch-dependent reads.
 The execution records are mathematical data, not evidence that a worker invoked a task or storage applied a batch.
 Each runtime must separately connect its task executions, input observations, and application evidence to the shared theorem.
@@ -79,7 +79,7 @@ The pessimistic runtime discharges them from each worker's proof, as [described 
 ## Pessimistic value refinement
 
 `Runtime::finish` proves that every task in the controller's registration log completed.
-`lemma_serial_values` in `verified_rt/refinement.rs` proves the value statement: joined tasks, in log order, produce `sequential_outputs` of their specifications, and the store holds the values those outputs leave.
+`lemma_serial_values` in `verified/pes/refinement.rs` proves the value statement: joined tasks, in log order, produce `sequential_outputs` of their specifications, and the store holds the values those outputs leave.
 Each object's values are indexed by version: `state_after(.., p)` is each object's value at its version after the first `p` logged tasks.
 Version `INITIAL_VERSION` holds the initial value, and the task at position `p` reads each declared object at its version after the first `p` tasks.
 
@@ -166,7 +166,7 @@ The committed history is `sequential` for any tasks (`EpochOutput::lemma_history
 Commits do not change the store before the epoch ends, so initial speculative reads observe epoch-start values under the no-bypass assumption.
 When validation fails, a retry against the committed prefix replaces all speculative reads, writes, and results.
 `EpochOutput::results` and the caller's store expose the values the theorem describes, so verified callers can chain epochs.
-`serial_results` in `tests/verus/optimistic_contract.rs` invokes a verified task that reads and overwrites one object.
+`serial_results` in `tests/contracts/opt_contract.rs` invokes a verified task that reads and overwrites one object.
 It derives that the second task reads the first task's write and that storage holds the last write.
 
 Verus also proves that, when no pool job panics and no input task panics, `run_epoch` can return only `Ok`.

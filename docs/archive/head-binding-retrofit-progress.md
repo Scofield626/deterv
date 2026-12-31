@@ -1,8 +1,9 @@
-# Progress: head-binding retrofit (`docs/head-binding-retrofit.md`)
+# Progress: head-binding retrofit (`docs/archive/head-binding-retrofit.md`)
 
+> The [archive index](README.md) maps the former controller files to current modules.
 > Historical record: the design and verification status below describe an earlier implementation.
-> The former `theorem_runtime_re_count` proof path has been superseded by `TrustedVdcState::finish`.
-> See the current [trust boundary](../verus-tcb.md) and [task contract](../task-semantics.md) for the version/completion theorem and assumptions about shared store state.
+> See [the runtime contract](../../framework/spec/runtime.rs) for the result that supersedes `theorem_runtime_re_count`.
+> The [trust inventory](../verus-tcb.md) and [task contract](../task-semantics.md) list the assumptions about shared storage.
 
 **Session:** 2026-06-04 (overnight autonomous run).
 **Branch:** `version-refinement-mechanization`. **Not pushed.**
@@ -36,8 +37,8 @@ fabricated map — it must present **held tracked batons**. That closes the "han
 any map" typing hole (premise 6 / Edge 1).
 
 Layering note: the theorem moved from `framework/refinement.rs` to
-`verified_rt/state.rs`, because it now consumes the layer-2 `ConcurrentRtState`;
-`framework/` (layer 1) must not depend on `verified_rt/`. It calls down into the
+`verified/pes/spec.rs`, because it now consumes the layer-2 `ConcurrentRtState`;
+`framework/` (layer 1) must not depend on `verified/pes/`. It calls down into the
 unchanged `framework::refinement::lemma_runtime_refines_sequential` for the
 per-object algebra. The map-assembly glue lemma the plan flagged was **not needed**
 — `head()` is the same `Map::new` projection the old `harvested_head` used, so the
@@ -96,7 +97,7 @@ trusted pool boundary.
 `PoolHandle`; `conc_state: &mut ConcurrentRtState` is threaded with postcondition
 `conc_state.invariants@ == old(conc_state).invariants@` (unchanged). There is no
 verified post-`join` dispatcher loop over objects (the only `join`s are in
-`direct/smoke.rs` / `harness.rs`, exec-only). The retained terminal `take_cap`
+`tests/verified/pes.rs` / `tests/verified/harness.rs`, exec-only). The retained terminal `take_cap`
 does sit in the trusted `TrustedVdc` DashMap entry
 (`vdc_exec.rs:317-338`, `register_handles_primitive` is `external_body`) — but
 reaching it and the cell from a verified harvest is itself inside that trusted
@@ -115,7 +116,7 @@ Implementing Phase 3 in the current architecture forces one of:
    `external_body`, but it is the boundary the plan explicitly rules out.
 1. A real redesign so the SM `authority` storage actually carries the baton and
    tracked state survives `join` — this is effectively the heavier
-   `docs/version-gsm-plan.md` tokenized-SM rewrite, not the "lightweight option (i)"
+   `docs/archive/tokenized-gsm-plan.md` tokenized-SM rewrite, not the "lightweight option (i)"
    this retrofit was scoped as.
 
 Per the run's stuck protocol (and the plan's own R1/R2/R3 risk notes — R1 "confirm
@@ -136,7 +137,7 @@ Realistic options, in order of trust honesty:
    `external_body`, but it is trusted). This is the smallest path that actually
    *exercises* the Phase-2 theorem from a run. Requires building the harvest
    orchestration (B3) and a carrier for the terminal cells/caps out of the DashMap.
-1. **Go to `docs/version-gsm-plan.md`.** Make the version map a
+1. **Go to `docs/archive/tokenized-gsm-plan.md`.** Make the version map a
    `tokenized_state_machine!` whose held token *is* the value; then the SM storage
    genuinely carries the baton and the binding is generated. Heavier, but it is the
    only route to a *verified* (non-trusted) terminal withdraw.

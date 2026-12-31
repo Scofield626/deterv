@@ -1,5 +1,6 @@
 # Plan: a Tokenized Version-GSM for DeterV (IronSync/NR-style binding)
 
+> The [archive index](README.md) maps the former controller files to current modules.
 > Historical design or plan.
 > See the [design book](../design.md) and [current trust boundary](../verus-tcb.md) for the current design and proof scope.
 
@@ -11,8 +12,8 @@ whose abstract state *is* the version map, so the executable holds *generated
 shards* of that state. This makes the runtime↔middle-layer connection structural
 and generated (NR's `theorem_3` property) instead of a free spec argument.
 
-Companion docs: `docs/node-replication-refinement.md` (the NR pattern we are
-copying), `docs/REFINEMENT_PLAN.md` (the gap this closes — premise 6 /
+Companion docs: `docs/references/node-replication-refinement.md` (the NR pattern we are
+copying), `docs/archive/end-to-end-refinement.md` (the gap this closes — premise 6 /
 `terminal_permits` is currently a free `Map`).
 
 ______________________________________________________________________
@@ -37,7 +38,7 @@ Two state machines, kept separate, coupled by a **co-traveling token**:
    generated agreement, exactly "the authoritative committed version of `obj` is
    `v`."
 
-1. **Transport guard — keep `AuthorityProtocol`, separate** (`verified_rt/authority_protocol.rs`).
+1. **Transport guard — keep `AuthorityProtocol`, separate** (`verified/pes/authority_protocol.rs`).
    Its one-shot `publish`/`take` (`#[sharding(storage_option)] authority`) now
    deposits/withdraws the `VersionLog::versions[obj]` token (in place of today's
    `WritePermit`). It governs *who may step `obj` next, and when* — pure
@@ -129,8 +130,8 @@ enforced by token ownership + the (separate, unchanged) storage handoff.
 
 This argument assumes **no path reads `obj`'s version without owning its token**.
 Map-sharding tokens are not freely duplicable, so a non-owner read would not
-type-check. Audit the commit/validation paths (`verified_rt/task.rs`,
-`vdc/vdc_exec.rs`): read-only tasks touch no version, and validation uses the VDC
+type-check. Audit the commit/validation paths (`verified/pes/task/spawn.rs`,
+`vdc_exec.rs`): read-only tasks touch no version, and validation uses the VDC
 `registered_view` (a *separate* coordinator-side map), so this *appears* safe —
 but confirm before deleting the invariant. If some non-owner read exists, expose a
 read-only/persistent fragment from `VersionLog` rather than reinstating the
@@ -145,7 +146,7 @@ ______________________________________________________________________
   macro's generated invariant, not by `harvested_head`'s hand assembly
   (`refinement.rs:472-485`). `theorem_runtime_refines_sequential` stops taking a
   **free** `Map<ObjId, WritePermit>` (`refinement.rs:505`) and instead consumes
-  the held tokens — the unanchored-state unsoundness (`REFINEMENT_PLAN.md`
+  the held tokens — the unanchored-state unsoundness (`end-to-end-refinement.md`
   premise 6) is removed at the source.
 - **Edge 2 (GSM → sequential spec), the square.** `commit(obj)` is now a real SM
   transition. Re-express **L1** (`lemma_commit_batch_refines_advance_head`,
@@ -158,7 +159,7 @@ ______________________________________________________________________
   whole-run witness. "All intended tasks committed" remains the trusted
   completeness fact, now witnessed by **holding the terminal `versions[obj]`
   token** (= `obj` quiesced) rather than a shutdown drain. See
-  `docs/REFINEMENT_PLAN.md` honesty ledger; this plan does not change what is
+  `docs/archive/end-to-end-refinement.md` honesty ledger; this plan does not change what is
   trusted, only how the verified part is bound.
 
 ______________________________________________________________________
@@ -238,7 +239,7 @@ ______________________________________________________________________
   tracked newtype wrapping the token.
 - **R3 — `completed` set vs confluence framing.** If the spec drops
   `executed_tasks` (confluence-only determinism), omit the `#[sharding(set)] completed` field and `finish_read` entirely; revisit per the determinism
-  phrasing chosen in `REFINEMENT_PLAN.md`.
+  phrasing chosen in `end-to-end-refinement.md`.
 - **R4 — proof churn in `commit_effects_ghost`** loop invariants when
   threading tokens (`concurrent_boundary.rs:105-178`). Mechanical but touches the
   hot proof.

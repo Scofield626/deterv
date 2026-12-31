@@ -1,8 +1,9 @@
 # Harvest-Wiring Plan (Option B): make the terminal-permit harvest literally true
 
+> The [archive index](README.md) maps the former controller files to current modules.
 > Historical record: the design and verification status below describe an earlier implementation.
-> The former `theorem_runtime_re_count` proof path has been superseded by `TrustedVdcState::finish`.
-> See the current [trust boundary](../verus-tcb.md) and [task contract](../task-semantics.md) for the version/completion theorem and assumptions about shared store state.
+> See [the runtime contract](../../framework/spec/runtime.rs) for the result that supersedes `theorem_runtime_re_count`.
+> The [trust inventory](../verus-tcb.md) and [task contract](../task-semantics.md) list the assumptions about shared storage.
 
 **Status:** plan only.
 **Date:** 2026-06-04.
@@ -13,7 +14,7 @@ ghost premise. Success = the "terminal permits assumed" gap is closed **with no
 new trust**.
 
 This is the follow-up to the
-[Implementation outcome](REFINEMENT_PLAN.md#implementation-outcome): today the
+[Implementation outcome](end-to-end-refinement.md#implementation-outcome): today the
 harvest is two disconnected pieces — a verified agreement kernel
 (`lemma_permits_agree_on_authority`, `framework/concurrent_boundary.rs`) that is
 never called, plus a top theorem that takes the terminal permit *values* as a
@@ -29,16 +30,16 @@ Three facts, each confirmed against the code:
    `ai: Tracked<AuthorityInstance>` but its own doc says it "is never accessed
    after creation"; `publish_permit` / `wait_and_take` are `external_body`, and
    `wait_and_take` returns `Tracked::assume_new()`
-   (`verified_rt/authority_cell.rs:90,115-128`). So each cell's phase stays
+   (`verified/pes/authority_cell.rs:90,115-128`). So each cell's phase stays
    `Pending` forever and permits are conjured, not moved through verified
    transitions. The verified `AuthorityInstance::take`
-   (`verified_rt/authority_protocol.rs:247-263`) requires `phase == Ready`, which
+   (`verified/pes/authority_protocol.rs:247-263`) requires `phase == Ready`, which
    never holds on a frozen cell — so a verified terminal withdraw is **not
    reachable today**.
 
 1. **The terminal `take_cap` exists but is stranded.** In
    `register_handles_primitive` each task takes the *prior* cell's `take_cap` and
-   the *next* cell's `publish_cap` (`verified_rt/vdc/vdc_exec.rs:317,343`). The
+   the *next* cell's `publish_cap` (`vdc_exec.rs:317,343`). The
    terminal cell `(o, v_final)` is created as some task's "next" cell; no task
    ever registers it as a "prior", so its `take_cap` is left `Some` in the DashMap
    entry, unused. Retrieving it is sequential bookkeeping — but inert until #1 is
@@ -95,7 +96,7 @@ Each phase verifies and commits on its own; Verus stays green throughout.
 ### P1 — retain terminal take-caps in `ConcurrentRtState` (low–medium)
 
 - Add `Tracked<Map<ObjId, AuthorityProtocol::take_cap>>` to `ConcurrentRtState`
-  (`verified_rt/state.rs:24`).
+  (`verified/pes/spec.rs:24`).
 - Populate it from the stranded terminal-cell `take_cap`s (obstacle #2) at
   end-of-registration, with well-formedness tying each cap's `instance_id` to the
   object's terminal cell.
@@ -139,7 +140,7 @@ ______________________________________________________________________
   (`permit.version() == INITIAL + write_count(log, o)`, premise 5 of the top
   theorem). That still has no carrier — the runtime materializes no
   `Seq<Transaction>` — and is the separate "thread a log through the exec API"
-  project (see REFINEMENT_PLAN.md → Implementation outcome → future work).
+  project (see end-to-end-refinement.md → Implementation outcome → future work).
 
 ______________________________________________________________________
 

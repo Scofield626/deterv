@@ -1,21 +1,11 @@
-# Verus Style Guide for Agents
+# Rust and Verus coding style
 
-This guide is for agents writing or editing Verus/Rust in this repository.
-References:
+Keep proof obligations easy to find and review. Start with the [repository guide](architecture.md) and the [trust inventory](verus-tcb.md).
+The [Verus project notes](references/verus-projects.md) and [proof patterns](references/verus-patterns.md) give examples from other projects.
 
-- `docs/ref/verus-resource.md`
-- `docs/ref/verus_wisdom.md`
-- `docs/architecture.md`
-- `docs/verus-tcb.md`
+## Core requirements
 
-The goal is not "more proof code". The goal is the smallest auditable proof
-story that captures the real property.
-
-## Core Requirements
-
-- Simplicity is mandatory. Do not generate AI rubbish: no decorative
-  abstractions, speculative helper layers, one-off generic frameworks, or proof
-  scaffolding that does not discharge a real obligation.
+- Keep abstractions small. Add helpers when they discharge a real obligation or remove repeated reasoning.
 - Prefer the smallest correct change over a clever rewrite.
 - Preserve the existing proof story unless there is a concrete verification or
   trust-boundary reason to change it.
@@ -98,7 +88,7 @@ story that captures the real property.
 - Abstracting for hypothetical reuse when the abstraction has exactly one call
   site.
 
-## Agent Workflow
+## Review workflow
 
 1. State the exact property and the trusted boundary.
 1. Identify the smallest code that could violate that property.
@@ -109,7 +99,7 @@ story that captures the real property.
    new ones.
 1. Verify the change, then trim any proof noise introduced along the way.
 
-## Final Check Before You Stop
+## Final checks
 
 - Is this the simplest code that still proves the property?
 - Did I add any wrapper, helper, witness, or abstraction that only makes the

@@ -41,10 +41,10 @@ Any trusted storage or task adapter must state its assumptions in `verus-tcb.md`
 
 IronSync defines the global state machine (GSM) by composing distributed ghost resources, including resources in transit.
 Its localized transitions preserve resources outside the participating footprint.
-See [IronSync, sections 3.3 and 6.1](https://www.usenix.org/system/files/osdi23-hance.pdf) and the [Node Replication source study](ref/node-replication-refinement.md).
+See [IronSync, sections 3.3 and 6.1](https://www.usenix.org/system/files/osdi23-hance.pdf) and the [Node Replication source study](references/node-replication-refinement.md).
 We will adopt this connection between runtime resources and protocol transitions without copying Node Replication's trace-level linearization proof.
 
-The reusable GSM belongs in `framework`; runtime-specific permit transfer stays in `verified_rt::authority_protocol`.
+The reusable GSM belongs in `framework`; runtime-specific permit transfer stays in `verified::pes::authority_protocol`.
 Its committed versions must describe the same resources that workers acquire and advance.
 The controller's registration map describes expected future versions; it does not define the live committed state.
 A global executable `head()` accessor is not required.

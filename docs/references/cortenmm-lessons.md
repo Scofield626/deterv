@@ -89,11 +89,11 @@ The code reads the flag after locking a page and retries if it is set (`try_trav
 | CortenMM | deterv today |
 |---|---|
 | Atomic Spec | `DeterministicRuntime::finish`: results and final state equal sequential execution in log order (`framework/spec/runtime.rs`) |
-| Atomic Tree Spec | `ObjectVersion` (`framework/gsm.rs`), one instance per object, and `AuthorityProtocol` (`verified_rt/authority_protocol.rs`), one per (object, version) |
+| Atomic Tree Spec | `ObjectVersion` (`framework/gsm.rs`), one instance per object, and `AuthorityProtocol` (`verified/pes/authority_protocol.rs`), one per (object, version) |
 | PT page tokens | `Permit`: one object's exclusive permit at one version (`framework/permissions.rs`) |
 | Lock storing tokens with memory | `AuthorityCell` storing the `Permit`, with a verified atomic ready bit |
 | `RCursor` sequential proof | `lemma_task_value_refinement`, `lemma_serial_values` |
-| rw and adv refining one Atomic Spec | `verified_rt` and `verified_optimistic_rt` implementing `DeterministicRuntime`; deterrt's `LocalVdp` and `RemoteVdp` implementing `VersionedDependencyPassing` |
+| rw and adv refining one Atomic Spec | `verified/pes` and `verified/opt` implementing `DeterministicRuntime`; deterrt's `LocalVdp` and `RemoteVdp` implementing `VersionedDependencyPassing` |
 | Trusted lock and RCU specs | Tokio notification, the worker pool, and, for Remora, the network |
 
 deterv proves no refinement between state machines.
@@ -113,7 +113,7 @@ Prove that `interp` maps every trace of the protocol machine to a trace of the t
 
 **D3. Decide where the executor's token comes from, before either backend's proof.**
 CortenMM's cursor proofs depend on the lock proof only through what `lock_range` returns.
-In `verified_rt` the token is the permit that `AuthorityCell::take_published` returns.
+In `verified/pes` the token is the permit that `AuthorityCell::take_published` returns.
 deterrt's `wait` resolves to `()`.
 Either a verified `wait` returns a tracked permit, or a store read returns an attested (object, version, value) fact and the VDP needs no safety contract.
 Fix this type at the spec level first; vostd's TODO gives the same order for merging its locking with CortenMM's.
@@ -145,4 +145,4 @@ The cursor proofs are 2,020 lines for rw and 5,782 for RCU, and the RCU `map` al
 A reviewer must diff files to learn that both variants prove the same claim.
 
 **X3. Trusted items the architecture figure leaves out.**
-deterv lists its trusted items in [verus-tcb.md](verus-tcb.md) and counts them with `scripts/verus-line-count.sh`; keep doing so for each new layer, and mark them in any figure of the proof.
+deterv lists its trusted items in [verus-tcb.md](../verus-tcb.md) and counts them with `scripts/verus-line-count.sh`; keep doing so for each new layer, and mark them in any figure of the proof.
