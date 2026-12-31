@@ -1,7 +1,7 @@
 # Repository organization
 
 The directory names `pes` and `opt` stand for pessimistic and optimistic execution.
-Choose the build entry point first, then the strategy.
+Choose the build entry point first, then the design category.
 
 | Entry point | Pessimistic | Optimistic | Related code |
 | --- | --- | --- | --- |

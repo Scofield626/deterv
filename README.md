@@ -1,17 +1,21 @@
 # DeterV
 
-DeterV uses [Verus](https://github.com/verus-lang/verus) to check deterministic concurrent execution.
-Given a fixed order of tasks, DeterV compares a parallel run with a [sequential execution](framework/spec/sequential.rs) of the same log.
+DeterV is a verification framework for deterministic parallel systems, built with [Verus](https://github.com/verus-lang/verus).
+It supports two main design categories, **pessimistic (schedule–execute)** and **optimistic (execute–validate)**.
+
+- In a **pessimistic** design, tasks declare which objects they will access. Before running, each task waits for earlier tasks that access the same objects.
+- In an **optimistic** design, tasks execute speculatively. The runtime validates their reads in input order and retries tasks that read stale values.
+
+For both categories, the goal is to prove that parallel execution produces the same outputs and final stored values as [sequential execution](framework/spec/sequential.rs) in the specified task order.
 
 ## Runtimes
 
-Each strategy has a Verus implementation and a plain Rust implementation for testing and benchmarking.
-The same directory names appear in both trees.
+Each design category has a verified implementation and a plain Rust implementation for testing and benchmarking.
 
-| Strategy | How execution is ordered | Verus | Rust |
-| --- | --- | --- | --- |
-| Pessimistic (`pes`) | Tasks declare their objects and wait for earlier accesses to those objects. | [`verified/pes/`](verified/pes/) | [`unverified/pes/`](unverified/pes/) |
-| Optimistic (`opt`) | Tasks record reads during speculation. The coordinator validates them, retries stale tasks, and commits in input order. | [`verified/opt/`](verified/opt/) | [`unverified/opt/`](unverified/opt/) |
+| Design category | Verified (Verus) | Unverified (Rust) |
+| --- | --- | --- |
+| Pessimistic (`pes`) | [`verified/pes/`](verified/pes/) | [`unverified/pes/`](unverified/pes/) |
+| Optimistic (`opt`) | [`verified/opt/`](verified/opt/) | [`unverified/opt/`](unverified/opt/) |
 
 [`unverified/block_stm/`](unverified/block_stm/) adds a sequential reference runner and an [Aptos Block-STM integration](docs/unverified-runtime.md#block-stm-transaction-interface).
 
@@ -31,7 +35,7 @@ cargo test --locked
 ```
 
 To run without the submodule, use `cargo test --locked --no-default-features`.
-This includes both Rust strategies and the sequential Block-STM interface.
+This tests both Rust implementations and the sequential Block-STM interface.
 
 ### Verify and test with Verus
 
