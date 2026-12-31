@@ -1,0 +1,2 @@
+# Match verusfmt's style for Rust modules compiled by both entry points.
+style_edition = "2021"
