@@ -220,7 +220,7 @@ fn measure(config: Config) {
     let initial: HashMap<_, _> = (0..config.objects)
         .map(|id| (ObjId { id }, 1_000_000 + id))
         .collect();
-    // The map reference bypasses both runners and CommitStore, as in the epoch example.
+    // The reference map bypasses both runners and CommitStore.
     let mut expected_store = initial.clone();
     let expected: Vec<_> = transactions
         .iter()

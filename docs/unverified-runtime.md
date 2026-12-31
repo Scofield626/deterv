@@ -109,16 +109,23 @@ Empty blocks succeed without constructing an upstream scheduler; duplicate IDs a
 A callback error or panic halts the upstream scheduler, wakes blocked readers, and drains workers before returning.
 It leaves the store unchanged and disables runtime reuse; a later `store_apply` panic can leave partial effects.
 This adapter is unverified and supports full-value KV workloads, including typed synthetic and fake-VM transactions.
-The separate Move example below maps ordinary Move resources to this interface.
+The [Move workload](#move-transactions-and-benchmark) maps ordinary Move resources to this interface.
 
 Run `cargo test --test block_stm_conflicts` for generated blocks and controlled concurrency tests.
 They compare receipts, final values, and the exact application trace with an independent sequential map at one, two, and four workers.
 Cases cover absent reads, deletion markers, blind writes, repeated reads, duplicate keys, changing write sets, failure draining, and application panics.
 
-## Aptos v1 synthetic benchmark
+## Block-STM workloads
+
+Both workloads in [`unverified/block_stm/workloads/`](../unverified/block_stm/workloads/) run the Block-STM integration and check it against sequential execution.
+They require the [pinned Aptos source](#pinned-aptos-source). Run the commands below from the repository root.
+
+### Aptos v1 synthetic benchmark
+
+The [synthetic driver](../unverified/block_stm/workloads/synthetic/main.rs) measures both Block-STM and sequential execution.
 
 ```sh
-cargo run --release --example block_stm -- --workload uniform --workers 4 --tasks 1000 --objects 2048 --rounds 5 --seed 1
+cargo run --release --locked --bin block_stm -- --workload uniform --workers 4 --tasks 1000 --objects 2048 --rounds 5 --seed 1
 ```
 
 Choose `disjoint`, `uniform`, `skewed`, `counter`, `dynamic`, or `readers` with `--workload`.
@@ -130,19 +137,19 @@ The measurement includes `run_block` and final `CommitStore` application; genera
 One warmup round is discarded, and runner order alternates between samples.
 These synthetic workloads exercise the unverified adapter; they are not Move transactions or a full Aptos node benchmark.
 
-## Move transactions and benchmark
+### Move transactions and benchmark
 
-`examples/move` compiles `bench.move` and calls the pinned Move VM through `BlockStmExecutor`.
+The [Move driver](../unverified/block_stm/workloads/move/src/main.rs) compiles [`bench.move`](../unverified/block_stm/workloads/move/bench.move) and calls the pinned Move VM through `BlockStmExecutor`.
 Its separate Cargo workspace keeps Move dependencies out of the root build.
 
 ```sh
-git submodule update --init third_party/aptos-core
-cargo run --release --locked --manifest-path examples/move/Cargo.toml -- --workers 4 --tasks 1000 --objects 100
-cargo test --locked --manifest-path examples/move/Cargo.toml
-cargo clippy --locked --manifest-path examples/move/Cargo.toml --all-targets -- -D warnings
+manifest=unverified/block_stm/workloads/move/Cargo.toml
+cargo run --release --locked --manifest-path "$manifest" -- --workers 4 --tasks 1000 --objects 100
+cargo test --locked --manifest-path "$manifest"
+cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
 ```
 
-The example creates `objects` counters in Move, then generates `tasks` increments distributed across their addresses.
+The workload creates `objects` counters in Move, then generates `tasks` increments distributed across their addresses.
 Use `--objects 1` for a shared counter or `--objects 1000 --tasks 1000` for independent increments.
 It checks statuses, effects, and final resources against sequential Move execution and prints one CSV timing row.
 The timed block includes resource creation, code loading, and store application; compilation, generation, worker startup, and checks are excluded.
@@ -151,4 +158,4 @@ This is a single-block smoke measurement without warmup or repeated sampling.
 The adapter tracks resource reads through DeterV, starts each attempt with fresh resource state, and returns VM writes for ordered application.
 Rejected Move calls discard their writes; the focused test covers creation, deletion, abort rollback, and reuse across blocks.
 Execution is unmetered, modules are immutable, and arguments (including signers) come from the trusted caller.
-Signed Aptos transactions and native framework operations are outside this example's scope.
+Signed Aptos transactions and native framework operations are outside this workload's scope.
