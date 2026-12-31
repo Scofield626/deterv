@@ -114,10 +114,10 @@ Mutation checks reject omitted, substituted, or late application, and a rejectio
 The implementation of reads and writes to shared store state remains trusted.
 The separate Tokio runtime has no machine-checked refinement to this verified runtime.
 
-`Runtime::finish` composes producer-first joins with `lemma_serial_values`; a failed join re-raises its panic.
-Its returning result certifies all registered task IDs, and serial results and stored values.
+`Runtime::finish` composes producer-first joins with `lemma_serial_values`; a failed join returns its `Err`.
+Its `Ok` result certifies all registered task IDs, and serial results and stored values.
 It implements `DeterministicRuntime`, the top-level statement in `framework/spec/runtime.rs`, which `theorems.rs` names for both runtimes.
-The [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions) supply the separate eventual-return argument.
+Under the [pessimistic liveness assumptions](verus-tcb.md#pessimistic-liveness-assumptions), the trait's [liveness theorem](verus-tcb.md#liveness) states that `finish` joins every task.
 
 ## Optimistic epochs
 
@@ -158,7 +158,7 @@ Under that contract, `EpochOutput::lemma_serial_results` proves that the results
 A verified caller invokes `output.lemma_serial_results(tasks, initial)` after a successful epoch.
 Alternatively, `Runtime::finish`, the optimistic `DeterministicRuntime` implementation, composes the success and serial-result contracts in the runtime API.
 Its `submit` queues tasks in the in-flight epoch; once the epoch reaches its size, `submit` seals it and returns its results, and `finish` seals a partial one.
-Sealing runs `run_epoch` on the shared store, re-raises a failed epoch's panic, and applies `lemma_serial_results` to its successful output.
+Sealing runs `run_epoch` on the shared store, returns a failed epoch's `Err`, and applies `lemma_serial_results` to its successful output.
 The store changes only when an epoch seals, so the in-flight epoch starts from the store's values and leaves the serial values there.
 The proof applies `lemma_task_value_refinement` to the committed executions in input order.
 Execution evidence and the `Task::run` postcondition supply the contract and read-coverage premises.
@@ -172,13 +172,9 @@ It derives that the second task reads the first task's write and that storage ho
 Verus also proves that, when no pool job panics and no input task panics, `run_epoch` can return only `Ok`.
 These claims require all `run_epoch` preconditions, including an initially empty epoch-local committed store.
 The private `commit_next` contract proves that each successful step extends the committed prefix by exactly one and preserves its earlier executions and results.
-With the documented fairness, termination, and normal-completion assumptions, these no-panic hypotheses imply eventual `Ok`.
-Join completion follows from runnable-job execution and result delivery.
-With the deterministic-task, no-bypass, and faithful-storage assumptions, it commits each task once in input order and returns serial results and storage values.
+With the deterministic-task, no-bypass, and faithful-storage assumptions, an `Ok` epoch commits each task once in input order and returns serial results and storage values.
 It makes at most two executions per task: one speculation and, only when stale, one retry against the stable committed prefix.
-The finite eventuality argument and execution bound are written arguments; Verus checks the prefix steps and their composition with serial results on return.
-The executable theorem `Runtime::finish` exposes that composition; it does not prove eventual return.
 Merging into the store also relies on the written last-`Arc` ownership argument, which its trusted adapter does not verify.
-The [optimistic liveness section](verus-tcb.md#optimistic-liveness) states the conditional theorem and separates these assumptions from the checked contracts.
+Under the [optimistic liveness assumptions](verus-tcb.md#optimistic-liveness), the trait's [liveness theorem](verus-tcb.md#liveness) states that `finish` joins every speculation.
 
 See the [refinement implementation plan](refinement-plan.md) for the GSM design, implementation stages, and acceptance criteria.

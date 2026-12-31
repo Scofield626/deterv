@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
 --- a/verified_optimistic_rt/validator.rs
 +++ b/verified_optimistic_rt/validator.rs
-@@ -187,7 +187,7 @@
+@@ -184,7 +184,7 @@
      if validate_reads(epoch_local_committed, &speculation.reads) {
          return Ok(speculation);
      }

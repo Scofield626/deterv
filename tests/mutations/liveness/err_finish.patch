@@ -1,0 +1,12 @@
+# expect: verified_rt/liveness.rs: postcondition not satisfied
+--- a/verified_rt/liveness.rs
++++ b/verified_rt/liveness.rs
+@@ -141,7 +141,7 @@
+             }
+             lemma_serial_values(store, auth_ids, log, workers);
+         }
+-        Ok(results)
++        Err("finished".to_string())
+     }
+ }
+ 

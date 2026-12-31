@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::proof::{lemma_producer, lemma_registered_entry};
 use crate::framework::permissions::Permit;
 use crate::framework::spec::sequential::{
-    access_count, log_has_unique_task_ids, log_task_ids, Transaction,
+    access_count, last_accessor, log_has_unique_task_ids, log_task_ids, Transaction,
 };
 use crate::framework::store::objs_of;
 use crate::framework::types::*;
@@ -107,6 +107,12 @@ pub open spec fn version_after(log: Seq<Transaction>, p: int, obj: ObjId) -> Seq
 /// The versions of the objects that the task at `p` accesses, before it runs.
 pub open spec fn input_versions(log: Seq<Transaction>, p: int) -> IMap<ObjId, SeqNum> {
     IMap::new(|obj: ObjId| log[p].access_set.contains(obj), |obj: ObjId| version_after(log, p, obj))
+}
+
+/// Worker `p` awaits worker `q` if `q` is the last task before `p` to access an object of `p`.
+pub open spec fn awaits(log: Seq<Transaction>, p: int, q: int) -> bool {
+    exists|obj: ObjId|
+        #[trigger] log[p].access_set.contains(obj) && last_accessor(log.take(p), obj) == Some(q)
 }
 
 impl VdcState {
@@ -403,22 +409,23 @@ impl VdcState {
             ) > 0 ==> self.receipt_slots().contains((obj, version_after(self.log(), p, obj)))
     }
 
-    /// Registration lemma: once the first `p` tasks complete, the inputs of the task at `p` are published.
-    pub proof fn lemma_prefix_published(self, p: int)
+    /// Once the tasks that the task at `p` awaits complete, each of its inputs has a receipt.
+    pub proof fn lemma_inputs_published(self, p: int)
         requires
             self.wf(),
             0 <= p < self.log().len(),
             forall|q: int|
-                0 <= q < p ==> self.completed().contains(#[trigger] self.log()[q].task_id),
+                awaits(self.log(), p, q) ==> self.completed().contains(
+                    #[trigger] self.log()[q].task_id,
+                ),
         ensures
             self.inputs_published(self.log()[p].task_id),
     {
         let log = self.log();
-        // Each input's producer lies below `p`, so it completed and published that version.
-        assert forall|obj: ObjId| #[trigger]
-            access_count(log.take(p), obj) > 0 implies self.receipts.contains_key(
-            (obj, version_after(log, p, obj)),
-        ) by {
+        // Each input's producer is the last earlier accessor of its object, which `p` awaits.
+        assert forall|obj: ObjId|
+            #[trigger] log[p].access_set.contains(obj) && access_count(log.take(p), obj)
+                > 0 implies self.receipts.contains_key((obj, version_after(log, p, obj))) by {
             lemma_producer(log, p, obj);
         }
     }

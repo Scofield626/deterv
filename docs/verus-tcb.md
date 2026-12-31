@@ -45,7 +45,7 @@ It also counts `external_body`, `assume_specification`, and `assume` lines in an
 Lemmas inside trusted files count as proof, so the two theorems in `theorems.rs` count as Spec and Proof lines.
 The code carries no item-level `verus::trusted` markers and no `$line_count$` comments.
 
-Trusted files are `framework/types.rs`, `framework/spec/{sequential,task,history,runtime}.rs`, `theorems.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
+Trusted files are `framework/types.rs`, `framework/spec/{sequential,task,history,liveness,runtime}.rs`, `theorems.rs`, `verified_rt/pool.rs`, both runtime `store.rs` files, and `shared/*.rs`.
 The tool counts only code inside `verus!`, so the plain Rust in `shared/{commit_store,fxhash,worker_pool}.rs` and other `#[verifier::external]` items are missing from the count.
 The script fails when a `#[verifier::external]` item sits outside a trusted file and does not include one.
 
@@ -57,21 +57,23 @@ An auditor reads these items as well:
 - `verified_rt/vdc/spec.rs`: `VdcState::wf`, `VdcState::view`, `VdcView`, `version_after`, and the accessors that `finish` names.
 - `verified_rt/runtime.rs`: `is_open`, `state`, `store_view`, and `spawned_tasks`, and the contracts of `new`, `next_task_id`, `spawn`, `spawn_detached`, and `store`, which define the log and its tasks.
   The spawn contracts name `spawn_requires` and `registered_task` in `verified_rt/vdc/spec.rs`.
+  `handles_match_log`, with the `TaskHandle` view `task_id`, gives handle `k` the task at log position `k`; `finish` joins the handles in that order, which ties job `k` of `jobs()` to its `k`-th join.
 - `verified_rt/signal.rs`: the `Wakeup` instance view `id`.
-- `verified_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
+- `verified_rt/liveness.rs`: the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, `wf`, and `jobs`, and the extra postconditions of `Runtime::finish`.
+  `jobs` names the `awaits` relation in `verified_rt/vdc/spec.rs`.
 - `verified_optimistic_rt/mod.rs`: the `EpochOutput` completion, history, and result views.
 - `verified_optimistic_rt/spec.rs`: the committed-execution predicates and history projection behind those views.
 - `verified_optimistic_rt/validator.rs`: the `run_epoch` contract.
-- `verified_optimistic_rt/runtime.rs`: the contracts of `new` and `submit`, and the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, and `wf`, and the extra postconditions of `Runtime::finish`.
+- `verified_optimistic_rt/runtime.rs`: the contracts of `new` and `submit`, and the `DeterministicRuntime` implementation's `tasks`, `init_state`, `final_state`, `wf`, and `jobs`, and the extra postconditions of `Runtime::finish`.
 - `verified_optimistic_rt/refinement.rs`: the statements of `EpochOutput::lemma_history_sequential` and `EpochOutput::lemma_serial_results`.
-- `verified_optimistic_rt/speculation/spec.rs`: `invoked_as`, the view definition, and the `no_panic` assumption.
+- `verified_optimistic_rt/speculation/spec.rs`: `invoked_as` and the view definition.
 - `verified_optimistic_rt/speculation/mod.rs`: the `ReadView` state and read views that `invoked_as` names.
 - `framework/proof/task.rs`: the statement of `lemma_task_value_refinement`.
 
 A planned `spec_t/` directory will move these items into trusted files, so the count will include them.
 
 The list omits the crate-internal controller and task contracts, such as `Vdc::with_capacity`, `Vdc::next_task_id`, `VdcState::close`, and `join_with_state`; the `Runtime` contracts above are verified against them.
-It also omits `agrees` in `verified_rt/spec.rs`, `Runtime::handles_match_log`, `VdcState::registered_outputs`, and the `TaskHandle` views: `wf` names them, but `new` establishes `wf` and every operation preserves it, so a caller needs no fact they state.
+It also omits `agrees` in `verified_rt/spec.rs`, `VdcState::registered_outputs`, and the other `TaskHandle` views: `wf` names them, but `new` establishes `wf` and every operation preserves it, so a caller needs no fact they state.
 The list also omits `committed` in `verified_rt/task/spec.rs`: `finish` proves its value postconditions from it, so it need not be trusted.
 
 ## Inventory
@@ -171,18 +173,22 @@ Pessimistic tasks now also state read coverage, which the pessimistic value proo
 
 `DeterministicRuntime<S, T>` is the one statement both runtimes prove, in the style of VNR's `NodeReplicatedT`.
 `S` is the type of the store that tasks read and write, and `init_state()` and `final_state()` are its states.
-Its `finish` requires `wf()` and ensures that the results are those of `sequential_outputs(init_state(), task_semantics(tasks()))`, and that `final_state()` is `values_after` of those outputs.
-A task that panics makes `finish` panic, so every return satisfies this postcondition; no no-panic hypothesis appears.
-Each implementation defines the four views, so an auditor reads those definitions with the trait:
+Its `finish` requires `wf()` and returns `Ok` or a panic's message in `Err`.
+An `Ok` result holds the results of `sequential_outputs(init_state(), task_semantics(tasks()))`, and `final_state()` is `values_after` of those outputs.
+`finish` returns `Ok` when `all_ok(tasks())` holds: no pool job panics (`pool_ok`) and no task panics (`task_ok`, in `framework/spec/task.rs`).
+Both predicates are `uninterp spec`; Verus never proves them.
+The trait also requires `lemma_live`, the [liveness theorem](#liveness) over `jobs()`.
+Each implementation defines the five views, so an auditor reads those definitions with the trait:
 
-| Runtime | `tasks` | `init_state` | `final_state` | `wf` |
-|---|---|---|---|---|
-| `verified_rt::Runtime<S, T>` | the tasks of the handles, in log order | `state_after(.., 0)`: each object's value at `INITIAL_VERSION` | `state_after(.., log.len())`: each object's value at its final version | `is_open()` and `handles_match_log()`: one handle per logged task |
-| `verified_optimistic_rt::Runtime<'a, S, T>` | the in-flight epoch's tasks | the store's values | the store's values | the epoch-local committed store is empty |
+| Runtime | `tasks` | `init_state` | `final_state` | `wf` | `jobs` |
+|---|---|---|---|---|---|
+| `verified_rt::Runtime<S, T>` | the tasks of the handles, in log order | `state_after(.., 0)`: each object's value at `INITIAL_VERSION` | `state_after(.., log.len())`: each object's value at its final version | `is_open()` and `handles_match_log()`: one handle per logged task | one worker per log position; `p` awaits `q` when `awaits(log, p, q)` |
+| `verified_optimistic_rt::Runtime<'a, S, T>` | the in-flight epoch's tasks | the store's values | the store's values | the epoch-local committed store is empty | one speculation per in-flight task; none awaits another |
 
-`theorems.rs` holds two empty proof functions; each holds only if the named type implements the trait for all its parameters, and Verus checks that implementation's `finish` against the trait.
+`theorems.rs` holds two empty proof functions; each holds only if the named type implements the trait for all its parameters, and Verus checks that implementation's `finish` and `lemma_live` against the trait.
 `deterministic` is the `implements`-style marker they ensure.
-The pessimistic `finish` also ensures completion of every logged task; the optimistic one keeps `wf` and empties `tasks`, so the next epoch starts from `final_state`.
+On `Ok`, the pessimistic `finish` also ensures completion of every logged task.
+The optimistic one keeps `wf`, empties `tasks`, and leaves `init_state()` equal to `final_state()`, so the next epoch starts from `final_state`.
 The optimistic `submit` seals a full epoch as `finish` does and returns its results with the same postcondition.
 
 ### `verified_rt/pool.rs` and `shared/worker_pool.rs`
@@ -214,23 +220,18 @@ The optimistic `submit` seals a full epoch as `finish` does and returns its resu
   Justification: wraps the existing bounded Crossbeam result channel.
   Downstream callers: task joins.
 
-- `no_pool_job_panics` (`uninterp spec`)
+- `pool_ok` (`uninterp spec`, declared in `framework/spec/runtime.rs`)
   Trusted predicate: no job submitted to any pool in the program panics, including its factory, its future, and the pool code that runs them.
   Jobs include verified code, such as `speculate`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
-  Verus never proves it; success clauses use it as a hypothesis, and no `Runtime` contract names it.
+  Verus never proves it; success clauses use it as a hypothesis.
   Absence of panic does not establish termination.
-  Downstream callers: `PoolHandle::join`, `TaskHandle` join methods, and `run_epoch`.
-
-- `propagate_panic` (`external_body`)
-  Trusted predicate: `ensures false`, so a call never returns.
-  Justification: its body panics with the failed job's message.
-  Downstream callers: both `Runtime::finish` implementations, after a failed join or epoch.
+  Downstream callers: `PoolHandle::join`, `TaskHandle` join methods, `run_epoch`, and the trait's `all_ok`.
 
 - `TrustedPool::submit` (`assume_specification`)
   Trusted predicate: requires the factory precondition and binds successful handle results to a future satisfying the factory postcondition.
   Each successful result must also satisfy that future's predicate.
   Justification: channel delivery, factory execution, future polling, and panic transport remain trusted.
-  Downstream callers: `Runtime::spawn`.
+  Downstream callers: `spawn_task_impl` and `submit_epoch`.
 
 - `TrustedPool::submit_detached` (`assume_specification`)
   Trusted predicate: requires the factory precondition and returns `Submitted` evidence.
@@ -246,7 +247,7 @@ The optimistic `submit` seals a full epoch as `finish` does and returns its resu
 
 - `PoolHandle::join` (`assume_specification`)
   Trusted predicate: successful results satisfy the handle predicate; errors provide no completion evidence.
-  If `no_pool_job_panics()` holds and the join returns, the result is `Ok`.
+  If `pool_ok()` holds and the join returns, the result is `Ok`.
   Justification: consuming the result receiver returns a future's output at most once.
   Workers drive each `LocalSet` until its tasks complete and never abort a job, so an error means that the job's factory or future panicked.
   Dropping a handle detaches its task rather than aborting it.
@@ -358,7 +359,7 @@ Successful joins record completion tokens in `VdcState`, including for tasks wit
 A completion enters `VdcState` only through `record_completion`, which requires receipts for the task's input slots above the initial version.
 Registration hands out the recorded cell of each such slot, so these receipts belong to the same cells.
 `join_with_state` passes this requirement on, so producers join first.
-`lemma_prefix_published` shows that these receipts exist once every earlier task in the log has completed.
+`lemma_inputs_published` shows that these receipts exist once the tasks that the task awaits have completed.
 
 Both spawn variants record tasks in the controller's registration history.
 Detached submission returns no handle or completion token to the caller, so it cannot by itself supply the completion evidence required by `finish`.
@@ -444,11 +445,11 @@ For example, an extra validator `Arc` clone would still verify but make reclamat
 `invoke_task` in `verified_optimistic_rt/speculation/mod.rs` is a trusted adapter that invokes a task once under `catch_unwind`.
 When `run` returns, `invoke_task` returns its output with the postcondition that Verus derives for a direct call, `call_ensures(T::run::<ReadView<S>>, ..)`.
 After a panic, including a panic in a storage read through the view, it returns `None`.
-`no_panic(task)` (`uninterp spec`) states that no execution of `task` panics; a returning `invoke_task` then returns `Some`.
+`task_ok(task)` (`uninterp spec`) states that no execution of `task` panics; a returning `invoke_task` then returns `Some`.
 Task termination is a separate assumption.
 Such a call also runs the verified `ReadView::get`; Verus does not rule out a panic there, and such a panic falsifies the predicate.
-Verus never proves `no_panic`; success clauses use it as a hypothesis.
-The optimistic `Runtime::finish` needs neither: it re-raises a failed epoch's panic.
+Verus never proves `task_ok`; success clauses use it as a hypothesis.
+The optimistic `Runtime::finish` returns a failed epoch's `Err`, and its `all_ok` clause follows from `run_epoch`'s.
 `run_epoch`'s completion contract on `Ok` and `EpochOutput::lemma_serial_results` do not depend on either predicate.
 The private execution evidence connects the task's postcondition to the storage it read, its ordered writes, result, and task.
 `ReadView::get` proves that it appends each read, and the evidence takes the read sequence from the view the task left behind.
@@ -475,135 +476,114 @@ The [optimistic epochs section](task-semantics.md#optimistic-epochs) states the 
 
 #### Optimistic liveness
 
-Verus proves that, when no pool job panics and no input task panics, `run_epoch` can return only `Ok`.
-The private `commit_next` contract states the useful progress step: a successful returning call advances a committed prefix of length `i` to length `i + 1`.
-It consumes the next job handle, joins its speculation, validates or retries once, and commits the accepted execution.
-Under the no-panic hypotheses, a returning call is `Ok`.
-It extends the sequential history through `lemma_append` and establishes storage values for the extended prefix.
-The validator's loop composes these steps and drains later joins after a failure.
-The mutation `tests/mutations/optimistic/skipped_retry.patch` fails a stale task instead of retrying it, and Verus rejects it.
-The `missing_completion` mutation tests the step's prefix-advancement obligation.
+Verus proves that, when no pool job panics and no input task panics, `run_epoch` can return only `Ok`: a stale read is retried, never failed.
 
 The runtime completion theorem, the optimistic `Runtime::finish` in `verified_optimistic_rt/runtime.rs`, composes completion with serial results for generic storage, results, and tasks.
 `submit` queues each task in the in-flight epoch; once it holds `epoch_size` tasks, `submit` seals it and returns its results, and `finish` seals a partial one.
-Sealing runs `run_epoch` on the runtime's shared store, re-raises an `Err` through `propagate_panic`, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
+Sealing runs `run_epoch` on the runtime's shared store, returns a failed epoch's `Err`, and applies `EpochOutput::lemma_serial_results`, which uses each task's contract.
 Its contract exposes exact serial results and storage values for the in-flight epoch, and the next epoch starts from the final state.
-The proof follows the runtime calls: `commit_next` advances each prefix; `run_epoch` composes those steps to establish completion and then merges the commits into the store.
-`lemma_serial_results` then establishes equality with serial execution, and `finish` exposes the combined contract to callers.
-This proves what a returning call produces; it does not prove eventual return or scheduling fairness.
-
-That `run_epoch` returns at all is a written argument from the assumptions below.
-The verified loops consume finite task, read, or write sequences.
-The validator retries each stale task at most once, so an epoch of `n` tasks makes at most `2n` task executions.
-This bound follows structurally from one submitted execution and at most one retry per task; Verus does not maintain a global execution counter.
-The remaining calls that can wait include submission, allocation, joins, task executions, storage operations, and destruction.
-Destruction includes tasks, their outputs, and panic payloads.
-Submission uses `try_send` on an unbounded queue, so it does not wait for speculation to finish.
-The pool sends one result per capacity-one channel, so delivery does not need an earlier receive.
-A speculation has no `.await` and invokes its task once; its task, storage, and destruction calls terminate under B2 and B3.
-Absence of panic alone does not establish termination or fair execution.
+`sealed_epochs` in `tests/verus/optimistic_contract.rs` seals two epochs through one `Runtime`; the second reads the first one's write.
+The [liveness theorem](#liveness) rests on the assumptions below.
 
 | ID | Assumption | Boundary |
 |---|---|---|
-| B1 | Fair execution gives each runnable speculation job and the validator execution steps, and delivers each completed result to its join. No other job on the pool blocks its worker thread indefinitely. For `Ok`: no pool job anywhere in the program panics (`no_pool_job_panics`). | `TrustedPool`, Tokio `LocalSet`, `PoolHandle::join`; verified job code (`submit_epoch`'s closure, `speculate_shared`, `speculate`); other jobs that share the pool |
+| B1 | Fair execution gives each runnable speculation job and the validator execution steps, and delivers each completed result to its join. No other job on the pool blocks its worker thread indefinitely. For `Ok`: no pool job anywhere in the program panics (`pool_ok`). | `TrustedPool`, Tokio `LocalSet`, `PoolHandle::join`; verified job code (`submit_epoch`'s closure, `speculate_shared`, `speculate`); other jobs that share the pool |
 | B2 | Each task execution returns or panics, without waiting for another task. Dropping a task, its output, or a panic payload returns. | Application tasks; destructors of the task result type `R` and the store value type `S::Value`; panic payloads of tasks and storage reads |
 | B3 | Each storage operation, including the drop of the store after an error, returns or panics. | `OptimisticCommitStore` implementation |
-| B4 | For `Ok`: no input task panics (`no_panic`), including in its storage reads. | Application tasks and storage reads; verified `ReadView::get` |
+| B4 | For `Ok`: no input task panics (`task_ok`), including in its storage reads. | Application tasks and storage reads; verified `ReadView::get` |
 | B5 | The validator never runs on a pool worker. `PoolHandle::join` blocks the calling thread, so a validator on the only worker of `pool` would wait for speculation jobs that never run. | Caller of `run_epoch` |
 | B6 | For `Ok`: submission, allocation, trusted storage operations, and destructors outside `invoke_task` finish normally. Reclamation has only the validator's remaining `Arc`, as argued above. | `TrustedPool::submit` and `WorkerPool::execute`; trusted storage operations; `merge_exclusive`; allocation and destruction |
 
-Verus does not rule out a panic in verified code, for example through `Vec::with_capacity(usize::MAX)` or the `Vec::push` in `ReadView::get`.
-Such code still verifies, and a panic in the verified code of B1 or B4 makes the epoch return `Err`.
 As a runtime check, the smoke test in `tests/verified_runtime/optimistic.rs` runs this code, including a stale retry, and unwraps each epoch result.
-
-Under B1's no-panic pool hypothesis, joins do not panic; their eventual return follows from runnable-job execution and result delivery.
-B6 supplies normal completion of the surrounding submission, allocation, storage, and destruction operations.
-The merge also relies on the written last-owner argument above; its ownership condition is not a verified precondition of `merge_exclusive`.
-
-The conditional completion theorem is therefore: for a finite epoch of `n` tasks, assume all `run_epoch` preconditions and B1–B6.
-The precondition requires an empty epoch-local committed store.
-Then `run_epoch` eventually returns `Ok`.
-If the tasks also satisfy their `Task::run` contract, the no-bypass restriction, and faithful storage, results and final storage equal serial execution.
-Every task commits once in input order, and the epoch makes at most `2n` task executions.
-
-The written induction starts with the empty committed prefix.
-At prefix `i < n`, B1 schedules the next speculation; B2 and B3 make its task, storage, and destruction calls terminate.
-B6 covers the surrounding allocation and submission operations.
-B1 then delivers the completed result, so the next join returns.
-Validation either accepts its initial execution or runs one terminating retry against the stable prefix.
-No commit races with that retry, so it needs no further validation.
-The verified `commit_next` contract then advances the prefix to `i + 1` without changing earlier commits.
-After `n` steps, all handles have joined; the last-owner argument and B6 permit reclamation and merging to finish normally.
-The verified `run_epoch` contract establishes `completed` and leaves the store at the replayed history, and `EpochOutput::lemma_serial_results` gives the serial results and values.
-For `n = 0`, the empty epoch-local committed store makes finalization preserve the initial values.
-`sealed_epochs` in `tests/verus/optimistic_contract.rs` seals two epochs through one `Runtime`; the second reads the first one's write.
-The eventuality induction, fairness, and last-owner argument remain outside Verus; no temporal logic or additional trusted annotation is introduced.
 
 ## Pessimistic liveness assumptions
 
 `Runtime::finish` in `verified_rt/liveness.rs` provides the runtime completion theorem for a finite registered run.
 It requires only `wf()`: the runtime holds one handle per logged task.
-It closes registration and joins tasks in log order under a frontier invariant.
-A failed join re-raises its panic through `propagate_panic`; the function then applies `lemma_serial_values`.
-Its returning output certifies completion of every registered task.
+It closes registration and joins tasks in log order.
+A failed join returns its `Err`; after the last join, the function applies `lemma_serial_values`.
+Its `Ok` output certifies completion of every registered task.
 It also returns the task results in join order, and they and the stored values equal sequential execution of the tasks' specifications.
 `completed_run` in `tests/verus/completion.rs` uses the `Runtime::finish` contract for arbitrary finite input.
 A negative caller finishes after a detached spawn, which leaves a task without a handle; a mutation skips a join.
-Verus checks this returning-result composition; eventual return remains the written argument below.
-
-Consider a verified coordinator that registers tasks, closes the controller, and joins each task after its producers, as `Runtime::finish` does.
-Assume A1–A6 below, including `no_pool_job_panics()`.
-Then every registered task completes, and every call that the coordinator makes returns.
+The [liveness theorem](#liveness) rests on the assumptions below.
 
 | ID | Assumption | Boundary |
 |---|---|---|
-| A1 | The pool runs every submitted job, polls every woken future on its worker, and delivers each result to its join. No pool job panics (`no_pool_job_panics`) | `TrustedPool`, `PoolHandle::join`, Tokio `LocalSet` |
+| A1 | The pool runs every submitted job, polls every woken future on its worker, and delivers each result to its join. No pool job panics (`pool_ok`) | `TrustedPool`, `PoolHandle::join`, Tokio `LocalSet` |
 | A2 | A `Wakeup::wait` completes only after `signal` on the same wakeup, which makes the publication visible to the waiter. After that signal, the wait completes and its executor polls it again | `Wakeup`, Tokio `Notify`, the worker executor |
 | A3 | Storage operations return | User-provided `CommitStore` |
 | A4 | Task bodies return without blocking on other tasks | Application code |
 | A5 | The coordinator never runs on a pool worker | Coordinator code, whose `join` calls block their thread |
 | A6 | Submission, allocation, notification, and destruction finish normally | Pool submission, allocations, wakeups, and destructors of storage, tasks and their captured values, task results, and store values |
 
-The argument reduces completion of the whole log to progress of one task, the frontier.
-`frontier(log, done)` is the earliest log position whose task is not in `done`, or the log length when every task is done.
-`lemma_frontier_monotone` shows that a growing done set never moves the frontier back, and that completing the frontier task moves it forward.
-Workers can complete tasks out of order, so one completion can move the frontier past several positions.
-For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6.
-`frontier_skips_done_tasks` in `tests/verus/completion.rs` checks this example at 0-based positions 3 and 5.
-`Runtime::finish` applies these lemmas to the recorded completed set `state().completed()`, which each join extends by the joined task.
-
-Frontier progress states that the frontier task eventually completes.
-Verus checks its first part: every task up to and including the frontier has a receipt for each input above the initial version.
-`lemma_producer` shows that each input's producer, the last earlier task that accesses its object, precedes its consumer.
-That producer precedes the frontier, so it has completed, and `lemma_prefix_published` finds its receipt.
-The second part, that a task with published inputs finishes, is the written argument below, under A1–A6.
-
-The `Runtime::finish` join loop is the induction.
-Its checked invariant keeps the join index at or below the frontier of the recorded completed set.
-Each join records the joined task, so after one join per logged task every task has completed.
-
-Verus checks the following.
+Verus checks the following facts behind R in the [liveness](#liveness) table.
 Each task completion carries one receipt per successor cell, and each receipt comes from the cell's atomic publication and a signal of its wakeup.
 Each cell's TSM instance has one `wakeup_cap`, which `Wakeup::new` consumes, so the taker awaits the wakeup that publication signals.
-Each cell is awaited at most once, and no verified function opts out of termination checking.
+Each cell is awaited at most once, and registration gives each task the recorded cell of every input slot above the initial version.
 Every registered task is submitted, whether joinable or detached.
-Registration gives each task the recorded cell of every input slot above the initial version.
-Recording a completion requires receipts for the task's input slots, and `lemma_prefix_published` shows they exist after every earlier task completes.
 
-One step remains a written argument: a joined task finishes once its inputs are published and signaled.
-This is the second part of frontier progress; the internal `join_with_state` requires the receipts, so the step applies to every joined task.
-The worker awaits only the predecessor cells from its registration; Verus does not track which cells a future awaits.
-Its future suspends only at its input waits; its other steps are the body, storage operations, and verified code with checked termination.
-Each wait returns by A2, whose ordering makes the swap see the set bit, so `lost_wakeup` does not run.
-The body returns by A4 and storage by A3; A6 covers surrounding allocation, publication, and destruction.
-A1 starts the future and delivers its result.
-
-This claim excludes two cases.
-A task that panics before publishing can leave later tasks on its objects and their joins waiting forever.
-Detached tasks return no completion evidence, so their receipts never reach `VdcState`, and a run with a detached task cannot call `finish`.
-
+A task that panics before publishing can leave later tasks on its objects and their joins waiting forever; P excludes it.
+Detached tasks return no completion evidence, so a run with a detached task cannot call `finish`.
 `Cargo.toml` pins Tokio 1.50.0 because A1 and A2 rely on its cross-thread `LocalSet` wakeup.
 The `cross_worker_wakes` smoke case exercises that wakeup.
+
+## Liveness
+
+`DeterministicRuntime::lemma_live` requires `wf()` and ensures `jobs().count == tasks().len()` and `eventually_complete(jobs())`, which the trusted `framework/spec/liveness.rs` defines:
+
+- `Jobs { count, awaits }`: jobs `0..count` in the order that `finish` joins them; job `p` awaits job `q` only if `awaits(p, q)`.
+- A run maps each step to a `Progress { done, prefix }`: `done` is the set of jobs the pool has run to the end, in any order; `prefix` is how many jobs `finish` has joined, which are jobs `0..prefix` because it joins in job order.
+- `env(jobs, run)` is three assumptions.
+  `monotone`: `done` and `prefix` only grow.
+  `pool_fair`: a job whose awaited jobs are all done (`ready`) is done at some step.
+  `join_returns`: once the next job that `finish` joins is done, `prefix` grows at some step.
+- `eventually_complete(jobs)`: every run in `env` reaches a step where `prefix >= count`.
+
+Both runtimes prove `lemma_live` with `lemma_eventually_complete` in `framework/proof/liveness.rs`, which requires `acyclic(jobs)`: each job awaits only earlier jobs.
+Between joins and after the last join, `finish` runs verified code, whose loops terminate, and trusted calls, which T assumes return, so it returns once it has joined every job.
+No assumption bounds step counts, so neither does the theorem.
+
+| ID | Assumption | Source | Checked by Verus |
+|---|---|---|---|
+| R | `monotone` for `done` and `pool_fair`: done jobs stay done, and a ready job is done at some step | A1–A4, A6; B1–B3, B6 | PES: a job whose awaited jobs have completed holds a receipt for each cell it takes, and a worker returns only after it publishes and signals every successor cell |
+| J | `monotone` for `prefix` and `join_returns`: `prefix` only grows, and grows once the job being joined is done | A1, A5; B1, B5 | none; the `for` loops of `finish` and `run_epoch` join the handles in vector order, and `handles_match_log` and `submit_epoch` put job `k`'s handle at position `k` |
+| D | job `p` awaits job `q` only if `jobs().awaits(p, q)` | PES: a worker awaits only its predecessor cells. OPT: a speculation has no `.await` | PES: `finish` derives each join's receipts through `jobs().awaits`, so it names every producer. The trait fixes only `jobs().count`, so the definitions of `jobs()` and `awaits` must be read |
+| P | `pool_ok()` | A1, B1 | hypothesis of `finish`'s `Ok` clause |
+| N | `task_ok(task)` for every task | B4 | hypothesis of `finish`'s `Ok` clause |
+| T | trusted calls return: `Vec` and `Arc` operations, `invoke_task`, storage operations, and `merge_exclusive` | A3, A6; B2, B3, B6 | none; Verus reads trusted contracts as total |
+| Termination | every exec loop has `decreases` | the tool | `verus-check.sh` rejects `exec_allows_no_decreases_clause` and `assume_termination` |
+
+R and J restate the A and B rows per job; an auditor checks what the last column leaves out.
+No ghost state records the run; R and J assume that the real execution is one.
+Verus does not rule out a panic in verified code, such as a failed allocation or the `Vec::push` in `ReadView::get`.
+Such a panic in a pool job or a task falsifies P or N; in `finish` or the validator, it unwinds out of `finish`, which A6 and B6 exclude.
+
+The pessimistic `finish` joins in log order by frontier induction.
+`frontier(log, done)` is the earliest log position whose task is not in `done`.
+`lemma_frontier_monotone` shows that a growing done set never moves the frontier back, and that completing the frontier task moves it forward.
+Workers complete tasks out of order, so one completion can move the frontier past several positions.
+For example, if T1, T2, T3, and T5 have completed, the frontier is T4, and completing T4 moves it to T6; `frontier_skips_done_tasks` in `tests/verus/completion.rs` checks this.
+The loop invariant keeps the join index `k` at or below the frontier of `state().completed()`, and `handles_match_log` puts the handle of log position `k` at position `k`.
+`lemma_acyclic` proves `acyclic(jobs())`: a task awaits only the last earlier task to access each of its objects.
+So every job that job `k` awaits is behind the frontier and has completed, and `lemma_inputs_published` supplies the receipts that its join requires.
+
+The optimistic `run_epoch` joins in input order by prefix induction.
+`submit_epoch` puts task `k`'s speculation at position `k`, and no speculation awaits another job, so `acyclic(jobs())` holds.
+The loop invariant keeps the committed prefix at the join count while no failure occurs: the `k`-th join commits task `k`.
+`commit_next` validates the joined speculation, retries it once on the validator if a read is stale, and commits it, extending the sequential history through `lemma_append`.
+`accept_speculation` has no loop, so each task runs at most twice.
+
+Verus rejects these mutations:
+
+- `liveness/wait_free_jobs`, `liveness/wait_free_worker`: `jobs()` or `awaits` omits a producer.
+- `liveness/vacuous_jobs`: `jobs()` has no jobs.
+- `liveness/err_finish`, `optimistic/err_finish`: `finish` always returns `Err`.
+- `optimistic/skipped_retry`: the validator fails a stale task.
+- `optimistic/missing_completion`: a step does not extend the committed prefix.
+
+`tests/verus/completion.rs` checks that the theorem is not vacuous.
+`env_run` builds a run in `env` for any jobs, `self_wait` shows that a job awaiting itself violates `eventually_complete`, and `worker_awaits_producer` shows that a worker awaits its producer.
 
 ## Open trust-reduction work
 

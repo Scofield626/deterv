@@ -1,3 +1,5 @@
+#[path = "../../framework/mod.rs"]
+pub mod framework;
 #[path = "../../verified_rt/pool.rs"]
 mod pool;
 

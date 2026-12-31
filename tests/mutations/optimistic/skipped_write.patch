@@ -2,7 +2,7 @@
 diff --git a/verified_optimistic_rt/validator.rs b/verified_optimistic_rt/validator.rs
 --- a/verified_optimistic_rt/validator.rs
 +++ b/verified_optimistic_rt/validator.rs
-@@ -217,7 +217,6 @@
+@@ -229,7 +229,6 @@
              ),
      {
          let (object, value) = write;

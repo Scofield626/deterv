@@ -7,9 +7,9 @@ verus! {
 
 /// An input version identifies either genesis or the last earlier access.
 /// The last accessor's output count equals this prefix's input count.
-pub proof fn lemma_last_accessor(log: Seq<Transaction>, obj: ObjId)
+pub broadcast proof fn lemma_last_accessor(log: Seq<Transaction>, obj: ObjId)
     ensures
-        match last_accessor(log, obj) {
+        match #[trigger] last_accessor(log, obj) {
             None => access_count(log, obj) == 0 && forall|i: int|
                 0 <= i < log.len() ==> !#[trigger] log[i].access_set.contains(obj),
             Some(p) => 0 <= p < log.len() && log[p].access_set.contains(obj) && access_count(

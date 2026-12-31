@@ -1,7 +1,8 @@
 //! The top-level theorems: both runtimes are deterministic.
 //!
 //! Each theorem is empty: it holds only if the named runtime implements `DeterministicRuntime`
-//! for all its parameters, and Verus checks that implementation's `finish` against the trait.
+//! for all its parameters, and Verus checks that implementation's `finish` and `lemma_live`
+//! against the trait.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
 use crate::framework::spec::runtime::deterministic;
 use crate::framework::spec::task::Task;

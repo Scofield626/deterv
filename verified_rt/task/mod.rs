@@ -6,9 +6,10 @@
 #![warn(unsafe_code)]
 use std::sync::Arc;
 
-use super::pool::{no_pool_job_panics, PoolHandle};
+use super::pool::PoolHandle;
 use super::vdc::{input_versions, version_after, VdcState, VdcView};
 use crate::framework::proof::sequential::lemma_access_count_take;
+use crate::framework::spec::runtime::pool_ok;
 use crate::framework::spec::task::Task;
 use crate::framework::store::{CommitStore, ReadWrite, StoreHandle};
 use crate::framework::types::*;
@@ -126,7 +127,7 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             old(state).registered_outputs(self.task_id(), self.outputs()),
             old(state).inputs_published(self.task_id()),
         ensures
-            no_pool_job_panics() ==> result is Ok,
+            pool_ok() ==> result is Ok,
             result is Ok ==> self.committed(),
             state.wf(),
             state@ == (VdcView { completed: state@.completed, ..old(state)@ }),
@@ -136,16 +137,11 @@ impl<S: CommitStore, T: Task<S::Value>> TaskHandle<S, T> {
             },
             result is Ok ==> result->Ok_0 == self.result(),
     {
-        match self.handle.join() {
-            Ok((value, completion)) => {
-                let Tracked(done) = completion;
-                proof {
-                    state.record_completion(done);
-                }
-                Ok(value)
-            },
-            Err(error) => Err(error),
+        let (value, Tracked(done)) = self.handle.join()?;
+        proof {
+            state.record_completion(done);
         }
+        Ok(value)
     }
 }
 

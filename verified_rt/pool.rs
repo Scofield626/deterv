@@ -9,6 +9,7 @@
 //! Performance comparisons therefore include scheduling differences between the
 //! verified and unverified pessimistic runtimes.
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
+use crate::framework::spec::runtime::pool_ok;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
@@ -59,11 +60,6 @@ impl<T> PoolHandle<T> {
     pub uninterp spec fn predicate(&self, value: T) -> bool;
 }
 
-/// No job submitted to any pool panics, including its factory, its future, and the pool code that runs them.
-/// This assumption does not imply termination.
-/// Verified job code can still panic; Verus never proves this assumption behind a successful join.
-pub uninterp spec fn no_pool_job_panics() -> bool;
-
 /// Evidence that the pool accepted one detached factory; it carries no result.
 #[verifier::external_body]
 #[verifier::reject_recursive_types(T)]
@@ -102,21 +98,9 @@ pub assume_specification<T>[ PoolHandle::<T>::join ](handle: PoolHandle<T>) -> (
     String,
 >)
     ensures
-        match result {
-            Ok(value) => handle.predicate(value),
-            Err(_) => true,
-        },
-        no_pool_job_panics() ==> result is Ok,
+        result matches Ok(value) ==> handle.predicate(value),
+        pool_ok() ==> result is Ok,
 ;
-
-/// Re-raise a failed job's panic on the caller's thread; it never returns.
-#[verifier::external_body]
-pub fn propagate_panic<A>(error: String) -> (never: A)
-    ensures
-        false,
-{
-    panic!("{error}")
-}
 
 } // verus!
 #[verifier::external]

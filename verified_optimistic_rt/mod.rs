@@ -25,7 +25,7 @@ mod workers;
 pub use runtime::Runtime;
 use spec::{committed_executions, history_of};
 use speculation::Execution;
-pub use speculation::{invoked_as, no_panic, ReadView};
+pub use speculation::{invoked_as, ReadView};
 pub use store::InMemoryOptimisticStore;
 pub use validator::run_epoch;
 use vstd::prelude::*;

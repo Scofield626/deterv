@@ -3,25 +3,28 @@ pub mod framework;
 #[path = "../../verified_rt/mod.rs"]
 pub mod verified_rt;
 
-use framework::spec::runtime::DeterministicRuntime;
+use framework::spec::liveness::{env, eventually_complete, ready, Jobs, Progress};
+use framework::spec::runtime::{pool_ok, DeterministicRuntime};
 use framework::spec::sequential::{log_task_ids, Transaction};
 use framework::spec::task::Task;
 use framework::store::CommitStore;
 use framework::types::{ObjId, TaskId};
-use verified_rt::vdc::spawn_requires;
+use verified_rt::vdc::{awaits, spawn_requires};
 use verified_rt::{frontier, Runtime, TaskSpec, VTaskId};
 use vstd::prelude::*;
 
 verus! {
 
 /// The runtime completion theorem covers arbitrary finite logs, including empty input.
-pub fn completed_run<S: CommitStore, T: Task<S::Value>>(rt: &mut Runtime<S, T>) -> (results: Vec<
-    T::Output,
+pub fn completed_run<S: CommitStore, T: Task<S::Value>>(rt: &mut Runtime<S, T>) -> (out: Result<
+    Vec<T::Output>,
+    String,
 >)
     requires
         old(rt).wf(),
     ensures
-        final(rt).state().completed() == log_task_ids(old(rt).state().log()),
+        pool_ok() ==> out is Ok,
+        out is Ok ==> final(rt).state().completed() == log_task_ids(old(rt).state().log()),
 {
     rt.finish()
 }
@@ -40,6 +43,46 @@ pub fn finish_after_detached<S: CommitStore + 'static, T: Task<S::Value> + Send 
 {
     let _ = rt.spawn_detached(spec, id, task);
     let _ = rt.finish();
+}
+
+/// Task 2 reads task 1's object, so the pessimistic job for position 1 awaits the one for 0.
+pub proof fn worker_awaits_producer() {
+    let obj = ObjId { id: 0 };
+    let t = |id: TaskId| Transaction { task_id: id, access_set: ISet::empty().insert(obj) };
+    let log = seq![t(1), t(2)];
+    assert(log[1].access_set.contains(obj) && log.take(1) =~= seq![t(1)]);
+    assert(awaits(log, 1, 0));
+}
+
+/// Some run in the environment starts with no job done and an empty prefix.
+pub proof fn env_run(jobs: Jobs)
+    ensures
+        exists|run: spec_fn(nat) -> Progress|
+            env(jobs, run) && #[trigger] run(0).prefix == 0 && run(0).done
+                == ISet::<int>::empty(),
+{
+    let run = |i: nat|
+        if i == 0 {
+            Progress { done: ISet::empty(), prefix: 0 }
+        } else {
+            Progress { done: ISet::full(), prefix: jobs.count }
+        };
+    assert forall|p: int, i: nat| 0 <= p < jobs.count && #[trigger] ready(jobs, p, run(i).done)
+        implies exists|j: nat| #[trigger] run(j).done.contains(p) by {
+        assert(run(1).done.contains(p));
+    }
+    assert(env(jobs, run) && run(0).prefix == 0 && run(0).done == ISet::<int>::empty());
+}
+
+/// A job that awaits itself is never done, so `finish` never joins it.
+pub proof fn self_wait()
+    ensures
+        !eventually_complete(Jobs { count: 1, awaits: |p: int, q: int| p == q }),
+{
+    let jobs = Jobs { count: 1, awaits: |p: int, q: int| p == q };
+    let run = |i: nat| Progress { done: ISet::empty(), prefix: 0 };
+    assert((jobs.awaits)(0, 0));
+    assert(env(jobs, run));
 }
 
 /// Task IDs are positions plus one: with T5 done before T4, the frontier stays at T4 (position 3), then skips to T6.

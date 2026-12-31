@@ -51,8 +51,11 @@ fn e2e_pool_store(workers: usize) -> (TrustedPool, Arc<DirectStore>) {
 pub fn run_refinement_e2e() -> bool {
     let (pool, store) = e2e_pool_store(1);
     let mut rt = Runtime::<InMemoryStore<u64>, Step>::new(pool, store, &Vec::new());
-    let results = rt.finish();
-    results.len() == 0 && run_refinement_chain(3) && run_refinement_chain(0)
+    let empty = match rt.finish() {
+        Ok(results) => results.len() == 0,
+        Err(_) => false,
+    };
+    empty && run_refinement_chain(3) && run_refinement_chain(0)
 }
 
 pub fn run_refinement_chain(count: u64) -> (ok: bool)
@@ -164,8 +167,9 @@ pub fn run_refinement_chain(count: u64) -> (ok: bool)
     rt.spawn(empty, task, Step::Noop);
     let ghost log = rt.state().log();
     // `finish` joins every task in log order.
-    let _ = rt.finish();
-    assert(rt.state().completed() == log_task_ids(log));
+    if rt.finish().is_ok() {
+        assert(rt.state().completed() == log_task_ids(log));
+    }
     true
 }
 

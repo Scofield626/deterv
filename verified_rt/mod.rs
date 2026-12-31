@@ -55,15 +55,9 @@
 //!
 //! # Liveness
 //!
-//! Consider a coordinator that joins each task after its producers. Assume that the pool
-//! runs every job and delivers its result, that no job panics, that each wait completes
-//! after its signal, that task bodies and storage return, and that the coordinator never
-//! runs on a pool worker. Then every registered task completes and every coordinator call
-//! returns. Verus checks publication receipts, the ticketed wait, submission evidence, and
-//! producer-first joins. `Runtime::finish` composes them with `lemma_serial_values` for
-//! arbitrary finite registered runs; its returning output certifies task completion and
-//! serial results and stored values. Eventual return itself is a written argument, not a
-//! Verus proof.
+//! Job `p` is the worker for log position `p`, and it awaits the last earlier accessor of each
+//! object it accesses. `lemma_live` proves that every run in the environment reaches a step
+//! where `finish` has joined every worker. `finish` joins in log order by frontier induction.
 #![verifier::deprecated_postcondition_mut_ref_style(true)]
 pub(crate) mod authority_cell;
 pub(crate) mod authority_protocol;

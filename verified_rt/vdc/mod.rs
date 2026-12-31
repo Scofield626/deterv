@@ -23,7 +23,7 @@ mod task_spec;
 pub use controller::VTaskId;
 pub(crate) use controller::Vdc;
 pub use spec::{
-    declared_versions, input_versions, obj_versions_match_registered_view, registered_task,
+    awaits, declared_versions, input_versions, obj_versions_match_registered_view, registered_task,
     registered_version_from_view, spawn_requires, version_after, VdcState, VdcView,
 };
 pub use task_spec::TaskSpec;

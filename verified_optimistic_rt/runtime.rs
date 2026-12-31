@@ -2,16 +2,17 @@
 //! in-flight epoch, with its `DeterministicRuntime` implementation.
 //!
 //! `submit` queues each task in the in-flight epoch; once the epoch holds `epoch_size` tasks, it
-//! seals and runs. `finish` seals a partial epoch. Verus proves what a returning `finish`
-//! produces, not that it returns.
+//! seals and runs. `finish` seals a partial epoch.
 use super::{run_epoch, EpochOutput};
-use crate::framework::spec::runtime::DeterministicRuntime;
+use crate::framework::proof::liveness::lemma_eventually_complete;
+use crate::framework::spec::liveness::Jobs;
+use crate::framework::spec::runtime::{all_ok, DeterministicRuntime};
 use crate::framework::spec::task::{
     sequential_outputs, task_semantics, values_after, Task, TaskOutput,
 };
 use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
 use crate::framework::types::*;
-use crate::verified_rt::pool::{propagate_panic, TrustedPool};
+use crate::verified_rt::pool::TrustedPool;
 use std::sync::Arc;
 use vstd::prelude::*;
 
@@ -65,7 +66,7 @@ impl<'a, S, T> Runtime<'a, S, T> where
 
     /// Queue `task` in the in-flight epoch; once the epoch holds `epoch_size` tasks, seal it and
     /// return its results, as `finish` does.
-    pub fn submit(&mut self, task: T) -> (sealed: Option<Vec<T::Output>>)
+    pub fn submit(&mut self, task: T) -> (sealed: Option<Result<Vec<T::Output>, String>>)
         requires
             old(self).wf(),
         ensures
@@ -74,7 +75,8 @@ impl<'a, S, T> Runtime<'a, S, T> where
                 None => self.tasks() == old(self).tasks().push(task) && self.init_state() == old(
                     self,
                 ).init_state(),
-                Some(results) => {
+                Some(Err(_)) => !all_ok(old(self).tasks().push(task)),
+                Some(Ok(results)) => {
                     let serial = sequential_outputs(
                         old(self).init_state(),
                         task_semantics(old(self).tasks().push(task)),
@@ -120,10 +122,18 @@ impl<'a, S, T> DeterministicRuntime<S, T> for Runtime<'a, S, T> where
         self.epoch_local_committed.values() == IMap::<ObjId, S::Value>::empty()
     }
 
+    /// Job `j` is the speculation of in-flight task `j`, which `run_epoch` joins `j`-th; a
+    /// speculation awaits no other job.
+    open spec fn jobs(&self) -> Jobs {
+        Jobs { count: self.tasks().len(), awaits: |p: int, q: int| false }
+    }
+
+    proof fn lemma_live(&self) {
+        lemma_eventually_complete(self.jobs());
+    }
+
     /// Run the in-flight epoch; the next task starts a new one from the final state.
-    /// Eventual return also needs fair execution and terminating tasks, storage, and trusted
-    /// operations.
-    fn finish(&mut self) -> (results: Vec<T::Output>)
+    fn finish(&mut self) -> (out: Result<Vec<T::Output>, String>)
         ensures
             self.wf(),
             self.tasks() == Seq::<T>::empty(),
@@ -138,9 +148,12 @@ impl<'a, S, T> DeterministicRuntime<S, T> for Runtime<'a, S, T> where
                     output.lemma_serial_results(input, initial);
                 }
                 let EpochOutput { results, .. } = output;
-                results
+                Ok(results)
             },
-            Err(error) => propagate_panic(error),
+            Err(error) => {
+                self.epoch_local_committed.clear();
+                Err(error)
+            },
         }
     }
 }

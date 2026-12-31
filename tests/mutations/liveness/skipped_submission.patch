@@ -2,7 +2,7 @@
 diff --git a/verified_rt/task/spawn.rs b/verified_rt/task/spawn.rs
 --- a/verified_rt/task/spawn.rs
 +++ b/verified_rt/task/spawn.rs
-@@ -197,7 +197,7 @@
+@@ -153,7 +153,7 @@
              )
          };
      if detached {

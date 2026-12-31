@@ -1,13 +1,13 @@
 //! Join tasks in log order under a frontier invariant.
 //! `finish` implements the top-level `DeterministicRuntime` statement for the registration log.
-//! Verus proves what a returning `finish` produces; eventual return also assumes fair scheduling
-//! and that tasks and storage terminate.
-use super::pool::propagate_panic;
 use super::refinement::lemma_serial_values;
 use super::runtime::Runtime;
 use super::spec::state_after;
-use super::vdc::input_versions;
-use crate::framework::spec::runtime::DeterministicRuntime;
+use super::vdc::{awaits, input_versions};
+use crate::framework::proof::liveness::{acyclic, lemma_eventually_complete};
+use crate::framework::proof::sequential::lemma_last_accessor;
+use crate::framework::spec::liveness::Jobs;
+use crate::framework::spec::runtime::{pool_ok, DeterministicRuntime};
 use crate::framework::spec::sequential::{log_task_ids, Transaction};
 use crate::framework::spec::task::Task;
 use crate::framework::store::CommitStore;
@@ -54,6 +54,16 @@ pub proof fn lemma_frontier_monotone(log: Seq<Transaction>, done: ISet<TaskId>, 
     lemma_frontier(log, later);
 }
 
+impl<S: CommitStore, T: Task<S::Value>> Runtime<S, T> {
+    /// A worker's producer is an earlier task, so each job awaits only earlier jobs.
+    proof fn lemma_acyclic(&self)
+        ensures
+            acyclic(self.jobs()),
+    {
+        broadcast use lemma_last_accessor;
+    }
+}
+
 impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S, T> {
     open spec fn tasks(&self) -> Seq<T> {
         self.spawned_tasks()
@@ -76,13 +86,24 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         self.is_open() && self.handles_match_log()
     }
 
+    /// Job `p` is the worker for log position `p`, whose handle `finish` joins `p`-th.
+    open spec fn jobs(&self) -> Jobs {
+        let log = self.state().log();
+        Jobs { count: log.len(), awaits: |p: int, q: int| awaits(log, p, q) }
+    }
+
+    proof fn lemma_live(&self) {
+        self.lemma_acyclic();
+        lemma_eventually_complete(self.jobs());
+    }
+
     /// Close registration and join tasks in log order.
-    /// Its return also certifies that every logged task completed.
-    fn finish(&mut self) -> (results: Vec<T::Output>)
+    /// Its `Ok` result also certifies that every logged task completed.
+    fn finish(&mut self) -> (out: Result<Vec<T::Output>, String>)
         ensures
-            self.state().is_closed(),
-            self.state().log() == old(self).state().log(),
-            self.state().completed() == log_task_ids(old(self).state().log()),
+            pool_ok() ==> out is Ok,
+            out is Ok ==> self.state().is_closed() && self.state().log() == old(self).state().log()
+                && self.state().completed() == log_task_ids(old(self).state().log()),
     {
         let mut handles = Vec::new();
         core::mem::swap(&mut handles, &mut self.handles);
@@ -90,7 +111,7 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         let tracked state = self.state.borrow_mut();
         let ghost log = state.log();
         let ghost auth_ids = state.auth_ids();
-        let ghost jobs = handles@;
+        let ghost workers = handles@;
         proof {
             state.close();
             lemma_frontier(log, state.completed());
@@ -100,36 +121,38 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         let mut results = Vec::new();
         for handle in join: handles.into_iter()
             invariant
-                join.seq() == jobs,
-                jobs.len() == log.len(),
+                join.seq() == workers,
+                workers.len() == log.len(),
+                old(self).state().log() == log,
                 results.len() == join.index(),
                 state.wf(),
                 state.is_closed(),
                 state.log() == log,
                 state.auth_ids() == auth_ids,
                 forall|i: int|
-                    0 <= i < jobs.len() ==> (#[trigger] jobs[i]).wf() && jobs[i].task_id()
+                    0 <= i < workers.len() ==> (#[trigger] workers[i]).wf() && workers[i].task_id()
                         == log[i].task_id && state.registered_outputs(
-                        jobs[i].task_id(),
-                        jobs[i].outputs(),
+                        workers[i].task_id(),
+                        workers[i].outputs(),
                     ),
                 join.index() <= frontier(log, state.completed()),
                 // Each joined task returned its result and its worker's proof of committed writes.
                 forall|i: int|
-                    0 <= i < join.index() ==> results@[i] == (#[trigger] jobs[i]).result()
-                        && jobs[i].committed(),
+                    0 <= i < join.index() ==> results@[i] == (#[trigger] workers[i]).result()
+                        && workers[i].committed(),
         {
             let ghost before = state.completed();
             proof {
-                // Frontier progress, checked part: every earlier task completed, so this task's inputs have receipts.
+                // `jobs()` names every job that worker `k` awaits. They are earlier jobs, which
+                // completed, so its inputs have receipts.
+                let k = join.index() as int;
                 lemma_frontier(log, state.completed());
-                state.lemma_prefix_published(join.index());
+                old(self).lemma_acyclic();
+                assert(forall|q: int| #[trigger]
+                    awaits(log, k, q) ==> (old(self).jobs().awaits)(k, q));
+                state.lemma_inputs_published(k);
             }
-            let value = match handle.join_with_state(Tracked(state)) {
-                Ok(value) => value,
-                Err(error) => propagate_panic(error),
-            };
-            results.push(value);
+            results.push(handle.join_with_state(Tracked(state))?);
             proof {
                 // Recording the joined task keeps the join index at or below the frontier.
                 lemma_frontier_monotone(log, before, state.completed());
@@ -138,13 +161,14 @@ impl<S: CommitStore, T: Task<S::Value>> DeterministicRuntime<S, T> for Runtime<S
         proof {
             lemma_frontier(log, state.completed());
             // Joined tasks, in log order, give the sequential results and stored values.
-            assert forall|i: int| 0 <= i < jobs.len() implies (#[trigger] jobs[i]).versions()
-                == input_versions(log, i) && jobs[i].versions().dom().subset_of(auth_ids.dom()) by {
-                jobs[i].lemma_input_versions(*state, i);
+            assert forall|i: int| 0 <= i < workers.len() implies (#[trigger] workers[i]).versions()
+                == input_versions(log, i)
+                && workers[i].versions().dom().subset_of(auth_ids.dom()) by {
+                workers[i].lemma_input_versions(*state, i);
             }
-            lemma_serial_values(store, auth_ids, log, jobs);
+            lemma_serial_values(store, auth_ids, log, workers);
         }
-        results
+        Ok(results)
     }
 }
 
