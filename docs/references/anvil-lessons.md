@@ -218,7 +218,7 @@ transition per atomic host operation: `assign_versions` and `forward_txn` on
 the coordinator (the port's primary), and `handle_txn`, `send_request`,
 `handle_request`, `send_reply`, `handle_reply`, and `execute` on a proxy. Each
 calls a spec function in `host.rs`. Following C1 and C2, each port handler in
-`distributed/unverified/` should prove that its effect equals one of these
+`distributed/remora/` should prove that its effect equals one of these
 transitions. `host.rs` then needs no review for safety, for the reason given in C5:
 `theorem_results_serial` assumes `reachable(s)` of this machine, and the port
 is proved to take only its steps.
@@ -233,7 +233,7 @@ has no concurrency inside a host to learn from here.
 
 **A2. Write down the networking code's duties.** C3 states on a model action
 what the trusted runtime must do. For Remora, the networking code in
-`distributed/unverified/networking/` has one safety duty: a handler receives
+`distributed/remora/networking/` has one safety duty: a handler receives
 only packets some host sent, and handles each in one atomic call. Sending
 every packet a handler produces is a liveness duty. Both belong in
 `docs/verus-tcb.md`.

@@ -123,7 +123,7 @@ When a cell or a remote slot holds the token for (object, version), put the valu
 Taking the token then yields the value with no separate agreement lemma.
 
 **D5. Model stale copies as ghost state.**
-In the Remora port, a duplicate reply that lands after the version check reverts the store's copy of an object; the test `execution_uses_the_checked_values` (`distributed/unverified/proxy/core.rs`) checks only that execution still uses the checked inputs.
+In the Remora port, a duplicate reply that lands after the version check reverts the store's copy of an object; the test `execution_uses_the_checked_values` (`distributed/remora/proxy/core.rs`) checks only that execution still uses the checked inputs.
 Key received copies by (object, version), as `strays` keys pages by (`NodeId`, `Paddr`), and keep at most one live version per object at a store as an invariant.
 Check the received version against the ghost map after the read, as CortenMM reads the stray flag after locking and retries.
 

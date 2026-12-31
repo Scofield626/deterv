@@ -3,7 +3,7 @@ use std::sync::Arc;
 use dashmap::DashMap;
 use tokio::sync::mpsc::{self, Sender};
 
-use crate::distributed::unverified::{
+use crate::distributed::remora::{
     api::{ExecutionResults, PrimaryToProxyMessage, ProxyId, ProxyToProxyMessage, StateStore},
     listen_address,
     networking::{client::NetworkClient, server::NetworkServer},

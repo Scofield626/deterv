@@ -2,9 +2,9 @@
 
 A standalone Rust crate for the common lifecycle of pessimistic deterministic
 execution: the `DeterRt` trait, a local and a remote implementation, and the
-payload-free VDP interface they differ in. The remote implementation follows
-Remora's primary and proxy. There are no model traits, ghost state, Verus
-changes, or connections to the existing runtimes.
+payload-free VDP interface they differ in. The remote implementation uses the [Remora port](../remora/) for TCP
+transport and worker addresses. DeterRt has its own planner and worker
+lifecycle and is outside DeterV's Verus proofs.
 
 Two traits list the steps of one task, in order. `DeterRt<T>` is the runtime as
 its caller sees it, and names the `Worker` type it sends tasks to:
@@ -113,8 +113,8 @@ Deliver commits the object at its version and then signals locally, inside the
 message loop. An absent object transfers as `None`. Producer completion alone
 never makes another worker ready.
 
-**Transport.** Remote runs over Remora's ported networking
-(`distributed/unverified/networking`): length-prefixed bincode frames over TCP.
+**Transport.** Remote uses [Remora's networking code](../remora/networking/)
+to send length-prefixed bincode frames over TCP.
 As a Remora proxy, `Remote::serve` starts a worker with two servers, one at its
 `listen_primary_address` for the dispatcher and one at its
 `listen_proxy_address` for transfers, and connects to every other worker's proxy
@@ -129,12 +129,14 @@ write so that messages queued meanwhile go out in the same syscall.
 
 ## Run
 
+From the repository root, use the [pinned Rust toolchain](../../rust-toolchain.toml).
+
 ```sh
-cargo test --manifest-path deterrt/Cargo.toml
-cargo run --manifest-path deterrt/Cargo.toml --example chain
+cargo test --locked --manifest-path distributed/deterrt/Cargo.toml
+cargo run --locked --manifest-path distributed/deterrt/Cargo.toml --example chain
 ```
 
-Use Rust 1.85 or later. The tests start remote workers in the test process on
+The tests start remote workers in the test process on
 local addresses. The [example](examples/chain.rs) runs one generic caller
 against both backends, with each remote worker in its own process. Call
 `Remote::new`, `Remote::serve`, and `Local::dispatch` inside a Tokio runtime. A

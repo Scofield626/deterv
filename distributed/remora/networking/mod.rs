@@ -9,7 +9,7 @@ mod tests {
     use tokio::sync::mpsc::{self};
 
     use super::{client::NetworkClient, server::NetworkServer};
-    use crate::distributed::unverified::get_test_address;
+    use crate::distributed::remora::get_test_address;
 
     #[tokio::test]
     async fn client_primary_connection() {

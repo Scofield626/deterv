@@ -1,6 +1,6 @@
 use tokio::sync::mpsc::{channel, Receiver, Sender};
 
-use crate::distributed::unverified::{
+use crate::distributed::remora::{
     api::{PrimaryToProxyMessage, Transaction},
     primary::shared_obj_txn_forwarder::{
         PreConsensusSchedulingPolicy, SharedObjTxnForwarder, VersionAssignmentTask,
@@ -42,7 +42,7 @@ pub(super) mod tests {
     use std::{collections::BTreeMap, sync::Arc};
 
     use super::*;
-    use crate::distributed::unverified::{
+    use crate::distributed::remora::{
         api::{next_value, ExecutionResults, StateStore},
         proxy::core::tests::{next_result, spawn_proxy},
     };

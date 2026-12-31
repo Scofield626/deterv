@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 dashmap = "6"
-deterv = { path = "..", default-features = false }
+deterv = { path = "../..", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 rustc-hash = "2"
 serde = { version = "1", features = ["derive", "rc"] }

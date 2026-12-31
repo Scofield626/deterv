@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use dashmap::DashMap;
 use tokio::sync::mpsc::{Receiver, Sender};
 
-use crate::distributed::unverified::{
+use crate::distributed::remora::{
     api::{PrimaryToProxyMessage, ProxyId, RequiredStates, Transaction},
     versioned_dependency_controller::VersionedDependencyController,
 };

@@ -6,7 +6,7 @@ use tokio::sync::{
     Notify,
 };
 
-use crate::distributed::unverified::{
+use crate::distributed::remora::{
     api::{
         next_value, ExecutionResults, InterProxyReply, InterProxyRequest, NewStates,
         PrimaryToProxyMessage, ProxyId, ProxyToProxyMessage, RequiredStates, StateStore,
@@ -254,7 +254,7 @@ pub(crate) mod tests {
     use tokio::{sync::mpsc::channel, time::timeout};
 
     use super::*;
-    use crate::distributed::unverified::DEFAULT_CHANNEL_SIZE;
+    use crate::distributed::remora::DEFAULT_CHANNEL_SIZE;
     use crate::unverified::INITIAL_VERSION;
 
     /// Object 1 with `value` at `version`.

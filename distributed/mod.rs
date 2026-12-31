@@ -1,2 +1,2 @@
 //! Scale-out deterministic execution across machines.
-pub mod unverified;
+pub mod remora;
