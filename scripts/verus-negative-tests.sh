@@ -8,7 +8,7 @@ prepare_verus_deps
 # check FILE [CFG PATTERN]: without CFG, FILE must verify; with it, its root module must fail with PATTERN.
 check() {
     local out
-    if out="$(run_verus --crate-type lib "tests/verus/$1.rs" ${2:+--cfg "$2" --verify-root} 2>&1)"; then
+    if out="$(run_verus --crate-type lib "tests/contracts/$1.rs" ${2:+--cfg "$2" --verify-root} 2>&1)"; then
         [[ -z "$2" ]] && return
         echo "error: $1 $2 unexpectedly verified" >&2
     elif [[ -z "$2" ]]; then
@@ -38,6 +38,6 @@ predecessor
 task_semantics
 task_semantics reject_wrong_body_task $post
 task_semantics reject_foreign_store $assert
-optimistic_contract
+opt_contract
 EOF
 wait_jobs

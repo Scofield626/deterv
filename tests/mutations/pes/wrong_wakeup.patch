@@ -1,0 +1,29 @@
+# expect: verified/pes/authority_cell.rs: postcondition not satisfied
+diff --git a/verified/pes/authority_cell.rs b/verified/pes/authority_cell.rs
+--- a/verified/pes/authority_cell.rs
++++ b/verified/pes/authority_cell.rs
+@@ -158,7 +158,23 @@
+         atomic_with_ghost!(self.ready => store(true); ghost phase => {
+             published = self.inst.borrow().publish(permit, &mut phase, permit, publish_cap);
+         });
+-        self.wakeup.signal(Tracked(published))
++        let tracked (_inv, decoy_permit) = crate::framework::permissions::init_obj_invariant(
++            self.slot().0,
++            SeqNum { value: INITIAL_VERSION },
++            0,
++        );
++        let tracked (
++            Tracked(decoy_inst),
++            Tracked(mut decoy_phase),
++            _,
++            Tracked(decoy_cap),
++            _,
++            _,
++            Tracked(decoy_wakeup_cap),
++        ) = AuthorityProtocol::Instance::new((self.slot().0, SeqNum { value: INITIAL_VERSION }), decoy_permit.auth_id, None);
++        let tracked decoy_published = decoy_inst.publish(decoy_permit, &mut decoy_phase, decoy_permit, decoy_cap.tracked_unwrap());
++        let decoy = Wakeup::new(Tracked(decoy_wakeup_cap.tracked_unwrap()));
++        decoy.signal(Tracked(decoy_published))
+     }
+ 
+     /// Await the predecessor publication once, then withdraw the permit.

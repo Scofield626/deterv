@@ -1,0 +1,36 @@
+# expect: framework/commit.rs: postcondition not satisfied
+diff --git a/framework/commit.rs b/framework/commit.rs
+--- a/framework/commit.rs
++++ b/framework/commit.rs
+@@ -59,6 +59,7 @@
+ /// Each object advances separately; the task's commit is not one atomic operation.
+ /// The storage implementation supplies trusted evidence for uniquely keyed writes.
+ pub fn commit_effects<S: CommitStore>(
++    unrelated: Tracked<StoreWitness<S::Value>>,
+     store: &StoreHandle<S, ReadWrite>,
+     task_id: TaskId,
+     writes: &Vec<(ObjId, S::Value)>,
+@@ -66,6 +67,14 @@
+     permits: PermitList,
+ ) -> (result: CommittedEffects<S::Value>)
+     requires
++        unrelated@.matches(store.id(), task_id, writes@),
++        permits.advanced_from(unrelated@.input_permits()),
++        forall|i: int|
++            #![trigger writes@[i]]
++            0 <= i < writes.len() && (forall|j: int|
++                0 <= j < writes.len() && #[trigger] writes@[j].0 == writes@[i].0 ==> j == i)
++                ==> unrelated@.store_map().contains_key(writes@[i].0)
++                && unrelated@.store_map()[writes@[i].0] == writes@[i].1,
+         permits.wf(),
+         objs_of(writes@).subset_of(permits.objs()),
+         permits.no_overflow(),
+@@ -86,7 +95,7 @@
+                 ==> result.application().store_map().contains_key(writes@[i].0)
+                 && result.application().store_map()[writes@[i].0] == writes@[i].1,
+ {
+-    let witness = store.apply(task_id, writes, Tracked(&permits));
++    let witness = unrelated;
+     let advanced = commit_effects_ghost(Tracked(invariants), permits);
+     CommittedEffects { permits: advanced, witness }
+ }

@@ -1,0 +1,17 @@
+# expect: verified/opt/validator.rs: postcondition not satisfied
+diff --git a/verified/opt/validator.rs b/verified/opt/validator.rs
+--- a/verified/opt/validator.rs
++++ b/verified/opt/validator.rs
+@@ -143,12 +143,6 @@
+         commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
+ 
+         // One abstract step: append its trace; lemma_append keeps (I1) and (I2).
+-        proof {
+-            let history = history_of(self.committed@);
+-            lemma_append(store.values(), history, traced_task_of(execution@));
+-            self.committed.borrow_mut().tracked_push(execution.get());
+-            assert(history_of(self.committed@) =~= history.push(traced_task_of(execution@)));
+-        }
+         self.results.push(result);
+         Ok(())
+     }

@@ -7,7 +7,7 @@ use crate::distributed::unverified::{
     api::{PrimaryToProxyMessage, ProxyId, RequiredStates, Transaction},
     versioned_dependency_controller::VersionedDependencyController,
 };
-use crate::unverified_rt::{ObjId, SeqNum, INITIAL_VERSION};
+use crate::unverified::{ObjId, SeqNum, INITIAL_VERSION};
 
 #[derive(Clone, Copy, Debug)]
 pub enum PreConsensusSchedulingPolicy {

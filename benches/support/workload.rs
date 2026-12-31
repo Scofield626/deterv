@@ -3,7 +3,7 @@
 //!
 //! This module is plain Rust (no `verus!` blocks) so it compiles unchanged in
 //! the throughput and comparison binaries. It is consumed by the synchronous
-//! runner (`runner.rs`) and the Tokio runner in `compare.rs`.
+//! runner (`pes.rs`) and the Tokio runner in `compare.rs`.
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};

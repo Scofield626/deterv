@@ -1,0 +1,13 @@
+# expect: verified/pes/vdc/controller.rs: postcondition not satisfied
+diff --git a/verified/pes/vdc/controller.rs b/verified/pes/vdc/controller.rs
+--- a/verified/pes/vdc/controller.rs
++++ b/verified/pes/vdc/controller.rs
+@@ -184,7 +184,7 @@
+         if id == u64::MAX {
+             None
+         } else {
+-            self.next_id = id + 1;
++            self.next_id = id;
+             proof {
+                 state.record_allocation(id);
+             }

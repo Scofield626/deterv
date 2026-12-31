@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use deterv::unverified_rt::block_stm::{
+use deterv::unverified::block_stm::{
     AttemptError, AttemptResult, BlockStmExecutor, BlockStmReadView, ReadError,
 };
-use deterv::unverified_rt::{CommitStore, ObjId, TaskID};
+use deterv::unverified::{CommitStore, ObjId, TaskID};
 use move_binary_format::errors::{Location, PartialVMError, PartialVMResult, VMResult};
 use move_core_types::{
     account_address::AccountAddress,

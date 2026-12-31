@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 
-use crate::unverified_rt::{ObjId, SeqNum};
+use crate::unverified::{ObjId, SeqNum};
 
 pub type ProxyId = usize;
 

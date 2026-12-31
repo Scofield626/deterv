@@ -1,0 +1,13 @@
+# expect: framework/spec/runtime.rs: postcondition not satisfied
+# verify: verified/pes/liveness.rs
+--- a/verified/pes/liveness.rs
++++ b/verified/pes/liveness.rs
+@@ -89,7 +89,7 @@
+     /// Job `p` is the worker for log position `p`, whose handle `finish` joins `p`-th.
+     open spec fn jobs(&self) -> Jobs {
+         let log = self.state().log();
+-        Jobs { count: log.len(), awaits: |p: int, q: int| awaits(log, p, q) }
++        Jobs { count: 0, awaits: |p: int, q: int| awaits(log, p, q) }
+     }
+ 
+     proof fn lemma_live(&self) {

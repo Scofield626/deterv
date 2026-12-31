@@ -1,0 +1,13 @@
+# expect: verified/pes/vdc/controller.rs: postcondition not satisfied
+diff --git a/verified/pes/vdc/controller.rs b/verified/pes/vdc/controller.rs
+--- a/verified/pes/vdc/controller.rs
++++ b/verified/pes/vdc/controller.rs
+@@ -73,7 +73,7 @@
+             assume(vstd::std_specs::hash::obeys_key_model::<ObjId>());
+             assume(vstd::std_specs::hash::builds_valid_hashers::<FxBuildHasher>());
+         }
+-        let entry = self.map.remove(&slot.0).unwrap();
++        let entry = self.map.remove(&ObjId { id: 0 }).unwrap();
+         proof {
+             use_type_invariant(&entry);
+         }

@@ -1,0 +1,12 @@
+# expect: verified/opt/refinement.rs: postcondition not satisfied
+diff --git a/verified/opt/spec.rs b/verified/opt/spec.rs
+--- a/verified/opt/spec.rs
++++ b/verified/opt/spec.rs
+@@ -48,7 +48,6 @@
+             &&& e.task() == tasks[j]
+             &&& e.result() == results[j]
+         }
+-    &&& sequential(initial, history_of(committed))
+ }
+ 
+ } // verus!

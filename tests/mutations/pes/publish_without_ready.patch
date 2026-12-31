@@ -1,0 +1,13 @@
+# expect: verified/pes/authority_cell.rs: Cannot show invariant holds at end of block
+diff --git a/verified/pes/authority_cell.rs b/verified/pes/authority_cell.rs
+--- a/verified/pes/authority_cell.rs
++++ b/verified/pes/authority_cell.rs
+@@ -155,7 +155,7 @@
+             use_type_invariant(self);
+         }
+         let tracked published;
+-        atomic_with_ghost!(self.ready => store(true); ghost phase => {
++        atomic_with_ghost!(self.ready => store(false); ghost phase => {
+             published = self.inst.borrow().publish(permit, &mut phase, permit, publish_cap);
+         });
+         self.wakeup.signal(Tracked(published))

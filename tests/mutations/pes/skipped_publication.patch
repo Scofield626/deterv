@@ -1,0 +1,15 @@
+# expect: verified/pes/task/completion.rs: invariant not satisfied at end of loop body
+diff --git a/verified/pes/task/completion.rs b/verified/pes/task/completion.rs
+--- a/verified/pes/task/completion.rs
++++ b/verified/pes/task/completion.rs
+@@ -112,10 +112,6 @@
+     {
+         let tracked cap = publish_caps.tracked_pop();
+         let tracked permit = permit_seq.tracked_pop();
+-        let Tracked(receipt) = cells[remaining - 1].publish_permit(Tracked(cap), Tracked(permit));
+-        proof {
+-            receipts.tracked_insert(cells@[remaining - 1].slot(), receipt);
+-        }
+         remaining -= 1;
+     }
+     Tracked(TaskCompletion { task_id: witness.task_id(), receipts })

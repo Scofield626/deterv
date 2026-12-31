@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use anyhow::{bail, ensure, Result};
 use clap::Parser;
-use deterv::unverified_rt::block_stm::{execute_sequential, BlockStmRuntime};
+use deterv::unverified::block_stm::{execute_sequential, BlockStmRuntime};
 use deterv_move::{MoveExecutor, MoveStore, MoveTransaction};
 use legacy_move_compiler::compiled_unit::AnnotatedCompiledUnit;
 use move_core_types::{

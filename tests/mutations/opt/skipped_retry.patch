@@ -1,0 +1,16 @@
+# expect: verified/opt/validator.rs: postcondition not satisfied
+diff --git a/verified/opt/validator.rs b/verified/opt/validator.rs
+--- a/verified/opt/validator.rs
++++ b/verified/opt/validator.rs
+@@ -184,10 +184,7 @@
+     if validate_reads(epoch_local_committed, &speculation.reads) {
+         return Ok(speculation);
+     }
+-    match speculate(store, Some(epoch_local_committed), callback) {
+-        (_, Some(replacement)) => Ok(replacement),
+-        (_, None) => Err("retry callback panicked".to_string()),
+-    }
++    Err("stale".to_string())
+ }
+ 
+ /// Apply writes in order to `epoch_local_committed`, so the last write to an object wins.

@@ -1,0 +1,13 @@
+# expect: framework/spec/task.rs: postcondition not satisfied
+# verify: verified/opt/speculation/mod.rs
+diff --git a/verified/opt/speculation/mod.rs b/verified/opt/speculation/mod.rs
+--- a/verified/opt/speculation/mod.rs
++++ b/verified/opt/speculation/mod.rs
+@@ -51,7 +51,6 @@
+             },
+             None => self.store.read(&object),
+         };
+-        self.reads.push(object);
+         value
+     }
+ }

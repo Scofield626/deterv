@@ -3,11 +3,11 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::time::Instant;
 
-use deterv::unverified_rt::block_stm::{
+use deterv::unverified::block_stm::{
     execute_sequential, AttemptResult, BlockStmExecutor, BlockStmReadView, BlockStmRuntime,
     BlockStmStats, ReadError,
 };
-use deterv::unverified_rt::{CommitStore, ObjId, TaskID};
+use deterv::unverified::{CommitStore, ObjId, TaskID};
 
 #[derive(Default)]
 struct Store(dashmap::DashMap<ObjId, u64>);

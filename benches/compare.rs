@@ -9,21 +9,19 @@
 //! calibrated spin emulating real work, per-task latency, throughput.
 #[path = "../framework/mod.rs"]
 pub mod framework;
-#[path = "../tests/support/runtime.rs"]
-mod runtime;
-#[path = "../verified_optimistic_rt/mod.rs"]
-pub mod verified_optimistic_rt;
-#[path = "../verified_rt/mod.rs"]
-pub mod verified_rt;
+#[path = "../tests/verified/harness.rs"]
+mod harness;
+#[path = "../verified/mod.rs"]
+pub mod verified;
 
-#[path = "support/optimistic.rs"]
-mod optimistic;
-#[path = "support/runner.rs"]
-mod runner;
+#[path = "support/opt.rs"]
+mod opt;
+#[path = "support/pes.rs"]
+mod pes;
 #[path = "support/workload.rs"]
 mod workload;
 
-use deterv::unverified_rt;
+use deterv::unverified;
 
 // Every runtime in this binary uses jemalloc.
 // The dispatcher allocates task state, and worker threads free it.
@@ -46,18 +44,19 @@ use std::process;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use optimistic::{
+use opt::{
     run_round_block_stm, run_round_unverified_optimistic, run_round_verified_optimistic,
 };
-use runner::run_round_verified;
-use runtime::Reader;
+use pes::run_round_verified;
+use harness::Reader;
 use workload::{
     calibrate_spin_iters, calibrated_work, die, generate_workload, measure_work, median_stats,
     poisson_arrivals, spin_until, summarize, CachePadded, Completion, Dist, RoundStats,
     WorkloadParams,
 };
 
-use unverified_rt::{spawn_task, ObjId, SeqNum, VersionedDependencyController};
+use unverified::pes::{spawn_task, VersionedDependencyController};
+use unverified::{ObjId, SeqNum};
 
 #[derive(Clone, Copy)]
 enum Runtime {
@@ -258,10 +257,10 @@ fn print_help() {
 }
 
 // ---------------------------------------------------------------------------
-// Unverified runner — real tokio-based unverified_rt::spawn_task
+// Unverified runner — real tokio-based unverified::pes::spawn_task
 // ---------------------------------------------------------------------------
 
-/// Open-loop replay through the real tokio-based `unverified_rt::spawn_task`.
+/// Open-loop replay through the real tokio-based `unverified::pes::spawn_task`.
 /// Symmetric with `run_round_verified`: same Poisson schedule, same calibrated
 /// work, same coordinated-omission-free latency (vs scheduled arrival).
 fn run_round_unverified(

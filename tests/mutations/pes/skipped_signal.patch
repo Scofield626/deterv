@@ -1,0 +1,13 @@
+# expect: verified/pes/authority_cell.rs: disallowed: constructor for an opaque datatype
+diff --git a/verified/pes/authority_cell.rs b/verified/pes/authority_cell.rs
+--- a/verified/pes/authority_cell.rs
++++ b/verified/pes/authority_cell.rs
+@@ -158,7 +158,7 @@
+         atomic_with_ghost!(self.ready => store(true); ghost phase => {
+             published = self.inst.borrow().publish(permit, &mut phase, permit, publish_cap);
+         });
+-        self.wakeup.signal(Tracked(published))
++        Tracked(Receipt { published })
+     }
+ 
+     /// Await the predecessor publication once, then withdraw the permit.

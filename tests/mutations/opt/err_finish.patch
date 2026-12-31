@@ -1,0 +1,13 @@
+# expect: framework/spec/runtime.rs: postcondition not satisfied
+# verify: verified/opt/runtime.rs
+--- a/verified/opt/runtime.rs
++++ b/verified/opt/runtime.rs
+@@ -148,7 +148,7 @@
+                     output.lemma_serial_results(input, initial);
+                 }
+                 let EpochOutput { results, .. } = output;
+-                Ok(results)
++                Err("finished".to_string())
+             },
+             Err(error) => {
+                 self.epoch_local_committed.clear();

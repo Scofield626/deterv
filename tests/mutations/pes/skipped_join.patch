@@ -1,0 +1,17 @@
+# expect: verified/pes/task/mod.rs: postcondition not satisfied
+diff --git a/verified/pes/task/mod.rs b/verified/pes/task/mod.rs
+--- a/verified/pes/task/mod.rs
++++ b/verified/pes/task/mod.rs
+@@ -137,11 +137,7 @@
+             },
+             result is Ok ==> result->Ok_0 == self.result(),
+     {
+-        let (value, Tracked(done)) = self.handle.join()?;
+-        proof {
+-            state.record_completion(done);
+-        }
+-        Ok(value)
++        Err("skipped join".to_string())
+     }
+ }
+ 
