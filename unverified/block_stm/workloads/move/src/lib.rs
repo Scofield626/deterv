@@ -1,5 +1,5 @@
 //! Move entry functions executed through DeterV's tracked resource view.
-//! This example supplies trusted arguments, immutable modules, and no native functions or gas fees.
+//! This workload supplies trusted arguments, immutable modules, and no native functions or gas fees.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

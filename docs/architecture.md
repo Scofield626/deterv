@@ -114,7 +114,7 @@ A file-level `verus::trusted` attribute marks wholly trusted files. `scripts/ver
 | [`tests/mutations/`](../tests/mutations/) | Source patches that break application evidence, storage, ownership, read tracking, retries, or completion | `scripts/verus-mutation-tests.sh`, also included in `scripts/verus-test.sh` |
 | [`benches/throughput.rs`](../benches/throughput.rs) | Joinable verified-runtime throughput run | `scripts/verus-bench.sh` |
 | [`benches/compare.rs`](../benches/compare.rs) | Offered-load comparison of verified and unverified pessimistic and optimistic runtimes, and Block-STM | `scripts/verus-compare.sh` |
-| [`benches/tpcc.rs`](../benches/tpcc.rs) | TPC-C workload across all five runtimes | `scripts/verus-tpcc.sh` |
+| [`benches/tpcc.rs`](../benches/tpcc.rs) | TPC-C on verified pessimistic execution, verified optimistic execution, and Block-STM | `scripts/verus-tpcc.sh` |
 | [`benches/support/kv.rs`](../benches/support/kv.rs) | Compare transaction outputs and final values with a sequential reference | Used by TPC-C |
 | [`benches/support/opt.rs`](../benches/support/opt.rs) | Epoch and Block-STM block adapters for the existing generated accesses, arrival schedule, and timing | Included by the comparison benchmark |
 | [`benches/support/workload.rs`](../benches/support/workload.rs), [`benches/support/pes.rs`](../benches/support/pes.rs) | Shared workload generation, timing, and benchmark scheduling | Used by the benchmark entry points |
@@ -122,7 +122,10 @@ A file-level `verus::trusted` attribute marks wholly trusted files. `scripts/ver
 
 Harness setup and benchmark scheduling are outside checked caller reasoning.
 The refinement example verifies its actual calls.
-The [Block-STM example](../examples/block_stm.rs) and [Move workspace](../examples/move/) exercise the Rust adapter. See the [unverified runtime guide](unverified-runtime.md#move-transactions-and-benchmark) for commands.
+
+The [synthetic workload](../unverified/block_stm/workloads/synthetic/main.rs) and [Move workspace](../unverified/block_stm/workloads/move/) check Block-STM against sequential execution.
+See the [workload commands](unverified-runtime.md#block-stm-workloads) to run either one.
+For a comparison of all five runtimes, use [`benches/compare.rs`](../benches/compare.rs).
 
 ### Mutation checks
 

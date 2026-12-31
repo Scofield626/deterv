@@ -42,8 +42,9 @@ tokio = { version = "=1.50.0", features = ["sync", "rt-multi-thread", "macros", 
 [build-dependencies]
 sha2 = "0.10"
 
-[[example]]
+[[bin]]
 name = "block_stm"
+path = "unverified/block_stm/workloads/synthetic/main.rs"
 required-features = ["aptos-block-stm"]
 
 # Keep Cargo integration tests separate from the Verus suites.

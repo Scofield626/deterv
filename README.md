@@ -85,5 +85,5 @@ The Cargo implementations have no Verus proof.
 
 - [Design](docs/design.md) explains permits, task execution, and refinement.
 - [Refinement plan](docs/refinement-plan.md) describes the proof scope and implementation stages.
-- [Unverified runtimes](docs/unverified-runtime.md) covers the Rust APIs, Block-STM, and the Move example.
+- [Unverified runtimes](docs/unverified-runtime.md) covers the Rust APIs and the [synthetic and Move workloads](unverified/block_stm/workloads/) for Block-STM.
 - [Documentation index](docs/README.md) lists contributor guides, reference material, and historical notes.
