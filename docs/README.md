@@ -11,7 +11,7 @@ Start with the [quick start](../README.md#quick-start) to run the code or the [r
 | [Refinement plan](refinement-plan.md) | The object-version state machine, implementation stages, and acceptance criteria |
 | [Trusted-code inventory](verus-tcb.md) | Storage, scheduling, and other operations the proofs assume |
 | [Unverified runtimes](unverified-runtime.md) | Rust APIs, the Aptos integration, and Move transactions |
-| [DeterRt prototype](../deterrt/README.md) | The local and remote worker lifecycle in a standalone crate |
+| [Distributed execution](architecture.md#distributed-execution) | The Remora port and the [DeterRt prototype](../distributed/deterrt/README.md) for local and remote workers |
 | [Optimistic performance](optimistic-performance.md) | Hot objects, inline retries, and epoch sizes under contention |
 | [Coding style](coding-style.md) | Guidelines for changing Rust and Verus code |
 

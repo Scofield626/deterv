@@ -1,6 +1,6 @@
 use tokio::sync::mpsc::{self, Receiver, Sender};
 
-use crate::distributed::unverified::{
+use crate::distributed::remora::{
     listen_address,
     networking::{client::NetworkClient, server::NetworkServer},
     primary::{shared_obj_txn_forwarder::PreConsensusSchedulingPolicy, LoadBalancer},
@@ -57,7 +57,7 @@ impl PrimaryNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::distributed::unverified::{
+    use crate::distributed::remora::{
         get_test_address,
         primary::load_balancer::tests::{execute_sequentially, execute_workload, genesis_store},
         proxy::node::ProxyNode,

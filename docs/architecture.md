@@ -82,10 +82,6 @@ The [scripts](../scripts/) compile tests and benchmarks against these same runti
 | [`shared/fxhash.rs`](../shared/fxhash.rs) | One ordinary Rust hasher source shared by the runtimes |
 | [`shared/worker_pool.rs`](../shared/worker_pool.rs) | Fixed worker threads, input queue, local executors, and shutdown shared by both pool adapters |
 
-[`distributed/unverified/`](../distributed/unverified/) contains the primary and proxy for distributed execution.
-[`deterrt/`](../deterrt/) is a standalone Cargo workspace for the [local and remote worker lifecycle](../deterrt/README.md).
-Neither is part of the Verus entry point.
-
 The [design book](design.md) explains the access-permit mechanism and store API.
 See the [task contract](task-semantics.md) for assumptions about shared store state and the [trust inventory](verus-tcb.md) for the scope of verification.
 The [refinement implementation plan](refinement-plan.md) records the GSM design, implementation stages, and acceptance criteria.
@@ -100,6 +96,22 @@ A single file can contain both trusted and verified code.
 For example, `framework/store.rs` contains both trusted storage operations and verified access checks.
 The trust inventory identifies the assumptions used by verified callers.
 A file-level `verus::trusted` attribute marks wholly trusted files. `scripts/verus-line-count.sh` reports the resulting [trusted lines](verus-tcb.md#counting-trusted-lines) per file.
+
+### Distributed execution
+
+[`distributed/remora/`](../distributed/remora/) implements the Remora protocol under `deterv::distributed::remora`.
+The [primary](../distributed/remora/primary/) assigns object versions and sends transactions to [proxies](../distributed/remora/proxy/), which fetch inputs and execute transactions.
+
+[`distributed/deterrt/`](../distributed/deterrt/) is a separate Rust crate that runs the same task lifecycle locally or across workers.
+Its remote backend reuses Remora's [TCP transport](../distributed/remora/networking/) and defines its own task and transfer messages.
+Both implementations are outside the Verus entry point.
+
+Run the following checks from the repository root. The [DeterRt guide](../distributed/deterrt/README.md#run) also shows how to run a task chain on both backends.
+
+```sh
+cargo test --locked --no-default-features --lib distributed::remora
+cargo test --locked --manifest-path distributed/deterrt/Cargo.toml
+```
 
 ## Tests and benchmarks
 

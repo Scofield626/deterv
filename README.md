@@ -19,7 +19,8 @@ Each design category has a verified implementation and a plain Rust implementati
 
 [`unverified/block_stm/`](unverified/block_stm/) adds a sequential reference runner and an [Aptos Block-STM integration](docs/unverified-runtime.md#block-stm-transaction-interface).
 
-[`lib.rs`](lib.rs) exposes the Rust runtimes under `deterv::unverified` and the network components under `deterv::distributed`.
+[`lib.rs`](lib.rs) exposes the Rust runtimes under `deterv::unverified` and the [Remora port](distributed/remora/) under `deterv::distributed::remora`.
+The standalone [DeterRt crate](distributed/deterrt/) runs tasks locally or across workers. Its remote backend uses Remora's TCP transport.
 [`verify.rs`](verify.rs) loads the [framework](framework/), both [verified runtimes](verified/), and the [top-level theorems](theorems.rs).
 The [repository guide](docs/architecture.md) maps the modules, tests, and benchmarks.
 

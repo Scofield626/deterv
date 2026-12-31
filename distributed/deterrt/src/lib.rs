@@ -13,7 +13,7 @@ mod store;
 mod task;
 pub mod vdp;
 
-pub use deterv::distributed::unverified::ProxyInfo;
+pub use deterv::distributed::remora::ProxyInfo;
 use futures_util::future::join_all;
 pub use local::Local;
 pub use placement::Placement;
