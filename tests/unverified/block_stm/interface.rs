@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-use deterv::unverified::block_stm::{
+use detx::unverified::block_stm::{
     execute_sequential, executor_fn, AttemptError, AttemptResult, BlockError, BlockStmExecutor,
     BlockStmReadView,
 };
-use deterv::unverified::{CommitStore, ObjId, TaskID};
+use detx::unverified::{CommitStore, ObjId, TaskID};
 
 const KEY: ObjId = ObjId { id: 1 };
 type Batch<V> = (TaskID, Vec<(ObjId, V)>);

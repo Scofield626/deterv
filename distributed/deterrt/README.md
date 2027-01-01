@@ -4,7 +4,7 @@ A standalone Rust crate for the common lifecycle of pessimistic deterministic
 execution: the `DeterRt` trait, a local and a remote implementation, and the
 payload-free VDP interface they differ in. The remote implementation uses the [Remora port](../remora/) for TCP
 transport and worker addresses. DeterRt has its own planner and worker
-lifecycle and is outside DeterV's Verus proofs.
+lifecycle and is outside DeTx's Verus proofs.
 
 Two traits list the steps of one task, in order. `DeterRt<T>` is the runtime as
 its caller sees it, and names the `Worker` type it sends tasks to:

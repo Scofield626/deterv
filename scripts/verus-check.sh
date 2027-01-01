@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Verus verification on the deterv crate.
+# Run Verus verification for DeTx.
 #
 # Usage:
 #   ./scripts/verus-check.sh          # verify all

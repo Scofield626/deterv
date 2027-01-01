@@ -6,19 +6,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::harness::Reader;
 use super::opt::{run_epochs, run_verified_epochs};
 use super::pes::run_round_verified;
-use super::harness::Reader;
 use super::workload::{
     calibrate_spin_iters, calibrated_work, die, median_stats, poisson_arrivals, summarize,
     RoundStats, INITIAL_VERSION,
 };
 use crate::framework::types::ObjId;
 use crate::verified::opt::InMemoryOptimisticStore;
-use deterv::unverified::block_stm::{
-    executor_fn, AttemptResult, BlockStmReadView, BlockStmRuntime,
-};
-use deterv::unverified::{CommitStore as BlockStore, ObjId as BlockObj, TaskID};
+use detx::unverified::block_stm::{executor_fn, AttemptResult, BlockStmReadView, BlockStmRuntime};
+use detx::unverified::{CommitStore as BlockStore, ObjId as BlockObj, TaskID};
 
 /// Human-readable output, on stderr in CSV mode.
 macro_rules! say {

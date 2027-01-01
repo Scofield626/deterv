@@ -1,6 +1,6 @@
 # Unverified runtimes
 
-[`lib.rs`](../lib.rs) exposes three Rust implementations under `deterv::unverified`.
+[`lib.rs`](../lib.rs) exposes three Rust implementations under `detx::unverified`.
 The comparison and TPC-C benchmarks link them through Cargo.
 The [Verus theorems](../theorems.rs) cover the separate implementations under [`verified/`](../verified/).
 The runtimes share [storage traits](../shared/commit_store.rs), a [hasher](../shared/fxhash.rs), and [worker pool code](../shared/worker_pool.rs).
@@ -76,7 +76,7 @@ Only dependency import paths change in those production modules; the scheduler's
 Data-version types and the speculative-value trait are selected verbatim from their upstream files.
 Move-dependent version-map tests are excluded; upstream scheduler and dependency tests remain available to the integration.
 The pinned checkout retains the upstream copyright notices and [license](https://github.com/aptos-labs/aptos-core/blob/65ee1f0717bfdb941216e519ac1f0242251de2bc/LICENSE).
-The DeterV adapter connects this source to the typed executor and `CommitStore` interfaces.
+The DeTx adapter connects this source to the typed executor and `CommitStore` interfaces.
 
 The `aptos-block-stm` Cargo feature compiles the pinned scheduler and version-map modules; it is enabled by default.
 The crate uses Rust edition 2024 to match upstream's temporary-drop semantics.
@@ -155,7 +155,7 @@ It checks statuses, effects, and final resources against sequential Move executi
 The timed block includes resource creation, code loading, and store application; compilation, generation, worker startup, and checks are excluded.
 This is a single-block smoke measurement without warmup or repeated sampling.
 
-The adapter tracks resource reads through DeterV, starts each attempt with fresh resource state, and returns VM writes for ordered application.
+The adapter tracks resource reads through DeTx, starts each attempt with fresh resource state, and returns VM writes for ordered application.
 Rejected Move calls discard their writes; the focused test covers creation, deletion, abort rollback, and reuse across blocks.
 Execution is unmetered, modules are immutable, and arguments (including signers) come from the trusted caller.
 Signed Aptos transactions and native framework operations are outside this workload's scope.

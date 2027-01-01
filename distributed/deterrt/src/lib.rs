@@ -1,4 +1,4 @@
-//! Deterministic runtime lifecycle. No Verus; `Remote` uses Remora's ported networking from deterv.
+//! Deterministic runtime lifecycle. No Verus; `Remote` uses Remora's ported networking from DeTx.
 //!
 //! `DeterRt` and `Worker` list the steps of one task, in order. `Local` and `Remote` differ
 //! in `DeterRt::send` (how a task reaches its worker) and in `Worker::Vdp` (how an input
@@ -13,7 +13,7 @@ mod store;
 mod task;
 pub mod vdp;
 
-pub use deterv::distributed::remora::ProxyInfo;
+pub use detx::distributed::remora::ProxyInfo;
 use futures_util::future::join_all;
 pub use local::Local;
 pub use placement::Placement;

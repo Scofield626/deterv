@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-use deterv::unverified::block_stm::{
+use detx::unverified::block_stm::{
     executor_fn, AttemptError, AttemptResult, BlockError, BlockStmReadView, BlockStmRuntime,
 };
-use deterv::unverified::{CommitStore, ObjId, TaskID};
+use detx::unverified::{CommitStore, ObjId, TaskID};
 
 type Value = Option<u64>;
 type Batch = Vec<(ObjId, Value)>;

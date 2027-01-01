@@ -101,7 +101,7 @@ name = "deterrt"
 version = "0.1.0"
 dependencies = [
  "dashmap",
- "deterv",
+ "detx",
  "futures-util",
  "rustc-hash",
  "serde",
@@ -109,7 +109,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "deterv"
+name = "detx"
 version = "0.1.0"
 dependencies = [
  "bincode",

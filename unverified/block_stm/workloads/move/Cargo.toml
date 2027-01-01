@@ -1,17 +1,17 @@
 [package]
-name = "deterv-move"
+name = "detx-move"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Keep the Move dependency graph out of DeterV's normal build.
+# Keep the Move dependency graph out of DeTx's normal build.
 [workspace]
 
 [dependencies]
 anyhow = "1"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
-deterv = { path = "../../../.." }
+detx = { path = "../../../.." }
 move-binary-format = { path = "../../../../third_party/aptos-core/third_party/move/move-binary-format" }
 move-core-types = { path = "../../../../third_party/aptos-core/third_party/move/move-core/types" }
 move-vm-runtime = { path = "../../../../third_party/aptos-core/third_party/move/move-vm/runtime" }

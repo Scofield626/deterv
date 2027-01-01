@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use deterv::unverified::pes::{spawn_task, VersionedDependencyController};
-use deterv::unverified::{ObjId, SeqNum};
+use detx::unverified::pes::{spawn_task, VersionedDependencyController};
+use detx::unverified::{ObjId, SeqNum};
 
 /// Diamond DAG test: T1 → {T2, T3} → T4
 ///

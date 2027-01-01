@@ -23,7 +23,7 @@ mod pes;
 #[path = "support/workload.rs"]
 mod workload;
 
-use deterv::unverified;
+use detx::unverified;
 
 // See compare.rs for the allocator settings.
 #[global_allocator]
@@ -608,7 +608,11 @@ fn parse_config() -> Config {
             "--warehouses" => c.warehouses = num(v, flag),
             "--customers" => c.layout.customers = num(v, flag),
             "--items" => c.layout.items = num(v, flag),
-            "--mix" => c.mix = list(v, flag).try_into().unwrap_or_else(|_| die("--mix needs five shares")),
+            "--mix" => {
+                c.mix = list(v, flag)
+                    .try_into()
+                    .unwrap_or_else(|_| die("--mix needs five shares"))
+            }
             "--hot-pct" => c.hot_pct = num(v, flag),
             "--declare" => {
                 c.exact = match v {
@@ -648,9 +652,7 @@ fn main() {
         "=== TPC-C === workers={} requests={} warehouses={} customers={} items={} hot={}% work={}µs rounds={} seed={}",
         c.workers, c.request_num, cfg.warehouses, l.customers, l.items, cfg.hot_pct, c.work_us, c.rounds, c.seed
     );
-    c.csv_header(
-        "mix,warehouses,customers,items,declared,touched,par_declared,par_touched",
-    );
+    c.csv_header("mix,warehouses,customers,items,declared,touched,par_declared,par_touched");
     let mix = cfg.mix.map(|p| p.to_string()).join(":");
     let t = generate(&cfg);
     let par = t.path.map(|p| t.txns.len() as f64 / p as f64);

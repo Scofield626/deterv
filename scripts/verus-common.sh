@@ -8,7 +8,7 @@ VERUS_DEPS_TARGET_DIR="$ROOT/target/verus-deps"
 VERUS_BIN_DIR="$ROOT/target/verus-bin"
 
 prepare_verus_deps() {
-    [[ -z "${DETERV_RLIB:-}" ]] || return 0
+    [[ -z "${DETX_RLIB:-}" ]] || return 0
     # Build dependency rlibs OPTIMIZED (--release). The runnable benchmark
     # binaries link against these, so a debug (opt-level=0) build of tokio /
     # dashmap silently caps measured throughput by ~4-5x (see commit message).
@@ -24,14 +24,14 @@ prepare_verus_deps() {
     TOKIO_RLIB="$(find "$rel" -name 'libtokio-*.rlib' | head -1)"
     CROSSBEAM_RLIB="$(find "$rel" -name 'libcrossbeam_channel-*.rlib' | head -1)"
     JEMALLOC_RLIB="$(find "$rel" -name 'libtikv_jemallocator-*.rlib' | head -1)"
-    DETERV_RLIB="$rel/libdeterv.rlib"
+    DETX_RLIB="$rel/libdetx.rlib"
     DEPS_DIR="$(dirname "$DASHMAP_RLIB")"
 
     if [[ -z "$DASHMAP_RLIB" || -z "$TOKIO_RLIB" || -z "$CROSSBEAM_RLIB" || -z "$JEMALLOC_RLIB" ]]; then
         echo "error: could not find rlibs in $VERUS_DEPS_TARGET_DIR" >&2
         exit 1
     fi
-    export DASHMAP_RLIB TOKIO_RLIB CROSSBEAM_RLIB JEMALLOC_RLIB DETERV_RLIB DEPS_DIR
+    export DASHMAP_RLIB TOKIO_RLIB CROSSBEAM_RLIB JEMALLOC_RLIB DETX_RLIB DEPS_DIR
 }
 
 # Run "$@" in the background, at most VERUS_JOBS (default: CPU count) at once;
@@ -63,7 +63,7 @@ run_verus() {
             --extern tokio="$TOKIO_RLIB" \
             --extern crossbeam_channel="$CROSSBEAM_RLIB" \
             --extern tikv_jemallocator="$JEMALLOC_RLIB" \
-            --extern deterv="$DETERV_RLIB" \
+            --extern detx="$DETX_RLIB" \
             -L dependency="$DEPS_DIR" \
             "$@"
     )

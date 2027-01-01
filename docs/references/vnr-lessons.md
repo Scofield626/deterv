@@ -1,9 +1,9 @@
 # Lessons from Verified Node Replication
 
 [Verified Node Replication](https://github.com/verus-lang/verified-node-replication) (VNR) is the Verus team's port of IronSync's node-replication proof.
-This note records what its structure suggests for deterv, what deterv already does, and what remains.
+This note records what its structure suggests for DeTx, what DeTx already does, and what remains.
 The source locations and counts below describe the revisions studied. See the [repository guide](../architecture.md) for the current modules.
-The study used VNR `7708c7f` and deterv `origin/verus` `424023c`.
+The study used VNR `7708c7f` and DeTx `origin/verus` `424023c`.
 
 ## How VNR Is Organized
 
@@ -42,9 +42,9 @@ Callers see `self.wf()`, `tkn.wf(replica)`, and a ticket that becomes a stub.
 `add_ticket` (lib.rs:389) states `post == UnboundedLog::State { local_reads: pre.local_reads.insert(..), ..pre }`.
 Fields not mentioned are unchanged, so no frame condition is written by hand.
 
-## Status in deterv
+## Status in DeTx
 
-| Lesson | deterv now | Status |
+| Lesson | DeTx now | Status |
 |---|---|---|
 | Trusted code marked in source and counted | `#![cfg_attr(verus_keep_ghost, verus::trusted)]` on trusted files; `scripts/verus-line-count.sh` (#125) | Done |
 | Specifications separated from proofs | `framework/spec` vs `framework/proof`; runtime `spec.rs` vs `refinement.rs` (#130, #131) | Done |
@@ -309,6 +309,6 @@ Pessimistic tasks also had to prove read coverage, which the pessimistic value p
 
 ## What Not to Copy
 
-- VNR's large files: `exec/log.rs` and `spec/unbounded_log.rs` are about 2,000 lines each; deterv's small modules suit Verus better.
+- VNR's large files: `exec/log.rs` and `spec/unbounded_log.rs` are about 2,000 lines each; DeTx's small modules suit Verus better.
 - Empty `implements_X() -> true` theorems without traits whose proof functions carry the content.
-- Mapping comments to an earlier implementation; VNR's Dafny cross-references serve its port, not deterv.
+- Mapping comments to an earlier implementation; VNR's Dafny cross-references serve its port, not DeTx.

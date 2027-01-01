@@ -21,7 +21,7 @@ mod pes;
 #[path = "support/workload.rs"]
 mod workload;
 
-use deterv::unverified;
+use detx::unverified;
 
 // Every runtime in this binary uses jemalloc.
 // The dispatcher allocates task state, and worker threads free it.
@@ -44,11 +44,9 @@ use std::process;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use opt::{
-    run_round_block_stm, run_round_unverified_optimistic, run_round_verified_optimistic,
-};
-use pes::run_round_verified;
 use harness::Reader;
+use opt::{run_round_block_stm, run_round_unverified_optimistic, run_round_verified_optimistic};
+use pes::run_round_verified;
 use workload::{
     calibrate_spin_iters, calibrated_work, die, generate_workload, measure_work, median_stats,
     poisson_arrivals, spin_until, summarize, CachePadded, Completion, Dist, RoundStats,

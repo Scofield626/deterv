@@ -1,4 +1,4 @@
-# Plan: a Tokenized Version-GSM for DeterV (IronSync/NR-style binding)
+# Plan: a Tokenized Version-GSM for DeTx (IronSync/NR-style binding)
 
 > The [archive index](README.md) maps the former controller files to current modules.
 > Historical design or plan.
@@ -6,7 +6,7 @@
 
 **Status:** design plan (not yet implemented).
 **Date:** 2026-06-04.
-**Goal:** replace DeterV's hand-assembled abstract head + `GhostVarAuth`/
+**Goal:** replace DeTx's hand-assembled abstract head + `GhostVarAuth`/
 `AtomicInvariant` per-object machinery with a single **tokenized state machine**
 whose abstract state *is* the version map, so the executable holds *generated
 shards* of that state. This makes the runtime↔middle-layer connection structural
@@ -153,7 +153,7 @@ ______________________________________________________________________
   `concurrent_refinement.rs`) as the per-transition obligation
   `commit-step ⟹ one advance_head step`, instantiated *at each `commit(obj)`*.
   That is the commuting square, now ranging over actual transitions. No Layer-3 /
-  `r_points` machinery (DeterV has no future-dependent linearization point).
+  `r_points` machinery (DeTx has no future-dependent linearization point).
 - **Completeness stays honest.** Per-object confluence (version = `INITIAL +`
   commit count, schedule-independent) is the *verified* core and needs no
   whole-run witness. "All intended tasks committed" remains the trusted

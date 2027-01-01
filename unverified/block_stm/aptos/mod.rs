@@ -1,5 +1,5 @@
 //! Aptos v1 source bindings. Algorithm bodies are generated from the pinned checkout.
-//! Upstream names stay private to this module; DeterV exposes its own typed interface.
+//! Upstream names stay private to this module; DeTx exposes its own typed interface.
 macro_rules! upstream {
     ($name:ident) => {
         // Keep upstream code and tests unchanged, including their lint conventions.
@@ -33,7 +33,7 @@ pub(super) mod block_executor {
 }
 
 pub(super) mod error {
-    // DeterV has no VMStatus dependency. Preserve invariant failures as fatal messages.
+    // DeTx has no VMStatus dependency. Preserve invariant failures as fatal messages.
     #[derive(Debug)]
     pub struct PanicError(pub String);
 
