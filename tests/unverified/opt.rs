@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use deterv::unverified::opt::{EpochError, OptimisticRuntime, ReadView};
-use deterv::unverified::{CommitStore, ObjId, OptimisticCommitStore, TaskID};
+use detx::unverified::opt::{EpochError, OptimisticRuntime, ReadView};
+use detx::unverified::{CommitStore, ObjId, OptimisticCommitStore, TaskID};
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
 

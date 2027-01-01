@@ -541,7 +541,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "deterv"
+name = "detx"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -564,13 +564,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "deterv-move"
+name = "detx-move"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytes",
  "clap",
- "deterv",
+ "detx",
  "legacy-move-compiler",
  "move-binary-format",
  "move-compiler-v2",

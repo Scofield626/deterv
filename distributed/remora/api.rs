@@ -1,4 +1,4 @@
-//! Remora's stateful messages, transaction, and object store with deterv's types.
+//! Remora's stateful messages, transaction, and object store with DeTx's types.
 use std::collections::BTreeMap;
 
 use dashmap::DashMap;

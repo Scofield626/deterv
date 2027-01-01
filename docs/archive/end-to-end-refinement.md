@@ -1,4 +1,4 @@
-# DeterV End-to-End Refinement Plan (modeled on verified-node-replication)
+# DeTx End-to-End Refinement Plan (modeled on verified-node-replication)
 
 > This plan records a previous proof of refinement. See the [archive index](README.md) for the former module names.
 > The [current result](../../README.md#how-verification-works) uses the [runtime contract](../../framework/spec/runtime.rs) and the [pessimistic implementation of `finish`](../../verified/pes/liveness.rs).
@@ -7,7 +7,7 @@
 isolated premise (the runtime↔log correspondence). See
 [Implementation outcome](#implementation-outcome).
 **Date:** 2026-06-03 (plan); 2026-06-04 (outcome appended)
-**Scope:** restructure DeterV's global-refinement proof so that
+**Scope:** restructure DeTx's global-refinement proof so that
 "concurrent runtime ⇒ `sequential_execution(log)`" is *mechanized*, following
 NR's end-to-end *composed* refinement methodology.
 
@@ -86,7 +86,7 @@ refines to the trusted `AsynchronousSingleton`.
 
 ______________________________________________________________________
 
-## Step 2 — Audit of DeterV's current proof (findings confirmed/corrected)
+## Step 2 — Audit of DeTx's current proof (findings confirmed/corrected)
 
 Files read: `framework/{refinement,types,sequential_model,boundary,concurrent_ghost,concurrent_boundary,concurrent_refinement,store}.rs`,
 `verified/pes/{authority_protocol,authority_cell,state,task}.rs`,
@@ -182,19 +182,19 @@ concentrated at the `external_body` boundaries above (consistent with
 
 ______________________________________________________________________
 
-## Step 3 — NR ↔ DeterV map and the gap
+## Step 3 — NR ↔ DeTx map and the gap
 
-| NR artifact | File:line | DeterV counterpart | File:line | Notes |
+| NR artifact | File:line | DeTx counterpart | File:line | Notes |
 |---|---|---|---|---|
-| Trusted top spec `AsynchronousSingleton` | `lib.rs:547-608` | `sequential_execution(log)` / `ExecutionState` | `sequential_model.rs:35-131` | DeterV's "linearizable spec" is the pure sequential fold — *not* a state machine |
-| Intermediate `SimpleLog` SM (plain, labeled) | `simple_log.rs:64` | `head: Map<ObjId,SeqNum>` evolved by `advance_head` + `DepState` projection | `boundary.rs:27-37`, `types.rs:101-104`, `refinement.rs:25-27` | DeterV's intermediate plays SimpleLog's *role* but is a **spec fn / projection, not a stepped instance** |
-| Global protocol SM `UnboundedLog` (tokenized) whose behavior is refined | `src/spec/unbounded_log.rs` (referenced `lib.rs:247`) | **none** | — | **DeterV has no stepped global protocol SM.** |
+| Trusted top spec `AsynchronousSingleton` | `lib.rs:547-608` | `sequential_execution(log)` / `ExecutionState` | `sequential_model.rs:35-131` | DeTx's "linearizable spec" is the pure sequential fold — *not* a state machine |
+| Intermediate `SimpleLog` SM (plain, labeled) | `simple_log.rs:64` | `head: Map<ObjId,SeqNum>` evolved by `advance_head` + `DepState` projection | `boundary.rs:27-37`, `types.rs:101-104`, `refinement.rs:25-27` | DeTx's intermediate plays SimpleLog's *role* but is a **spec fn / projection, not a stepped instance** |
+| Global protocol SM `UnboundedLog` (tokenized) whose behavior is refined | `src/spec/unbounded_log.rs` (referenced `lib.rs:247`) | **none** | — | **DeTx has no stepped global protocol SM.** |
 | Guard/transport protocols `CyclicBuffer`, `FlatCombiner` (tokenized) | `src/spec/{cyclicbuffer,flat_combiner}.rs` | `AuthorityProtocol` (tokenized one-shot handoff) | `authority_protocol.rs:49-189` | **Correct alignment:** `AuthorityProtocol` ↔ NR *guard* protocols, **not** `UnboundedLog`. It guards permit handoff; it is not the global linearization SM. |
 | `interp` + `refinement_next` (forward sim) | `unbounded_log_refines_simplelog.rs:51-66` | **L1** `lemma_advance_write_permits_refines_head` | `concurrent_refinement.rs:21-60` | L1 is the per-batch "one task's commits = one `advance_head`" step — the analogue of `interp`/`refinement_next`'s *step* obligation, but only for the version map |
-| `exists_equiv_behavior` / `behavior_equiv` / `r_points` (trace refinement) | `linearization.rs:50-181`, `lib.rs:674-699` | **L2** `lemma_inductive_n_tasks` / `lemma_trace_matches_prefix` | `refinement.rs:299-384` | DeterV's "iterate the step along the log" — but **with no `behavior_equiv` and no `r_points`** |
+| `exists_equiv_behavior` / `behavior_equiv` / `r_points` (trace refinement) | `linearization.rs:50-181`, `lib.rs:674-699` | **L2** `lemma_inductive_n_tasks` / `lemma_trace_matches_prefix` | `refinement.rs:299-384` | DeTx's "iterate the step along the log" — but **with no `behavior_equiv` and no `r_points`** |
 | `implements_*` composition by trait+witness type-check | `lib.rs:66-96` | **none** (no top theorem that takes only runtime facts) | — | `theorem_deterministic_execution` still has undischarged hypotheses |
 
-### Why DeterV needs NO `behavior_equiv` / linearization-point recursion — CONFIRMED
+### Why DeTx needs NO `behavior_equiv` / linearization-point recursion — CONFIRMED
 
 NR needs `r_points` because read operations have a **future-dependent
 linearization point** (a read can be answered at any version between dispatch
@@ -202,7 +202,7 @@ and the current tail, `simple_log.rs:178-191`); the choice is only resolvable by
 looking at the rest of the behavior, hence the backward recursion in
 `exists_equiv_behavior_rec` (`linearization.rs:50-181`).
 
-DeterV has **no such freedom**: the serialization order is *fixed a priori by
+DeTx has **no such freedom**: the serialization order is *fixed a priori by
 the input log* (`Seq<Transaction>`, `sequential_model.rs:26-29`). The committed
 version of an object is a *deterministic function of how many log transactions
 wrote it* — there is no in-flight read whose linearization point floats, and no
@@ -210,13 +210,13 @@ choice of where an update lands. Equivalently: writes to **distinct** objects
 commute (`advance_head` is per-object pointwise, `boundary.rs:27-37`), and
 writes to the **same** object are forced into version order by the one-shot
 handoff (see crux below). Therefore the "behavior" collapses to a single
-canonical order (the log), and DeterV needs only a *forward, per-prefix* step
+canonical order (the log), and DeTx needs only a *forward, per-prefix* step
 lemma (L2, already written) — **no bisimulation, no `r_points`, no
 `behavior_equiv`.** This plan deliberately introduces none of that machinery.
 
 ### The gap, in one paragraph
 
-DeterV has a real mechanized bottom (per-object `GhostVarAuth` increments under
+DeTx has a real mechanized bottom (per-object `GhostVarAuth` increments under
 `AtomicInvariant` via `commit_one`, serialized by the inductive
 `AuthorityProtocol` tokenized SM and `WritePermitList::wf` exclusivity) and a
 real mechanized top half (L2: any `valid_execution_trace` of a well-formed log
@@ -245,7 +245,7 @@ sequence and (b) package the live authorities into a final `DepState`.**
 
 Reasons:
 
-1. **DeterV already has the stepped machines it needs, at the right
+1. **DeTx already has the stepped machines it needs, at the right
    granularity.** Per object, the `GhostVarAuth<SeqNum>` inside `ObjInvariant`
    *is* a monotone counter SM, and `AuthorityProtocol` *is* the tokenized
    handoff SM that linearizes commits to that counter. A new global SM would be
@@ -254,7 +254,7 @@ Reasons:
    construction (the sequential model *reuses* `advance_head`,
    `sequential_model.rs:112-116`). NR needed a *distinct* `SimpleLog` because its
    reference spec (`AsynchronousSingleton`) was genuinely different from its
-   protocol (`UnboundedLog`); DeterV's reference spec and ghost step are already
+   protocol (`UnboundedLog`); DeTx's reference spec and ghost step are already
    the same `advance_head`, so the abstraction function is the identity-like
    projection `abstraction` (`refinement.rs:25-27`) and a forward-sim SM buys
    nothing.
@@ -298,7 +298,7 @@ one `AuthorityCell` per slot `(obj, v)`:
 
 **The key move that avoids interleaving reasoning entirely.** Rather than try
 to observe a *global* interleaving and prove it is a valid trace, exploit two
-order-independence facts that DeterV already has:
+order-independence facts that DeTx already has:
 
 - **Cross-object commutativity:** `advance_head` is pointwise per object
   (`boundary.rs:27-37`); the final `head[obj]` depends only on the multiset of
@@ -468,7 +468,7 @@ Each phase: concrete edits · NR analogue · feasibility/risk.
   `sequential_model.rs` (induction reusing `lemma_sequential_step_get_version`,
   `sequential_model.rs:153`). Pure spec/proof, no runtime changes.
 - *NR analogue:* `compute_nrstate_at_version` lemmas (`simple_log.rs:323`).
-- *Risk:* low; standard `Seq` induction (DeterV already has the take/push
+- *Risk:* low; standard `Seq` induction (DeTx already has the take/push
   idioms, `refinement.rs:219-290`).
 
 **Phase 1 — Call L1 at the commit site; accumulate per-task step facts (medium).**

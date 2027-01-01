@@ -1,14 +1,14 @@
-//! Move entry functions executed through DeterV's tracked resource view.
+//! Move entry functions executed through DeTx's tracked resource view.
 //! This workload supplies trusted arguments, immutable modules, and no native functions or gas fees.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use deterv::unverified::block_stm::{
+use detx::unverified::block_stm::{
     AttemptError, AttemptResult, BlockStmExecutor, BlockStmReadView, ReadError,
 };
-use deterv::unverified::{CommitStore, ObjId, TaskID};
+use detx::unverified::{CommitStore, ObjId, TaskID};
 use move_binary_format::errors::{Location, PartialVMError, PartialVMResult, VMResult};
 use move_core_types::{
     account_address::AccountAddress,
@@ -165,7 +165,7 @@ impl BlockStmExecutor<MoveStore> for MoveExecutor {
             interrupted: RefCell::new(None),
         };
         let result = self.execute_move(txn, &resolver);
-        // Move wraps resolver errors. Preserve DeterV's interruption instead of reporting a Move abort.
+        // Move wraps resolver errors. Preserve DeTx's interruption instead of reporting a Move abort.
         if let Some(error) = resolver.interrupted.into_inner() {
             return Err(AttemptError::Dependency(error));
         }

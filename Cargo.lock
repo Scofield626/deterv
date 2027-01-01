@@ -141,7 +141,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "deterv"
+name = "detx"
 version = "0.1.0"
 dependencies = [
  "anyhow",

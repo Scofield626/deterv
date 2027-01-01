@@ -1,6 +1,6 @@
-# DeterV
+# DeTx
 
-DeterV is a verification framework for deterministic parallel systems, built with [Verus](https://github.com/verus-lang/verus).
+DeTx is a verification framework for deterministic parallel systems, built with [Verus](https://github.com/verus-lang/verus).
 It supports two main design categories, **pessimistic (schedule–execute)** and **optimistic (execute–validate)**.
 
 - In a **pessimistic** design, tasks declare which objects they will access. Before running, each task waits for earlier tasks that access the same objects.
@@ -19,7 +19,7 @@ Each design category has a verified implementation and a plain Rust implementati
 
 `unverified/block_stm/` adds a sequential reference runner and an Aptos Block-STM integration.
 
-`lib.rs` exposes the Rust runtimes under `deterv::unverified` and the Remora port under `deterv::distributed::remora`.
+`lib.rs` exposes the Rust runtimes under `detx::unverified` and the Remora port under `detx::distributed::remora`.
 The standalone DeterRt crate runs tasks locally or across workers. Its remote backend uses Remora's TCP transport.
 `verify.rs` loads the framework, both verified runtimes, and the [top-level theorems](theorems.rs).
 The [repository guide](docs/architecture.md) maps the modules, tests, and benchmarks.

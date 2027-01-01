@@ -35,7 +35,7 @@ impl WorkerPool {
             let receiver = receiver.clone();
             let work_available = pool.work_available.clone();
             let worker = thread::Builder::new()
-                .name(format!("deterv-worker-{index}"))
+                .name(format!("detx-worker-{index}"))
                 .spawn(move || {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .build()

@@ -2,17 +2,17 @@
 
 CortenMM (SOSP '25, [paper](https://zhou-diyu.github.io/files/cortenmm-sosp25.pdf)) is the memory manager of the Asterinas kernel.
 It verifies in Verus the code that locks and edits page tables.
-This note records how its proof is layered (the paper's Fig. 10 and §5), how the code implements each layer, what the code leaves open, and what deterv should take from it.
+This note records how its proof is layered (the paper's Fig. 10 and §5), how the code implements each layer, what the code leaves open, and what DeTx should take from it.
 
 Sources: the artifact [TELOS-syslab/CortenMM-Artifact](https://github.com/TELOS-syslab/CortenMM-Artifact) at `604592d` (12 November 2025), and upstream [asterinas/vostd](https://github.com/asterinas/vostd) at `2f0e256`.
-Paths are relative to the artifact's `verification/` directory unless they start with a deterv directory, `cortenmm-rw/` (the artifact's kernel), or `ostd/` (vostd).
+Paths are relative to the artifact's `verification/` directory unless they start with a DeTx directory, `cortenmm-rw/` (the artifact's kernel), or `ostd/` (vostd).
 We read the code but did not run the proofs, which need a patched Verus and Rust 1.88.
 
 **In short:** CortenMM splits its proof at the transactional interface.
 Locking a range gets a concurrency proof: a protocol state machine refines a spec with only `lock`, `unlock`, and `no_op`, whose invariant says that locked subtrees of different cores are disjoint.
 The operations on a locked range get sequential proofs, which use what the lock returns: the cursor's protocol state and each locked page's tokens and entry permissions.
 Both lock protocols (readers-writer and RCU) refine the same small spec.
-deterv should adopt one small top machine for its backends, a composed refinement theorem, one interface step that hands the executor's proof its token, and stale copies modelled as ghost state.
+DeTx should adopt one small top machine for its backends, a composed refinement theorem, one interface step that hands the executor's proof its token, and stale copies modelled as ghost state.
 It should not copy the separate verification port of the code, per-variant copies of specs and proofs, or trusted items left out of the architecture figure.
 
 ## 1. The architecture in Fig. 10
@@ -84,9 +84,9 @@ The code reads the flag after locking a page and retries if it is set (`try_trav
 - **A port, not the kernel** (§5.3). The proven code is a Verus copy, matched to the kernel by hand. The kernel's page lock is `BravoPfqRwLock`, a BRAVO lock over a phase-fair queue lock whose writers queue on an MCS lock (`cortenmm-rw/ostd/src/mm/page_table/node/`). The copy uses vstd's readers-writer lock machine plus `real_rc`, and its reader path retries on a `real_rc` overflow that a comment calls "unnecessary".
 - **Upstream has the functional column.** vostd verifies OSTD itself (`ostd/src` beside `ostd/specs`). Its page table has a functional view, a set of mappings, and `map` ensures `new_view == old_view.map_spec(..)`. Its `lock_range` ends in `assume`s, with the comment: "the details of the locking mechanism being admitted here are superseded by the CortenMM version. They should be merged, first at the spec level, then the code." Its page-table code still has 21 `external_body` and 3 `assume`. The locking column is proved in the artifact and the functional column upstream; no single proof contains both.
 
-## 4. The same layers in deterv
+## 4. The same layers in DeTx
 
-| CortenMM | deterv today |
+| CortenMM | DeTx today |
 |---|---|
 | Atomic Spec | `DeterministicRuntime::finish`: results and final state equal sequential execution in log order (`framework/spec/runtime.rs`) |
 | Atomic Tree Spec | `ObjectVersion` (`framework/gsm.rs`), one instance per object, and `AuthorityProtocol` (`verified/pes/authority_protocol.rs`), one per (object, version) |
@@ -96,11 +96,11 @@ The code reads the flag after locking a page and retries if it is set (`try_trav
 | rw and adv refining one Atomic Spec | `verified/pes` and `verified/opt` implementing `DeterministicRuntime`; deterrt's `LocalVdp` and `RemoteVdp` implementing `VersionedDependencyPassing` |
 | Trusted lock and RCU specs | Tokio notification, the worker pool, and, for Remora, the network |
 
-deterv proves no refinement between state machines.
+DeTx proves no refinement between state machines.
 Its top claim is a contract on an executable function, proved from a ghost history.
 The steps below apply when deterrt, or the Remora backend, gets a proof.
 
-## 5. What deterv should adopt
+## 5. What DeTx should adopt
 
 **D1. One small top machine for both backends.**
 State deterrt's safety claim as a VerusSync machine with a few transitions, whose invariant is the claim, for example one holding the initial state, the planner's log, and the log prefixes each worker knows.
@@ -129,14 +129,14 @@ Check the received version against the ghost map after the read, as CortenMM rea
 
 **D6. Choose ghost identities that make relations arithmetic.**
 Preorder `NodeId`s turn ancestry into range checks.
-deterv's versions already count accesses.
+DeTx's versions already count accesses.
 In deterrt's model, record a known log prefix by its length in one ghost log, so "attested by a prefix" is an inequality and not a relation between sequences.
 
-## 6. What deterv should not copy
+## 6. What DeTx should not copy
 
 **X1. A separate port for verification.**
 CortenMM's proven lock differs from the kernel's, and it adds a counter and a loop for the proof.
-deterv's verified runtimes are the runtimes; deterrt should become verified code, not gain a Verus copy.
+DeTx's verified runtimes are the runtimes; deterrt should become verified code, not gain a Verus copy.
 
 **X2. Per-variant copies of specs and proofs.**
 Fig. 10 shows one Atomic Spec and one `RCursor`; the code has one of each per lock protocol.
@@ -145,4 +145,4 @@ The cursor proofs are 2,020 lines for rw and 5,782 for RCU, and the RCU `map` al
 A reviewer must diff files to learn that both variants prove the same claim.
 
 **X3. Trusted items the architecture figure leaves out.**
-deterv lists its trusted items in [verus-tcb.md](../verus-tcb.md) and counts them with `scripts/verus-line-count.sh`; keep doing so for each new layer, and mark them in any figure of the proof.
+DeTx lists its trusted items in [verus-tcb.md](../verus-tcb.md) and counts them with `scripts/verus-line-count.sh`; keep doing so for each new layer, and mark them in any figure of the proof.

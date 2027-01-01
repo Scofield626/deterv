@@ -8,7 +8,7 @@ Choose the build entry point first, then the design category.
 | [`verify.rs`](../verify.rs) for Verus | [`verified/pes/`](../verified/pes/) | [`verified/opt/`](../verified/opt/) | [Framework](../framework/), [pool contracts](../verified/pool.rs), [theorems](../theorems.rs) |
 | [`lib.rs`](../lib.rs) for Cargo | [`unverified/pes/`](../unverified/pes/) | [`unverified/opt/`](../unverified/opt/) | [Rust types](../unverified/types.rs), [worker errors](../unverified/worker_error.rs), [Block-STM adapter](../unverified/block_stm/) |
 
-The Rust API exposes `deterv::unverified::{pes, opt, block_stm}`.
+The Rust API exposes `detx::unverified::{pes, opt, block_stm}`.
 Both builds use [`shared/`](../shared/) for Rust storage traits, hashing, and worker threads.
 The [scripts](../scripts/) compile tests and benchmarks against these same runtime modules.
 [`build.rs`](../build.rs) checks the [pinned Aptos sources](unverified-runtime.md#pinned-aptos-source) when the `aptos-block-stm` feature is enabled.
@@ -101,7 +101,7 @@ A file-level `verus::trusted` attribute marks wholly trusted files. `scripts/ver
 
 ### Distributed execution
 
-[`distributed/remora/`](../distributed/remora/) implements the Remora protocol under `deterv::distributed::remora`.
+[`distributed/remora/`](../distributed/remora/) implements the Remora protocol under `detx::distributed::remora`.
 The [primary](../distributed/remora/primary/) assigns object versions and sends transactions to [proxies](../distributed/remora/proxy/), which fetch inputs and execute transactions.
 
 [`distributed/deterrt/`](../distributed/deterrt/) is a separate Rust crate that runs the same task lifecycle locally or across workers.

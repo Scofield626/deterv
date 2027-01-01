@@ -4,19 +4,19 @@ Anvil ([anvil-verifier/anvil](https://github.com/anvil-verifier/anvil), read at
 commit `e83ea0f`, 12 October 2026) verifies Kubernetes controllers in Verus.
 Its proofs use [verus-tla](https://github.com/anvil-verifier/verus-tla), a TLA
 embedding in Verus. This note records the coding and proof patterns Anvil uses
-most, what they cost, and which of them deterv should adopt for the Remora
+most, what they cost, and which of them DeTx should adopt for the Remora
 protocol and for liveness.
 
 **In short:** Anvil writes each controller as a step function and proves the
 executable step equal to a spec step, so all temporal reasoning stays on the
 spec. The environment (API server, network, faults, scheduling) is a trusted
-state machine. deterv can reuse the step shape and the equality proof when it
+state machine. DeTx can reuse the step shape and the equality proof when it
 connects the Remora port to the protocol model of PR #163. It should not reuse
 Anvil's phased temporal-logic liveness proofs, which take 4,000 to 10,300
 lines per controller.
 
 Paths below are relative to the Anvil repository unless they start with a
-deterv directory. `distributed/protocol/` exists only on the branches of
+DeTx directory. `distributed/protocol/` exists only on the branches of
 PRs #162 and #163.
 
 ## 1. What Anvil proves
@@ -210,7 +210,7 @@ directory. Its lemmas carry long `requires` lists: the first lemma of
 VReplicaSet's `proof/liveness/terminate.rs` has 24 `spec.entails(..)`
 hypotheses, and the file has 178 such lines.
 
-## 5. What deterv should adopt
+## 5. What DeTx should adopt
 
 **A1. Prove each Remora port handler equal to one protocol transition.** The
 `Cluster` machine in `distributed/protocol/machine.rs` (PR #163) has one
@@ -228,7 +228,7 @@ resource at a time. Both Remora hosts share state across Tokio tasks
 (`DashMap` with `tokio::spawn` in `primary/shared_obj_txn_forwarder.rs` and
 `proxy/node.rs`), and `Cluster` is a plain `state_machine!`. Shared state needs
 a tokenized machine whose steps refine `Cluster`, so that each handler takes
-one step atomically. Execution on a proxy keeps deterv's permit proofs. Anvil
+one step atomically. Execution on a proxy keeps DeTx's permit proofs. Anvil
 has no concurrency inside a host to learn from here.
 
 **A2. Write down the networking code's duties.** C3 states on a model action
@@ -248,10 +248,10 @@ host's volatile state, keep its monotone counters, and stay enabled while
 safety is proved. The flag and disable action of P2 matter only for liveness.
 
 **A4. Test trusted models against the real system.** C6 suggests a check for
-deterv's trusted store and pool contracts (`docs/verus-tcb.md`). Write an
+DeTx's trusted store and pool contracts (`docs/verus-tcb.md`). Write an
 executable model, prove it equal to the spec contract, and run it beside the
 real store on the same inputs. Anvil's version compares only success or
-failure; comparing returned values would test more. deterv's mutation tests
+failure; comparing returned values would test more. DeTx's mutation tests
 (`tests/mutations/`) show that each specification rejects broken code. Anvil
 has no counterpart.
 
@@ -270,7 +270,7 @@ speculation once with no concurrent commit
 (`verified/opt/validator.rs`, `accept_speculation`), and PR #155
 proves its `finish` live without a fairness assumption on retries.
 
-## 6. What deterv should not copy
+## 6. What DeTx should not copy
 
 - **Phased liveness proofs.** P6's `spec_before_phase_n`, fuel, and stability lemmas
   follow from the TLA embedding. First-order runs (A5) do not need them.
@@ -278,7 +278,7 @@ proves its `finish` live without a fairness assumption on retries.
   the machine's invariant holds at every step of a run. Lemmas then use the
   single fact `inv(run(i))` instead of P6's lists of `spec.entails(always(..))`.
 - **Type erasure.** C4's `uninterp` `marshal`/`unmarshal` adds one trusted
-  lemma per state type. deterv's generic `Cluster<V, R>` needs none.
-- **A higher solver limit.** deterv verifies at Verus's default `rlimit` of 10.
+  lemma per state type. DeTx's generic `Cluster<V, R>` needs none.
+- **A higher solver limit.** DeTx verifies at Verus's default `rlimit` of 10.
   Anvil's CI limit of 100, with 45 per-lemma overrides on top, lets slow
   proofs pass CI.

@@ -1,7 +1,7 @@
 # How verified-node-replication (NR) Connects Its Refinement Layers
 
 **Scope:** how NR proves "the executable refines the linearizable spec" by stacking
-three machines and connecting adjacent layers. NR-only; no DeterV.
+three machines and connecting adjacent layers. NR-only; no DeTx.
 **Source:** `~/verified-node-replication/verified-node-replication/src/`. All
 claims are anchored to `file:line` as read on 2026-06-04.
 

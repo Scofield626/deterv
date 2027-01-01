@@ -1,4 +1,4 @@
-# DeterV documentation
+# DeTx documentation
 
 Start with the [quick start](../README.md#quick-start) to run the code or the [repository guide](architecture.md) to find a module, test, or benchmark.
 
@@ -23,5 +23,5 @@ Run it from the repository root with `verus docs/tutorial/sequential_exec.rs --n
 
 - [Verus projects](references/verus-projects.md) and [proof patterns](references/verus-patterns.md) collect examples from verified systems.
 - The [IronKV](references/ironkv-refinement.md) and [Node Replication](references/node-replication-refinement.md) studies explain two approaches to refinement.
-- Notes on [Anvil](references/anvil-lessons.md), [CortenMM](references/cortenmm-lessons.md), and [Verified Node Replication](references/vnr-lessons.md) discuss how their techniques apply to DeterV.
+- Notes on [Anvil](references/anvil-lessons.md), [CortenMM](references/cortenmm-lessons.md), and [Verified Node Replication](references/vnr-lessons.md) discuss how their techniques apply to DeTx.
 - The [archive](archive/README.md) preserves earlier designs, progress reports, and TeX fragments. Its retired modules, counts, and theorem names describe earlier revisions.

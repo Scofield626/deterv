@@ -79,7 +79,7 @@ where
             }
             scheduler.queueing_commits_mark_done();
         }
-        // Upstream materializes outputs and revalidates here; DeterV only drains commit notifications.
+        // Upstream materializes outputs and revalidates here; DeTx only drains commit notifications.
         // Accepted batches stay in data for store application after all workers finish.
         while scheduler.pop_from_commit_queue().is_ok() {}
         task = match task {
