@@ -1,0 +1,207 @@
+# expect: verified/opt/validator.rs: invariant not satisfied at end of loop body
+# clause: key_set(written@) == epoch_local_committed.values().dom()
+# control: complete_write_set
+diff --git a/verified/opt/validation.rs b/verified/opt/validation.rs
+--- a/verified/opt/validation.rs
++++ b/verified/opt/validation.rs
+@@ -4,6 +4,7 @@
+ //! Repeated reads are checked separately; an absent object is stale only once a commit writes it.
+ //! The validator retries a stale execution before applying its writes.
+ #![verifier::deprecated_postcondition_mut_ref_style(true)]
++use super::spec::read_set as key_set;
+ use crate::framework::store::{Optimistic, OptimisticCommitStore, StoreHandle};
+ use crate::framework::types::*;
+ use vstd::prelude::*;
+@@ -15,11 +16,29 @@
+     forall|i: int| 0 <= i < reads.len() ==> !written.contains_key(#[trigger] reads[i])
+ }
+ 
++fn recorded(written: &Vec<ObjId>, object: &ObjId) -> (found: bool)
++    ensures
++        found == key_set(written@).contains(*object),
++{
++    for key in iter: written.iter()
++        invariant
++            forall|j: int| 0 <= j < iter.index() ==> #[trigger] written@[j] != *object,
++    {
++        if key.id == object.id {
++            return true;
++        }
++    }
++    false
++}
++
+ /// Check the full read sequence, stopping at the first stale read.
+ pub(super) fn validate_reads<S: OptimisticCommitStore>(
+     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
++    written: &Vec<ObjId>,
+     reads: &Vec<ObjId>,
+ ) -> (valid: bool)
++    requires
++        key_set(written@) == old(epoch_local_committed).values().dom(),
+     ensures
+         valid == reads_unwritten(reads@, epoch_local_committed.values()),
+         epoch_local_committed.values() == old(epoch_local_committed).values(),
+@@ -27,12 +46,13 @@
+     for object in iter: reads.iter()
+         invariant
+             epoch_local_committed.values() == old(epoch_local_committed).values(),
++            key_set(written@) == epoch_local_committed.values().dom(),
+             forall|j: int|
+                 0 <= j < iter.index() ==> !epoch_local_committed.values().contains_key(
+                     #[trigger] reads@[j],
+                 ),
+     {
+-        if epoch_local_committed.contains(object) {
++        if recorded(written, object) {
+             return false;
+         }
+     }
+diff --git a/verified/opt/validator.rs b/verified/opt/validator.rs
+--- a/verified/opt/validator.rs
++++ b/verified/opt/validator.rs
+@@ -1,6 +1,6 @@
+ //! Join, validate, retry, and commit speculative executions in input order.
+ use super::commit_progress::attempts;
+-use super::spec::{committed_executions, history_of, traced_task_of};
++use super::spec::{committed_executions, history_of, read_set as key_set, traced_task_of};
+ use super::speculation::{initial, speculate, Attempt, Speculation};
+ use super::validation::{reads_unwritten, validate_reads};
+ use super::workers::{merge_exclusive, submit_epoch};
+@@ -53,6 +53,9 @@
+     // Submit all tasks before committing, so workers speculate while the validator commits.
+     let jobs = submit_epoch(store, pool, tasks);
+     let mut failure = None;
++    // Maintain a separate list for conflict detection. The buffer still receives every write.
++    let mut written = Vec::new();
++    assert(key_set(written@) =~= epoch_local_committed.values().dom());
+ 
+     let tracked committed = Seq::tracked_empty();
+     let mut prefix = EpochOutput { results: Vec::new(), committed: Tracked(committed) };
+@@ -73,11 +76,14 @@
+                 ),
+             // Only a panic records a failure.
+             all_ok(tasks@) ==> failure is None,
++            key_set(written@) == epoch_local_committed.values().dom(),
+             prefix.wf(tasks@, store, epoch_local_committed),
+     {
+         let joined = job.join();
+         if failure.is_none() {
+-            failure = prefix.commit_next(joined, store, epoch_local_committed, Ghost(tasks@)).err();
++            failure = prefix.commit_next(
++                joined, store, epoch_local_committed, &mut written, Ghost(tasks@),
++            ).err();
+         }
+     }
+     if let Some(error) = failure {
+@@ -113,9 +119,11 @@
+         joined: Result<Attempt<T, S::Value, R>, String>,
+         store: &StoreHandle<S, Optimistic>,
+         epoch_local_committed: &mut StoreHandle<S, Optimistic>,
++        written: &mut Vec<ObjId>,
+         Ghost(tasks): Ghost<Seq<T>>,
+     ) -> (out: Result<(), String>)
+         requires
++            key_set(old(written)@) == old(epoch_local_committed).values().dom(),
+             old(self).results.len() < tasks.len(),
+             old(self).wf(tasks, store, old(epoch_local_committed)),
+             // The speculation belongs to the next input task, which a retry invokes again.
+@@ -128,6 +136,7 @@
+             joined is Ok && task_ok(tasks[old(self).results.len() as int]) ==> out is Ok,
+             // A successful step commits one more task.
+             out is Ok ==> self.results.len() == old(self).results.len() + 1,
++            key_set(written@) == epoch_local_committed.values().dom(),
+             self.wf(tasks, store, epoch_local_committed),
+     {
+         // Validate the joined speculation, retrying once if its reads are stale.
+@@ -137,6 +146,7 @@
+             joined,
+             store,
+             epoch_local_committed,
++            written,
+             Ghost(tasks[i as int]),
+         ) {
+             Ok(speculation) => speculation,
+@@ -145,7 +155,7 @@
+ 
+         // Apply the accepted execution's writes to the epoch-local committed store.
+         let Speculation { writes, result, execution, .. } = speculation;
+-        commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
++        commit_writes(Ghost(*store), epoch_local_committed, written, i as TaskId, writes);
+ 
+         // One abstract step: append its trace; lemma_append keeps (I1) and (I2).
+         proof {
+@@ -168,9 +178,11 @@
+     joined: Result<Attempt<T, S::Value, R>, String>,
+     store: &StoreHandle<S, Optimistic>,
+     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
++    written: &Vec<ObjId>,
+     Ghost(task): Ghost<T>,
+ ) -> (out: Result<Speculation<T, S::Value, R>, String>)
+     requires
++        key_set(written@) == old(epoch_local_committed).values().dom(),
+         joined matches Ok(joined) ==> initial::<S, T, R>(joined, task, store.values()),
+     ensures
+         epoch_local_committed.values() == old(epoch_local_committed).values(),
+@@ -194,13 +206,21 @@
+         Ok((_, None)) => return Err("speculation callback panicked".to_string()),
+         Err(error) => return Err(error),
+     };
+-    if validate_reads(epoch_local_committed, &speculation.reads) {
++    if validate_reads(epoch_local_committed, written, &speculation.reads) {
+         return Ok(speculation);
+     }
+     match speculate(store, Some(epoch_local_committed), callback) {
+         (_, Some(replacement)) => Ok(replacement),
+         (_, None) => Err("retry callback panicked".to_string()),
+     }
++}
++
++fn record_key(written: &mut Vec<ObjId>, object: ObjId)
++    ensures
++        key_set(written@) == key_set(old(written)@).insert(object),
++{
++    broadcast use vstd::seq_lib::lemma_seq_contains_after_push;
++    written.push(object);
+ }
+ 
+ /// Apply writes in order to `epoch_local_committed`, so the last write to an object wins.
+@@ -208,10 +228,14 @@
+ fn commit_writes<S: OptimisticCommitStore>(
+     Ghost(store): Ghost<StoreHandle<S, Optimistic>>,
+     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
++    written: &mut Vec<ObjId>,
+     task_id: TaskId,
+     writes: Vec<(ObjId, S::Value)>,
+ )
+-    ensures
++    requires
++        key_set(old(written)@) == old(epoch_local_committed).values().dom(),
++    ensures
++        key_set(written@) == epoch_local_committed.values().dom(),
+         store.layered_values(epoch_local_committed) == apply_writes(
+             store.layered_values(old(epoch_local_committed)),
+             writes@,
+@@ -219,8 +243,11 @@
+ {
+     broadcast use vstd::seq_lib::group_seq_properties;
+ 
++    let mut first = true;
+     for write in iter: writes.into_iter()
+         invariant
++            first == (iter.index() == 0),
++            key_set(written@) == epoch_local_committed.values().dom(),
+             store.layered_values(epoch_local_committed) == apply_writes(
+                 store.layered_values(old(epoch_local_committed)),
+                 writes@.take(iter.index() as int),
+@@ -228,6 +255,10 @@
+     {
+         let (object, value) = write;
+         epoch_local_committed.write(task_id, object, value);
++        if cfg!(complete_write_set) || first {
++            record_key(written, object);
++        }
++        first = false;
+ 
+         proof {
+             // Relate the new write to the recursive definition of `apply_writes`.

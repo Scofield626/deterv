@@ -1,0 +1,19 @@
+# expect: verified/opt/workers.rs: cannot borrow data in an `Arc` as mutable
+diff --git a/verified/opt/workers.rs b/verified/opt/workers.rs
+--- a/verified/opt/workers.rs
++++ b/verified/opt/workers.rs
+@@ -62,7 +62,13 @@
+     ensures
+         initial::<S, T, R>(out, task, store.values()),
+ {
+-    speculate(&store, None, Job::new(task))
++    let mut out = speculate(&store, None, Job::new(task));
++    if let Some(speculation) = &mut out.1 {
++        if let Some((key, value)) = speculation.writes.pop() {
++            store.write(0, key, value);
++        }
++    }
++    out
+ }
+ 
+ /// Move `epoch_local_committed` into the store after all worker handles have joined.

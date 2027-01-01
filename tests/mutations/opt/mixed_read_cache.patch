@@ -1,0 +1,231 @@
+# expect: verified/opt/validator.rs: postcondition not satisfied
+# clause: cache_matches(entry, store.layered_values(buffer))
+# control: consistent_cache
+diff --git a/verified/opt/speculation/mod.rs b/verified/opt/speculation/mod.rs
+--- a/verified/opt/speculation/mod.rs
++++ b/verified/opt/speculation/mod.rs
+@@ -21,6 +21,16 @@
+ 
+ verus! {
+ 
++// Retries can reuse one cached observation from the previous retry.
++pub(super) type Cache<V> = Option<(ObjId, bool, V)>;
++
++pub(super) open spec fn cache_matches<V>(cache: Cache<V>, state: IMap<ObjId, V>) -> bool {
++    match cache {
++        Some((key, present, payload)) => state.get(key) == if present { Some(payload) } else { None },
++        None => true,
++    }
++}
++
+ /// Read access for one task execution, with a fresh read sequence.
+ /// `get` is the only way to read storage through the view, and it always records the read.
+ #[verifier::reject_recursive_types(S)]
+@@ -28,6 +38,7 @@
+     store: &'a StoreHandle<S, Optimistic>,
+     // A retry reads the objects this epoch committed from the epoch-local committed store.
+     epoch_local_committed: Option<&'a StoreHandle<S, Optimistic>>,
++    cache: Cache<S::Value>,
+     reads: Vec<ObjId>,
+ }
+ 
+@@ -45,6 +56,16 @@
+     fn get(&mut self, object: ObjId) -> (value: Option<S::Value>) {
+         broadcast use vstd::seq_lib::lemma_seq_contains_after_push;
+ 
++        proof { use_type_invariant(&*self); }
++        let mut reads = Vec::new();
++        core::mem::swap(&mut self.reads, &mut reads);
++        reads.push(object);
++        self.reads = reads;
++        if let Some((key, present, payload)) = self.cache.take() {
++            if key.id == object.id {
++                return if present { Some(payload) } else { None };
++            }
++        }
+         let value = match self.epoch_local_committed {
+             Some(epoch_local_committed) => match epoch_local_committed.read(&object) {
+                 Some(value) => Some(value),
+@@ -52,12 +73,16 @@
+             },
+             None => self.store.read(&object),
+         };
+-        self.reads.push(object);
+         value
+     }
+ }
+ 
+ impl<'a, S: OptimisticCommitStore> ReadView<'a, S> {
++    #[verifier::type_invariant]
++    spec fn wf(&self) -> bool {
++        cache_matches(self.cache, self.state())
++    }
++
+     /// Objects read so far, in order, including repeated reads.
+     pub closed spec fn read_seq(&self) -> Seq<ObjId> {
+         self.reads@
+@@ -224,9 +249,11 @@
+     store: &StoreHandle<S, Optimistic>,
+     epoch_local_committed: Option<&StoreHandle<S, Optimistic>>,
+     job: Job<T>,
++    cache: Cache<S::Value>,
+ ) -> (out: Attempt<T, S::Value, R>)
+     requires
+         can_execute(job.attempts()),
++        cache_matches(cache, view_values(*store, epoch_local_committed)),
+     ensures
+         out.0.attempts() == job.attempts() + 1,
+         speculated::<S, T, R>(out, job.task(), view_values(*store, epoch_local_committed)),
+@@ -234,7 +261,7 @@
+     let task = job.task;
+     let ghost attempts = job.attempts@ + 1;
+     // Invoke the task on a fresh view; `fresh` keeps the entry state for the proof below.
+-    let mut view = ReadView::<S> { store, epoch_local_committed, reads: Vec::new() };
++    let mut view = ReadView::<S> { store, epoch_local_committed, cache, reads: Vec::new() };
+     let ghost fresh = view;
+     let output = match invoke_task(&task, &mut view) {
+         Some(output) => output,
+diff --git a/verified/opt/validator.rs b/verified/opt/validator.rs
+--- a/verified/opt/validator.rs
++++ b/verified/opt/validator.rs
+@@ -1,7 +1,7 @@
+ //! Join, validate, retry, and commit speculative executions in input order.
+ use super::commit_progress::attempts;
+ use super::spec::{committed_executions, history_of, traced_task_of};
+-use super::speculation::{initial, speculate, Attempt, Speculation};
++use super::speculation::{cache_matches, initial, speculate, Attempt, Cache, Speculation};
+ use super::validation::{reads_unwritten, validate_reads};
+ use super::workers::{merge_exclusive, submit_epoch};
+ use super::EpochOutput;
+@@ -53,6 +53,7 @@
+     // Submit all tasks before committing, so workers speculate while the validator commits.
+     let jobs = submit_epoch(store, pool, tasks);
+     let mut failure = None;
++    let mut cache = None;
+ 
+     let tracked committed = Seq::tracked_empty();
+     let mut prefix = EpochOutput { results: Vec::new(), committed: Tracked(committed) };
+@@ -73,11 +74,14 @@
+                 ),
+             // Only a panic records a failure.
+             all_ok(tasks@) ==> failure is None,
++            cache_matches(cache, store.layered_values(epoch_local_committed)),
+             prefix.wf(tasks@, store, epoch_local_committed),
+     {
+         let joined = job.join();
+         if failure.is_none() {
+-            failure = prefix.commit_next(joined, store, epoch_local_committed, Ghost(tasks@)).err();
++            failure = prefix.commit_next(
++                joined, store, epoch_local_committed, &mut cache, Ghost(tasks@),
++            ).err();
+         }
+     }
+     if let Some(error) = failure {
+@@ -113,9 +117,11 @@
+         joined: Result<Attempt<T, S::Value, R>, String>,
+         store: &StoreHandle<S, Optimistic>,
+         epoch_local_committed: &mut StoreHandle<S, Optimistic>,
++        cache: &mut Cache<S::Value>,
+         Ghost(tasks): Ghost<Seq<T>>,
+     ) -> (out: Result<(), String>)
+         requires
++            cache_matches(*old(cache), store.layered_values(old(epoch_local_committed))),
+             old(self).results.len() < tasks.len(),
+             old(self).wf(tasks, store, old(epoch_local_committed)),
+             // The speculation belongs to the next input task, which a retry invokes again.
+@@ -128,6 +134,7 @@
+             joined is Ok && task_ok(tasks[old(self).results.len() as int]) ==> out is Ok,
+             // A successful step commits one more task.
+             out is Ok ==> self.results.len() == old(self).results.len() + 1,
++            cache_matches(*cache, store.layered_values(epoch_local_committed)),
+             self.wf(tasks, store, epoch_local_committed),
+     {
+         // Validate the joined speculation, retrying once if its reads are stale.
+@@ -137,6 +144,7 @@
+             joined,
+             store,
+             epoch_local_committed,
++            cache,
+             Ghost(tasks[i as int]),
+         ) {
+             Ok(speculation) => speculation,
+@@ -145,6 +153,10 @@
+ 
+         // Apply the accepted execution's writes to the epoch-local committed store.
+         let Speculation { writes, result, execution, .. } = speculation;
++        // A later write invalidates the entry, even if it writes the same value.
++        if !writes.is_empty() {
++            *cache = None;
++        }
+         commit_writes(Ghost(*store), epoch_local_committed, i as TaskId, writes);
+ 
+         // One abstract step: append its trace; lemma_append keeps (I1) and (I2).
+@@ -161,6 +173,30 @@
+     }
+ }
+ 
++// Prefetch the first speculative key for the next retry, reading presence and payload separately.
++fn fill_cache<S: OptimisticCommitStore>(
++    store: &StoreHandle<S, Optimistic>,
++    buffer: &StoreHandle<S, Optimistic>,
++    reads: &Vec<ObjId>,
++) -> (entry: Cache<S::Value>)
++    ensures
++        cache_matches(entry, store.layered_values(buffer)),
++{
++    if reads.is_empty() {
++        return None;
++    }
++    let key = reads[0];
++    let present = if cfg!(consistent_cache) {
++        buffer.read(&key).is_some()
++    } else {
++        store.read(&key).is_some()
++    };
++    match buffer.read(&key) {
++        Some(payload) => Some((key, present, payload)),
++        None => None,
++    }
++}
++
+ /// Keep a joined speculation if no commit this epoch wrote an object it read; otherwise retry it.
+ /// No commit can race with the retry, so its reads need no second validation.
+ /// Only a failed join or a task panic returns an error.
+@@ -168,11 +204,14 @@
+     joined: Result<Attempt<T, S::Value, R>, String>,
+     store: &StoreHandle<S, Optimistic>,
+     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
++    cache: &mut Cache<S::Value>,
+     Ghost(task): Ghost<T>,
+ ) -> (out: Result<Speculation<T, S::Value, R>, String>)
+     requires
++        cache_matches(*old(cache), store.layered_values(old(epoch_local_committed))),
+         joined matches Ok(joined) ==> initial::<S, T, R>(joined, task, store.values()),
+     ensures
++        cache_matches(*cache, store.layered_values(epoch_local_committed)),
+         epoch_local_committed.values() == old(epoch_local_committed).values(),
+         joined is Ok && task_ok(task) ==> out is Ok,
+         out matches Ok(speculation) ==> {
+@@ -197,7 +236,9 @@
+     if validate_reads(epoch_local_committed, &speculation.reads) {
+         return Ok(speculation);
+     }
+-    match speculate(store, Some(epoch_local_committed), callback) {
++    let prev = cache.take();
++    *cache = fill_cache(store, epoch_local_committed, &speculation.reads);
++    match speculate(store, Some(epoch_local_committed), callback, prev) {
+         (_, Some(replacement)) => Ok(replacement),
+         (_, None) => Err("retry callback panicked".to_string()),
+     }
+diff --git a/verified/opt/workers.rs b/verified/opt/workers.rs
+--- a/verified/opt/workers.rs
++++ b/verified/opt/workers.rs
+@@ -62,7 +62,7 @@
+     ensures
+         initial::<S, T, R>(out, task, store.values()),
+ {
+-    speculate(&store, None, Job::new(task))
++    speculate(&store, None, Job::new(task), None)
+ }
+ 
+ /// Move `epoch_local_committed` into the store after all worker handles have joined.

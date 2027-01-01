@@ -1,0 +1,14 @@
+# expect: verified/pes/task/completion.rs: precondition not satisfied
+# clause: publish_cap.instance_id() == self.inst_id()
+diff --git a/verified/pes/task/completion.rs b/verified/pes/task/completion.rs
+--- a/verified/pes/task/completion.rs
++++ b/verified/pes/task/completion.rs
+@@ -112,7 +112,7 @@
+     {
+         let tracked cap = publish_caps.tracked_pop();
+         let tracked permit = permit_seq.tracked_pop();
+-        let Tracked(receipt) = cells[remaining - 1].publish_permit(Tracked(cap), Tracked(permit));
++        let Tracked(receipt) = cells[cell_len - remaining].publish_permit(Tracked(cap), Tracked(permit));
+         proof {
+             receipts.tracked_insert(cells@[remaining - 1].slot(), receipt);
+         }

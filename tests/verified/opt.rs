@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 pub fn run() {
     let pool = TrustedPool::new(3);
+    equal_overwrite_and_new_key(&pool);
     let calls = Arc::new(Mutex::new([0; 6]));
     let tasks: Vec<_> = (0..6)
         .map(|index| {
@@ -40,7 +41,9 @@ pub fn run() {
     // One epoch-local committed store serves every epoch; success leaves it empty.
     let mut epoch_local_committed = empty_store();
     let mut store = Arc::new(empty_store());
-    let results = run_epoch(&mut store, &mut epoch_local_committed, &pool, tasks).unwrap().results;
+    let results = run_epoch(&mut store, &mut epoch_local_committed, &pool, tasks)
+        .unwrap()
+        .results;
     assert_eq!(results, [0, 1, 10, 1, 4, 5]);
     assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2, 1, 1]);
     assert_eq!(store.read(&ObjId { id: 0 }), Some(9));
@@ -71,9 +74,14 @@ pub fn run() {
             })
         })
         .collect();
-    let results = run_epoch(&mut Arc::new(empty_store()), &mut epoch_local_committed, &pool, tasks)
-        .unwrap()
-        .results;
+    let results = run_epoch(
+        &mut Arc::new(empty_store()),
+        &mut epoch_local_committed,
+        &pool,
+        tasks,
+    )
+    .unwrap()
+    .results;
     assert_eq!(results, [None; 4]);
     assert_eq!(*calls.lock().unwrap(), [1; 4]);
     type Task = Unchecked<fn(&mut Reader<u64>) -> ((), Vec<(ObjId, u64)>)>;
@@ -89,6 +97,35 @@ pub fn run() {
     pool.shutdown();
     storage_operations();
     releases_storage();
+}
+
+// One writer exercises three validation cases. It overwrites x with the same value
+// and creates y. Both readers of y must see the new value, even on a cache hit.
+fn equal_overwrite_and_new_key(pool: &TrustedPool) {
+    let x = ObjId { id: 0 };
+    let y = ObjId { id: 1 };
+    let initial = InMemoryOptimisticStore::new();
+    initial.store_apply(0, &[(x, 7)]);
+    let mut store = Arc::new(StoreHandle::new_optimistic(initial));
+    let calls = Arc::new(Mutex::new([0; 4]));
+    let tasks = (0..4)
+        .map(|i| {
+            let calls = calls.clone();
+            Unchecked(move |view: &mut Reader<u64>| {
+                calls.lock().unwrap()[i] += 1;
+                match i {
+                    0 => (None, vec![(x, 7), (y, 9)]),
+                    1 | 2 => (view.get(y), vec![]),
+                    _ => (view.get(x), vec![]),
+                }
+            })
+        })
+        .collect();
+    let output = run_epoch(&mut store, &mut empty_store(), pool, tasks).unwrap();
+    assert_eq!(store.read(&y), Some(9));
+    assert_eq!(output.results, [None, Some(9), Some(9), Some(7)]);
+    // A value comparison alone would skip the retry of the last reader.
+    assert_eq!(*calls.lock().unwrap(), [1, 2, 2, 2]);
 }
 
 fn empty_store() -> StoreHandle<InMemoryOptimisticStore<u64>, Optimistic> {
