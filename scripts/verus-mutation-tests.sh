@@ -11,10 +11,14 @@ cd "$ROOT/tests/mutations"
 
 # Each patch starts with `# expect: <file>: <message>`, the error Verus must report in that file.
 # A trait's postcondition fails at the trait, so `# verify: <file>` then names the failing function's file.
+# Optional `# clause: <text>` identifies the specific obligation in the diagnostic.
+# Optional `# control: <cfg>` enables the correct version of an added mechanism.
 expect_rejection() {
     local crate_root="$1" patch_file="$2" case_dir="$3" output="$3.out" file message module scope
-    local name="${patch_file%.patch}"
+    local name="${patch_file%.patch}" control clause
     read -r _ _ file message <"$patch_file"
+    control="$(sed -n 's/^# control: //p' "$patch_file")"
+    clause="$(sed -n 's/^# clause: //p' "$patch_file")"
     # Verify only the failing function's module; other modules cannot change whether it is reported.
     module="$(sed -n 's/^# verify: //p' "$patch_file")"
     module="${module:-${file%:}}"
@@ -28,13 +32,25 @@ expect_rejection() {
         cat "$output" >&2
         exit 1
     fi
+    if [[ -n "$control" ]]; then
+        if ! run_verus --crate-type lib "$case_dir/$crate_root" --cfg "$control" >"$output" 2>&1; then
+            echo "error: $name control $control failed" >&2
+            cat "$output" >&2
+            exit 1
+        fi
+        echo "$name: control $control verified"
+    fi
     if run_verus --crate-type lib "$case_dir/$crate_root" "${scope[@]}" >"$output" 2>&1; then
         echo "error: $name unexpectedly verified" >&2
         cat "$output" >&2
         exit 1
     fi
-    if ! grep -A1 -F "$message" "$output" | grep -Fq -- "--> $case_dir/$file"; then
-        echo "error: $name did not report $file $message" >&2
+    # Match within one diagnostic, so an unrelated failure cannot supply the clause.
+    if ! awk -v RS='' -v msg="$message" -v path="--> $case_dir/$file" -v clause="$clause" '
+        index($0, msg) && index($0, path) && (clause == "" || index($0, clause)) { found = 1 }
+        END { exit !found }
+    ' "$output"; then
+        echo "error: $name did not report $file $message ${clause}" >&2
         cat "$output" >&2
         exit 1
     fi

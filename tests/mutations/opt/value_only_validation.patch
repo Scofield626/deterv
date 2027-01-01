@@ -1,0 +1,115 @@
+# expect: verified/opt/validation.rs: invariant not satisfied at end of loop body
+# clause: !epoch_local_committed.values().contains_key(
+# control: reject_equal_writes
+diff --git a/verified/opt/validation.rs b/verified/opt/validation.rs
+--- a/verified/opt/validation.rs
++++ b/verified/opt/validation.rs
+@@ -17,9 +17,10 @@
+ 
+ /// Check the full read sequence, stopping at the first stale read.
+ pub(super) fn validate_reads<S: OptimisticCommitStore>(
++    store: &StoreHandle<S, Optimistic>,
+     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
+     reads: &Vec<ObjId>,
+-) -> (valid: bool)
++) -> (valid: bool) where S::Value: Eq
+     ensures
+         valid == reads_unwritten(reads@, epoch_local_committed.values()),
+         epoch_local_committed.values() == old(epoch_local_committed).values(),
+@@ -32,8 +33,10 @@
+                     #[trigger] reads@[j],
+                 ),
+     {
+-        if epoch_local_committed.contains(object) {
+-            return false;
++        if let Some(current) = epoch_local_committed.read(object) {
++            if cfg!(reject_equal_writes) || store.read(object) != Some(current) {
++                return false;
++            }
+         }
+     }
+     true
+diff --git a/verified/opt/validator.rs b/verified/opt/validator.rs
+--- a/verified/opt/validator.rs
++++ b/verified/opt/validator.rs
+@@ -33,7 +33,7 @@
+     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
+     pool: &TrustedPool,
+     tasks: Vec<T>,
+-) -> (out: Result<EpochOutput<S, R, T>, String>) where S::Value: 'static
++) -> (out: Result<EpochOutput<S, R, T>, String>) where S::Value: Eq + 'static
+     requires
+         old(epoch_local_committed).values() == IMap::<ObjId, S::Value>::empty(),
+     ensures
+@@ -87,7 +87,7 @@
+     Ok(prefix)
+ }
+ 
+-impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value, Output = R> {
++impl<S: OptimisticCommitStore, R, T> EpochOutput<S, R, T> where T: Task<S::Value, Output = R>, S::Value: Eq {
+     /// (I1) Abstraction relation: the epoch-local commits over `store` equal the replayed history.
+     /// (I2) Prefix property: commit `j` invoked `tasks[j]`, and the commits' history is sequential.
+     #[verifier::prophetic]
+@@ -169,7 +169,7 @@
+     store: &StoreHandle<S, Optimistic>,
+     epoch_local_committed: &mut StoreHandle<S, Optimistic>,
+     Ghost(task): Ghost<T>,
+-) -> (out: Result<Speculation<T, S::Value, R>, String>)
++) -> (out: Result<Speculation<T, S::Value, R>, String>) where S::Value: Eq
+     requires
+         joined matches Ok(joined) ==> initial::<S, T, R>(joined, task, store.values()),
+     ensures
+@@ -194,7 +194,7 @@
+         Ok((_, None)) => return Err("speculation callback panicked".to_string()),
+         Err(error) => return Err(error),
+     };
+-    if validate_reads(epoch_local_committed, &speculation.reads) {
++    if validate_reads(store, epoch_local_committed, &speculation.reads) {
+         return Ok(speculation);
+     }
+     match speculate(store, Some(epoch_local_committed), callback) {
+diff --git a/verified/opt/runtime.rs b/verified/opt/runtime.rs
+--- a/verified/opt/runtime.rs
++++ b/verified/opt/runtime.rs
+@@ -36,7 +36,7 @@
+ 
+ impl<'a, S, T> Runtime<'a, S, T> where
+     S: OptimisticCommitStore + 'static,
+-    S::Value: 'static,
++    S::Value: Eq + 'static,
+     T: Task<S::Value> + Send + 'static,
+     T::Output: Send + 'static,
+  {
+@@ -98,7 +98,7 @@
+ 
+ impl<'a, S, T> DeterministicRuntime<S, T> for Runtime<'a, S, T> where
+     S: OptimisticCommitStore + 'static,
+-    S::Value: 'static,
++    S::Value: Eq + 'static,
+     T: Task<S::Value> + Send + 'static,
+     T::Output: Send + 'static,
+  {
+diff --git a/verified/opt/commit_progress.rs b/verified/opt/commit_progress.rs
+--- a/verified/opt/commit_progress.rs
++++ b/verified/opt/commit_progress.rs
+@@ -93,7 +93,7 @@
+ 
+ impl<'a, S, T> Runtime<'a, S, T> where
+     S: OptimisticCommitStore + 'static,
+-    S::Value: 'static,
++    S::Value: Eq + 'static,
+     T: Task<S::Value> + Send + 'static,
+     T::Output: Send + 'static,
+  {
+diff --git a/theorems.rs b/theorems.rs
+--- a/theorems.rs
++++ b/theorems.rs
+@@ -23,7 +23,7 @@
+     'a,
+     S: OptimisticCommitStore + 'static,
+     T: Task<S::Value> + Send + 'static,
+->() where S::Value: 'static, T::Output: Send + 'static
++>() where S::Value: Eq + 'static, T::Output: Send + 'static
+     ensures
+         deterministic::<S, T, crate::verified::opt::Runtime<'a, S, T>>(),
+ {
